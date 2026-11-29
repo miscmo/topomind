@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=TopoMind
+GenericName=知识图谱
+Comment=TopoMind 开发环境（dev）
+Exec=/bin/bash -lc "cd @ROOT@ && npm run dev"
+Path=@ROOT@
+Icon=@ROOT@/build/icon.png
+Terminal=false
+Categories=Office;
+StartupWMClass=topomind
+StartupNotify=true

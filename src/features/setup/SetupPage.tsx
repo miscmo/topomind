@@ -7,7 +7,7 @@ import { useStorage } from '../../core/storage'
 import { usePlatform } from '../../hooks/usePlatform'
 import { logAction } from '../../core/log-backend'
 import { enterHome } from '../../core/app-flow'
-import { getRecentWorkspaces, getLastWorkspace, removeRecentWorkspace, RecentWorkspace } from '../../core/workspace-cache'
+import { getRecentWorkspaces, getLastWorkspace, RecentWorkspace } from '../../core/workspace-cache'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { History } from 'lucide-react'
 import { EmptyState } from '../../shared/ui/EmptyState'
@@ -37,12 +37,15 @@ export default memo(function SetupPage() {
           if (res?.valid) {
             await enterHome(lastWorkspace)
             return // Successfully entered, component will unmount
-          } else {
-            removeRecentWorkspace(lastWorkspace)
           }
-        } catch {
-          removeRecentWorkspace(lastWorkspace)
+          // 自动加载失败必须让用户看见原因；静默删掉最近记录会让「打开没反应」无从排查。
+          setIsError(true)
+          setMessage(res?.error || '上次打开的工作目录已失效，请重新选择')
+        } catch (e) {
+          setIsError(true)
+          setMessage((e as { message?: string })?.message || '自动打开上次工作目录失败')
         }
+        // 最近记录保留：让用户看到原路径、可手动重试或删除，不在这里偷偷改 localStorage。
       }
       setIsAutoLoading(false)
       setRecentWorkspaces(getRecentWorkspaces())
@@ -58,17 +61,15 @@ export default memo(function SetupPage() {
       if (!res?.valid) {
         setIsError(true)
         setMessage(res?.error || '不是有效的工作目录')
-        removeRecentWorkspace(path)
-        setRecentWorkspaces(getRecentWorkspaces())
         return
       }
       await enterHome(path)
     } catch (e) {
       setIsError(true)
       setMessage((e as { message?: string })?.message || '打开工作目录失败')
-      removeRecentWorkspace(path)
-      setRecentWorkspaces(getRecentWorkspaces())
     }
+    // 与 autoLoad 同口径：失败一律只报错，不删最近记录。
+    // 临时性异常（IPC 超时 / 磁盘瞬时不可用）也不该让用户丢掉一条有效路径。
   }
 
   async function pickExisting() {

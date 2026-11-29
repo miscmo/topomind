@@ -14,6 +14,11 @@ const steps = [
   'scripts/build-emoji-assets.mjs',
 ]
 if (process.argv.includes('--design')) steps.push('scripts/verify-design-system.mjs')
+// Linux dev 缺桌面入口时 Wayland dock 无图标；打包版由 electron-builder 自己生成 .desktop，
+// 所以只在 predev 阶段安装，prebuild / 直接调用本脚本都不触发。
+if (process.platform === 'linux' && process.env.npm_lifecycle_event === 'predev') {
+  steps.push('scripts/install-dev-desktop.mjs')
+}
 
 for (const step of steps) {
   const result = spawnSync(process.execPath, [path.join(ROOT, step)], {

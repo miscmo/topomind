@@ -8286,11 +8286,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【P0】让位由 CSS 变量驱动，#app-layout 不得改 flex 两栏')
 
   // 5) 语义化图标：房间 / 可进入房间 / 分支 / 游离 / 普通卡片逐级区分。
-  for (const icon36 of ['ListTree', 'Layers3', 'FolderOpen', 'FolderTree', 'FileText', 'CircleDashed']) {
+  // ListTree 已退役：分支语义由 FolderTree 承担，originIcon 不再有 ListTree 分支。
+  for (const icon36 of ['Layers3', 'FolderOpen', 'FolderTree', 'FileText', 'CircleDashed']) {
     assert.ok(has36(panel36, icon36), `【P1】语义图标 ${icon36} 必须在面板里`)
   }
-  assert.ok(!has36(panel36, 'GitBranch') && !/<Circle\s/.test(panel36),
-    '【P1】不得回灌 GitBranch / 通用 Circle 图标')
+  assert.ok(!has36(panel36, 'GitBranch') && !has36(panel36, 'ListTree') && !/<Circle\s/.test(panel36),
+    '【P1】不得回灌 GitBranch / ListTree / 通用 Circle 图标')
 
   // 6) esbuild 真跑纯函数：默认折叠集合 / 懒加载层级 / 展开全部 / 搜索用完整树。
   const { build: build36 } = await import('esbuild')
@@ -9520,9 +9521,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(has45('rail', 'data-tm-left-dock-tab={tab.id}')
     && has45('rail', 'onClick={() => setActivePanel(tab.id)}'),
   '【P0】左栏开合的唯一入口必须是全局导航栏竖 tab')
+  // 折叠入口已扩展为两处：NavRail 竖 tab 走 setActivePanel，三页标题栏按钮走
+  // collapseLeftDock；两者共用同一个 collapsed + writeCollapsed，不引入第二套状态。
   assert.ok(has45('store', 'setActivePanel: (id) => set((state) => {')
-    && (sources45.store.match(/writeCollapsed\(/g) ?? []).length === 2,
-  '【P0】collapsed 只允许由 setActivePanel 一处写入，不得再有并列开关')
+    && has45('store', 'collapseLeftDock: () => {')
+    && (sources45.store.match(/writeCollapsed\(/g) ?? []).length === 3,
+  '【P0】collapsed 只允许 setActivePanel / collapseLeftDock 两处写入，不得再有并列开关')
   assert.ok(has45('gui', '[data-tm-left-dock-active="true"]'),
     '【P0】GUI 夹具也只能走同一个 tab 开关')
 
@@ -10576,7 +10580,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !editor56.includes('复制引用路径')
     && !editor56.includes('在文件夹中显示'),
   '【附件文件名】只展示文件名：引用仍走 attachmentPath.ts 单一真源，不再异步补绝对路径、不再放操作按钮')
-  assert.ok(editor56.includes('attachmentInsertTargetKey, attachmentCardPath, onTocActiveChange')
+  // props 解构已改成逐行书写，按成员检查而不是整串匹配；下面仍锁住
+  // attachmentCardPath 参与 memo 比较、registry 传节点路径这两条实际契约。
+  assert.ok(editor56.includes('attachmentInsertTargetKey,')
+    && editor56.includes('attachmentCardPath,')
+    && editor56.includes('onTocActiveChange,')
     && editor56.includes('prevProps.attachmentCardPath === nextProps.attachmentCardPath')
     && registry56.includes('attachmentCardPath={attachmentCardPath}'),
   '【附件路径】解析/定位附件须用节点路径 attachmentCardPath，不得误用文档路径 attachmentInsertTargetKey')
@@ -12125,8 +12133,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !store72.includes('writeActivePanel'),
   '【Left Dock】页面态必须由单一 store 管理且不持久化，避免刷新后 GUI 跑在占位页')
   assert.ok(store72.includes('export const NODE_TREE_PANEL_WIDTH = 280')
-    && (store72.match(/writeCollapsed\(/g) ?? []).length === 2,
-  '【Left Dock】280px 宽度契约保留，collapsed 只能由 setActivePanel 一处写入')
+    && store72.includes('collapseLeftDock: () => {')
+    && (store72.match(/writeCollapsed\(/g) ?? []).length === 3,
+  '【Left Dock】280px 宽度契约保留，collapsed 只允许 setActivePanel / collapseLeftDock 两处写入')
   assert.ok(store72.includes('leftDockWidth') && store72.includes('resetLeftDockWidth')
     && !store72.includes('CANVAS_SETTINGS_PANEL_WIDTH') && !store72.includes('leftDockPanelWidth'),
   '【Left Dock】三页共用一个可拖宽度偏好，按页 280/360 派生已退役')
@@ -12387,6 +12396,165 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(css75.includes('margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important')
     && css75.includes('var(--tm-workspace-left-boundary'),
   '【边栏互斥】状态抽屉让位保留原契约，并收敛到统一左边界 B')
+}
+
+// 工作目录自愈：logs 被 .gitignore 排除，跨系统迁移 / git clone 后必然缺失。
+// logs 不属于工作区身份结构，校验必须放行且保持只读；创建职责在
+// LogService.enterWorkDir（_ensureLogDir 自建 + 不可写时降级兜底）。
+// 只查字面量会被「注释里写了但没执行」蒙混，这里用真实临时目录跑一遍。
+{
+  const nodeFsMod = await import('node:fs')
+  const nodeOsMod = await import('node:os')
+  const nodePathMod = await import('node:path')
+  const guard = await import(
+    new URL('../electron/services/path-guard.js', import.meta.url).href
+  ) as Record<string, any>
+  const { isValidWorkDir, requireValidWorkDir } = guard
+
+  const probeRoot = nodeFsMod.mkdtempSync(nodePathMod.join(nodeOsMod.tmpdir(), 'tm-workdir-selfheal-'))
+  try {
+    nodeFsMod.mkdirSync(nodePathMod.join(probeRoot, 'kbs'))
+    nodeFsMod.writeFileSync(nodePathMod.join(probeRoot, '_config.json'), '{}')
+    assert.equal(nodeFsMod.existsSync(nodePathMod.join(probeRoot, 'logs')), false,
+      '夹具必须还原跨系统迁移后缺 logs 的真实状态')
+
+    const healed = isValidWorkDir(probeRoot)
+    assert.equal(healed.valid, true,
+      `【工作目录自愈】缺 logs 必须放行，不得判无效：${healed.error || ''}`)
+    assert.equal(nodeFsMod.existsSync(nodePathMod.join(probeRoot, 'logs')), false,
+      '【工作目录自愈】校验必须只读，不得在探测阶段创建目录')
+    assert.equal(isValidWorkDir(probeRoot).valid, true,
+      '【工作目录自愈】重复校验必须幂等')
+    assert.equal(nodeFsMod.existsSync(nodePathMod.join(probeRoot, 'logs')), false,
+      '【工作目录自愈】重复校验同样不得创建目录')
+    assert.equal(requireValidWorkDir(probeRoot), nodePathMod.resolve(probeRoot),
+      '【工作目录自愈】requireValidWorkDir 必须同步放行并返回规范化路径')
+
+    // 反向：不能借「自愈」把核心结构校验整体放空。
+    nodeFsMod.rmSync(nodePathMod.join(probeRoot, 'kbs'), { recursive: true, force: true })
+    const broken = isValidWorkDir(probeRoot)
+    assert.equal(broken.valid, false, '【工作目录自愈】缺 kbs 仍必须判无效')
+    assert.match(broken.error || '', /kbs/, '【工作目录自愈】必须保留核心结构缺失的具体错误')
+  } finally {
+    nodeFsMod.rmSync(probeRoot, { recursive: true, force: true })
+  }
+
+  // 创建职责唯一在日志服务：校验放行后由 enterWorkDir 自建 logs，且不可写时降级，
+  // 绝不能因为日志目录把工作区挡在门外；path-guard 侧不得有任何写副作用。
+  const logSrc = await readFile(new URL('../electron/log-service.js', import.meta.url), 'utf-8')
+  const mainSrc = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  const guardSrc = await readFile(new URL('../electron/services/path-guard.js', import.meta.url), 'utf-8')
+  assert.ok(!guardSrc.includes('mkdirSync'),
+    '【工作目录自愈】path-guard 校验函数不得有任何写副作用')
+  assert.ok(logSrc.includes('fs.mkdirSync(root, { recursive: true })')
+    && logSrc.includes('_activateLogDir(path.join(_currentWorkDir, LOG_DIR_NAME))'),
+  '【工作目录自愈】logs 必须由 _ensureLogDir 在进入工作区时自建')
+  assert.ok(logSrc.includes('if (!switched && _fallbackLogDir) _activateLogDir(_fallbackLogDir)'),
+    '【工作目录自愈】日志目录不可写时必须保留兜底降级，不得因日志阻塞打开')
+  assert.ok(mainSrc.includes('LogService.enterWorkDir(normalizedWorkDir)')
+    && mainSrc.includes('nodeFs.mkdirSync(workCrashDumps, { recursive: true })'),
+  '【工作目录自愈】app:enterWorkDir 必须在校验通过后走日志服务')
+
+  const setupSource = await readFile(
+    new URL('../src/features/setup/SetupPage.tsx', import.meta.url), 'utf-8'
+  )
+  const autoLoadBody = setupSource.slice(
+    setupSource.indexOf('async function autoLoad'),
+    setupSource.indexOf('async function openWorkspace')
+  )
+  const openWorkspaceBody = setupSource.slice(
+    setupSource.indexOf('async function openWorkspace'),
+    setupSource.indexOf('async function pickExisting')
+  )
+  assert.ok(autoLoadBody.includes('setIsError(true)') && autoLoadBody.includes('setMessage('),
+    '【工作目录自愈】自动加载失败必须显式展示错误，不能静默')
+  assert.ok(openWorkspaceBody.includes('setMessage('),
+    '【工作目录自愈】主动打开失败也必须显式展示错误')
+  assert.ok(!setupSource.includes('removeRecentWorkspace'),
+    '【工作目录自愈】两条失败路径都不得静默移除最近记录')
+}
+
+// dev 桌面入口（Wayland dock 图标）：模板 + 安装脚本 + predev 挂载，三位一体。
+// 只查字面量无法证明「模板真能渲染、脚本真会写用户级目录」，Linux 下真跑一遍。
+{
+  const { spawnSync: spawnSyncDesktop } = await import('node:child_process')
+  const { mkdtempSync: mkdtempDesktop, readFileSync: readFileDesktop,
+    existsSync: existsDesktop, rmSync: rmDesktop } = await import('node:fs')
+  const { tmpdir: tmpdirDesktop } = await import('node:os')
+  const { join: joinDesktop } = await import('node:path')
+  const { fileURLToPath: fileURLToPathDesktop } = await import('node:url')
+
+  const rootDesktop = fileURLToPathDesktop(new URL('../', import.meta.url))
+  const pkgDesktop = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf-8')
+  ) as { name: string }
+  const templateDesktop = await readFile(
+    new URL('../scripts/topomind-dev.desktop.in', import.meta.url), 'utf-8'
+  )
+  const installerDesktop = await readFile(
+    new URL('../scripts/install-dev-desktop.mjs', import.meta.url), 'utf-8'
+  )
+  const prepareDesktop = await readFile(
+    new URL('../scripts/prepare-assets.mjs', import.meta.url), 'utf-8'
+  )
+  const mainDesktop = await readFile(
+    new URL('../electron/main.js', import.meta.url), 'utf-8'
+  )
+
+  // package.json name 就是 Wayland app_id / X11 WM_CLASS 的唯一来源，改名必须同步桌面入口。
+  assert.equal(pkgDesktop.name, 'topomind',
+    '【dev 桌面入口】package.json name 决定窗口 app_id，改名需同步 StartupWMClass')
+  assert.ok(prepareDesktop.includes("process.env.npm_lifecycle_event === 'predev'")
+    && prepareDesktop.includes("process.platform === 'linux'")
+    && prepareDesktop.includes('scripts/install-dev-desktop.mjs'),
+  '【dev 桌面入口】必须只在 Linux 的 predev 阶段自动安装，prebuild / 打包不得触发')
+  assert.ok(templateDesktop.includes(`StartupWMClass=${pkgDesktop.name}`)
+    && templateDesktop.includes('Icon=@ROOT@/build/icon.png')
+    && templateDesktop.includes('Type=Application'),
+  '【dev 桌面入口】模板必须锁定窗口类与项目图标')
+  assert.ok(mainDesktop.includes("icon: nodePath.join(APP_PATH, 'build', 'icon.png')"),
+    '【dev 桌面入口】BrowserWindow.icon 必须保留（X11 会话与打包版仍依赖它）')
+  assert.ok(installerDesktop.includes("process.platform !== 'linux'")
+    && installerDesktop.includes('XDG_DATA_HOME')
+    && installerDesktop.includes('homedir()')
+    && installerDesktop.includes("'applications'")
+    && !installerDesktop.includes('/usr/share/applications'),
+  '【dev 桌面入口】仅 Linux、只写用户级 applications，不得碰系统目录')
+  assert.ok(installerDesktop.includes('replaceAll') && installerDesktop.includes('unchanged'),
+    '【dev 桌面入口】占位符必须全替换且写入必须幂等')
+
+  if (process.platform === 'linux') {
+    const sandboxDesktop = mkdtempDesktop(joinDesktop(tmpdirDesktop(), 'tm-dev-desktop-'))
+    try {
+      const installerPath = joinDesktop(rootDesktop, 'scripts', 'install-dev-desktop.mjs')
+      const runDesktop = () => spawnSyncDesktop(process.execPath, [installerPath], {
+        encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, XDG_DATA_HOME: sandboxDesktop },
+      })
+      const first = runDesktop()
+      assert.equal(first.status, 0, `【dev 桌面入口】安装脚本必须成功：${first.stderr}`)
+      const target = joinDesktop(sandboxDesktop, 'applications', 'topomind.desktop')
+      assert.ok(existsDesktop(target),
+        '【dev 桌面入口】必须在 $XDG_DATA_HOME/applications 生成 topomind.desktop')
+      const rendered = readFileDesktop(target, 'utf8')
+      assert.ok(!/@[A-Z_]+@/.test(rendered),
+        '【dev 桌面入口】生成文件不得残留任何占位符')
+      assert.ok(rendered.includes(`Icon=${joinDesktop(rootDesktop, 'build', 'icon.png')}`),
+        '【dev 桌面入口】Icon 必须渲染成项目内真实绝对路径')
+      assert.ok(rendered.includes(`StartupWMClass=${pkgDesktop.name}`),
+        '【dev 桌面入口】生成文件必须保留窗口类匹配')
+      assert.ok(existsDesktop(joinDesktop(rootDesktop, 'build', 'icon.png')),
+        '【dev 桌面入口】渲染出的图标必须真实存在')
+      const second = runDesktop()
+      assert.equal(second.status, 0, '【dev 桌面入口】重复执行必须成功')
+      assert.ok(second.stdout.includes('已是最新'),
+        '【dev 桌面入口】内容未变时必须跳过写入（幂等）')
+      assert.equal(readFileDesktop(target, 'utf8'), rendered,
+        '【dev 桌面入口】重复执行不得改变生成内容')
+    } finally {
+      rmDesktop(sandboxDesktop, { recursive: true, force: true })
+    }
+  }
 }
 
 console.log('Critical regression checks verified')
