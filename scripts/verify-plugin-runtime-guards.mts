@@ -153,6 +153,61 @@ async function loadModuleWithVite<T = Record<string, unknown>>(entryPath: string
 
 {
   const manifest = validatePluginManifest({
+    id: 'topomind.permission-escalation-guard',
+    name: 'permission-escalation-guard',
+    displayName: 'Permission Escalation Guard',
+    version: '0.1.0',
+    hostVersion: '^5.2.0',
+    kind: 'builtin',
+    entry: './index.ts',
+    activationEvents: ['onViewOpen:sample.view'],
+    permissions: ['view.register', 'log.write'],
+  })
+
+  const context = createPluginContext({
+    manifest,
+    activationReason: { type: 'view', viewId: 'sample.view' },
+    registry: new PluginRegistry(),
+    hostServices: noopHostServices,
+  })
+
+  assert.throws(() => {
+    void context.views.open('sample.view')
+  }, /view\.open/, '初始无 view.open 权限时应拒绝')
+
+  const permissions = context.manifest.permissions as unknown as string[]
+  assert.throws(() => permissions.push('view.open'), TypeError, 'ctx.manifest.permissions 必须是只读快照')
+  assert.throws(() => {
+    void context.views.open('sample.view')
+  }, /view\.open/, '插件自增权限后仍必须拒绝')
+}
+
+{
+  const rawManifest = {
+    id: 'topomind.raw-manifest-guard',
+    name: 'raw-manifest-guard',
+    displayName: 'Raw Manifest Guard',
+    version: '0.1.0',
+    hostVersion: '^5.2.0',
+    kind: 'builtin',
+    entry: './index.ts',
+    activationEvents: ['onAppReady'],
+    permissions: ['view.register', 'log.write'],
+  } as PluginContext['manifest']
+
+  const context = createPluginContext({
+    manifest: rawManifest,
+    activationReason: { type: 'app-ready' },
+    registry: new PluginRegistry(),
+    hostServices: noopHostServices,
+  })
+
+  assert.ok(Object.isFrozen(context.manifest), 'createPluginContext 必须冻结 manifest 快照')
+  assert.ok(Object.isFrozen(context.manifest.permissions), 'createPluginContext 必须冻结权限数组')
+}
+
+{
+  const manifest = validatePluginManifest({
     id: 'topomind.workspace-observe-guard',
     name: 'workspace-observe-guard',
     displayName: 'Workspace Observe Guard',

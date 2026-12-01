@@ -12,7 +12,92 @@ interface SaverEntry {
   isDirty: DirtyChecker
 }
 
+interface PendingFlushEntry {
+  key: string
+  run: () => Promise<void>
+  promise: Promise<void> | null
+  retryable: (error: unknown) => boolean
+}
+
+export interface FlushResult {
+  ok: boolean
+  failedTabId?: string
+  failedKey?: string
+  error?: string
+}
+
+export interface PendingFlushOptions {
+  /** 返回 false 表示失败不可自动重试（例如会覆盖 AI 新内容的陈旧草稿），只上报不排队。 */
+  retryable?: (error: unknown) => boolean
+}
+
+const defaultRetryable = () => true
+
 const tabSavers = new Map<string, SaverEntry[]>()
+const pendingFlushes = new Map<string, PendingFlushEntry>()
+
+function runPendingFlush(entry: PendingFlushEntry): Promise<void> {
+  if (entry.promise) return entry.promise
+  const promise = (async () => {
+    try {
+      await entry.run()
+      pendingFlushes.delete(entry.key)
+    } catch (error) {
+      // 可重试失败留在表里，close-guard 才能继续重试；不可重试失败
+      // （例如会覆盖 AI 新内容的陈旧草稿）必须移除，避免自动重试造成覆盖。
+      if (entry.retryable(error)) {
+        entry.promise = null
+      } else {
+        pendingFlushes.delete(entry.key)
+      }
+      throw error
+    }
+  })()
+  entry.promise = promise
+  return promise
+}
+
+/**
+ * 切换文档时旧文档的 flush 是 fire-and-forget，但它的失败不能被新文档的
+ * dirty=false 吃掉。这里按 documentKey 登记一次在途 / 失败任务，成功即移除，
+ * 失败则保留到 close-guard 重试成功为止。
+ */
+export function startPendingFlush(
+  key: string,
+  run: () => Promise<void>,
+  options: PendingFlushOptions = {},
+): Promise<void> {
+  if (!key) return Promise.resolve()
+  const existing = pendingFlushes.get(key)
+  if (existing) return runPendingFlush(existing)
+  const entry: PendingFlushEntry = {
+    key,
+    run,
+    promise: null,
+    retryable: options.retryable ?? defaultRetryable,
+  }
+  pendingFlushes.set(key, entry)
+  return runPendingFlush(entry)
+}
+
+export function hasPendingFlush(): boolean {
+  return pendingFlushes.size > 0
+}
+
+export async function flushPendingFlushes(): Promise<FlushResult> {
+  for (const entry of Array.from(pendingFlushes.values())) {
+    try {
+      await runPendingFlush(entry)
+    } catch (error) {
+      return {
+        ok: false,
+        failedKey: entry.key,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+  return { ok: true }
+}
 
 export function registerTabSaver(tabId: string, saver: Saver, isDirty: DirtyChecker = () => true) {
   const entry: SaverEntry = { id: Symbol(tabId), saver, isDirty }
@@ -31,7 +116,7 @@ export function registerTabSaver(tabId: string, saver: Saver, isDirty: DirtyChec
   }
 }
 
-export async function flushTabs(tabIds: string[]): Promise<{ ok: boolean; failedTabId?: string; error?: string }> {
+export async function flushTabs(tabIds: string[]): Promise<FlushResult> {
   for (const tabId of tabIds) {
     const entries = tabSavers.get(tabId)
     if (!entries) continue
@@ -47,19 +132,22 @@ export async function flushTabs(tabIds: string[]): Promise<{ ok: boolean; failed
   return { ok: true }
 }
 
-export async function flushAllTabs(): Promise<{ ok: boolean; failedTabId?: string }> {
-  const allTabIds = Array.from(tabSavers.keys())
-  return flushTabs(allTabIds)
+export async function flushAllTabs(): Promise<FlushResult> {
+  const pending = await flushPendingFlushes()
+  if (!pending.ok) return pending
+  return flushTabs(Array.from(tabSavers.keys()))
 }
 
 export function getDirtyState(): { hasDirty: boolean; dirtyTabIds: string[] } {
   const dirtyTabIds = Array.from(tabSavers.entries())
     .filter(([, entries]) => entries.some((entry) => entry.isDirty()))
     .map(([tabId]) => tabId)
-  return { hasDirty: dirtyTabIds.length > 0, dirtyTabIds }
+  return { hasDirty: dirtyTabIds.length > 0 || hasPendingFlush(), dirtyTabIds }
 }
 
-export async function flushAllDirtyTabs(): Promise<{ ok: boolean; failedTabId?: string }> {
+export async function flushAllDirtyTabs(): Promise<FlushResult> {
+  const pending = await flushPendingFlushes()
+  if (!pending.ok) return pending
   return flushTabs(getDirtyState().dirtyTabIds)
 }
 

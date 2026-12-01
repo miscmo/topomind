@@ -16,6 +16,8 @@ const STEPS = [
   ['npm', ['run', 'verify:critical']],
   ['npm', ['run', 'verify:contracts']],
   ['npm', ['run', 'verify:ai:sessions']],
+  ['npm', ['run', 'verify:document:session:flush']],
+  ['npm', ['run', 'verify:lod:hotpath']],
   ['npm', ['run', 'verify:plugins']],
   ['npm', ['run', 'verify:logging']],
   ['npm', ['run', 'verify:lint:baseline']],

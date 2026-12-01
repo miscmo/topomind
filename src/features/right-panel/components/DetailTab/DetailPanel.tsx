@@ -306,6 +306,8 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
       setDetailViewForNode(selectedNodeId, view)
       setViewOverride(null)
       if (view === 'linked') setActiveLinkedDocId(linkedDocuments[0]?.docId ?? null)
+    }).catch(() => {
+      // flush 失败时已弹 toast，保持当前视图，避免把未落盘草稿切走。
     })
   }, [selectedNodeId, flushDocumentSave, setDetailViewForNode, linkedDocuments])
 

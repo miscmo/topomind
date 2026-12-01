@@ -49,6 +49,41 @@ function asOneOf<T extends string>(
   return normalized as T
 }
 
+function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    deepFreeze(record[key])
+  }
+  Object.freeze(value)
+  return value
+}
+
+/**
+ * 校验通过后的 manifest 会被 PluginManager / PluginContext / 诊断快照共享。
+ * 若交出可写引用，插件可在 activate() 里 `ctx.manifest.permissions.push(...)`
+ * 自增权限，绕过所有 API 守卫。这里复制并深度冻结，确保权限判定读到的始终是
+ * 校验时的快照，而不是插件运行时改写过的对象。
+ */
+export function freezePluginManifest(manifest: PluginManifest): PluginManifest {
+  return deepFreeze({
+    ...manifest,
+    activationEvents: [...manifest.activationEvents],
+    permissions: [...manifest.permissions],
+    contributes: manifest.contributes
+      ? {
+          ...manifest.contributes,
+          secondaryViews: manifest.contributes.secondaryViews?.map((item) => ({ ...item })),
+          commands: manifest.contributes.commands?.map((item) => ({ ...item })),
+          widgets: manifest.contributes.widgets?.map((item) => ({ ...item })),
+          settings: manifest.contributes.settings?.map((item) => ({ ...item })),
+          analytics: manifest.contributes.analytics?.map((item) => ({ ...item })),
+          navItems: manifest.contributes.navItems?.map((item) => ({ ...item })),
+        }
+      : undefined,
+  })
+}
+
 function asStringArray<T extends string>(value: unknown, label: string): T[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || item.trim() === '')) {
     throw new Error(`${label} must be a string array`)
@@ -310,7 +345,7 @@ export function validatePluginManifest(input: unknown): PluginManifest {
     throw new Error('manifest.permissions must include command.register when navItems are contributed')
   }
 
-  return {
+  return freezePluginManifest({
     id: asString(record.id, 'manifest.id'),
     name: asString(record.name, 'manifest.name'),
     displayName: asString(record.displayName, 'manifest.displayName'),
@@ -322,5 +357,5 @@ export function validatePluginManifest(input: unknown): PluginManifest {
     activationEvents,
     permissions,
     contributes,
-  }
+  })
 }

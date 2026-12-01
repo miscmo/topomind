@@ -27,6 +27,7 @@ import {
   PluginPermissionError,
   requirePluginPermission,
 } from './pluginPermissions.ts'
+import { freezePluginManifest } from './pluginManifest.ts'
 
 export interface PluginHostServices {
   getCurrentWorkspaceId(): string | null
@@ -210,181 +211,185 @@ export function createPluginContext(input: {
     ...input.hostServices,
   }
   const subscriptions: PluginContext['subscriptions'] = []
+  // 权限判定与 ctx.manifest 必须共用同一份只读快照，否则插件可在运行时改写
+  // manifest.permissions 自增权限。生产路径的 manifest 已在校验时冻结，这里
+  // 再兜一层，覆盖直接调用 createPluginContext 的宿主 / 测试代码。
+  const manifest = freezePluginManifest(input.manifest)
 
   const workspace: WorkspaceApi = {
     getCurrentWorkspaceId() {
-      assertPermission(hostServices, input.manifest, 'workspace.read', 'workspace.getCurrentWorkspaceId')
+      assertPermission(hostServices, manifest, 'workspace.read', 'workspace.getCurrentWorkspaceId')
       return hostServices.getCurrentWorkspaceId()
     },
     subscribeCurrentWorkspaceId(listener) {
-      assertPermission(hostServices, input.manifest, 'workspace.observe', 'workspace.subscribeCurrentWorkspaceId')
+      assertPermission(hostServices, manifest, 'workspace.observe', 'workspace.subscribeCurrentWorkspaceId')
       return hostServices.subscribeCurrentWorkspaceId(listener)
     },
   }
 
   const learning: LearningApi = {
     getState() {
-      assertPermission(hostServices, input.manifest, 'learning.read', 'learning.getState')
+      assertPermission(hostServices, manifest, 'learning.read', 'learning.getState')
       return hostServices.getLearningState()
     },
     subscribeState(listener) {
-      assertPermission(hostServices, input.manifest, 'learning.observe', 'learning.subscribeState')
+      assertPermission(hostServices, manifest, 'learning.observe', 'learning.subscribeState')
       return hostServices.subscribeLearningState(listener)
     },
     getMeta(workspaceId) {
-      assertPermission(hostServices, input.manifest, 'learning.read', 'learning.getMeta')
+      assertPermission(hostServices, manifest, 'learning.read', 'learning.getMeta')
       return hostServices.getLearningMeta(workspaceId)
     },
     getSummary(definition) {
-      assertPermission(hostServices, input.manifest, 'learning.read', 'learning.getSummary')
+      assertPermission(hostServices, manifest, 'learning.read', 'learning.getSummary')
       return hostServices.getLearningSummary(definition.workspaceId, definition.days)
     },
     getDailyRecord(definition) {
-      assertPermission(hostServices, input.manifest, 'learning.read', 'learning.getDailyRecord')
+      assertPermission(hostServices, manifest, 'learning.read', 'learning.getDailyRecord')
       return hostServices.getLearningDailyRecord(definition.workspaceId, definition.date)
     },
     getDailyRecords(definition) {
-      assertPermission(hostServices, input.manifest, 'learning.read', 'learning.getDailyRecords')
+      assertPermission(hostServices, manifest, 'learning.read', 'learning.getDailyRecords')
       return hostServices.getLearningDailyRecords(definition.workspaceId, definition.dates)
     },
   }
 
   const logs: LogsApi = {
     getBuffer() {
-      assertPermission(hostServices, input.manifest, 'logs.read', 'logs.getBuffer')
+      assertPermission(hostServices, manifest, 'logs.read', 'logs.getBuffer')
       return hostServices.getLogBuffer()
     },
     getAvailableDates() {
-      assertPermission(hostServices, input.manifest, 'logs.read', 'logs.getAvailableDates')
+      assertPermission(hostServices, manifest, 'logs.read', 'logs.getAvailableDates')
       return hostServices.getLogAvailableDates()
     },
     query(definition) {
-      assertPermission(hostServices, input.manifest, 'logs.read', 'logs.query')
+      assertPermission(hostServices, manifest, 'logs.read', 'logs.query')
       return hostServices.queryLogs(definition)
     },
     async exportJsonl(date) {
-      assertPermission(hostServices, input.manifest, 'logs.read', 'logs.export')
+      assertPermission(hostServices, manifest, 'logs.read', 'logs.export')
       return hostServices.exportJsonl ? hostServices.exportJsonl(date) : ''
     },
     async exportBundle() {
-      assertPermission(hostServices, input.manifest, 'logs.read', 'logs.exportBundle')
+      assertPermission(hostServices, manifest, 'logs.read', 'logs.exportBundle')
       return hostServices.exportBundle ? hostServices.exportBundle() : ''
     },
     async getLevel() {
-      assertPermission(hostServices, input.manifest, 'logs.read', 'logs.getLevel')
+      assertPermission(hostServices, manifest, 'logs.read', 'logs.getLevel')
       return hostServices.getLogLevel ? hostServices.getLogLevel() : 'INFO'
     },
     async setLevel(level) {
-      assertPermission(hostServices, input.manifest, 'log.write', 'logs.setLevel')
+      assertPermission(hostServices, manifest, 'log.write', 'logs.setLevel')
       return hostServices.setLogLevel ? hostServices.setLogLevel(level) : level
     },
     subscribeLevel(listener) {
-      assertPermission(hostServices, input.manifest, 'logs.subscribe', 'logs.subscribeLevel')
+      assertPermission(hostServices, manifest, 'logs.subscribe', 'logs.subscribeLevel')
       return hostServices.subscribeLogLevel ? hostServices.subscribeLogLevel(listener) : { dispose() {} }
     },
     subscribe(listener) {
-      assertPermission(hostServices, input.manifest, 'logs.subscribe', 'logs.subscribe')
+      assertPermission(hostServices, manifest, 'logs.subscribe', 'logs.subscribe')
       return hostServices.subscribeLogs(listener)
     },
   }
 
   const performance: PerformanceApi = {
     getMetricDefinitions() {
-      assertPermission(hostServices, input.manifest, 'performance.read', 'performance.getMetricDefinitions')
+      assertPermission(hostServices, manifest, 'performance.read', 'performance.getMetricDefinitions')
       return hostServices.getPerformanceMetricDefinitions()
     },
     querySamples(inputValue) {
-      assertPermission(hostServices, input.manifest, 'performance.read', 'performance.querySamples')
+      assertPermission(hostServices, manifest, 'performance.read', 'performance.querySamples')
       return hostServices.queryPerformanceSamples(inputValue)
     },
     subscribeSamples(listener, inputValue) {
-      assertPermission(hostServices, input.manifest, 'performance.subscribe', 'performance.subscribeSamples')
+      assertPermission(hostServices, manifest, 'performance.subscribe', 'performance.subscribeSamples')
       return hostServices.subscribePerformanceSamples(listener, inputValue)
     },
   }
 
   const plugins: PluginsApi = {
     listDiagnostics() {
-      assertPermission(hostServices, input.manifest, 'plugins.diagnostics.read', 'plugins.listDiagnostics')
+      assertPermission(hostServices, manifest, 'plugins.diagnostics.read', 'plugins.listDiagnostics')
       return hostServices.listPluginDiagnostics()
     },
     getDiagnostics(pluginId) {
-      assertPermission(hostServices, input.manifest, 'plugins.diagnostics.read', 'plugins.getDiagnostics')
+      assertPermission(hostServices, manifest, 'plugins.diagnostics.read', 'plugins.getDiagnostics')
       return hostServices.getPluginDiagnostics(pluginId)
     },
     subscribeDiagnostics(listener) {
-      assertPermission(hostServices, input.manifest, 'plugins.diagnostics.read', 'plugins.subscribeDiagnostics')
+      assertPermission(hostServices, manifest, 'plugins.diagnostics.read', 'plugins.subscribeDiagnostics')
       return hostServices.subscribePluginDiagnostics(listener)
     },
     retryActivation(pluginId) {
-      assertPermission(hostServices, input.manifest, 'plugins.diagnostics.retry', 'plugins.retryActivation')
+      assertPermission(hostServices, manifest, 'plugins.diagnostics.retry', 'plugins.retryActivation')
       return hostServices.retryPluginActivation(pluginId)
     },
   }
 
   const views: ViewApi = {
     register(definition) {
-      assertPermission(hostServices, input.manifest, 'view.register', 'views.register')
+      assertPermission(hostServices, manifest, 'view.register', 'views.register')
       try {
-        return input.registry.bindView(input.manifest.id, definition)
+        return input.registry.bindView(manifest.id, definition)
       } catch (error) {
-        return reportBindingFailure(input.registry, input.manifest, 'view', definition.viewId, error)
+        return reportBindingFailure(input.registry, manifest, 'view', definition.viewId, error)
       }
     },
     open(viewId) {
-      assertPermission(hostServices, input.manifest, 'view.open', 'views.open')
+      assertPermission(hostServices, manifest, 'view.open', 'views.open')
       return hostServices.openView(viewId)
     },
   }
 
   const commands: CommandApi = {
     register(definition) {
-      assertPermission(hostServices, input.manifest, 'command.register', 'commands.register')
+      assertPermission(hostServices, manifest, 'command.register', 'commands.register')
       try {
-        return input.registry.bindCommand(input.manifest.id, definition)
+        return input.registry.bindCommand(manifest.id, definition)
       } catch (error) {
-        return reportBindingFailure(input.registry, input.manifest, 'command', definition.commandId, error)
+        return reportBindingFailure(input.registry, manifest, 'command', definition.commandId, error)
       }
     },
     async execute(commandId, args) {
-      assertPermission(hostServices, input.manifest, 'command.execute', 'commands.execute')
+      assertPermission(hostServices, manifest, 'command.execute', 'commands.execute')
       await hostServices.executeCommand(commandId, args)
     },
   }
 
   const ui: UiApi = {
     registerWidget(definition) {
-      assertPermission(hostServices, input.manifest, 'widget.register', 'ui.registerWidget')
+      assertPermission(hostServices, manifest, 'widget.register', 'ui.registerWidget')
       try {
-        return input.registry.bindWidget(input.manifest.id, definition)
+        return input.registry.bindWidget(manifest.id, definition)
       } catch (error) {
-        return reportBindingFailure(input.registry, input.manifest, 'widget', definition.widgetId, error)
+        return reportBindingFailure(input.registry, manifest, 'widget', definition.widgetId, error)
       }
     },
     notify(inputValue) {
-      assertPermission(hostServices, input.manifest, 'ui.notify', 'ui.notify')
+      assertPermission(hostServices, manifest, 'ui.notify', 'ui.notify')
       hostServices.notify(inputValue)
     },
   }
 
   const log: LoggingApi = {
     info(message, details) {
-      assertPermission(hostServices, input.manifest, 'log.write', 'log.write')
-      hostServices.log('info', input.manifest.id, message, details)
+      assertPermission(hostServices, manifest, 'log.write', 'log.write')
+      hostServices.log('info', manifest.id, message, details)
     },
     warn(message, details) {
-      assertPermission(hostServices, input.manifest, 'log.write', 'log.write')
-      hostServices.log('warn', input.manifest.id, message, details)
+      assertPermission(hostServices, manifest, 'log.write', 'log.write')
+      hostServices.log('warn', manifest.id, message, details)
     },
     error(message, details) {
-      assertPermission(hostServices, input.manifest, 'log.write', 'log.write')
-      hostServices.log('error', input.manifest.id, message, details)
+      assertPermission(hostServices, manifest, 'log.write', 'log.write')
+      hostServices.log('error', manifest.id, message, details)
     },
   }
 
   return {
-    pluginId: input.manifest.id,
-    manifest: input.manifest,
+    pluginId: manifest.id,
+    manifest,
     activationReason: input.activationReason,
     subscriptions,
     workspace,

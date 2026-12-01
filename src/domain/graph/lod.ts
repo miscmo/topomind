@@ -64,7 +64,12 @@ import {
   toHierarchyEdge,
   type GraphHierarchy,
 } from './graphHierarchy.ts'
-import { isSubordinate, readEdgeRelationId } from './edgeRelations.ts'
+import {
+  DEFAULT_EDGE_RELATION_ID,
+  SUBORDINATE_EDGE_RELATION_ID,
+  isSubordinate,
+  readEdgeRelationId,
+} from './edgeRelations.ts'
 import { buildLodPressureCurve, type LodPosition } from './lodPressure.ts'
 import {
   emptyCollisionResult,
@@ -329,19 +334,61 @@ function projectEdges(edges: readonly LodEdgeLike[]) {
 }
 
 /**
- * 只依赖「节点 id 集合 + 从属边集合」的签名。拖动节点时 nodes 数组每帧都变，
+ * FNV-1a 32 位滚动哈希：逐字符累加，不构造中间数组 / 大字符串。
+ * 每次输入末尾混入 0xff 分隔符，避免 ['ab'] 与 ['a','b'] 撞出同一个值。
+ */
+function lodHashStep(hash: number, value: string): number {
+  let next = hash >>> 0
+  for (let i = 0; i < value.length; i += 1) {
+    next = Math.imul(next ^ value.charCodeAt(i), 16777619)
+  }
+  return Math.imul(next ^ 0xff, 16777619) >>> 0
+}
+
+/**
+ * 只依赖「节点 id 序列 + 从属边集合」的签名。拖动节点时 nodes 数组每帧都变，
  * 但 id 与关系不变 → 签名不变 → hierarchy 可以复用，不必每帧重建整棵树。
+ *
+ * 【2026-12-01 每帧热路径】旧实现把全量 id / 从属边拼成一条 O(N+E) 的
+ * 字符串，拖动时每帧分配一次几万字符的大串（外加 projectEdges 的临时数组）。
+ * 现在改成双 seed 的固定长度哈希：逐项读属性、零中间分配，语义完全一致——
+ * 坐标 / selected 变化不影响，增删节点、改从属关系一定影响。
  */
 export function buildLodHierarchyKey(
   nodes: readonly LodNodeLike[],
   edges: readonly LodEdgeLike[],
 ): string {
-  const nodePart = nodes.map((node) => node.id).join('|')
-  const subordinatePart = projectEdges(edges)
-    .filter((edge) => isSubordinate(edge.relation))
-    .map((edge) => `${edge.id}>${edge.source}>${edge.target}`)
-    .join('|')
-  return `${nodePart}#${subordinatePart}`
+  let a = 0x811c9dc5
+  let b = 0x9e3779b9
+  const count = String(nodes.length)
+  a = lodHashStep(a, count)
+  b = lodHashStep(b, count)
+  for (const node of nodes) {
+    const id = String(node.id ?? '')
+    a = lodHashStep(a, id)
+    b = lodHashStep(b, id)
+  }
+  let subordinateCount = 0
+  for (const edge of edges) {
+    const raw = edge.relation ?? edge.data?.relation
+    // 【热路径】磁盘 / 渲染层恒为两值之一，直接判定即可，避免为每条边走
+    // readEdgeRelationId 的 trim（每帧会分配数千个临时字符串）。旧档的
+    // 中文 / 连字符值才回落到唯一读取入口，归一化语义逐值不变。
+    const subordinate = raw === SUBORDINATE_EDGE_RELATION_ID
+      ? true
+      : raw === DEFAULT_EDGE_RELATION_ID
+        ? false
+        : isSubordinate(raw)
+    if (!subordinate) continue
+    subordinateCount += 1
+    const id = String(edge.id ?? '')
+    const source = String(edge.source ?? '')
+    const target = String(edge.target ?? '')
+    a = lodHashStep(lodHashStep(lodHashStep(a, id), source), target)
+    b = lodHashStep(lodHashStep(lodHashStep(b, id), source), target)
+  }
+  const tail = `#${subordinateCount}`
+  return `${lodHashStep(a, tail).toString(36)}-${lodHashStep(b, tail).toString(36)}`
 }
 
 /**
@@ -728,28 +775,56 @@ function desiredFadeStyle(
   return Object.keys(base).length > 0 ? base : undefined
 }
 
+/** style 里是否残留淡入淡出键：索引循环，零临时对象分配。 */
+function hasFadeStyleKeys(style: unknown): boolean {
+  if (!style || typeof style !== 'object') return false
+  const record = style as Record<string, unknown>
+  for (let i = 0; i < FADE_STYLE_KEYS.length; i += 1) {
+    if (record[FADE_STYLE_KEYS[i]] !== undefined) return true
+  }
+  return false
+}
+
 /**
  * 只给真正改变 hidden / 淡入淡出样式的节点创建新对象，其余复用原引用。
  * 拖动时 nodes 每帧更新但状态不变 → 直接返回原数组，零拷贝。
  * fade.out 中的节点先保持挂载（hidden=false）并淡出，到时由调用方清除集合再真正隐藏。
+ *
+ * 【2026-12-01 每帧热路径】旧实现用 nodes.map + stripFadeStyle + sameStyle，
+ * 即使状态完全不变，也会为全图每个对象构造 4~5 个临时对象（含 new Set 与
+ * 两份 Object.keys 数组），并额外分配一个 N 长度的结果数组。现在先走零分配
+ * 快路径：hidden 未变、无淡入淡出、style 无残留过渡键时直接复用；结果数组
+ * 也只在真的出现第一个变更对象时才 slice 一次。
  */
 export function applyLodNodeHidden<T extends LodNodeLike>(
   nodes: T[],
   visibility: LodVisibility,
   fade: LodFadeState = EMPTY_FADE,
 ): T[] {
-  let changed = false
-  const next = nodes.map((node) => {
-    const shouldHide = visibility.hiddenNodeIds.has(node.id)
-    const fadingOut = shouldHide && fade.out.has(node.id)
-    const fadingIn = !shouldHide && fade.in.has(node.id)
+  const hiddenIds = visibility.hiddenNodeIds
+  const fadeOut = fade.out
+  const fadeIn = fade.in
+  const hasFade = fadeOut.size > 0 || fadeIn.size > 0
+  let next: T[] | null = null
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]
+    const shouldHide = hiddenIds.has(node.id)
+    const fadingOut = hasFade && shouldHide && fadeOut.has(node.id)
+    const fadingIn = hasFade && !shouldHide && fadeIn.has(node.id)
     const desiredHidden = shouldHide && !fadingOut
+    if (desiredHidden === !!node.hidden && !fadingOut && !fadingIn && !hasFadeStyleKeys(node.style)) {
+      if (next) next[i] = node
+      continue
+    }
     const style = desiredFadeStyle(stripFadeStyle(node.style), fadingOut, fadingIn)
-    if (desiredHidden === !!node.hidden && sameStyle(node.style, style)) return node
-    changed = true
-    return { ...node, hidden: desiredHidden, style } as T
-  })
-  return changed ? next : nodes
+    if (desiredHidden === !!node.hidden && sameStyle(node.style, style)) {
+      if (next) next[i] = node
+      continue
+    }
+    if (!next) next = nodes.slice()
+    next[i] = { ...node, hidden: desiredHidden, style } as T
+  }
+  return next ?? nodes
 }
 
 /** 一端隐藏即隐藏该边；其余复用原引用。边与节点共用同一套淡入淡出节奏。 */
@@ -758,18 +833,30 @@ export function applyLodEdgeHidden<T extends LodEdgeLike>(
   visibility: LodVisibility,
   fade: LodFadeState = EMPTY_FADE,
 ): T[] {
-  let changed = false
-  const next = edges.map((edge) => {
-    const shouldHide = visibility.hiddenEdgeIds.has(edge.id)
-    const fadingOut = shouldHide && fade.out.has(edge.id)
-    const fadingIn = !shouldHide && fade.in.has(edge.id)
+  const hiddenIds = visibility.hiddenEdgeIds
+  const fadeOut = fade.out
+  const fadeIn = fade.in
+  const hasFade = fadeOut.size > 0 || fadeIn.size > 0
+  let next: T[] | null = null
+  for (let i = 0; i < edges.length; i += 1) {
+    const edge = edges[i]
+    const shouldHide = hiddenIds.has(edge.id)
+    const fadingOut = hasFade && shouldHide && fadeOut.has(edge.id)
+    const fadingIn = hasFade && !shouldHide && fadeIn.has(edge.id)
     const desiredHidden = shouldHide && !fadingOut
+    if (desiredHidden === !!edge.hidden && !fadingOut && !fadingIn && !hasFadeStyleKeys(edge.style)) {
+      if (next) next[i] = edge
+      continue
+    }
     const style = desiredFadeStyle(stripFadeStyle(edge.style), fadingOut, fadingIn)
-    if (desiredHidden === !!edge.hidden && sameStyle(edge.style, style)) return edge
-    changed = true
-    return { ...edge, hidden: desiredHidden, style } as T
-  })
-  return changed ? next : edges
+    if (desiredHidden === !!edge.hidden && sameStyle(edge.style, style)) {
+      if (next) next[i] = edge
+      continue
+    }
+    if (!next) next = edges.slice()
+    next[i] = { ...edge, hidden: desiredHidden, style } as T
+  }
+  return next ?? edges
 }
 
 export function describeLodReason(reason: LodReason): string {

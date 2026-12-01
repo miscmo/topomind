@@ -6,7 +6,7 @@ import {
   markDocumentDirty,
   useDocumentExternalRevision,
 } from '../../../features/documents/services/documentExternalWriteBus'
-import { registerTabSaver } from '../../../core/close-guard'
+import { hasPendingFlush, registerTabSaver, startPendingFlush } from '../../../core/close-guard'
 import { logger } from '../../../core/logger'
 import { logAction } from '../../../core/log-backend'
 import { logPerformanceMetric, PERFORMANCE_METRICS, takePerformanceMetricStart } from '../../../core/performance-log'
@@ -24,6 +24,27 @@ interface UseDetailDocumentSessionParams {
   activeDocumentPath: string
   activeTopoDocumentId: string | null
   isActive?: boolean
+}
+
+/** 陈旧草稿不可自动重试：重试会把用户旧内容覆盖回 AI 已写入的新正文。 */
+class DocumentSaveStaleError extends Error {
+  readonly tmRetryable = false
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'DocumentSaveStaleError'
+  }
+}
+
+function isRetryableSaveError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return true
+  return (error as { tmRetryable?: boolean }).tmRetryable !== false
+}
+
+/** cleanup 可能拿到上一次 commit 的闭包，保存时按 documentKey 回读最新草稿。 */
+function readLatestDocumentDraft(key: string, fallback: unknown): unknown {
+  const drafts = useDraftStore.getState().detailDrafts
+  return Object.prototype.hasOwnProperty.call(drafts, key) ? drafts[key] : fallback
 }
 
 export function useDetailDocumentSession({
@@ -66,7 +87,7 @@ export function useDetailDocumentSession({
     const saveKey = currentDocumentKey
     const saveSeq = ++saveRequestSeqRef.current
     const saveVersion = draftVersionRef.current
-    const contentSnapshot = draftContent
+    const contentSnapshot = readLatestDocumentDraft(saveKey, draftContent)
     // AI 外部写入：本次保存启动时记下 revision，写盘前再比一次。若期间 AI 已写盘，
     // 这份 draft 就是陈旧的整篇内容，绝对不能覆盖回去（1500ms autosave 的最大风险）。
     const externalRevisionAtStart = activeTopoDocumentId
@@ -89,8 +110,9 @@ export function useDetailDocumentSession({
         if (contentToWrite === null) contentToWrite = {}
         if (activeTopoDocumentId
           && getDocumentExternalRevision(activeTopoDocumentId) !== externalRevisionAtStart) {
-          // 放弃这次陈旧保存即可：外部写入的认领 effect 已把新内容设为干净基线。
-          return
+          // 外部写入的认领 effect 已把新内容设为干净基线，但这份 draft 尚未落盘。
+          // 必须按失败上抛，否则 flush 会误以为保存成功，切文档后草稿静默丢失。
+          throw new DocumentSaveStaleError('AI 外部写入已更新文档，当前草稿未保存，请重新编辑后再保存')
         }
         await storage.writeTopoDocument(nodePath, activeTopoDocumentId, contentToWrite)
 
@@ -128,7 +150,7 @@ export function useDetailDocumentSession({
         nodeId: selectedNodeId,
         nodePath,
         documentPath: activeDocumentPath,
-        contentLength: getDocumentContentLength(draftContent),
+        contentLength: getDocumentContentLength(contentSnapshot),
         error: e instanceof Error ? e.message : String(e),
       }, 'DetailPanel')
       logger.catch('DetailPanel', 'handleSave', e)
@@ -138,12 +160,12 @@ export function useDetailDocumentSession({
 
   const flushDocumentSave = useCallback(async () => {
     if (!selectedNodeId || !nodePath || !currentDocumentKey) return
-    if (!isDocumentDirty) return
     if (draftVersionRef.current === savedDraftVersionRef.current) {
       setIsDocumentDirty(false)
       return
     }
-    if (areDocumentContentsEqual(draftContent, savedContent)) {
+    const latestDraft = readLatestDocumentDraft(currentDocumentKey, draftContent)
+    if (areDocumentContentsEqual(latestDraft, savedContent)) {
       setIsDocumentDirty(false)
       savedDraftVersionRef.current = draftVersionRef.current
       return
@@ -151,13 +173,22 @@ export function useDetailDocumentSession({
     try {
       await handleSave()
     } catch (e) {
-      // 切换文档 / 关闭标签时 flush 是 fire-and-forget，失败若继续上抛会变成
-      // unhandled rejection，用户完全无感知。这里吞掉并显式告警。
-      // 保留 isDocumentDirty=true，使数据不会在不知情下丢失，下次 flush/关闭时仍会重试。
+      // 显式告警，但必须把失败上抛：useDetailDocuments / DetailPanel 的
+      // `await flushDocumentSave()` 依赖异常取消导航，cleanup 与 close-guard
+      // 则由调用方 / pending 队列负责接住并重试。
       const message = e instanceof Error ? e.message : String(e)
       toast({ level: 'error', title: '文档保存失败', message })
+      throw e
     }
-  }, [selectedNodeId, nodePath, currentDocumentKey, isDocumentDirty, draftContent, savedContent, handleSave])
+  }, [selectedNodeId, nodePath, currentDocumentKey, draftContent, savedContent, handleSave])
+
+  // cleanup 必须拿到「旧文档最后一次渲染」的 flush，而不是切换后新文档的 flush。
+  // 用 effect 更新 ref（不能在 render 阶段赋值），保证 React 先跑 cleanup 时
+  // ref 仍指向旧文档的最新闭包。
+  const latestFlushRef = useRef(flushDocumentSave)
+  useEffect(() => {
+    latestFlushRef.current = flushDocumentSave
+  }, [flushDocumentSave])
 
   const isContentLoaded = useMemo(() => {
     if (!currentDocumentKey) return false
@@ -294,11 +325,16 @@ export function useDetailDocumentSession({
   }, [detailEntry, currentDocumentKey])
 
   // The previous session's cleanup closes over its own document key and draft
-  // snapshot. Flush it before React switches this hook to another node/document
-  // so a rapid selection change cannot silently discard the old dirty draft.
+  // snapshot. Register it as a pending flush so a failure is not masked by the
+  // new document's dirty=false and close-guard can retry the old document.
   useEffect(() => {
+    const documentKey = currentDocumentKey
     return () => {
-      void flushDocumentSave()
+      const flush = latestFlushRef.current
+      if (!documentKey) return
+      void startPendingFlush(documentKey, flush, {
+        retryable: isRetryableSaveError,
+      }).catch(() => {})
     }
   }, [currentDocumentKey])
 
@@ -310,7 +346,7 @@ export function useDetailDocumentSession({
   useEffect(() => {
     return registerTabSaver(tabId, async () => {
       await flushDocumentSaveRef.current()
-    }, () => isDocumentDirtyRef.current)
+    }, () => isDocumentDirtyRef.current || hasPendingFlush())
   }, [tabId])
 
   const handleDraftChange = useCallback((value: unknown) => {
