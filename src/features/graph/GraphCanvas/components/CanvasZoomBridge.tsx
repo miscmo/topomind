@@ -12,9 +12,12 @@
 import { useEffect } from 'react'
 import type { RefObject } from 'react'
 import { useReactFlow } from '@xyflow/react'
-import { fromDisplayPercent } from '../../../../domain/graph/zoomScale'
+import { fromDisplayPercent, ZOOM_REFERENCE } from '../../../../domain/graph/zoomScale'
 
-type ZoomHost = HTMLElement & { __tmZoomTo?: (percent: number) => void }
+type ZoomHost = HTMLElement & {
+  __tmZoomTo?: (percent: number) => void
+  __tmResetViewport?: () => void
+}
 
 export default function CanvasZoomBridge({
   hostRef,
@@ -29,7 +32,16 @@ export default function CanvasZoomBridge({
     host.__tmZoomTo = (percent) => {
       void reactFlow.zoomTo(fromDisplayPercent(percent), { duration: 0 })
     }
-    return () => { delete host.__tmZoomTo }
+    // GUI 从 5% 一键跳回 100% 时 zoomTo 只改 zoom、不改 pan，连续往返会把夹具
+    // 节点推出 onlyRenderVisibleElements 视口。复位桥让回归阶段能重新对焦，
+    // 产品侧同样不消费（日常缩放仍只有滚轮 + 提示条恢复按钮）。
+    host.__tmResetViewport = () => {
+      void reactFlow.setViewport({ x: 0, y: 0, zoom: ZOOM_REFERENCE }, { duration: 0 })
+    }
+    return () => {
+      delete host.__tmZoomTo
+      delete host.__tmResetViewport
+    }
   }, [reactFlow, hostRef])
 
   return null

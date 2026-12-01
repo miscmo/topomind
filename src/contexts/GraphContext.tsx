@@ -43,6 +43,8 @@ export interface GraphContextValue {
   clearNodesStyle: (nodeIds: string[]) => Promise<void>
   updateNodeSizingMode: (nodeId: string, patch: Partial<{ widthMode: NodeSizingMode; heightMode: NodeSizingMode }>) => Promise<void>
   updateNodeEmojis: (nodeId: string, emojis: string[] | undefined) => Promise<void>
+  /** 写回节点正文主文档指针；走 saveLater 把 primaryDocumentId 合并进 _graph.json */
+  setNodeBodyDocumentId: (nodeId: string, documentId: string) => Promise<void>
   selectNode: (nodeId: string, multiSelect?: boolean) => void
   deselectNode: () => void
   createEdge: (source: string, target: string) => Promise<string | null>
@@ -99,6 +101,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     clearNodesStyle: graph.clearNodesStyle,
     updateNodeSizingMode: graph.updateNodeSizingMode,
     updateNodeEmojis: graph.updateNodeEmojis,
+    setNodeBodyDocumentId: graph.setNodeBodyDocumentId,
     selectNode: graph.selectNode,
     deselectNode: graph.deselectNode,
     createEdge: graph.createEdge,

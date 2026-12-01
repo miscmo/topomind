@@ -92,6 +92,8 @@ export function buildMetaFromNodesEdges(
       linkedDocuments: normalizeLinkedDocuments(node.data.linkedDocuments),
       // 节点树排序同样随节点一起写回；只放在列表状态里会在刷新后丢失。
       treeOrder: normalizeTreeOrder(node.data.treeOrder),
+      // 节点正文文档指针必须随节点写回 _graph.json；只放在 node.data 里刷新后会丢。
+      primaryDocumentId: node.data.primaryDocumentId,
     }
   }
   const roomEdges: RoomGraphEdge[] = edges.map((e) => ({
@@ -219,6 +221,7 @@ export function buildNodes(
         childCount,
         hasContent: false,
         hasDetail,
+        primaryDocumentId: roomNode.primaryDocumentId,
         nodeStyle: roomNode.style,
         expandedWidth: roomNode.expandedWidth,
         expandedHeight: roomNode.expandedHeight,

@@ -171,6 +171,8 @@ export interface KnowledgeNodeData {
   /** 是否存在卡片摘要内容 */
   hasContent?: boolean
   hasDetail?: boolean
+  /** 节点正文文档（全库 docId）：节点内只读预览；右栏列表置顶并标记「节点正文」 */
+  primaryDocumentId?: string
   /** 选中状态 */
   selected?: boolean
   /** 节点表情列表 */

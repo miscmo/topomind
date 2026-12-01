@@ -120,6 +120,11 @@ export default memo(function GraphCanvas({
     element.style.setProperty('--tm-glyph-comp', vars.glyphCompensation.toFixed(6))
     element.style.setProperty('--tm-detail-alpha', vars.detailAlpha.toFixed(4))
     element.style.setProperty('--tm-detail-hit', vars.detailHit)
+    // 内嵌富内容（节点正文预览）要按真实屏幕像素排版，不能跟着镜头缩到 100% 以下：
+    // 总屏幕倍率 = viewport(zoomLevel) × 视觉壳(glyphCompensation)，这里存它的倒数。
+    // 只写 CSS 变量、不进 React state，节点组件依旧不订阅 zoom。
+    const screenScale = Math.max(1e-4, zoomLevel * vars.glyphCompensation)
+    element.style.setProperty('--tm-screen-comp', (1 / screenScale).toFixed(6))
   }, [zoomLevel])
 
   // 房间图型是「视图意图」：存全局 _config.json 的 roomProfiles（roomPath → id），

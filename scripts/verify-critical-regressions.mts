@@ -581,7 +581,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(blockFullscreenCode.includes("theme: 'light'")
     && containerEditorCode.includes("theme: 'light'"),
   '【Excalidraw 主题】落盘 appState.theme 保持场景值，软件主题不得写进文档数据')
-  // 回归锁：显示 100% 的 raw zoom 是 ZOOM_REFERENCE=0.65，拿裸 transform[2] 跟 1 比
+  // 回归锁：显示 100% 的 raw zoom 是 ZOOM_REFERENCE（1:1 基准下为 1），拿裸 transform[2] 跟 1 比
   // 会让预览 LOD 判定错位；编辑入口则已彻底与缩放解耦。
   assert.ok(cardSrc.includes('toDisplayPercent(zoom)')
     && cardSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
@@ -4647,7 +4647,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   } = lod
   const {
     ZOOM_REFERENCE, MIN_RAW_ZOOM, MAX_RAW_ZOOM, LEGACY_DEFAULT_RAW_ZOOM,
-    LEGACY_REFERENCE_RAW_ZOOM, MIN_DISPLAY_PERCENT, MAX_DISPLAY_PERCENT,
+    LEGACY_REFERENCE_RAW_ZOOM, LEGACY_SEMANTIC_REFERENCE_RAW_ZOOM,
+    MIN_DISPLAY_PERCENT, MAX_DISPLAY_PERCENT,
     MAX_WHEEL_DELTA, MAX_PENDING_WHEEL_DELTA, ZOOM_TRANSITION_MS,
     WHEEL_SMOOTH_TAU_MS, LOD_ZOOM_QUANTUM,
     clampRawZoom, clampWheelDelta, clampPendingWheelDelta, wheelDeltaStep,
@@ -4656,12 +4657,15 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     resolveLodStage, describeLodStage, LOD_STAGE_LABELS,
   } = zs
 
-  // 1) 比例尺：旧 130% 重定基为 100%，可用区间 5%~100%，两个历史默认镜头复位。
+  // 1) 比例尺：2026-12-01 起 100% 是真正 1:1（raw 1），可用区间 5%~100%，
+  //    三个历史默认镜头（1 / 0.5 / 0.65）一律重定基回 100%。
   //    100% 同时是「常规阅读比例 / LOD 全显示端点 / 语义缩放恒等点 / 放大上限」；
   //    20% 是渐隐终点 / 紧凑起点（COMPACT_START_PERCENT），5% 是紧凑终点。
-  assert.equal(ZOOM_REFERENCE, 0.65, '【P0】旧基准 130%（raw 0.65）必须重定基为新的 100%')
+  assert.equal(ZOOM_REFERENCE, 1, '【P0】100% 必须是真正 1:1，viewport scale(1)')
   assert.equal(LEGACY_REFERENCE_RAW_ZOOM, 0.5, '旧基准 100% 的 raw 必须留档供重定基')
-  assert.equal(toDisplayPercent(LEGACY_REFERENCE_RAW_ZOOM * 1.3), 100, '【P0】旧 130% 的观感现在必须读作 100%')
+  assert.equal(LEGACY_SEMANTIC_REFERENCE_RAW_ZOOM, 0.65, '改 1:1 前的 100% 落盘值必须留档')
+  assert.equal(toDisplayPercent(LEGACY_SEMANTIC_REFERENCE_RAW_ZOOM), 65,
+    '【P0】旧 0.65 若不重定基会读成 65%，一打开就掉进 LOD 收起区间')
   assert.equal(MIN_DISPLAY_PERCENT, 5, '【2026-11-11】最小比例必须是 5%')
   assert.equal(MAX_DISPLAY_PERCENT, 100, '【2026-11-10】放大上限必须是 100%，再放大不产生新信息')
   assert.ok(Math.abs(MIN_RAW_ZOOM - ZOOM_REFERENCE * 0.05) < 1e-9, '下限必须由 5% 派生')
@@ -4669,12 +4673,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(toDisplayPercent(MIN_RAW_ZOOM), 5, '【P0】最小比例必须读作 5%')
   assert.equal(toDisplayPercent(MAX_RAW_ZOOM), 100, '【2026-11-10】最大比例必须读作 100%')
   assert.equal(toDisplayPercent(ZOOM_REFERENCE), 100, '常规阅读视图必须显示 100%')
-  assert.equal(toDisplayPercent(LEGACY_DEFAULT_RAW_ZOOM), 154, '远古默认 raw 1 在新基准下读作 154%')
+  assert.equal(toDisplayPercent(LEGACY_DEFAULT_RAW_ZOOM), 100, '1:1 基准下 raw 1 就是 100%')
   assert.equal(formatZoomPercent(ZOOM_REFERENCE / 2), '50%')
   assert.equal(clampRawZoom(4), MAX_RAW_ZOOM, '【P0】程序化放大也不能越过上限')
   assert.equal(clampRawZoom(0.01), MIN_RAW_ZOOM)
   assert.equal(rebaseViewportZoom(LEGACY_DEFAULT_RAW_ZOOM), ZOOM_REFERENCE, '【P0】远古默认镜头必须重定基')
   assert.equal(rebaseViewportZoom(LEGACY_REFERENCE_RAW_ZOOM), ZOOM_REFERENCE, '【P0】老房间默认 0.5 必须回到新的 100%，否则一打开掉进 LOD 收起区间')
+  assert.equal(rebaseViewportZoom(LEGACY_SEMANTIC_REFERENCE_RAW_ZOOM), ZOOM_REFERENCE,
+    '【P0】改 1:1 前存的 100%（raw 0.65）必须重定基回 100%')
   assert.equal(rebaseViewportZoom(0.3), 0.3, '用户保存过的镜头不得被擅自改写')
   assert.equal(rebaseViewportZoom(9), MAX_RAW_ZOOM)
   assert.deepEqual(rebaseViewport({ x: 12, y: 34, zoom: 1 }), { x: 12, y: 34, zoom: ZOOM_REFERENCE }, '重定基只改 zoom，pan 原样保留')
@@ -6033,8 +6039,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(MIN_RAW_ZOOM, ZOOM_REFERENCE * 0.05)
   assert.equal(zs.COMPACT_START_PERCENT, 20, '【2026-11-11】20% 是渐隐终点 / 紧凑起点')
 
-  // 2) 所有曾经能超过 100% 的入口都必须被钳住（真跑，不是查字面量）。
-  for (const over of [ZOOM_REFERENCE * 1.1, 0.8, 0.91, 1, 1.3, 4, 999]) {
+  // 2) 所有超过 100%（raw > 1）的入口都必须被钳住（真跑，不是查字面量）。
+  //    0.8 / 0.91 在 0.65 基准下越界；1:1 基准下是合法的 80% / 91%，不再列入。
+  for (const over of [ZOOM_REFERENCE * 1.1, 1.0001, 1.001, 1, 1.3, 4, 999]) {
     assert.equal(clampRawZoom(over), ZOOM_REFERENCE, `【100% 上限】clampRawZoom(${over}) 必须钳到 100%`)
     assert.equal(quantizeLodZoom(over), quantizeLodZoom(ZOOM_REFERENCE),
       `【100% 上限】quantizeLodZoom(${over}) 必须与 100% 完全同档`)
@@ -9706,7 +9713,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     isLodFullZoom: (zoom?: number) => boolean
     computeLodVisibility: (input: Record<string, unknown>) => Record<string, any>
   }
-  const ZOOM_REF46 = 0.65
+  const ZOOM_REF46 = 1
   assert.equal(lod46.isLodFullZoom(ZOOM_REF46), true)
   assert.equal(lod46.isLodFullZoom(ZOOM_REF46 * 0.8), false)
   assert.equal(lod46.isLodFullZoom(undefined), true, '【P0】缺省 zoom 按 100% 处理')

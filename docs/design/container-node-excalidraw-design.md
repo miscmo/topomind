@@ -706,6 +706,10 @@ HEAD 版本的 `FlowchartDocumentEditor` 会因 `@antv/x6` 缺失而无法构建
    typecheck / 静态断言 / build 全发现不了。修复：注册表字段改为 `minEditDisplayPercent`
    （0-100，Excalidraw 取 100），两处判定统一走 `toDisplayPercent()` / `isAtMaxZoom()`，
    并在 `verify-critical-regressions.mts` 加「禁止裸 `zoom >= 1` 比较」回归锁。
+   **【2026-12-01 基准变更】** `ZOOM_REFERENCE` 已改为 `1`（100% 真正 1:1）；本节及以下
+   所有「raw 0.65 / 234×156 / 缩放后像素」都是当时基准下的历史实测值，现应读作 raw 1、
+   节点 360×240 CSS 像素。`rebaseViewportZoom` 会把落盘的 0.65 重定基回 1，且判定仍统一走
+   `toDisplayPercent()`，不依赖裸 transform。
 10. **`EXCALIDRAW_ASSET_PATH` 设置过晚（GUI 冒烟实测发现，已修复）**：Excalidraw 的 `FontFace`
     在**子组件渲染时**就构造并固化 URL 列表（自托管 URL + 内置 `esm.sh` fallback）。v1 把
     `ensureExcalidrawAssets()` 放在容器组件的 `useEffect`，而 React effect 顺序是子先父后，
@@ -899,7 +903,7 @@ buildMetaFromNodesEdges → roomGraphToGraphMeta → convertGraphToFSB → _grap
 | `npm run build` | 通过（renderer + `dist-electron/main.js` + `preload.js`） |
 | `npm run verify:container:gui` | **20/20**，`CONTAINER_GUI_VERIFIED`（原 17 项 + resize / 预览适配 / 重开保持 3 项） |
 
-GUI 实测（1400×900 视口，画布 raw zoom 0.65）：
+GUI 实测（1400×900 视口，当时画布 raw zoom 0.65；2026-12-01 起 100% 为 raw 1）：
 
 - 真实鼠标从右下角手柄拖 120×90 屏幕像素：内容区由 `233×137` 变为 `352×226`（屏幕像素），
   `clientWidth/Height` 由 `358×210` 变为 `542×348`（CSS 布局像素）。

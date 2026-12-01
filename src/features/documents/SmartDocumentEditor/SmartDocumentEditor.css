@@ -1691,42 +1691,42 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
    选择器用 :has(> hN) 而不是 [data-level="N"]：实测首个 heading 块渲染时没有
    data-level 属性，旧写法让 H1 整条规则（含字号）从未生效，落到默认 h1 尺寸。 */
 .smart-document-content .bn-block-content[data-content-type="heading"]:has(> h1) {
-  font-size: 1.75em !important; /* 28px */
-  line-height: 1.3 !important;
+  font-size: var(--tm-heading-scale-1) !important; /* 28px @ 16px 正文 */
+  line-height: var(--tm-heading-line-1) !important;
   --tm-heading-gap-y: 0.4em;
 }
 
 .smart-document-content .bn-block-content[data-content-type="heading"]:has(> h2) {
-  font-size: 1.45em !important; /* 23.2px */
-  line-height: 1.35 !important;
+  font-size: var(--tm-heading-scale-2) !important; /* 23.2px */
+  line-height: var(--tm-heading-line-2) !important;
   --tm-heading-gap-y: 0.35em;
 }
 
 .smart-document-content .bn-block-content[data-content-type="heading"]:has(> h3) {
-  font-size: 1.25em !important; /* 20px */
+  font-size: var(--tm-heading-scale-3) !important; /* 20px */
   font-weight: 600 !important;
-  line-height: 1.4 !important;
+  line-height: var(--tm-heading-line-3) !important;
   --tm-heading-gap-y: 0.3em;
 }
 
 .smart-document-content .bn-block-content[data-content-type="heading"]:has(> h4) {
-  font-size: 1.12em !important; /* 17.9px */
+  font-size: var(--tm-heading-scale-4) !important; /* 17.9px */
   font-weight: 600 !important;
-  line-height: 1.4 !important;
+  line-height: var(--tm-heading-line-3) !important;
   --tm-heading-gap-y: 0.25em;
 }
 
 .smart-document-content .bn-block-content[data-content-type="heading"]:has(> h5) {
-  font-size: 1.0em !important; /* 16px，与正文同大，靠字重与间距区分 */
+  font-size: var(--tm-heading-scale-5) !important; /* 16px，与正文同大，靠字重与间距区分 */
   font-weight: 600 !important;
-  line-height: 1.4 !important;
+  line-height: var(--tm-heading-line-3) !important;
   --tm-heading-gap-y: 0.2em;
 }
 
 .smart-document-content .bn-block-content[data-content-type="heading"]:has(> h6) {
-  font-size: 0.9em !important; /* 14.4px */
+  font-size: var(--tm-heading-scale-6) !important; /* 14.4px */
   font-weight: 600 !important;
-  line-height: 1.4 !important;
+  line-height: var(--tm-heading-line-3) !important;
   --tm-heading-gap-y: 0.2em;
 }
 

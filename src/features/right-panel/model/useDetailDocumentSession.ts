@@ -4,6 +4,7 @@ import {
   getDocumentExternalRevision,
   getDocumentExternalWrite,
   markDocumentDirty,
+  publishDocumentSaved,
   useDocumentExternalRevision,
 } from '../../../features/documents/services/documentExternalWriteBus'
 import { hasPendingFlush, registerTabSaver, startPendingFlush } from '../../../core/close-guard'
@@ -115,6 +116,10 @@ export function useDetailDocumentSession({
           throw new DocumentSaveStaleError('AI 外部写入已更新文档，当前草稿未保存，请重新编辑后再保存')
         }
         await storage.writeTopoDocument(nodePath, activeTopoDocumentId, contentToWrite)
+        // 画布节点正文预览是只读镜像：右栏写盘成功后把新正文直接推给它。
+        // 走 publishDocumentSaved 而不是 publishDocumentExternalWrite，避免 revision
+        // 变化把右栏自己正在输入的编辑器重挂载。
+        publishDocumentSaved({ documentId: activeTopoDocumentId, cardPath: nodePath, content: contentToWrite })
 
         if (saveRequestSeqRef.current !== saveSeq || draftVersionRef.current !== saveVersion || currentDocumentKey !== saveKey) {
           return

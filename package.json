@@ -32,6 +32,7 @@
     "verify:graph-store": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-graph-store.mts",
     "perf:calibrate": "node --experimental-strip-types scripts/analyze-performance-scale.mts",
     "verify:linked:gui": "node scripts/verify-linked-documents-gui.mjs",
+    "verify:node:body:gui": "node scripts/verify-node-body-gui.mjs",
     "verify:container:gui": "node scripts/verify-container-gui.mjs",
     "verify:excalidraw:block:gui": "node scripts/verify-excalidraw-block-gui.mjs",
     "verify:image:container:gui": "node scripts/verify-image-container-gui.mjs",

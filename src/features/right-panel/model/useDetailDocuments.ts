@@ -134,14 +134,23 @@ export function useDetailDocuments({
     const eligible = allowedDocumentIds
       ? nextTopoDocuments.filter((item) => allowedDocumentIds.includes(item.id))
       : nextTopoDocuments
+    // 节点正文在列表里置顶，默认激活项也优先落在它上面：选中节点时右栏直接
+    // 打开画布上正在预览的那篇文档，不用用户再从列表里点一次。
+    const ownerNodeId = targetNodeId ?? selectedNodeId
+    const ownerNode = ownerNodeId ? storeApi.getState().nodesMap.get(ownerNodeId) : undefined
+    const primaryId = typeof ownerNode?.data.primaryDocumentId === 'string'
+      ? ownerNode.data.primaryDocumentId
+      : null
+    const preferred = primaryId ? eligible.find((item) => item.id === primaryId) : undefined
     setActiveDocumentPath((currentPath) => {
       if (eligible.some((item) => topoDocumentPath(item.id) === currentPath)) {
         return currentPath
       }
-      return eligible.length > 0 ? topoDocumentPath(eligible[0].id) : ''
+      const fallback = preferred ?? eligible[0]
+      return fallback ? topoDocumentPath(fallback.id) : ''
     })
     return nextTopoDocuments
-  }, [selectedNodeId, setDocumentListForNodePath, setActiveDocumentPath, storage, syncNodeHasDetail, allowedDocumentIds, syncHasDetail])
+  }, [selectedNodeId, setDocumentListForNodePath, setActiveDocumentPath, storage, syncNodeHasDetail, allowedDocumentIds, syncHasDetail, storeApi])
 
   // 编辑器正文里新建的独立流程图文档是本节点的子文档；创建动作发生在 ProseMirror
   // 节点视图里，右栏不会自动重读 manifest，这里按 cardPath 精确刷新当前节点列表。

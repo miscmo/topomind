@@ -40,10 +40,19 @@ export function isTreeVisibleDocument(doc: TopoDocumentManifestItem): boolean {
   return doc.type === 'excalidraw' && Boolean(doc.parentId)
 }
 
-export function buildDocumentTree(topoDocuments: TopoDocumentManifestItem[]) {
+export function buildDocumentTree(
+  topoDocuments: TopoDocumentManifestItem[],
+  primaryDocumentId?: string | null,
+) {
   const sorted = topoDocuments
     .filter(isTreeVisibleDocument)
-    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .sort((a, b) => {
+      // 节点正文文档在同级恒排最前；其余仍严格按磁盘 sortOrder，拖拽排序不变。
+      const aPrimary = primaryDocumentId && a.id === primaryDocumentId ? 1 : 0
+      const bPrimary = primaryDocumentId && b.id === primaryDocumentId ? 1 : 0
+      if (aPrimary !== bPrimary) return bPrimary - aPrimary
+      return a.sortOrder - b.sortOrder
+    })
   const documentIds = new Set(sorted.map((doc) => doc.id))
   const documentById = new Map(sorted.map((doc) => [doc.id, doc]))
   const hasValidParent = (doc: TopoDocumentManifestItem) => {

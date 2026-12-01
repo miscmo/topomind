@@ -351,6 +351,38 @@
 .tm-label { font-size: var(--control-font); color: var(--color-text-secondary); }
 .tm-hint { font-size: var(--font-size-xs); color: var(--color-text-muted); }
 
+/* 画布节点「正文只读投影」的标题层级。
+   Tailwind preflight 把 h1~h6 的 font-size / font-weight 一律重置为 inherit，
+   只写 font-semibold 时标题会完全继承预览根的 11px 正文基准，看起来和正文一样大。
+   阶梯比例取 tokens.css 的 --tm-heading-scale-*，与右栏编辑器共用同一份真源：
+   节点基准 11px、编辑器基准 16px，绝对尺寸不同但 H1~H6 的相对层级完全一致。 */
+/* 节点正文只读镜像：DOM 由 BlockNote 官方序列化器生成，排版直接复用编辑器
+   同一份 SmartDocumentEditor.css / @blocknote/core CSS。这里只做「把编辑器 DOM
+   放进节点小容器」的适配和只读约束，绝不重写字号、对齐、层级等版式规则。 */
+.tm-node-doc-editor {
+  color: var(--color-text-secondary);
+  min-height: 0;
+  padding: 0 4px;
+}
+.tm-node-doc-editor .bn-container,
+.tm-node-doc-editor .bn-editor {
+  min-height: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+.tm-node-doc-editor .bn-editor {
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+.tm-node-doc-editor a[href],
+.tm-node-doc-editor input {
+  pointer-events: none;
+}
+
 .tm-scroll { scrollbar-width: thin; scrollbar-color: var(--color-border) transparent; }
 .tm-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
 .tm-scroll::-webkit-scrollbar-thumb { border-radius: var(--control-radius-pill); background: var(--color-border); }

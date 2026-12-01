@@ -132,6 +132,11 @@ export function normalizeGraphMeta(input: unknown): GraphMeta {
       emojis: Array.isArray(rawNode.emojis) ? rawNode.emojis.filter((emoji): emoji is string => typeof emoji === 'string') : undefined,
       linkedDocuments: normalizeLinkedDocuments(rawNode.linkedDocuments),
       treeOrder: normalizeTreeOrder(rawNode.treeOrder),
+      // 节点正文主文档指针：读写两端都过 normalizeGraphMeta，漏在这里会让
+      // _graph.json 永远没有该字段（画面生效但刷新即丢），必须显式放行。
+      primaryDocumentId: typeof rawNode.primaryDocumentId === 'string' && rawNode.primaryDocumentId
+        ? rawNode.primaryDocumentId
+        : undefined,
     }
   }
 

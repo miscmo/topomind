@@ -23,6 +23,16 @@ export const MAX_TITLE_LINES = 4
 export const MAX_TITLE_WIDTH_CHARS = 20
 
 /**
+ * 节点正文预览区的默认高度：auto 尺寸时叠加到标题测量高度之上。
+ * 正文不参与 Canvas 文本测量，所以 fitView / 连线端点 / 标题截断规则都不变。
+ * manual 尺寸时节点整体高度由 NodeResizer 决定，正文区吃掉剩余空间。
+ */
+export const NODE_BODY_DEFAULT_HEIGHT = 120
+
+/** 正文区最小可见高度：手动把节点压到很矮时仍优先保证标题不被挤掉。 */
+export const NODE_BODY_MIN_HEIGHT = 36
+
+/**
  * 标题文本元素的截断样式。必须与 autoSize 的行数上限同源，
  * 否则会回到「算出的高度与 DOM 实际高度不一致」的老问题。
  * 省略号由 -webkit-line-clamp 自动生成，无需 text-overflow。

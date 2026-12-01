@@ -15,7 +15,7 @@
  *   紧凑区用 d3-zoom 天然的等比缩放（zoom *= 2^(-deltaY·0.002)）：
  *   越接近 5%，同样的滚轮格数带来的**绝对**变化越小，正是「越紧凑、幅度越小」。
  * 【用户决策 2026-11-11 晚】紧凑区「文字仍保持」：屏幕字号冻结在 20% 的可读大小
- *   （约 9.3px），不跟镜头一起缩到 2.4px。代价是节点视觉壳不缩小而间距继续缩小，
+ *   （0.65 基准约 9.3px；2026-12-01 改 1:1 后约 14.3px），不跟镜头一起缩到 2.4px。代价是节点视觉壳不缩小而间距继续缩小，
  *   骨架之间会更靠近甚至叠住；可见集合已冻结、碰撞抽稀在紧凑区跳过，
  *   因此不会因此触发隐藏/闪烁。这是用户明确选择的「可读性优先于零重叠」。
  *
@@ -32,12 +32,18 @@
  * 于是每格隐藏数 ∝ √N、走完全程的格数 ∝ √N，两头都不爆炸。灵敏度只改
  * **步进量**，不改 zoom→显示比换算、不改 LOD 阈值公式，所有既有断言逐值不变。
  *
+ * 【用户决策 2026-12-01】「显示 100% 却仍有缩放」不再接受语义刻度，改为真正的
+ *   1:1：100% 对应 raw 1，viewport 就是 `scale(1)`。于是 2026-11-09 的重定基被
+ *   撤销，画面整体放大 1/0.65 ≈ 1.54 倍、可见节点数约降到 42%。落盘仍是 raw zoom，
+ *   但历史上「100%」存过的 0.65 必须由 rebaseViewportZoom 重定基回 1，否则旧房间
+ *   一打开会读成 65%、直接掉进 LOD 收起区间。100% 仍是放大上限（11-10 决策不变）。
+ *
  * 落盘值仍然是 raw zoom（`_graph.json` 的 zoom / pan），本模块只做
  * 「显示换算 + 边界钳制 + 旧默认值重定基」，**不改任何磁盘字段语义**，
  * 也不碰节点 / 边 7 处字段白名单。
  */
-/** 用户视角 100% 对应的 raw zoom（= 旧基准下的 130%）。 */
-export const ZOOM_REFERENCE = 0.65
+/** 用户视角 100% 对应的 raw zoom；1 = 真实 1:1，viewport 不再偷偷缩小。 */
+export const ZOOM_REFERENCE = 1
 /** 用户视角的最小 / 最大百分比；raw 边界由它们派生，避免两处各写一份。 */
 export const MIN_DISPLAY_PERCENT = 5
 /** 100% 已是全图可见 + 细节完整的终点，继续放大不产生任何新信息。 */
@@ -61,6 +67,13 @@ export const MAX_RAW_ZOOM = (ZOOM_REFERENCE * MAX_DISPLAY_PERCENT) / 100
 export const LEGACY_DEFAULT_RAW_ZOOM = 1
 /** 2026-11-08 基准下的 100%（raw 0.5）：老房间的默认镜头基本都是它。 */
 export const LEGACY_REFERENCE_RAW_ZOOM = 0.5
+/**
+ * 2026-11-09 ~ 2026-12-01 基准下的 100%（raw 0.65）。改成 1:1 后这个落盘值
+ * 会被读成 65%，必须和另外两个历史默认值一样重定基回新的 100%。
+ * 代价：用户手动停在 65% 的镜头无法与之区分，重开会被拉回 100%；
+ * 与项目既有「历史默认值白名单」惯例一致，不做磁盘数据迁移。
+ */
+export const LEGACY_SEMANTIC_REFERENCE_RAW_ZOOM = 0.65
 /** 缩放按钮每次 ±10 个百分点。 */
 export const ZOOM_STEP_PERCENT = 10
 /** LOD 重算粒度：显示比每 2% 一个台阶，滚轮过程中不必每帧重算可见性。 */
@@ -117,16 +130,18 @@ export function clampRawZoom(zoom: number): number {
 }
 
 /**
- * 两个历史「默认镜头」都代表当时语义下的 100%，新基准下必须回到新的 100%：
- *   - raw 1：远古版本的默认；
- *   - raw 0.5：2026-11-08 基准的默认（老房间几乎都存成这个值）。
- * 不这么做，老房间一打开就落在 77% / 154%，直接掉进 LOD 收起区间。
+ * 三个历史「默认镜头」都代表当时语义下的 100%，新基准下必须回到新的 100%：
+ *   - raw 1   ：远古版本的默认（也是 1:1 基准下真正的 100%）；
+ *   - raw 0.5 ：2026-11-08 基准的默认（老房间几乎都存成这个值）；
+ *   - raw 0.65：2026-11-09 重定基后的 100%，2026-12-01 改 1:1 前的落盘值。
+ * 不这么做，老房间一打开就落在 50% / 65%，直接掉进 LOD 收起区间。
  * 其它数值只做边界钳制，不擅自改写用户保存过的镜头。
  */
 export function rebaseViewportZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return ZOOM_REFERENCE
   if (Math.abs(zoom - LEGACY_DEFAULT_RAW_ZOOM) < 0.001) return ZOOM_REFERENCE
   if (Math.abs(zoom - LEGACY_REFERENCE_RAW_ZOOM) < 0.001) return ZOOM_REFERENCE
+  if (Math.abs(zoom - LEGACY_SEMANTIC_REFERENCE_RAW_ZOOM) < 0.001) return ZOOM_REFERENCE
   return clampRawZoom(zoom)
 }
 
@@ -316,7 +331,8 @@ export function describeLodStage(stage: number): string {
 /** 屏幕尺寸基准 = 100% 时的尺寸：远景绝不比常规阅读视图更小，近景也不再放大。 */
 export const GLYPH_MIN_SCALE = 1
 /**
- * 渐隐终点（20%）视觉尺寸倍率：标题屏幕字号由 100% 的约 7.2px 抬到约 9.3px。
+ * 渐隐终点（20%）视觉尺寸倍率：标题屏幕字号由 100% 的约 11px 抬到约 14.3px
+ * （1:1 基准；0.65 基准下分别是 7.2px / 9.3px）。
  * 最远镜头用户只想看清主干；装饰已由 detailAlpha 淡出，等价于「只留关键字段 + 更大字号」。
  * 不能太大：屏幕尺寸按同倍率抬高重叠压力，会逼 LOD 过早把主干也藏掉。
  */

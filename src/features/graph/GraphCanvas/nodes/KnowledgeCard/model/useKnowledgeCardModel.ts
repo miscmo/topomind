@@ -7,6 +7,7 @@ import { useActiveCanvasReadOnly } from '../../../../../../stores/canvasReadOnly
 import { useGraphStore, useGraphStoreApi } from '../../../../../../stores/graphStore'
 import { useGraphContext } from '../../../../../../contexts/GraphContext'
 import { calculateKnowledgeCardAutoSize } from './autoSize'
+import { NODE_BODY_DEFAULT_HEIGHT } from './cardSizeLimits'
 import { describeKnowledgeCardTitle } from './titleDecorations'
 import { useConfirmStore } from '../../../../../../shared/ui/ConfirmModal/confirmStore'
 import { rememberViewportJump } from '../../../model/viewportReturnStore'
@@ -115,8 +116,13 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data.label, nodeStyle, decorations.signature],
   )
+  const hasNodeBody = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId.length > 0
   const displayWidth = widthMode === 'auto' ? autoSize.width : nodeWidth
-  const displayHeight = heightMode === 'auto' ? autoSize.height : nodeHeight
+  // 有节点正文时，auto 高度 = 标题测量高度 + 固定正文区；正文不进 Canvas 文本测量。
+  // manual 高度就是 NodeResizer 拖出来的整体高度，正文区在 DOM 里吃掉剩余空间。
+  const displayHeight = heightMode === 'auto'
+    ? autoSize.height + (hasNodeBody ? NODE_BODY_DEFAULT_HEIGHT : 0)
+    : nodeHeight
   
   const cardPath = useMemo(() => {
     const parent = typeof data.parent === 'string' ? data.parent : ''
@@ -312,7 +318,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     if (isUpdatingDimensionsRef.current) return
 
     const nextWidth = widthMode === 'auto' ? autoSize.width : nodeWidth
-    const nextHeight = heightMode === 'auto' ? autoSize.height : nodeHeight
+    const nextHeight = heightMode === 'auto' ? displayHeight : nodeHeight
     if (Math.abs(nextWidth - nodeWidth) < 1 && Math.abs(nextHeight - nodeHeight) < 1) return
 
     isUpdatingDimensionsRef.current = true
@@ -324,7 +330,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       origin: 'auto-size',
     } as unknown as NodeChange])
     isUpdatingDimensionsRef.current = false
-  }, [autoSize.height, autoSize.width, graph, heightMode, id, nodeHeight, nodeWidth, titleEditing, widthMode])
+  }, [autoSize.height, autoSize.width, displayHeight, graph, heightMode, id, nodeHeight, nodeWidth, titleEditing, widthMode])
 
   const setSizingMode = useCallback(async (nextAuto: boolean) => {
     await graph.updateNodeSizingMode(id, nextAuto
@@ -380,6 +386,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       nodeStyle,
       nodeWidth: displayWidth,
       nodeHeight: displayHeight,
+      autoSizeHeight: autoSize.height,
+      hasNodeBody,
       nodeSizeLimits,
       nodeBadgeSize,
       cardPath,

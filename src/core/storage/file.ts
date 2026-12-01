@@ -32,6 +32,8 @@ interface FSBGraphChild {
   linkedDocuments?: LinkedDocumentRef[]
   /** 左侧节点树同级顺序；只影响列表排列 */
   treeOrder?: number
+  /** 节点正文文档（全库 docId）；必须写在双向 map 本体里，否则重开丢失 */
+  primaryDocumentId?: string
 }
 
 interface FSBGraphEdge {
@@ -130,6 +132,7 @@ export function convertFSBToGraph(raw: FSBGraphLike, _roomRef = ''): GraphMeta {
       emojis: Array.isArray(child.emojis) ? child.emojis.filter((emoji): emoji is string => typeof emoji === 'string') : undefined,
       linkedDocuments: normalizeLinkedDocuments(child.linkedDocuments),
       treeOrder: normalizeTreeOrder(child.treeOrder),
+      primaryDocumentId: typeof child.primaryDocumentId === 'string' ? child.primaryDocumentId : undefined,
     }
   }
 
@@ -211,6 +214,7 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
       // 必须写在 map 本体里：历史上只在返回类型加字段，画面生效但从未落盘。
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
       treeOrder: normalizeTreeOrder(node.treeOrder),
+      primaryDocumentId: node.primaryDocumentId,
     }
   }
 

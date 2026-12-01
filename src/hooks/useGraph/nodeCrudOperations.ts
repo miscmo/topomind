@@ -410,6 +410,30 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     logAction('node.style_update', 'graphOperations', { nodeId, emojis })
   }
 
+  /**
+   * 写回「节点正文主文档」指针。
+   *
+   * 与 updateNodeEmojis 完全同构：updateNode 只改内存，必须显式 saveLater 才会
+   * 把 primaryDocumentId 合并进 _graph.json。直接在组件里裸调 updateNode 会出现
+   * 「画面上正文区有了、刷新后指针丢失」的静默回归。
+   * 不新增 logAction 事件名，避免改动 C12 事件覆盖率生成产物。
+   */
+  const setNodeBodyDocumentId = async (nodeId: string, documentId: string): Promise<void> => {
+    const store = storeApi.getState()
+    if (!store.nodesMap.has(nodeId) || !documentId) return
+    store.updateNode(nodeId, (currentNode) => ({
+      ...currentNode,
+      data: {
+        ...currentNode.data,
+        primaryDocumentId: documentId,
+        hasDetail: true,
+      },
+    }))
+    const graphSession = getActiveGraphSession()
+    const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
+    if (currentRoomPath) await saveLater(currentRoomPath)
+  }
+
   return {
     createChildNode,
     deleteChildNode,
@@ -419,5 +443,6 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     clearNodesStyle,
     updateNodeSizingMode,
     updateNodeEmojis,
+    setNodeBodyDocumentId,
   }
 }

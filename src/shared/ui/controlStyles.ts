@@ -52,6 +52,7 @@ export const TM_UI = {
   sectionHeader: 'tm-section-header',
   label: 'tm-label',
   hint: 'tm-hint',
+  nodeDocEditor: 'tm-node-doc-editor',
   scroll: 'tm-scroll',
   icon: 'tm-icon',
   iconSm: 'tm-icon tm-icon--sm',

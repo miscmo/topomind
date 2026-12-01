@@ -14,6 +14,9 @@ import { useDetailPanelStore } from '../../../right-panel/model/detailPanelStore
 import { useDetailLockStore } from '../../../right-panel/model/detailLockStore'
 import { toast } from '../../../../shared/ui/Toaster/toastStore'
 import { useLinkedDocumentStore } from '../../linkedDocumentStore'
+import { useStorage } from '../../../../core/storage'
+import { topoDocumentPath } from '../../../documents/types/documentTypes'
+import { ensureNodeBodyForNode } from '../../GraphCanvas/nodes/KnowledgeCard/model/nodeBodyDocument'
 
 interface UseGraphPageActionsOptions {
   graph: GraphContextValue
@@ -49,6 +52,7 @@ const CLOSED_MENU: PageContextMenuState = {
 export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions) {
   const { screenToFlowPosition } = useReactFlow()
   const graphStoreApi = useGraphStoreApi()
+  const storage = useStorage()
   const [contextMenu, setContextMenu] = useState<PageContextMenuState>(CLOSED_MENU)
   const {
     handleNewChild,
@@ -110,6 +114,30 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     // 菜单的打开 / 关闭已各写一条 ui.context_menu；这里降级为内存步骤，避免重复事实。
     recordStep({ name: 'node.document.open', outcome: 'requested', params: { nodeId, source: 'context-menu' } })
   }, [graph, graphStoreApi, tabId])
+
+  /**
+   * 右键「编辑节点正文」：首次懒创建主文档并写回 _graph.json，之后复用同一篇。
+   *
+   * 卡片上的正文区（含其中的「编辑」按钮）只在 primaryDocumentId 已存在时渲染，
+   * 所以首次创建必须由这个常驻入口发起；否则懒创建永远没有起点。
+   * 与卡片按钮共用 ensureNodeBodyForNode，避免两处 cardPath / 复用策略漂移。
+   */
+  const editNodeBody = useCallback((nodeId: string) => {
+    const node = graphStoreApi.getState().nodesMap.get(nodeId)
+    if (!node) return
+    void ensureNodeBodyForNode({
+      nodeId,
+      data: node.data,
+      storage,
+      // 走正规 graph operation：它内部 saveLater 才会把指针合并进 _graph.json。
+      onResolved: (documentId) => graph.setNodeBodyDocumentId(nodeId, documentId),
+    }).then((documentId) => {
+      if (!documentId) return
+      // 先落激活项再切视图，避免右栏闪一下旧文档。
+      useDetailPanelStore.getState().setActiveDocumentPathForNode(nodeId, topoDocumentPath(documentId))
+      openNodeDocument(nodeId)
+    }).catch(() => { /* 创建失败时右栏保持原状 */ })
+  }, [graph, graphStoreApi, openNodeDocument, storage])
 
   const closeContextMenu = useCallback(() => {
     setContextMenu((current) => {
@@ -263,6 +291,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       onMoveSelectionToRoom: () => openMoveIdsToRoom(contextMenu.selectedIds),
       onClearSelection: () => graph.deselectNode(),
       onOpenNodeDocument: openNodeDocument,
+      onEditNodeBody: editNodeBody,
       onLinkDocument: openLinkDocument,
       onClose: closeContextMenu,
     },

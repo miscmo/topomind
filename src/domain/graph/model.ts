@@ -39,6 +39,8 @@ export interface RoomGraphNode {
   emojis?: string[]
   /** 关联到别处已有文档；不参与布局，不进格式刷 */
   linkedDocuments?: LinkedDocumentRef[]
+  /** 节点正文文档（全库 docId）：画布节点只读预览它，右栏文档列表置顶并标记 */
+  primaryDocumentId?: string
   /** 左侧节点树同级顺序；缺省 = 按遍历顺序追加尾部 */
   treeOrder?: number
 }
@@ -95,6 +97,8 @@ export interface KBNode {
   emojis?: string[]
   /** 关联到别处已有文档；随 GraphMeta 全链路往返 */
   linkedDocuments?: LinkedDocumentRef[]
+  /** 节点正文文档（全库 docId）；随 GraphMeta 全链路往返 */
+  primaryDocumentId?: string
   /** 左侧节点树同级顺序；随 GraphMeta 全链路往返 */
   treeOrder?: number
 }

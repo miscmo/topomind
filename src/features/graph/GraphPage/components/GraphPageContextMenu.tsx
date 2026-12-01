@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X } from 'lucide-react'
+import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
 import { requestAiEdit, targetForNode, targetForNodes } from '@/features/ai-agent/model/aiSelectionActions'
@@ -51,6 +51,8 @@ interface GraphPageContextMenuProps {
   onMoveSelectionToRoom: () => void
   onClearSelection: () => void
   onOpenNodeDocument: (nodeId: string) => void
+  /** 节点正文的常驻入口：无主文档时懒创建，已有则直接按 docId 打开右栏 */
+  onEditNodeBody: (nodeId: string) => void
   onLinkDocument: (nodeId: string) => void
   onClose: () => void
 }
@@ -78,6 +80,7 @@ export default memo(function GraphPageContextMenu({
   onMoveSelectionToRoom,
   onClearSelection,
   onOpenNodeDocument,
+  onEditNodeBody,
   onLinkDocument,
   onClose,
 }: GraphPageContextMenuProps) {
@@ -99,6 +102,11 @@ export default memo(function GraphPageContextMenu({
   const moveToRoomLabel = targetInSelection && selectedCount > 1
     ? `移动选中 ${selectedCount} 个节点到房间…`
     : '移动到房间…'
+  // 卡片正文区（含「编辑」按钮）只在主文档指针存在时渲染，首次创建只能靠右键这个常驻入口。
+  const primaryDocumentId = nodesMap.get(targetId ?? '')?.data?.primaryDocumentId
+  const editNodeBodyLabel = typeof primaryDocumentId === 'string' && primaryDocumentId.length > 0
+    ? '编辑节点正文'
+    : '添加节点正文并编辑'
 
   // 框选后右键画布空白处也能发起批量移动，不必再逐个右键选中节点。
   const paneItems: MenuEntry[] = [
@@ -224,6 +232,16 @@ export default memo(function GraphPageContextMenu({
       icon: <FileText className="w-4 h-4" />,
       action: () => {
         if (targetId) onOpenNodeDocument(targetId)
+        onClose()
+      },
+    },
+    {
+      // 常驻入口：无论节点有没有主文档都可见。首次点击懒创建并写回 _graph.json，
+      // 之后卡片上会出现正文区与「编辑」按钮，两者共用同一个 ensureNodeBodyForNode。
+      label: editNodeBodyLabel,
+      icon: <Pencil className="w-4 h-4" />,
+      action: () => {
+        if (targetId) onEditNodeBody(targetId)
         onClose()
       },
     },
@@ -413,6 +431,7 @@ export default memo(function GraphPageContextMenu({
           <button
             key={i}
             data-context-menu-item="true"
+            data-tm-context-menu-label={item.label}
             className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none disabled:opacity-40 disabled:cursor-not-allowed ${bgColor} ${textColor}`}
             onClick={async () => { await item.action() }}
             onMouseEnter={() => setFocusedIndex(currentIndex)}

@@ -58,6 +58,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
   const {
     rootItems,
     childrenMap,
+    primaryDocumentId,
     contextMenu,
     activeSubmenu,
     inlineEdit,
@@ -134,6 +135,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
                 <DocumentNode
                   key={`sticky-${node.id}`}
                   node={node}
+                  isNodeBody={node.id === primaryDocumentId}
                   level={level}
                   activeDocumentPath={activeDocumentPath}
                   childrenMap={childrenMap}
@@ -176,6 +178,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
                 <DocumentNode
                   key={node.id}
                   node={node}
+                  isNodeBody={node.id === primaryDocumentId}
                   level={0}
                   activeDocumentPath={activeDocumentPath}
                   childrenMap={childrenMap}

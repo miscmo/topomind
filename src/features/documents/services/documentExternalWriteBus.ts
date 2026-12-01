@@ -84,6 +84,31 @@ export function subscribeDocumentExternalWrites(listener: () => void): () => voi
   return () => { listeners.delete(listener) }
 }
 
+/**
+ * 右栏自身 autosave 成功后的「只读镜像刷新」通知。
+ *
+ * 与 publishDocumentExternalWrite 严格分开：后者会递增 revision，订阅方
+ * （documentEditorRegistry 的 editorInstanceKey）会强制重挂载编辑器，若右栏
+ * 每次保存都发，正在输入的光标会被自己打断。这里只通知画布节点预览这类
+ * 只读视图换内容，不触碰 revision、不触碰 dirty 集合。
+ */
+export interface DocumentSavedEvent {
+  documentId: string
+  cardPath: string
+  content: unknown
+}
+
+const savedListeners = new Set<(event: DocumentSavedEvent) => void>()
+
+export function publishDocumentSaved(event: DocumentSavedEvent): void {
+  for (const listener of savedListeners) listener(event)
+}
+
+export function subscribeDocumentSaves(listener: (event: DocumentSavedEvent) => void): () => void {
+  savedListeners.add(listener)
+  return () => { savedListeners.delete(listener) }
+}
+
 /** 供编辑器宿主拼进 key：外部写入后强制重挂载，initialContent 才会重新读新内容。 */
 export function useDocumentExternalRevision(documentId: string | null): number {
   return useSyncExternalStore(

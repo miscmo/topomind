@@ -80,7 +80,7 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
     typeof data.cardRef === 'string' ? data.cardRef : id,
   ), [data.parent, data.cardRef, id])
   const title = String(data.label || '未命名容器')
-  // 显示 100% 的 raw zoom 是 0.65（ZOOM_REFERENCE）；预览 LOD 必须走显示比，
+  // 显示 100% 的 raw zoom 是 ZOOM_REFERENCE（1:1 基准下为 1）；预览 LOD 必须走显示比，
   // 但**编辑入口不再有缩放门槛**——全屏编辑与画布镜头无关。
   const displayPercent = toDisplayPercent(zoom)
   const isEditingThis = session?.nodeId === id

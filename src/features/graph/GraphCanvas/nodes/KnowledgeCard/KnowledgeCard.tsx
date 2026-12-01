@@ -15,7 +15,14 @@ import { getTitleClampStyle } from './model/cardSizeLimits'
 import { getKnowledgeCardStyles } from './utils/styles'
 import QuickNodeToolbar from './QuickNodeToolbar'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
-import { Link2 } from 'lucide-react'
+import { Link2, Pencil } from 'lucide-react'
+import { useStorage } from '../../../../../core/storage'
+import { topoDocumentPath } from '../../../../../features/documents/types/documentTypes'
+import { TM_UI, tmUI } from '../../../../../shared/ui/controlStyles'
+import { NodeDocumentPreview } from './NodeDocumentPreview'
+import { refreshNodeBodyPreview, useNodeBodyPreview } from './model/nodeBodyPreviewStore'
+import { ensureNodeBodyForNode } from './model/nodeBodyDocument'
+import { NODE_BODY_MIN_HEIGHT } from './model/cardSizeLimits'
 import { useLinkedDocumentStore } from '../../../linkedDocumentStore'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
 import { useRightPanelStore } from '../../../../../stores/rightPanelStore'
@@ -110,7 +117,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
   // 缩放期间每一个 zoom 变化都会让**所有可见节点**重渲染（大图缩放掉帧的主因）；
   // 返回 0/1/2 这种档位值后，只会在跨过阈值时重渲染一次。
   // 阈值由 zoomScale.detailTierForZoom 与「连续 detailAlpha」同源派生，
-  // 不再各写一套 raw 阈值（旧 0.25/0.45 是重定基前的值，与新 0.65 基准已错位）。
+  // 不再各写一套 raw 阈值（旧 0.25/0.45 是重定基前的值，与当前基准已错位）。
   //   2 = 完整；1 = 低细节（去掉 resizer/工具栏/阴影）；0 = 极低（再去掉手柄加号）
   // 视觉装饰与标题的连续淡入淡出交给 CSS 变量 --tm-detail-alpha，不走 React。
   const zoomDetailLevel = useStore((s) => detailTierForZoom(s.transform[2]))
@@ -134,6 +141,9 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     widthMode,
     showQuickToolbar,
     isFormatPainterActive,
+    cardPath,
+    autoSizeHeight,
+    hasNodeBody,
   } = state
 
   // 缩放期间强制降到最低档：缩放会让大批节点在视口边界反复进出
@@ -161,7 +171,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     selectNode
   } = actions
 
-  const { updateNodeEmojis, selectNode: selectGraphNode } = useGraphContext()
+  const { updateNodeEmojis, selectNode: selectGraphNode, setNodeBodyDocumentId } = useGraphContext()
   // 文档图标的点击在 pointerdown 阶段就执行：hover 引起的卡片微布局变化可能让
   // mousedown/mouseup 落到不同元素，click 被浏览器重定向到节点本体，表现为
   // 「第一下只选中、第二下才展开」。click 只兜底键盘/程序化触发（detail === 0）。
@@ -177,6 +187,43 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
   const cardRootRef = useRef<HTMLDivElement>(null)
 
   const { titleInputRef, titleDraftRef } = refs
+
+  // ===== 节点正文：只读预览 + 显式编辑入口 =====
+  // 只读是硬边界：这里不创建编辑器实例、不写盘、不注册任何模块级单例 handler。
+  // 「编辑」只是把同一篇文档交给右栏唯一的主编辑器，天然不存在双写冲突。
+  const storage = useStorage()
+  const primaryDocumentId = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId
+    ? data.primaryDocumentId
+    : null
+  const nodeBodyPreview = useNodeBodyPreview(cardPath, primaryDocumentId)
+  const nodeBodyBusyRef = useRef(false)
+  const handleRetryNodeBody = useCallback(() => {
+    if (primaryDocumentId) refreshNodeBodyPreview(primaryDocumentId)
+  }, [primaryDocumentId])
+
+  const handleEditNodeBody = useCallback(() => {
+    if (nodeBodyBusyRef.current) return
+    nodeBodyBusyRef.current = true
+    void ensureNodeBodyForNode({
+      nodeId: id,
+      data,
+      storage,
+      // 走正规 graph operation：它内部 saveLater 才会把指针合并进 _graph.json。
+      onResolved: (documentId) => setNodeBodyDocumentId(id, documentId),
+    }).then((documentId) => {
+      nodeBodyBusyRef.current = false
+      if (!documentId) return
+      // 先落激活项再切视图，避免右栏闪一下旧文档。
+      useDetailPanelStore.getState().setActiveDocumentPathForNode(id, topoDocumentPath(documentId))
+      openOwnDocument()
+    }).catch(() => { nodeBodyBusyRef.current = false })
+  }, [data, id, openOwnDocument, setNodeBodyDocumentId, storage])
+
+  // 有正文时标题栏不再占满整张卡片：吃掉 autoSize 算出的标题高度，
+  // 剩余全部给正文区（manual 尺寸下即 NodeResizer 拖出的高度差）。
+  const titleHeaderHeight = hasNodeBody
+    ? Math.max(24, Math.min(autoSizeHeight, nodeHeight - NODE_BODY_MIN_HEIGHT))
+    : undefined
 
   const {
     borderRadius,
@@ -337,9 +384,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
         )}
         style={glyphLayerStyle}
       >
-      <div className="flex flex-1 flex-col items-center justify-center overflow-hidden pointer-events-none min-w-0 min-h-0" style={{ borderRadius }}>
+      <div className="flex flex-1 flex-col items-stretch justify-start overflow-hidden pointer-events-none min-w-0 min-h-0" style={{ borderRadius }}>
         {/* Header 层 */}
-        <div className="relative flex w-full items-center justify-center shrink-0 min-h-0 h-full" style={headerStyle}>
+        <div
+          className={cn("relative flex w-full items-center justify-center shrink-0 min-h-0", !hasNodeBody && "h-full")}
+          style={titleHeaderHeight === undefined ? headerStyle : { ...headerStyle, height: titleHeaderHeight }}
+        >
           <div
             className={cn("flex w-full rounded-md transition-colors duration-75 items-center justify-center h-full", titleEditing && "bg-[color-mix(in_srgb,var(--color-surface)_20%,transparent)] shadow-[inset_0_0_0_1px_var(--color-border-light)] focus-within:bg-[color-mix(in_srgb,var(--color-surface)_40%,transparent)] focus-within:shadow-[inset_0_0_0_1px_var(--color-border),0_0_0_2px_var(--color-accent-soft)]")}
             style={{
@@ -487,6 +537,51 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
             )}
           </div>
         </div>
+        {hasNodeBody && primaryDocumentId && (
+          <div
+            data-tm-node-body={id}
+            data-tm-node-body-document-id={primaryDocumentId}
+            className="relative flex min-h-0 flex-1 flex-col border-t border-[var(--color-border-light)]"
+          >
+            {/* 节点正文是「嵌入的文档预览」，不该跟着画布镜头一起缩小：用
+                --tm-screen-comp 抵消 viewport 与视觉壳两层 transform，让内部
+                字号 / 按钮 / 滚动条按真实屏幕像素渲染。补偿层缩放后的视觉尺寸
+                仍等于父容器，锚点壳、fitView、连线端点完全不受影响。 */}
+            <div
+              data-tm-node-body-screen=""
+              className="absolute left-0 top-0 flex min-h-0 flex-col"
+              style={{
+                width: 'calc(100% / var(--tm-screen-comp, 1))',
+                height: 'calc(100% / var(--tm-screen-comp, 1))',
+                transform: 'scale(var(--tm-screen-comp, 1))',
+                transformOrigin: 'top left',
+              }}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-1 px-1.5 py-0.5">
+                <span className={tmUI(TM_UI.hint, 'truncate')}>节点正文</span>
+                <button
+                  type="button"
+                  className={tmUI(TM_UI.button, 'nodrag nowheel pointer-events-auto inline-flex shrink-0 items-center gap-1')}
+                  data-tm-node-body-edit={id}
+                  title="在右侧编辑器打开这篇节点正文"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    event.preventDefault()
+                    void handleEditNodeBody()
+                  }}
+                >
+                  <Pencil className="h-3 w-3" />
+                  编辑
+                </button>
+              </div>
+              <div className="min-h-0 flex-1">
+                <NodeDocumentPreview entry={nodeBodyPreview} onRetry={handleRetryNodeBody} />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
         <LodCollapseBadge nodeId={id} />
       </div>

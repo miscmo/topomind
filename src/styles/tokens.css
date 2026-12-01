@@ -179,6 +179,19 @@
   --font-size-xl: 16px;
   --font-size-2xl: 18px;
   --font-size-3xl: 24px;
+  /* 智能文档标题阶梯（em，相对各自正文基准字号）。
+     唯一真源：节点只读镜像与右栏编辑器共用同一个 BlockNote DOM 结构、
+     同一份 SmartDocumentEditor.css，因此两边都由 .bn-default-styles 的
+     --topomind-smart-body-font-size 定基准，绝对字号与层级比例都完全一致。 */
+  --tm-heading-scale-1: 1.75em;
+  --tm-heading-scale-2: 1.45em;
+  --tm-heading-scale-3: 1.25em;
+  --tm-heading-scale-4: 1.12em;
+  --tm-heading-scale-5: 1em;
+  --tm-heading-scale-6: 0.9em;
+  --tm-heading-line-1: 1.3;
+  --tm-heading-line-2: 1.35;
+  --tm-heading-line-3: 1.4;
   --line-height-none: 1;
   --line-height-tight: 1.25;
   --line-height-normal: 1.5;

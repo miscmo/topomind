@@ -2321,7 +2321,7 @@ async function main() {
       !!centerBeforeReset && !!centerAfterReset
       && Math.abs(centerBeforeReset.flowX - centerAfterReset.flowX) < 2
       && Math.abs(centerBeforeReset.flowY - centerAfterReset.flowY) < 2
-      && Math.abs(centerAfterReset.zoom - 0.65) < 0.02,
+      && Math.abs(centerAfterReset.zoom - 1) < 0.02,
       JSON.stringify({ centerBeforeReset, centerAfterReset }))
     const editable100 = await readOnlyRead()
     check('恢复 100% 后只读解除（提示条 / 滑块 / 恢复按钮一起消失，画布重新可编辑）',
@@ -2890,6 +2890,11 @@ async function main() {
 
     // ===== 阶段 W：右栏自动显隐 + pin 固定（点击有文档节点展开 / 空白与无文档节点折叠） =====
     // 「详情/样式」分段控件已移除：右栏恒为详情，样式设置迁入设置页。
+    // 阶段 S 的 5% → 100% 往返只改 zoom 不改 pan，1:1 基准下夹具节点会被
+    // onlyRenderVisibleElements 裁出视口；用无界面复位桥把镜头带回原点。
+    await page.evaluate(() =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.())
+    await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="node-a"]'), 8000)
     await setRightPanelCollapsed(page, false)
     await waitFor(page, () => !!document.querySelector('[data-tm-right-panel-pin]'), 6000)
 

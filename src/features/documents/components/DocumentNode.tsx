@@ -2,6 +2,7 @@ import { ChevronRight, FileText, FolderTree, Palette, Plus, Trash2 } from 'lucid
 import React from 'react'
 import type { TopoDocumentManifestItem } from '../../../core/storage'
 import { PANEL_LIST, PanelListAction } from '../../../shared/ui/panelList'
+import { TM_UI, tmUI } from '../../../shared/ui/controlStyles'
 import { EmojiGlyph } from '../../../shared/ui/emoji/EmojiGlyph'
 import { topoDocumentPath } from '../types/documentTypes'
 import { DocumentInlineEdit } from './DocumentInlineEdit'
@@ -9,6 +10,8 @@ import type { DocumentInlineEditState } from '../model/useDocumentSidebarModel'
 
 interface DocumentNodeProps {
   node: TopoDocumentManifestItem
+  /** 该文档是当前画布节点的只读正文预览源 */
+  isNodeBody?: boolean
   level: number
   activeDocumentPath: string
   childrenMap: Record<string, TopoDocumentManifestItem[]>
@@ -85,6 +88,7 @@ function areDocumentNodePropsEqual(prev: DocumentNodeProps, next: DocumentNodePr
 
 function DocumentNodeView({
   node,
+  isNodeBody,
   level,
   activeDocumentPath,
   childrenMap,
@@ -272,6 +276,15 @@ function DocumentNodeView({
           >
             {node.title}
           </span>
+          {isNodeBody && (
+            <span
+              data-tm-document-node-body-badge={node.id}
+              className={tmUI(TM_UI.hint, 'shrink-0 rounded border border-[var(--color-border)] px-1 leading-[1.4]')}
+              title="节点正文：画布节点上以只读方式预览这篇文档"
+            >
+              节点正文
+            </span>
+          )}
           {/* 工具显隐只跟随鼠标 hover，与选中态 / 焦点态完全无关：选中项不再常驻，
               也不挂任何 focus 变体（点击 treeitem 后焦点会留在行上，focus-within
               同样会让按钮在鼠标离开后一直显示）。未 hover 时彻底不进入布局

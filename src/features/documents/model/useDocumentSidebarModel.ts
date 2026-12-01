@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../../core/storage'
 import { topoDocumentIdFromPath, topoDocumentPath, buildDocumentTree } from '../types/documentTypes'
 import { isPanelDocumentType, TOPO_PANEL_DOCUMENT_TYPES } from '../../../core/topoDocumentTypes'
-import { useGraphStoreApi } from '../../../stores/graphStore'
+import { useGraphStore, useGraphStoreApi } from '../../../stores/graphStore'
 import { scrollChildIntoView } from '../SmartDocumentEditor/smartDocumentUtils'
 import { useConfirmStore } from '../../../shared/ui/ConfirmModal/confirmStore'
 import type { DocumentMetaPickerState } from '../components/DocumentMetaPicker'
@@ -71,7 +71,17 @@ export function useDocumentSidebarModel({
   onUpdateDocumentMeta,
 }: UseDocumentSidebarModelProps) {
   const graphStoreApi = useGraphStoreApi()
-  const { rootItems, childrenMap } = useMemo(() => buildDocumentTree(topoDocuments), [topoDocuments])
+  // 节点正文指针在 graphStore（per-tab）里，订阅它才能在懒创建/置顶后立刻刷新列表。
+  const primaryDocumentId = useGraphStore((state) => {
+    const node = nodeId ? state.nodesMap.get(nodeId) : undefined
+    return typeof node?.data.primaryDocumentId === 'string' && node.data.primaryDocumentId
+      ? node.data.primaryDocumentId
+      : null
+  })
+  const { rootItems, childrenMap } = useMemo(
+    () => buildDocumentTree(topoDocuments, primaryDocumentId),
+    [topoDocuments, primaryDocumentId],
+  )
   // 列表数据与树结构的实时镜像：让下面的 actions 不必把 topoDocuments /
   // childrenMap / rootItems 放进依赖数组。否则一次样式局部更新产生的新数组
   // 会让整条 actions 链换引用，DocumentNode 的 memo 全部失效。
@@ -634,6 +644,7 @@ export function useDocumentSidebarModel({
     state: {
       rootItems,
       childrenMap,
+      primaryDocumentId,
       contextMenu,
       activeSubmenu,
       inlineEdit,

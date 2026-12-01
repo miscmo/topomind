@@ -52,6 +52,7 @@ export function graphMetaToRoomGraph(roomRef: string, meta: GraphMeta): RoomGrap
       emojis: node.emojis,
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
       treeOrder: normalizeTreeOrder(node.treeOrder),
+      primaryDocumentId: node.primaryDocumentId,
     }
   }
 
@@ -112,6 +113,7 @@ export function roomGraphToGraphMeta(graph: RoomGraph): GraphMeta {
       emojis: node.emojis,
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
       treeOrder: normalizeTreeOrder(node.treeOrder),
+      primaryDocumentId: node.primaryDocumentId,
     }
   }
 
