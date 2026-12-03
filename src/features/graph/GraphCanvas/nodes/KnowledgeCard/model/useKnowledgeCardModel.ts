@@ -350,6 +350,15 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     await graph.updateNodeStyle(id, { headerBackgroundColor: value })
   }, [graph, id])
 
+  const updateHeaderColor = useCallback(async (value: string) => {
+    await graph.updateNodeStyle(id, { headerColor: value })
+  }, [graph, id])
+
+  // null = 清除自定义字体颜色、恢复主题默认（不是写死默认 hex，暗色主题仍跟随）。
+  const resetHeaderColor = useCallback(async () => {
+    await graph.updateNodeStyle(id, { headerColor: null })
+  }, [graph, id])
+
   const updateHeaderFontSize = useCallback(async (value: number) => {
     await graph.updateNodeStyle(id, { headerFontSize: value })
   }, [graph, id])
@@ -417,6 +426,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       toggleNodeTitle,
       setSizingMode,
       updateHeaderBackgroundColor,
+      updateHeaderColor,
+      resetHeaderColor,
       updateHeaderFontSize,
       toggleBold,
       toggleItalic,

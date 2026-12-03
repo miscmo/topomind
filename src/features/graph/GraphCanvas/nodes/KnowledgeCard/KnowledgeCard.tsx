@@ -165,6 +165,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     startTitleEdit,
     setSizingMode,
     updateHeaderBackgroundColor,
+    updateHeaderColor,
+    resetHeaderColor,
     updateHeaderFontSize,
     toggleBold,
     toggleItalic,
@@ -295,11 +297,14 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
           autoWidth={widthMode === 'auto'}
           fontSize={nodeStyle.headerFontSize ?? 11}
           backgroundColor={nodeStyle.headerBackgroundColor ?? 'var(--color-bg-muted)'}
+          fontColor={data.nodeStyle?.headerColor}
           bold={nodeStyle.headerFontWeight === 'bold'}
           italic={nodeStyle.headerFontStyle === 'italic'}
           isFormatPainterActive={isFormatPainterActive}
           onToggleAutoWidth={() => { void setSizingMode(widthMode !== 'auto') }}
           onBackgroundColorChange={(value) => { void updateHeaderBackgroundColor(value) }}
+          onFontColorChange={(value) => { void updateHeaderColor(value) }}
+          onFontColorReset={() => { void resetHeaderColor() }}
           onFontSizeChange={(value) => { void updateHeaderFontSize(value) }}
           onToggleBold={() => { void toggleBold() }}
           onToggleItalic={() => { void toggleItalic() }}

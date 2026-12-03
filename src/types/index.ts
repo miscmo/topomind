@@ -13,6 +13,7 @@ export type { EdgeRelation, EdgeWeight, EdgeLineMode, EdgeLineStyle, EdgeArrowSh
 export type {
   KnowledgeNodeData,
   KnowledgeNodeStyle,
+  NodeStylePatch,
   NodeSizingMode,
   KnowledgeNode,
   KnowledgeEdge,

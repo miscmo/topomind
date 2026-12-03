@@ -214,6 +214,12 @@ export interface KnowledgeNodeStyle {
   showNodeTitle?: boolean
 }
 
+/** 节点样式可写补丁：headerColor 传 null 表示清除自定义字体颜色、恢复默认
+ * （与 TopoDocumentMetaPatch 的置空语义同一口径）。 */
+export type NodeStylePatch = Omit<KnowledgeNodeStyle, 'headerColor'> & {
+  headerColor?: string | null
+}
+
 /** TopoMind 知识卡片节点 */
 export type KnowledgeNode = Node<KnowledgeNodeData, 'knowledgeCard' | 'containerCard'>
 

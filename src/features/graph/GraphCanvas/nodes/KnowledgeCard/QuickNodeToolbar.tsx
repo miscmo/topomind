@@ -1,11 +1,15 @@
 import { memo, useState, useRef, useEffect } from 'react'
-import { Bold, Italic, ChevronDown, Type, Maximize2, PaintBucket, PaintRoller, Heading1 } from 'lucide-react'
+import { Bold, Italic, ChevronDown, Type, Maximize2, PaintBucket, PaintRoller, Heading1, Baseline, RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { EDGE_COLOR_PRESETS, STYLE_CONFIG_DEFAULTS } from '@/domain/style/styleDefaults'
+import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 interface QuickNodeToolbarProps {
   autoWidth: boolean
   fontSize: number
   backgroundColor: string
+  /** 标题字体颜色；undefined = 未自定义（跟随主题默认文字色） */
+  fontColor: string | undefined
   bold: boolean
   italic: boolean
   isFormatPainterActive: boolean
@@ -15,6 +19,8 @@ interface QuickNodeToolbarProps {
   onToggleNodeTitle: () => void
   onToggleAutoWidth: () => void
   onBackgroundColorChange: (value: string) => void
+  onFontColorChange: (value: string) => void
+  onFontColorReset: () => void
   onFontSizeChange: (value: number) => void
   onToggleBold: () => void
   onToggleItalic: () => void
@@ -29,6 +35,7 @@ function QuickNodeToolbar({
   autoWidth,
   fontSize,
   backgroundColor,
+  fontColor,
   bold,
   italic,
   isFormatPainterActive,
@@ -37,6 +44,8 @@ function QuickNodeToolbar({
   onToggleNodeTitle,
   onToggleAutoWidth,
   onBackgroundColorChange,
+  onFontColorChange,
+  onFontColorReset,
   onFontSizeChange,
   onToggleBold,
   onToggleItalic,
@@ -44,6 +53,8 @@ function QuickNodeToolbar({
 }: QuickNodeToolbarProps) {
   const [isFontSizeMenuOpen, setIsFontSizeMenuOpen] = useState(false)
   const fontSizeMenuRef = useRef<HTMLDivElement>(null)
+  const [isFontColorMenuOpen, setIsFontColorMenuOpen] = useState(false)
+  const fontColorMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!isFontSizeMenuOpen) return
@@ -55,6 +66,21 @@ function QuickNodeToolbar({
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [isFontSizeMenuOpen])
+
+  useEffect(() => {
+    if (!isFontColorMenuOpen) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (fontColorMenuRef.current && !fontColorMenuRef.current.contains(e.target as Node)) {
+        setIsFontColorMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [isFontColorMenuOpen])
+
+  // 原生取色器只认 hex；未自定义时落到默认节点样式色（真源在 styleDefaults，不另写一份）。
+  const pickerFallback = STYLE_CONFIG_DEFAULTS.defaultNodeStyle.headerColor ?? EDGE_COLOR_PRESETS[0]
+  const fontColorIconStyle = { color: fontColor ?? 'var(--color-text-primary)' }
 
   return (
     <div
@@ -98,11 +124,110 @@ function QuickNodeToolbar({
 
       <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
 
+      <div
+        className={cn(
+          "relative flex h-7 w-7 items-center justify-center rounded-xl transition-all duration-200 cursor-pointer",
+          isFontColorMenuOpen
+            ? "bg-[var(--color-accent-soft)]"
+            : "hover:bg-[var(--color-hover-bg)]"
+        )}
+        title="字体颜色"
+        ref={fontColorMenuRef}
+        onClick={() => {
+          setIsFontSizeMenuOpen(false)
+          setIsFontColorMenuOpen(!isFontColorMenuOpen)
+        }}
+      >
+        <button
+          type="button"
+          data-tm-node-font-color=""
+          data-tm-node-font-color-value={fontColor ?? 'default'}
+          aria-label="字体颜色"
+          aria-expanded={isFontColorMenuOpen}
+          className="flex h-full w-full items-center justify-center border-none bg-transparent cursor-pointer p-0"
+        >
+          <Baseline className="h-4 w-4" strokeWidth={2.5} style={fontColorIconStyle} />
+        </button>
+        {isFontColorMenuOpen && (
+          <div
+            data-tm-node-font-color-popover=""
+            role="dialog"
+            aria-label="字体颜色配置"
+            className={tmUI(
+              'absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 z-[var(--z-popover)] flex w-44 flex-col gap-2 p-2 tm-fade-enter',
+              TM_UI.popover,
+            )}
+            onClick={stopEvent}
+          >
+            <div className="grid grid-cols-6 gap-1">
+              {EDGE_COLOR_PRESETS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  title={c}
+                  aria-label={`字体颜色 ${c}`}
+                  aria-pressed={fontColor === c}
+                  className={cn(
+                    "h-5 w-5 cursor-pointer rounded-md border p-0 transition-transform duration-75 hover:scale-110",
+                    fontColor === c
+                      ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]"
+                      : "border-[var(--color-border-strong)]"
+                  )}
+                  style={{ backgroundColor: c }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onFontColorChange(c)
+                    setIsFontColorMenuOpen(false)
+                  }}
+                />
+              ))}
+            </div>
+            <label className={tmUI('flex cursor-pointer items-center justify-between gap-2', TM_UI.label)}>
+              <span>自定义颜色</span>
+              <span
+                className="relative h-5 w-8 overflow-hidden rounded-md border border-[var(--color-border-strong)]"
+                style={{ backgroundColor: fontColor ?? pickerFallback }}
+              >
+                <input
+                  type="color"
+                  aria-label="自定义字体颜色"
+                  data-tm-node-font-color-custom=""
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  value={fontColor ?? pickerFallback}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => onFontColorChange(e.target.value)}
+                />
+              </span>
+            </label>
+            <div className={TM_UI.divider} aria-hidden="true" />
+            <button
+              type="button"
+              data-tm-node-font-color-reset=""
+              className={TM_UI.menuItem}
+              onClick={(e) => {
+                e.stopPropagation()
+                onFontColorReset()
+                setIsFontColorMenuOpen(false)
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="flex-1">恢复默认</span>
+              {fontColor === undefined && <span className="text-[var(--color-accent)]">✓</span>}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
+
       <div 
         className="relative flex h-7 items-center justify-center rounded-xl px-1.5 text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)] transition-all duration-200 cursor-pointer"
         title="更改字号"
         ref={fontSizeMenuRef}
-        onClick={() => setIsFontSizeMenuOpen(!isFontSizeMenuOpen)}
+        onClick={() => {
+          setIsFontColorMenuOpen(false)
+          setIsFontSizeMenuOpen(!isFontSizeMenuOpen)
+        }}
       >
         <Type className="mr-1 h-3.5 w-3.5" strokeWidth={2.5} />
         <span className="text-[13px] font-medium min-w-[16px] text-center tracking-tight">{fontSize}</span>

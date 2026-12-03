@@ -6,7 +6,7 @@
  * - Build React Flow edges from graph metadata
  * - Serialize nodes+edges to _graph.json format
  */
-import type { KnowledgeNode, KnowledgeEdge, KnowledgeNodeStyle } from '../../types'
+import type { KnowledgeNode, KnowledgeEdge, KnowledgeNodeStyle, NodeStylePatch } from '../../types'
 import type { GraphMeta } from '../../core/storage'
 import { basenameRef, resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { graphMetaToRoomGraph, roomGraphToGraphMeta } from '../../domain/graph/graphMapper'
@@ -253,17 +253,26 @@ export function buildNodes(
 export function applyNodeStylePatch(
   nodes: KnowledgeNode[],
   nodeIds: string[],
-  patch: KnowledgeNodeStyle,
+  patch: NodeStylePatch,
 ): KnowledgeNode[] | null {
   const ids = new Set(nodeIds)
-  const patchEntries = Object.entries(patch)
+  // null = 清除该键（恢复默认）。比较与合并前统一折算成 undefined，
+  // 「清除一个本就没设置的键」才能正确判为无变化，不发多余的 setNodes。
+  const patchEntries = Object.entries(patch).map(
+    ([key, value]) => [key, value === null ? undefined : value] as const,
+  )
   let changed = false
   const next = nodes.map((node) => {
     if (!ids.has(node.id)) return node
     const current = node.data.nodeStyle ?? {}
     if (!patchEntries.some(([key, value]) => current[key as keyof KnowledgeNodeStyle] !== value)) return node
     changed = true
-    return { ...node, data: { ...node.data, nodeStyle: { ...current, ...patch } } }
+    const merged: Record<string, unknown> = { ...current }
+    for (const [key, value] of patchEntries) {
+      if (value === undefined) delete merged[key]
+      else merged[key] = value
+    }
+    return { ...node, data: { ...node.data, nodeStyle: merged as KnowledgeNodeStyle } }
   })
   return changed ? next : null
 }

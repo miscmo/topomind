@@ -1,4 +1,4 @@
-import type { KnowledgeNodeStyle, NodeSizingMode } from '../../types'
+import type { NodeStylePatch, NodeSizingMode } from '../../types'
 import { logger } from '../../core/logger'
 import { logAction } from '../../core/log-backend'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
@@ -17,11 +17,13 @@ import type { StorageApi } from './graphOperations'
 import type { GraphStoreApi } from '../../stores/graphStore'
 import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '../../domain/style/styleConstraints'
 
-function normalizeNodeStylePatch(style: KnowledgeNodeStyle): KnowledgeNodeStyle {
-  const next: KnowledgeNodeStyle = {}
+function normalizeNodeStylePatch(style: NodeStylePatch): NodeStylePatch {
+  const next: NodeStylePatch = {}
   if (Number.isFinite(style.headerFontSize)) next.headerFontSize = clampNumber(style.headerFontSize as number, NODE_STYLE_NUMBER_LIMITS.headerFontSize.min, NODE_STYLE_NUMBER_LIMITS.headerFontSize.max)
   if (Number.isFinite(style.bodyFontSize)) next.bodyFontSize = clampNumber(style.bodyFontSize as number, NODE_STYLE_NUMBER_LIMITS.bodyFontSize.min, NODE_STYLE_NUMBER_LIMITS.bodyFontSize.max)
   if (typeof style.headerColor === 'string') next.headerColor = style.headerColor.trim()
+  // null = 清除自定义字体颜色、恢复默认，原样透传给 applyNodeStylePatch 删键。
+  else if (style.headerColor === null) next.headerColor = null
   if (typeof style.headerBackgroundColor === 'string') next.headerBackgroundColor = style.headerBackgroundColor.trim()
   if (style.headerFontWeight === 'normal' || style.headerFontWeight === 'bold') next.headerFontWeight = style.headerFontWeight
   if (style.headerFontStyle === 'normal' || style.headerFontStyle === 'italic') next.headerFontStyle = style.headerFontStyle
@@ -320,11 +322,11 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     }
   }
 
-  const updateNodeStyle = async (nodeId: string, style: KnowledgeNodeStyle): Promise<void> => {
+  const updateNodeStyle = async (nodeId: string, style: NodeStylePatch): Promise<void> => {
     await updateNodesStyle([nodeId], style)
   }
 
-  const updateNodesStyle = async (nodeIds: string[], style: KnowledgeNodeStyle): Promise<void> => {
+  const updateNodesStyle = async (nodeIds: string[], style: NodeStylePatch): Promise<void> => {
     const store = storeApi.getState()
     const patch = normalizeNodeStylePatch(style)
     // 一次遍历 + 一次 setNodes；旧实现逐个 updateNode 会触发 K 次全量 store 更新。

@@ -8,7 +8,7 @@
  */
 import { createContext, useContext, useMemo, type Context } from 'react'
 import { useGraph } from '../hooks/useGraph'
-import type { KnowledgeNodeData, KnowledgeNodeStyle, EdgeRelation, EdgeWeight, EdgeStylePatch, NodeSizingMode } from '../types'
+import type { KnowledgeNodeData, NodeStylePatch, EdgeRelation, EdgeWeight, EdgeStylePatch, NodeSizingMode } from '../types'
 import type { EdgeAnchorPatch } from '../domain/graph/edgeAnchors'
 import type { Node, Edge, NodeChange, EdgeChange, Connection, FinalConnectionState } from '@xyflow/react'
 
@@ -38,8 +38,9 @@ export interface GraphContextValue {
   createChildNode: (name: string, parentId?: string, position?: { x: number; y: number }, options?: { editTitle?: boolean }) => Promise<string | null>
   deleteChildNode: (nodeId: string) => Promise<boolean>
   renameNode: (nodeId: string, newName: string) => Promise<boolean>
-  updateNodeStyle: (nodeId: string, style: KnowledgeNodeStyle) => Promise<void>
-  updateNodesStyle: (nodeIds: string[], style: KnowledgeNodeStyle) => Promise<void>
+  updateNodeStyle: (nodeId: string, style: NodeStylePatch) => Promise<void>
+  /** headerColor 传 null = 清除自定义字体颜色、恢复默认 */
+  updateNodesStyle: (nodeIds: string[], style: NodeStylePatch) => Promise<void>
   clearNodesStyle: (nodeIds: string[]) => Promise<void>
   updateNodeSizingMode: (nodeId: string, patch: Partial<{ widthMode: NodeSizingMode; heightMode: NodeSizingMode }>) => Promise<void>
   updateNodeEmojis: (nodeId: string, emojis: string[] | undefined) => Promise<void>
