@@ -26,6 +26,10 @@ import {
   rebaseViewport,
   resolveLodStage,
 } from '../../../../domain/graph/zoomScale'
+import {
+  normalizeZoomMode,
+  rebaseViewportForMode,
+} from '../../../../domain/graph/zoomModes'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
 
@@ -63,6 +67,10 @@ export function useGraphCanvasModel({
   // pin 偏好按房间隔离，避免同名节点 id 跨房间串味。
   // 必须用官方 getGraphSession（会话不一定挂在 tabs 数组元素上），否则 roomPath 恒为空 → pin 写不进去。
   const roomPath = useTabStore((s) => s.getGraphSession(tabId)?.roomPath ?? '')
+  // 缩放模式按房间记忆（_config.json 的 roomZoomModes），房间键与 roomProfiles 严格同源。
+  // 放在模型层算，画布与 LOD / 重定基共用同一份值，不会出现两个房间键口径。
+  const roomKey = roomPath || tabId
+  const zoomMode = useGraphUiStore((s) => normalizeZoomMode(s.roomZoomModes[roomKey]))
 
   // zoomLevel 是 raw 变换系数（缩略图算可见框用），显示百分比由 zoomScale 统一换算。
   const [zoomLevel, setZoomLevel] = useState(ZOOM_REFERENCE)
@@ -73,8 +81,15 @@ export function useGraphCanvasModel({
   // 粗档位只用来清空「搜索临时显示」，不参与可见性裁剪。
   const [lodTier, setLodTier] = useState(() => resolveLodStage(ZOOM_REFERENCE))
   const lodTierRef = useRef(lodTier)
-  // 落盘值不改写：仅在交给 ReactFlow 时把两个历史默认镜头（raw 1 / 0.5）重定基到新的 100%，并钳到上下限。
-  const renderViewport = useMemo(() => rebaseViewport(storedViewport), [storedViewport])
+  // 落盘值不改写：远景分支保留历史默认镜头的重定基（1 / 0.5 / 0.65 → 1）并钳到 5%~100%；
+  // 普通模式只钳到 30%~200%，绝不重定基（用户手动停在 65% 不该被拉回 100%）。
+  // 模式切换会让这里产出新的 viewport，下面的 setViewport effect 顺带把镜头钳进新区间。
+  const renderViewport = useMemo(
+    () => zoomMode === 'far'
+      ? rebaseViewport(storedViewport)
+      : rebaseViewportForMode('normal', storedViewport),
+    [storedViewport, zoomMode],
+  )
   const [isShiftPressed, setIsShiftPressed] = useState(false)
   const [isMouseOverCanvas, setIsMouseOverCanvas] = useState(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
@@ -689,6 +704,7 @@ export function useGraphCanvasModel({
       zoomLevel: deferredZoomLevel,
       lodZoom,
       lodTier,
+      zoomMode,
       roomPath,
       selectedNodeId,
       guideLines,

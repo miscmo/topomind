@@ -23,18 +23,28 @@ import { useSemanticLod } from './model/useSemanticLod'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
 import { normalizeGraphProfileId } from '../../../domain/graph/graphProfiles'
 import {
-  MAX_RAW_ZOOM,
-  MIN_RAW_ZOOM,
   clampPendingWheelDelta,
   clampWheelDelta,
   wheelDeltaStep,
   semanticZoomVarsForZoom,
-  isCompactZoom,
   wheelSensitivityForZoom,
   formatZoomPercent,
 } from '../../../domain/graph/zoomScale'
-import { computeCanvasReadOnly } from '../../../domain/graph/canvasReadOnly'
-import { clearCanvasReadOnly, publishCanvasReadOnly } from '../../../stores/canvasReadOnlyStore'
+import {
+  CANVAS_EDITABLE_STATE,
+  computeCanvasReadOnly,
+} from '../../../domain/graph/canvasReadOnly'
+import {
+  NORMAL_SEMANTIC_ZOOM_VARS,
+  ZOOM_MODE_BOUNDS,
+  isCompactZoomForMode,
+  screenCompensationForMode,
+} from '../../../domain/graph/zoomModes'
+import {
+  clearCanvasReadOnly,
+  publishCanvasEditable,
+  publishCanvasReadOnly,
+} from '../../../stores/canvasReadOnlyStore'
 import { useActiveContainerStore, deactivateActiveContainer } from './containers/activeContainerStore'
 
 const nodeTypes = { knowledgeCard: KnowledgeCard, containerCard: ContainerCard }
@@ -72,6 +82,7 @@ export default memo(function GraphCanvas({
     zoomLevel,
     lodZoom,
     lodTier,
+    zoomMode,
     roomPath,
     selectedNodeId,
     guideLines,
@@ -116,16 +127,18 @@ export default memo(function GraphCanvas({
   useEffect(() => {
     const element = containerRef.current
     if (!element) return
-    const vars = semanticZoomVarsForZoom(zoomLevel)
+    // 远景分支保留原有的「连续 zoom → 语义变量」换算（逐值不变）；
+    // 普通模式全部恒等，节点与文字只跟 viewport 一起等比缩放。
+    const farVars = semanticZoomVarsForZoom(zoomLevel)
+    const vars = zoomMode === 'far' ? farVars : NORMAL_SEMANTIC_ZOOM_VARS
     element.style.setProperty('--tm-glyph-comp', vars.glyphCompensation.toFixed(6))
     element.style.setProperty('--tm-detail-alpha', vars.detailAlpha.toFixed(4))
     element.style.setProperty('--tm-detail-hit', vars.detailHit)
-    // 内嵌富内容（节点正文预览）要按真实屏幕像素排版，不能跟着镜头缩到 100% 以下：
-    // 总屏幕倍率 = viewport(zoomLevel) × 视觉壳(glyphCompensation)，这里存它的倒数。
-    // 只写 CSS 变量、不进 React state，节点组件依旧不订阅 zoom。
-    const screenScale = Math.max(1e-4, zoomLevel * vars.glyphCompensation)
-    element.style.setProperty('--tm-screen-comp', (1 / screenScale).toFixed(6))
-  }, [zoomLevel])
+    // 内嵌富内容（节点正文预览）：远景抵消 viewport × 视觉壳两层 transform，存总屏幕
+    // 倍率的倒数；普通模式恒等 1。只写 CSS 变量、不进 React state，缩放期零重渲染。
+    const screenCompensation = screenCompensationForMode(zoomMode, zoomLevel, vars.glyphCompensation)
+    element.style.setProperty('--tm-screen-comp', screenCompensation.toFixed(6))
+  }, [zoomLevel, zoomMode])
 
   // 房间图型是「视图意图」：存全局 _config.json 的 roomProfiles（roomPath → id），
   // 不进 _graph.json 索引、不碰节点/边字段 7 处白名单；旧房间无配置即为 auto。
@@ -133,6 +146,8 @@ export default memo(function GraphCanvas({
   const roomProfiles = useGraphUiStore((s) => s.roomProfiles)
   const currentRoom = roomPath || tabId
   const configuredProfileId = normalizeGraphProfileId(roomProfiles[currentRoom])
+  // 缩放边界按模式分流：远景 5%~100%，普通 30%~200%，唯一真源是 zoomModes。
+  const zoomBounds = ZOOM_MODE_BOUNDS[zoomMode]
 
   // 语义缩放：只派发 hidden 属性，节点/边数据本身不动（位置、选中、连线全部保住）。
   // LOD 只消费全量 nodes/edges 生成渲染副本；搜索仍走全量 nodes，避免找不到被隐藏的节点。
@@ -144,6 +159,7 @@ export default memo(function GraphCanvas({
     roomPath: currentRoom,
     configuredProfileId,
     selectedNodeId,
+    zoomMode,
   })
   // 参考线候选只认真正渲染出来的节点：渲染期同步 ref，拖动发生时已是最新集合。
   visibleNodesRef.current = lod.visibleNodes as Node[]
@@ -151,7 +167,9 @@ export default memo(function GraphCanvas({
   // 就整张画布禁写。UI（props / 提示）与写操作闸门（useGraph 读 store）共用这一份状态，
   // 由 layout effect 在浏览器绘制前发布，避免「画面已缩小、闸门还没合上」的一帧空窗。
   const hiddenNodeCount = lod.visibility.hiddenNodeIds.size
-  const readOnlyState = computeCanvasReadOnly(zoomLevel, hiddenNodeCount)
+  // 远景分支保留既有只读判定；普通模式任意比例都可编辑。
+  const farReadOnlyState = computeCanvasReadOnly(zoomLevel, hiddenNodeCount)
+  const readOnlyState = zoomMode === 'far' ? farReadOnlyState : CANVAS_EDITABLE_STATE
   const canvasReadOnly = readOnlyState.readOnly
   // 选中操作菜单：选区 >=1 且画布可写才出现；镜像区另要求 >=2。
   // 只读时整块收起，避免与 top-center 的只读提示条叠在一起（隐藏节点也不该被批量选中）。
@@ -162,15 +180,22 @@ export default memo(function GraphCanvas({
   // 【恢复固定步进 2026-11-11 晚】灵敏度统一取 zoomScale 规则源：当前配置关闭密度
   // 自适应，渐隐区与紧凑区都恒为 1（一格约 10 个百分点）。保留这个调用点，
   // 开关切回 true 即恢复大图限速，无需改接线。
-  const compactZoom = isCompactZoom(zoomLevel)
-  const wheelSensitivity = wheelSensitivityForZoom(
-    zoomLevel,
-    lod.visibility.totalNodeCount,
-    lod.visibility.treeMaxDepth,
-  )
+  const compactZoom = isCompactZoomForMode(zoomMode, zoomLevel)
+  const wheelSensitivity = zoomMode === 'far'
+    ? wheelSensitivityForZoom(
+      zoomLevel,
+      lod.visibility.totalNodeCount,
+      lod.visibility.treeMaxDepth,
+    )
+    : 1
   useLayoutEffect(() => {
-    publishCanvasReadOnly(tabId, zoomLevel, hiddenNodeCount)
-  }, [tabId, zoomLevel, hiddenNodeCount])
+    if (zoomMode === 'far') publishCanvasReadOnly(tabId, zoomLevel, hiddenNodeCount)
+    else publishCanvasEditable(tabId)
+  }, [tabId, zoomLevel, hiddenNodeCount, zoomMode])
+  useLayoutEffect(() => {
+    // 卡片 / 容器 / 连线拿不到 roomKey，只读这份活跃模式决定是否降级细节。
+    useGraphUiStore.getState().setActiveZoomMode(zoomMode)
+  }, [zoomMode])
   useLayoutEffect(() => () => clearCanvasReadOnly(tabId), [tabId])
 
   // 节点/连线两个格式刷共用同一套"应用模式"视觉（光标 + 顶部提示条），但彼此互斥
@@ -278,6 +303,7 @@ export default memo(function GraphCanvas({
       data-tm-canvas-readonly-reason={readOnlyState.reason}
       data-tm-canvas-readonly-hidden={hiddenNodeCount}
       data-tm-canvas-compact={compactZoom ? 'true' : 'false'}
+      data-tm-canvas-zoom-mode={zoomMode}
       data-tm-canvas-wheel-sensitivity={wheelSensitivity.toFixed(3)}
       data-tm-canvas-zoom-percent={formatZoomPercent(zoomLevel)}
       onMouseDown={actions.handleCanvasMouseDown}
@@ -368,8 +394,8 @@ export default memo(function GraphCanvas({
 
         onMove={handleMove}
         onMoveEnd={handleMoveEnd}
-        minZoom={MIN_RAW_ZOOM}
-        maxZoom={MAX_RAW_ZOOM}
+        minZoom={zoomBounds.minRawZoom}
+        maxZoom={zoomBounds.maxRawZoom}
         defaultViewport={renderViewport}
         zoomOnDoubleClick={false}
         zoomOnScroll
@@ -425,7 +451,7 @@ export default memo(function GraphCanvas({
           effectiveProfileId={lod.effectiveProfileId}
         />
         <ViewportReturnButton tabId={tabId} />
-        <CanvasZoomBridge hostRef={containerRef} />
+        <CanvasZoomBridge hostRef={containerRef} zoomMode={zoomMode} />
         {showGrid && (
           <Background id={tabId} variant={'dots' as BackgroundVariant} gap={20} size={1} color="var(--color-canvas-grid)" />
         )}

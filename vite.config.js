@@ -30,6 +30,12 @@ export default defineConfig({
         vite: {
           build: {
             rollupOptions: {
+              // pi-coding-agent 1.7.0 是 ESM-only（37 MB、含 wasm / jiti 动态加载 /
+              // undici node:sqlite）。若被打包进 main bundle，Vite 会把 node:sqlite
+              // 「externalized for browser compatibility」并在运行时得到空壳，
+              // 主进程产物还会膨胀十几 MB。必须外置，由 electron-builder 直接带
+              // node_modules。插件会把这里与 Node builtins 合并，不会覆盖 electron。
+              external: [/^@earendil-works\//, /^typebox(\/|$)/],
               output: {
                 inlineDynamicImports: true,
               },

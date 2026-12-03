@@ -20,7 +20,7 @@
  *   - `position` / `remove` / `add` / `replace` 才是真正改图的写操作，必须拦。
  */
 import type { EdgeChange, NodeChange } from '@xyflow/react'
-import { isAtMaxZoom } from './zoomScale'
+import { isAtMaxZoom } from './zoomScale.ts'
 
 export type CanvasReadOnlyReason = 'editable' | 'zoomed-out' | 'hidden-nodes'
 

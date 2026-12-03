@@ -82,6 +82,10 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
     }
   }, [])
 
+  useEffect(() => {
+    document.documentElement.dataset.tmWindowFocused = windowState.isFocused ? 'true' : 'false'
+  }, [windowState.isFocused])
+
   useShortcut(['Escape'], () => {
     if (activeMenu) setActiveMenu(null)
   }, { scope: 'global', preventDefault: false })
@@ -192,7 +196,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
       ref={rootRef}
       data-tm-titlebar-unfocused={!windowState.isFocused ? 'true' : 'false'}
       data-tm-active-view={activeTabType ?? 'system'}
-      className={`flex items-center shrink-0 h-[var(--titlebar-height)] bg-[var(--titlebar-bg)] border-b border-[var(--color-border-subtle)] text-[var(--titlebar-text)] select-none [-webkit-app-region:drag] relative z-[3000] transition-colors ${!windowState.isFocused ? '[--titlebar-bg:var(--titlebar-bg-unfocused)] [--titlebar-text:var(--titlebar-text-unfocused)] [--titlebar-muted:var(--titlebar-muted-unfocused)]' : ''}`}
+      className="flex items-center shrink-0 h-[var(--titlebar-height)] bg-[var(--titlebar-bg)] text-[var(--titlebar-text)] select-none [-webkit-app-region:drag] relative z-[3000] transition-colors"
       onDoubleClick={(e) => {
         // Prevent double click on specific children from maximizing
         if (e.target instanceof Element && e.target.closest(`button, [role="tab"], .truncate`)) {

@@ -80,13 +80,19 @@ export const NodeDocumentPreview = memo(function NodeDocumentPreview({
   }
 
   if (entry.blocks.length === 0) {
-    return <div className={tmUI(TM_UI.hint, 'flex h-full items-center justify-center')}>暂无正文，点「编辑」开始书写</div>
+    return <div className={tmUI(TM_UI.hint, 'flex h-full items-center justify-center')}>暂无正文</div>
   }
 
   return (
     <div
       data-tm-node-body-preview=""
-      className={tmUI(TM_UI.scroll, 'nodrag nowheel pointer-events-auto h-full min-h-0 overflow-y-auto')}
+      // 不要加 nodrag：文档节点默认隐藏标题，正文铺满整张卡片，nodrag 会让
+      // xyflow 的 drag filter（hasSelector(target, '.nodrag')）判整个节点不可拖，
+      // 表现为「节点没法移动」。去掉后 pointerdown 照常冒泡到 .react-flow__node，
+      // 按住正文任意位置即可像流程图节点一样直接拖动。
+      // nowheel 必须保留：正文是固定高度 + 内部滚动，滚轮要滚预览而不是缩放画布。
+      // select-none 避免拖动手势同时选中只读文本；cursor 给「可拖」的直观提示。
+      className={tmUI(TM_UI.scroll, 'nowheel pointer-events-auto h-full min-h-0 select-none cursor-grab overflow-y-auto active:cursor-grabbing')}
       style={editorVars}
     >
       <div className={tmUI(TM_UI.nodeDocEditor, 'smart-document-content min-h-0')}>

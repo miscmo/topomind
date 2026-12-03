@@ -2946,6 +2946,32 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const rfOutput = builder.buildNodes('', mapper.roomGraphToGraphMeta(room), {}, '')
   assert.equal(rfOutput.find((n: any) => n.id === 'n-shape').data.kind, 'shape', 'buildNodes 必须把 kind 放回 node.data')
   assert.equal(rfOutput[0].type, 'knowledgeCard', '普通 / shape 节点仍统一为 knowledgeCard，容器不回归')
+
+  // NodeResizer 拖拽后的 manual 模式必须整条链路往返：漏写 widthMode/heightMode 时
+  // 磁盘里永远没有标记，重开知识库会回落 auto 尺寸，auto-size effect 还会反过来
+  // 把落盘的自定义宽高覆盖掉（用户表现：改完大小，关掉再打开就丢了）。
+  const sizedInput = [{
+    id: 'n-sized', position: { x: 4, y: 5 }, width: 340, height: 210,
+    data: {
+      label: '手动尺寸', kind: 'knowledge',
+      widthMode: 'manual', heightMode: 'manual',
+      expandedWidth: 340, expandedHeight: 210,
+    },
+  }]
+  const sizedMeta = builder.buildMetaFromNodesEdges(sizedInput, [], { zoom: 1, pan: { x: 0, y: 0 } })
+  assert.equal(sizedMeta.nodes['n-sized'].widthMode, 'manual', 'buildMetaFromNodesEdges 必须写出 widthMode')
+  assert.equal(sizedMeta.nodes['n-sized'].heightMode, 'manual', 'buildMetaFromNodesEdges 必须写出 heightMode')
+  const sizedDisk = JSON.parse(JSON.stringify(fileAdapter.convertGraphToFSB(normalizer.normalizeGraphMeta(sizedMeta), '')))
+  assert.equal(sizedDisk.children['n-sized'].widthMode, 'manual', 'widthMode 必须真的出现在 _graph.json 里')
+  assert.equal(sizedDisk.children['n-sized'].heightMode, 'manual', 'heightMode 必须真的出现在 _graph.json 里')
+  const sizedRestored = normalizer.normalizeGraphMeta(fileAdapter.convertFSBToGraph(sizedDisk, ''))
+  assert.equal(sizedRestored.nodes['n-sized'].widthMode, 'manual', '读回 normalize 不得吞掉 widthMode')
+  const sizedRoom = mapper.graphMetaToRoomGraph('', sizedRestored)
+  const sizedRf = builder.buildNodes('', mapper.roomGraphToGraphMeta(sizedRoom), {}, '')
+  assert.equal(sizedRf[0].data.widthMode, 'manual', 'buildNodes 必须把 widthMode 放回 node.data')
+  assert.equal(sizedRf[0].data.heightMode, 'manual', 'buildNodes 必须把 heightMode 放回 node.data')
+  assert.equal(sizedRf[0].width, 340, '手动宽度不得在往返中被 auto 默认值替换')
+  assert.equal(sizedRf[0].height, 210, '手动高度不得在往返中被 auto 默认值替换')
   const containerKindMeta = builder.buildMetaFromNodesEdges([
     {
       id: 'n-container', position: { x: 3, y: 4 }, width: 360, height: 240,
@@ -5169,7 +5195,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(canvasSource.includes('nodes={lod.visibleNodes as Node[]}') && canvasSource.includes('edges={lod.visibleEdges as Edge[]}'), '【P0】ReactFlow 必须消费 LOD 过滤副本')
   assert.ok(canvasSource.includes('nodes={nodes as Node[]}') && !canvasSource.includes('<CanvasMiniMap'),
     '【P0】搜索必须继续用全量节点，缩略图组件已整体下线')
-  assert.ok(canvasSource.includes('maxZoom={MAX_RAW_ZOOM}') && canvasSource.includes('minZoom={MIN_RAW_ZOOM}'), '【P0】画布缩放边界必须来自唯一规则源')
+  assert.ok(canvasSource.includes('minZoom={zoomBounds.minRawZoom}') && canvasSource.includes('maxZoom={zoomBounds.maxRawZoom}')
+    && canvasSource.includes('ZOOM_MODE_BOUNDS[zoomMode]'), '【P0】画布缩放边界必须来自唯一规则源（按模式分流）')
   assert.ok(canvasSource.includes('defaultViewport={renderViewport}'), '【P0】落盘旧默认必须经重定基后才交给 ReactFlow')
   assert.ok(canvasSource.includes('onWheelCapture={handleWheelCapture}') && canvasSource.includes('clampWheelDelta(native.deltaY)'), '【P0】滚轮必须阻尼，否则一格跳过多个 LOD 台阶')
   assert.ok(canvasSource.includes('wheelDeltaStep(anim.remaining, dt)') && canvasSource.includes('requestAnimationFrame'),
@@ -6090,8 +6117,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const bannerSource17 = await readFile(new URL('../src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx', import.meta.url), 'utf-8')
   const scaleSource17 = await readFile(new URL('../src/domain/graph/zoomScale.ts', import.meta.url), 'utf-8')
   const cssSource17 = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf-8')
-  assert.ok(canvasSource17.includes('maxZoom={MAX_RAW_ZOOM}') && canvasSource17.includes('minZoom={MIN_RAW_ZOOM}'),
-    '【100% 上限】ReactFlow 的缩放边界必须来自唯一规则源')
+  assert.ok(canvasSource17.includes('minZoom={zoomBounds.minRawZoom}') && canvasSource17.includes('maxZoom={zoomBounds.maxRawZoom}')
+    && canvasSource17.includes('ZOOM_MODE_BOUNDS[zoomMode]'),
+    '【100% 上限】ReactFlow 的缩放边界必须来自唯一规则源（按模式分流）')
   assert.ok(!canvasSource17.includes('<CanvasMiniMap') && !canvasSource17.includes('<CanvasZoomControls')
     && !canvasSource17.includes('<ZoomResetButton') && !canvasSource17.includes('<Toolbar')
     && !canvasSource17.includes('canvasSize=') && !canvasSource17.includes('ResizeObserver'),
@@ -6736,7 +6764,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !bannerSrc21.includes('Panel position=') && !menuSrc21.includes('Panel position='),
     '【顶部浮层】三行内容共用一个 Panel，顺序固定且子内容不再自包 Panel')
   assert.ok(canvasSrc21.includes('<RoomBreadcrumb tabId={tabId} />')
-    && canvasSrc21.includes('<CanvasDiagnostics') && canvasSrc21.includes('<CanvasZoomBridge hostRef={containerRef} />'),
+    && canvasSrc21.includes('<CanvasDiagnostics') && canvasSrc21.includes('<CanvasZoomBridge hostRef={containerRef} zoomMode={zoomMode} />'),
     '【顶部浮层】面包屑 / LOD 语义宿主 / 缩放语义桥都按 tab 与画布根容器接线')
 
   // 3) 面包屑只在二层或更深出现；根房间不留任何浮层。

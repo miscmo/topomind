@@ -102,7 +102,8 @@ export default memo(function GraphPageContextMenu({
   const moveToRoomLabel = targetInSelection && selectedCount > 1
     ? `移动选中 ${selectedCount} 个节点到房间…`
     : '移动到房间…'
-  // 卡片正文区（含「编辑」按钮）只在主文档指针存在时渲染，首次创建只能靠右键这个常驻入口。
+  // 卡片正文区只在主文档指针存在时渲染，且默认不展示卡片标题与编辑按钮；
+  // 首次创建与再次编辑都只能靠右键这个常驻入口。
   const primaryDocumentId = nodesMap.get(targetId ?? '')?.data?.primaryDocumentId
   const editNodeBodyLabel = typeof primaryDocumentId === 'string' && primaryDocumentId.length > 0
     ? '编辑节点正文'
@@ -237,7 +238,7 @@ export default memo(function GraphPageContextMenu({
     },
     {
       // 常驻入口：无论节点有没有主文档都可见。首次点击懒创建并写回 _graph.json，
-      // 之后卡片上会出现正文区与「编辑」按钮，两者共用同一个 ensureNodeBodyForNode。
+      // 之后卡片上出现只读正文区（默认无标题、无编辑按钮），共用同一个 ensureNodeBodyForNode。
       label: editNodeBodyLabel,
       icon: <Pencil className="w-4 h-4" />,
       action: () => {

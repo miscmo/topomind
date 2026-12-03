@@ -1,6 +1,7 @@
 import { normalizeStyleConfig } from '../../domain/style/normalizeStyleConfig.ts'
 import { normalizeEdgeRelationDefinitions } from '../../domain/graph/edgeRelations.ts'
 import { normalizeRoomProfiles } from '../../domain/graph/graphProfiles.ts'
+import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes.ts'
 import type { VaultConfig } from './types'
 
 export function normalizeConfig(configRaw: unknown): VaultConfig {
@@ -29,6 +30,8 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     showEdgeRelationLabels: typeof c.showEdgeRelationLabels === 'boolean' ? c.showEdgeRelationLabels : true,
     // 房间图型必须显式重建：normalizeConfig 会丢弃所有未列出的字段（字段白名单铁律）。
     roomProfiles: normalizeRoomProfiles(c.roomProfiles),
+    // 房间缩放模式同理：漏列会让 UI 切换生效但 _config.json 读回来凭空消失。
+    roomZoomModes: normalizeRoomZoomModes(c.roomZoomModes),
     kbCovers,
     kbCoverOffsets,
     kbOrder,

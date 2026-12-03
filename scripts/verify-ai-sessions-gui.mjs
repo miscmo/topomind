@@ -24,15 +24,27 @@ const PROFILE = path.join(ROOT, 'profile')
 const KB_NAME = '会话冒烟库'
 const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
 const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
-const SESSIONS_FILE = path.join(WORKDIR, '.topomind', 'ai', 'sessions.json')
+// 阶段 2B：会话真源是 pi JSONL，列表元数据在 sessions-index.json，
+// 正文 append-only 落在同目录的 *.jsonl。旧 sessions.json 只作历史归档。
+const SESSION_DIR = path.join(WORKDIR, '.topomind', 'ai', 'pi-sessions')
+const SESSION_INDEX = path.join(SESSION_DIR, 'sessions-index.json')
 const MARKER = '持久化验证标记-42'
 
 const results = []
 const pageErrors = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const readSessions = () => (fs.existsSync(SESSIONS_FILE)
-  ? JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'))
-  : { sessions: [] })
+const readSessions = () => {
+  const index = fs.existsSync(SESSION_INDEX)
+    ? JSON.parse(fs.readFileSync(SESSION_INDEX, 'utf8'))
+    : { sessions: [] }
+  const bodies = fs.existsSync(SESSION_DIR)
+    ? fs.readdirSync(SESSION_DIR)
+      .filter((name) => name.endsWith('.jsonl'))
+      .map((name) => fs.readFileSync(path.join(SESSION_DIR, name), 'utf8'))
+      .join('\n')
+    : ''
+  return { sessions: Array.isArray(index.sessions) ? index.sessions : [], bodies }
+}
 
 function check(name, ok, detail = '') {
   results.push({ name, ok: !!ok, detail: String(detail) })
@@ -188,7 +200,7 @@ async function messagesCleared(page) {
 
 async function main() {
   setupWorkDir()
-  check('隔离测试库构造完成', fs.existsSync(GRAPH_FILE) && !fs.existsSync(SESSIONS_FILE))
+  check('隔离测试库构造完成', fs.existsSync(GRAPH_FILE) && !fs.existsSync(SESSION_INDEX))
   if (await cdpReachable()) {
     throw new Error(`CDP 端口 ${PORT} 已被占用，请换 TOPOMIND_AI_SESSIONS_CDP_PORT 后重跑`)
   }
@@ -201,10 +213,10 @@ async function main() {
   try {
     check('进入工作空间', await enterWorkspace(page))
     check('打开 AI 会话面板', await openAgentPanel(page))
-    check('首次进入自动建一条空会话并写入 sessions.json',
+    check('首次进入自动建一条空会话并写入 pi 会话索引',
       await waitFor(page, () => document.querySelector('[data-tm-ai-session-current]')?.textContent === '新会话'
         && document.querySelector('[data-tm-ai-session-count]')?.textContent === '1')
-      && fs.existsSync(SESSIONS_FILE))
+      && fs.existsSync(SESSION_INDEX))
 
     check('P4-T 顶部单行 tab 栏：1 个激活 tab，右侧折叠按钮固定在 tab 栏右边',
       await waitFor(page, () => {
@@ -221,9 +233,9 @@ async function main() {
     check('用户消息进入当前会话', await messagesHasMarker(page))
     await sleep(1400)
     const afterSend = readSessions()
-    check('对话正文自动落盘，标题派生自首条提问',
+    check('对话正文自动落盘到 pi JSONL，标题派生自首条提问',
       afterSend.sessions.length === 1
-      && JSON.stringify(afterSend.sessions[0].messages).includes(MARKER)
+      && afterSend.bodies.includes(MARKER)
       && afterSend.sessions[0].title.includes(MARKER),
       JSON.stringify({ count: afterSend.sessions.length, title: afterSend.sessions[0]?.title }))
 

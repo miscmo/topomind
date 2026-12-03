@@ -1284,3 +1284,639 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+/* ===== Pi 会话树只读窗口 =====
+   几何 / header / tab / footer 复用 .tm-ai-settings-*：会话树与 AI 设置互斥，
+   共占同一块画布覆盖层，因此窗口根不再另造一套 z-index 与背景。
+   下面只定义树视图自身的结构，颜色一律取 tokens.css 语义变量。
+
+   布局要点：会话 = 一条主线链表 + 若干挂在分叉点上的旁路链表。主线
+   railDepth 恒 0、永不断开、零折叠控件；只有分叉点带折叠控件，旁路才缩进。
+   旁路头行用 ::before/::after 画一条从主线竖轨分出的横向树杈，多条旁路
+   即形成「父 → N 个分叉头」的形状；--tm-tree-rail-indent 由组件按层级给出。 */
+.tm-session-tree-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--color-border-light);
+  background: var(--color-bg-app);
+}
+
+.tm-session-tree-stat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  padding: 2px var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+}
+
+.tm-session-tree-stat-value {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-session-tree-stat-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.tm-session-tree-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-shrink: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--color-border-light);
+  background: var(--color-surface);
+}
+
+.tm-session-tree-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius-pill);
+  background: var(--color-bg-muted);
+}
+
+.tm-session-tree-filter {
+  padding: 2px var(--space-sm);
+  border: 0;
+  border-radius: var(--control-radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tm-session-tree-filter:hover { background: var(--color-hover-bg); color: var(--color-text-primary); }
+.tm-session-tree-filter:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.tm-session-tree-filter[data-tm-tree-filter-active="true"] {
+  background: var(--color-surface);
+  color: var(--color-accent);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.tm-session-tree-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tm-session-tree-list {
+  flex: 0 0 52%;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-sm) var(--space-xs);
+  border-right: 1px solid var(--color-border-light);
+  background: var(--color-bg-app);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
+.tm-session-tree-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-xs);
+  width: 100%;
+  min-width: 0;
+  padding-left: var(--space-sm);
+  padding-right: var(--space-sm);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tm-session-tree-row:focus-visible { outline: none; }
+.tm-session-tree-row:focus-visible .tm-session-tree-row-main { box-shadow: var(--shadow-focus-ring); }
+
+.tm-session-tree-rail {
+  position: relative;
+  flex: 0 0 22px;
+  align-self: stretch;
+}
+
+.tm-session-tree-rail::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
+}
+
+.tm-session-tree-rail[data-tm-tree-in-path="false"]::before {
+  background: transparent;
+  border-left: 1px dashed var(--color-border-strong);
+}
+
+.tm-session-tree-dot {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border: 2px solid var(--color-surface);
+  border-radius: var(--control-radius-pill);
+  background: var(--color-border-strong);
+  box-sizing: border-box;
+}
+
+.tm-session-tree-dot[data-tm-tree-tone="user"] { background: var(--color-accent); }
+.tm-session-tree-dot[data-tm-tree-tone="assistant"] { background: var(--color-success); }
+.tm-session-tree-dot[data-tm-tree-tone="tool"] { background: var(--color-warning); }
+.tm-session-tree-dot[data-tm-tree-tone="state"] { background: var(--color-danger); }
+.tm-session-tree-dot[data-tm-tree-tone="meta"] { background: var(--color-border-strong); }
+
+.tm-session-tree-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 3px 0;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.tm-session-tree-row:hover .tm-session-tree-row-main { border-color: var(--color-border-strong); }
+.tm-session-tree-row[aria-selected="true"] .tm-session-tree-row-main {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  box-shadow: var(--shadow-sm);
+}
+
+.tm-session-tree-row[data-tm-tree-dimmed="true"] .tm-session-tree-row-main {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tm-session-tree-row[data-tm-tree-compact="true"] .tm-session-tree-row-main {
+  padding: 1px var(--space-sm);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tm-session-tree-row[data-tm-tree-compact="true"]:hover .tm-session-tree-row-main {
+  background: var(--color-hover-bg);
+}
+
+.tm-session-tree-row[data-tm-tree-in-path="false"] .tm-session-tree-preview {
+  color: var(--color-text-muted);
+}
+
+.tm-session-tree-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tm-session-tree-kind {
+  flex-shrink: 0;
+  padding: 1px var(--space-xs);
+  border-radius: var(--control-radius);
+  background: var(--color-bg-muted);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.tm-session-tree-kind[data-tm-tree-tone="user"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.tm-session-tree-preview {
+  display: -webkit-box;
+  min-width: 0;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.tm-session-tree-row[data-tm-tree-compact="true"] .tm-session-tree-preview {
+  margin-top: 0;
+  -webkit-line-clamp: 1;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* 折叠控件只出现在分叉点与旁路头；单链上没有任何按钮。 */
+.tm-session-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.tm-session-tree-toggle:hover {
+  background: var(--color-hover-bg);
+  color: var(--color-accent);
+}
+
+.tm-session-tree-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus-ring);
+}
+
+.tm-session-tree-tag {
+  flex-shrink: 0;
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--control-radius-pill);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.tm-session-tree-tag[data-tm-tree-tag="fork"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+/* 旁路区：主线竖轨之外另起一条平行竖轨（与 .tm-session-tree-rail 的虚线重合，
+   这里用 2px 实线压住它），头行再用一条横线从父节点分出。多个头行就构成
+   「父 → N 个分叉头」的树杈形状，缩进量由 --tm-tree-rail-indent 给出。 */
+.tm-session-tree-side { position: relative; }
+
+.tm-session-tree-side::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--space-sm) + 10px + var(--tm-tree-rail-indent, 0px));
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid var(--color-border-strong);
+}
+
+.tm-session-tree-side[data-tm-tree-side-head="true"]::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--space-sm) + 10px);
+  top: 50%;
+  width: var(--tm-tree-rail-indent, 22px);
+  border-top: 2px solid var(--color-border-strong);
+}
+
+/* 分叉点本身也要一眼可辨：左侧描边用主色，与「N 条旁路」徽标呼应。 */
+.tm-session-tree-row[data-tm-ai-tree-fork]:not([data-tm-ai-tree-fork=""]) .tm-session-tree-row-main {
+  border-left-color: var(--color-accent);
+}
+
+/* 「查看更多」贴在旁路区末尾，缩进与所属旁路一致。 */
+.tm-session-tree-more {
+  display: flex;
+  align-items: center;
+  padding: var(--space-xs) 0;
+}
+
+.tm-session-tree-more > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-left: 22px;
+  font-size: var(--font-size-xs);
+}
+
+.tm-session-tree-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-md);
+  background: var(--color-surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
+.tm-session-tree-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  min-height: 100%;
+  padding: var(--space-xl);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.tm-session-tree-empty > strong {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.tm-session-tree-detail-group {
+  margin: var(--space-md) 0 var(--space-xs);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.tm-session-tree-quote {
+  max-height: 180px;
+  margin: var(--space-sm) 0;
+  padding: var(--space-sm) var(--space-md);
+  overflow: auto;
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0 var(--control-radius) var(--control-radius) 0;
+  background: var(--color-bg-app);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tm-session-tree-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+  border-bottom: 1px solid var(--color-border-light);
+  font-size: var(--font-size-sm);
+}
+
+.tm-session-tree-field > :first-child { color: var(--color-text-muted); }
+.tm-session-tree-field > :last-child { min-width: 0; overflow-wrap: anywhere; }
+
+.tm-session-tree-json {
+  margin: var(--space-sm) 0 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--control-radius);
+  background: var(--color-bg-app);
+  color: var(--color-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tm-session-tree-raw-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.tm-session-tree-raw {
+  margin: var(--space-sm) 0 0;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--font-size-xs);
+}
+
+.tm-session-tree-rawline {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: 3px var(--space-sm);
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  line-height: 1.7;
+}
+
+.tm-session-tree-rawline:last-child { border-bottom: 0; }
+.tm-session-tree-rawline:hover { background: var(--color-hover-bg); }
+
+.tm-session-tree-rawline > :first-child {
+  flex-shrink: 0;
+  min-width: 28px;
+  color: var(--color-text-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.tm-session-tree-rawline > :last-child { min-width: 0; overflow-wrap: anywhere; }
+
+/* ===== 分支图（lane / git graph）视图 =====
+   与上面的时间线并列呈现：行 = 写盘顺序，列 = 仍活着的分支。轨道与卡片分居，
+   卡片行由纯函数算出的 top/height 绝对定位，SVG 覆盖层只画圆点与折线。
+   固定行高两档（当前路径完整 / 其余压成细条），因此不需量 DOM、不需虚拟滚动。
+   颜色全部按 segment 轮换语义 token；状态由 data 属性驱动，组件不写字面色值。 */
+.tm-session-tree-lane {
+  flex: 0 0 52%;
+  min-width: 0;
+  overflow: auto;
+  border-right: 1px solid var(--color-border-light);
+  background: var(--color-bg-app);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
+.tm-session-tree-lane-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.tm-session-tree-lane-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--control-radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-session-tree-lane-stage {
+  position: relative;
+  min-width: 0;
+  margin: var(--space-sm) var(--space-xs);
+}
+
+.tm-session-tree-lane-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.tm-session-tree-lane-svg path {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tm-session-tree-lane-svg path[data-tm-lane-kind="tick"] {
+  stroke-width: 1;
+  opacity: 0.4;
+}
+
+.tm-session-tree-lane-svg path[data-tm-lane-kind="elbow"] { opacity: 0.9; }
+.tm-session-tree-lane-svg path[data-tm-lane-active="false"] { opacity: 0.55; }
+.tm-session-tree-lane-svg path[data-tm-lane-kind="tick"][data-tm-lane-active="false"] { opacity: 0.2; }
+
+.tm-session-tree-lane-svg path[data-tm-lane-segment="0"] { stroke: var(--color-accent); }
+.tm-session-tree-lane-svg path[data-tm-lane-segment="1"] { stroke: var(--color-success); }
+.tm-session-tree-lane-svg path[data-tm-lane-segment="2"] { stroke: var(--color-warning); }
+.tm-session-tree-lane-svg path[data-tm-lane-segment="3"] { stroke: var(--color-danger); }
+.tm-session-tree-lane-svg path[data-tm-lane-segment="4"] { stroke: var(--color-edge-depend); }
+
+.tm-session-tree-lane-dot {
+  fill: var(--color-surface);
+  stroke: var(--color-border-strong);
+  stroke-width: 2;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.tm-session-tree-lane-dot[data-tm-lane-active="true"] {
+  fill: var(--color-accent);
+  stroke: var(--color-surface);
+}
+
+.tm-session-tree-lane-dot[data-tm-lane-segment="0"] { stroke: var(--color-accent); }
+.tm-session-tree-lane-dot[data-tm-lane-segment="1"] { stroke: var(--color-success); }
+.tm-session-tree-lane-dot[data-tm-lane-segment="2"] { stroke: var(--color-warning); }
+.tm-session-tree-lane-dot[data-tm-lane-segment="3"] { stroke: var(--color-danger); }
+.tm-session-tree-lane-dot[data-tm-lane-segment="4"] { stroke: var(--color-edge-depend); }
+
+.tm-session-tree-lane-dot[data-tm-lane-active="true"][data-tm-lane-segment="1"] { fill: var(--color-success); }
+.tm-session-tree-lane-dot[data-tm-lane-active="true"][data-tm-lane-segment="2"] { fill: var(--color-warning); }
+.tm-session-tree-lane-dot[data-tm-lane-active="true"][data-tm-lane-segment="3"] { fill: var(--color-danger); }
+.tm-session-tree-lane-dot[data-tm-lane-active="true"][data-tm-lane-segment="4"] { fill: var(--color-edge-depend); }
+
+.tm-session-tree-lane-dot[data-tm-lane-dimmed="true"] { opacity: 0.3; }
+
+.tm-session-tree-lane-card {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-left: 3px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.tm-session-tree-lane-card:hover { border-color: var(--color-border-strong); }
+.tm-session-tree-lane-card[data-tm-lane-selected="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  box-shadow: var(--shadow-sm);
+}
+.tm-session-tree-lane-card[data-tm-lane-dimmed="true"] { opacity: 0.35; }
+.tm-session-tree-lane-card[data-tm-lane-matched="true"] { box-shadow: var(--shadow-focus-ring); }
+.tm-session-tree-lane-card[data-tm-lane-segment="0"] { border-left-color: var(--color-accent); }
+.tm-session-tree-lane-card[data-tm-lane-segment="1"] { border-left-color: var(--color-success); }
+.tm-session-tree-lane-card[data-tm-lane-segment="2"] { border-left-color: var(--color-warning); }
+.tm-session-tree-lane-card[data-tm-lane-segment="3"] { border-left-color: var(--color-danger); }
+.tm-session-tree-lane-card[data-tm-lane-segment="4"] { border-left-color: var(--color-edge-depend); }
+
+.tm-session-tree-lane-card .tm-session-tree-preview {
+  flex: 1 1 auto;
+  margin: 0;
+  -webkit-line-clamp: 1;
+}
+
+.tm-session-tree-lane-card[data-tm-lane-active="true"] .tm-session-tree-preview {
+  -webkit-line-clamp: 2;
+}
+
+.tm-session-tree-lane-card:not([data-tm-lane-active="true"]) .tm-session-tree-row-meta { display: none; }
+
+.tm-session-tree-lane-card[data-tm-lane-head="true"] .tm-session-tree-kind {
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.tm-session-tree-raw-kind {
+  flex-shrink: 0;
+  min-width: 56px;
+  padding: 0 var(--space-xs);
+  border-radius: var(--control-radius);
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tm-session-tree-raw-kind[data-tm-tree-tone="user"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.tm-session-tree-rawline [data-tm-tree-json-token="key"] { color: var(--color-accent); }
+.tm-session-tree-rawline [data-tm-tree-json-token="string"] { color: var(--color-text-primary); }
+.tm-session-tree-rawline [data-tm-tree-json-token="number"] { color: var(--color-warning); }
+.tm-session-tree-rawline [data-tm-tree-json-token="literal"] { color: var(--color-text-muted); }
+
+.tm-session-tree-mark {
+  padding: 0 1px;
+  border-radius: var(--control-radius);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}

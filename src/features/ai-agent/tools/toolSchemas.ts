@@ -10,6 +10,7 @@
  */
 
 import { DOCUMENT_BLOCK_TYPES } from '../patch/agentPatchTypes'
+import { CARDSPEC_LAYOUTS } from '../../documents/CardSpecDocument/cardSpecTypes'
 
 type Schema = Record<string, unknown>
 
@@ -55,10 +56,20 @@ const POSITION: Schema = OBJ({
   y: NUMBER('画布 y 坐标'),
 }, ['x', 'y'])
 
-/** CardSpec 的最小结构：具体组件由 normalizeCardSpecContent 二次校验。 */
+/**
+ * CardSpec 的最小结构：具体组件由 normalizeCardSpecContent 二次校验。
+ *
+ * 阶段 2B：pi-agent-core 的 validateToolArguments() 会拿这份 JSON Schema 严格校验
+ * 模型产出的 arguments。OBJ 是 additionalProperties:false，任何没在这里声明的字段
+ * 都会让工具执行直接失败（旧自研链路不校验，所以 CARD_SPEC 漏掉 layout 一直没暴露）。
+ * 因此这里必须与 CardSpecContent 的字段对齐：layout 是 normalizeCardSpecContent
+ * 真正消费的枚举字段，schema / metadata 也会由模型带出来。
+ */
 const CARD_SPEC: Schema = OBJ({
+  schema: S('文档 schema 标识', 128),
   version: NUMBER('CardSpec 版本'),
   title: S('卡片标题', 200),
+  layout: { type: 'string', enum: [...CARDSPEC_LAYOUTS], description: '卡片布局：stack 或 grid' },
   components: {
     type: 'array',
     description: '组件列表（禁止 html 类型）',
@@ -66,6 +77,7 @@ const CARD_SPEC: Schema = OBJ({
     items: { type: 'object' },
   },
   theme: { type: 'object', description: '主题 token 引用' },
+  metadata: { type: 'object', description: '生成元信息，由写链路覆写，不信任模型输入' },
 }, ['components'])
 
 export interface ToolSchemaEntry {

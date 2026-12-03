@@ -1,28 +1,24 @@
 /**
- * AI 网关的渲染侧 IPC 封装（P0）。
+ * AI 相关主进程能力的渲染侧 IPC 封装（阶段 2B 瘦身）。
  *
  * 与 fs-backend.ts 同构：业务代码只通过这里访问 window.electronAPI，
  * 不直接碰 IPC、更不能在渲染进程里 fetch 外部模型端点（生产 CSP 禁止）。
- * 流式结果由主进程 webContents.send 推送，用订阅而非 invoke 接收。
+ *
+ * 阶段 2B 后自研 SSE 网关 / 渲染层工具循环 / sessions.json store 已物理删除：
+ *  - 对话流式事件 → `pi-backend.ts` 的 `subscribePiEvent`；
+ *  - 工具反向请求 → `pi-backend.ts` 的 `subscribePiToolRequest`；
+ *  - 历史会话真源 → `pi-backend.ts` 的 `piSessions`（pi JSONL）；
+ *  - 启动 / 停止 → `startPiRun` / `abortPiRun`。
+ *
+ * 本文件只保留与引擎无关的 4 类通道：配置、密钥测试、Agent 定义、本地 RAG 索引。
  */
 import type { ElectronAPI } from '../types/electron-api'
 import type {
-  AiChatAgentPayload,
-  AiChunkEvent,
   AiConfigPatch,
-  AiDoneEvent,
-  AiErrorEvent,
   AiIndexQuery,
   AiIndexResult,
   AiPublicConfig,
-  AiSessionDeleteResult,
-  AiSessionListResult,
-  AiSessionRecord,
-  AiSessionSummary,
-  AiStartResult,
   AiTestResult,
-  AiToolDefinition,
-  AiWireMessage,
 } from './ai-types'
 
 const getApi = (): ElectronAPI | null => {
@@ -52,7 +48,7 @@ export function saveAiConfig(patch: AiConfigPatch): Promise<AiPublicConfig> {
 
 /** P5：可指定要测试的模型 id；不传时主进程测全局默认模型。 */
 export function testAiConnection(modelId?: string): Promise<AiTestResult> {
-  return invoke<AiTestResult>('ai:chat:test', modelId ?? '')
+  return invoke<AiTestResult>('pi:agent:test', modelId ?? '')
 }
 
 /**
@@ -69,79 +65,9 @@ export function saveAiAgentConfig<T = unknown>(config: T): Promise<T> {
 }
 
 /**
- * P4-S：历史会话持久化，落 <workDir>/.topomind/ai/sessions.json。
- * 与 agents.json 同属主进程文件，渲染层不读盘、不碰 localStorage 正文；
- * 会话正文不经过任何日志通道（§15.4 / C10 / C15）。
- */
-export function listAiSessions(): Promise<AiSessionListResult> {
-  return invoke<AiSessionListResult>('ai:sessions:list')
-}
-
-export function getAiSession(id: string): Promise<AiSessionRecord | null> {
-  return invoke<AiSessionRecord | null>('ai:sessions:get', id)
-}
-
-export function upsertAiSession(record: AiSessionRecord): Promise<AiSessionSummary> {
-  return invoke<AiSessionSummary>('ai:sessions:upsert', record)
-}
-
-export function deleteAiSession(id: string): Promise<AiSessionDeleteResult> {
-  return invoke<AiSessionDeleteResult>('ai:sessions:delete', id)
-}
-
-/** P2：tools 为该 Agent 允许的工具子集快照，一轮会话内固定，不随配置变更。 */
-export function startAiChat(
-  taskId: string,
-  messages: AiWireMessage[],
-  agent?: AiChatAgentPayload,
-  tools?: readonly AiToolDefinition[],
-  /** S3：子调用登记父任务，主进程 cancel 时级联 abort 所有后代。 */
-  parentTaskId?: string,
-  /** P5：无 agent 场景的顶层兜底；正常链路的 modelId 已在 agent payload 里快照。 */
-  modelId?: string,
-): Promise<AiStartResult> {
-  return invoke<AiStartResult>('ai:chat:start', {
-    taskId,
-    messages,
-    ...(agent ? { agent } : {}),
-    ...(tools && tools.length > 0 ? { tools } : {}),
-    ...(parentTaskId ? { parentTaskId } : {}),
-    ...(modelId ? { modelId } : {}),
-  })
-}
-
-/**
  * P3 / D：本地简版 RAG 检索。主进程惰性建 / 增量重建索引，只读写
  * `.topomind/ai-index/`；渲染层不直接读盘、不直连外部检索服务。
  */
 export function queryAiIndex(request: AiIndexQuery): Promise<AiIndexResult> {
   return invoke<AiIndexResult>('ai:index:query', request)
-}
-
-export function cancelAiChat(taskId: string): void {
-  const api = getApi()
-  if (api && typeof api.send === 'function') api.send('ai:chat:cancel', taskId)
-}
-
-type AiEventName = 'chunk' | 'done' | 'error'
-
-/**
- * 订阅主进程推送的流式事件，返回取消订阅函数。
- * 组件卸载时必须调用，否则 preload 的 WeakMap 会一直持有回调。
- */
-export function subscribeAiEvent<T extends AiEventName>(
-  event: T,
-  handler: (payload: T extends 'chunk' ? AiChunkEvent : T extends 'done' ? AiDoneEvent : AiErrorEvent) => void,
-): () => void {
-  const api = getApi()
-  if (!api || typeof api.on !== 'function' || typeof api.off !== 'function') return () => undefined
-  const channel = `ai:chat:${event}`
-  const listener = ((...args: unknown[]) => {
-    const payload = args[0]
-    if (payload && typeof payload === 'object') {
-      handler(payload as never)
-    }
-  }) as (...args: unknown[]) => void
-  api.on(channel, listener)
-  return () => api.off(channel, listener)
 }

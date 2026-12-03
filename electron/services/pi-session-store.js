@@ -1,0 +1,704 @@
+/**
+ * pi-coding-agent 会话真源（主进程，阶段 1）。
+ *
+ * 用户 2026-12-02 拍板：会话真源从 <workDir>/.topomind/ai/sessions.json
+ * 迁到 pi 的 JSONL 树。本文件是**唯一适配层**：
+ *  - 磁盘格式完全交给 pi 的 SessionManager（create / open / list / appendSessionInfo /
+ *    appendMessage），不手写第二套 JSONL schema；
+ *  - 对外仍返回与旧 ai-session-store.js（2B 已删除）同构的 AiSessionRecord / AiSessionSummary，
+ *    因此 agentSessionListStore / AgentSessionTabs / SessionHistory / AgentQuestionRail
+ *    零改动 —— 只把 backend 换成 pi-backend 的门面即可；
+ *  - 消息 id 由 entry.timestamp 生成 `${role}-<base36 时间>-<短哈希>`，让
+ *    AgentQuestionRail.timeFromMessageId() 的 base36 解析继续生效，无需给 JSONL 加字段。
+ *
+ * 与旧 store 的语义差异（刻意为之）：
+ *  - pi JSONL 是 append-only。渲染层 debounce 的整篇 upsert 在这里被降成
+ *    「写元数据索引 + 去重写标题 + 补写 JSONL 里尚缺的 user 消息」，
+ *    **不整篇覆盖消息**；assistant 正文 / toolResult 一律由 AgentSession 自己
+ *    append，渲染层快照里的提示气泡 / notice 不会污染真源；
+ *  - 只补 user 消息是无 Key 降级路径的必要条件：`AgentPanel.sendText` 发现
+ *    没 Key 会直接 fail 而不启动 pi，此时快照里的新提问只能由本文件落盘，
+ *    否则「第一条问题之后的所有追问」在切会话 / 重开软件后凭空消失；
+ *  - toolResult / model_change / compaction / usage 等条目保留在 JSONL 里供 pi
+ *    还原上下文与分支，但投影给 UI 时只取 user / assistant 文本；
+ *  - 会话正文不进日志（C10 / C15），IPC 调用本身由 preload 单点审计覆盖。
+ *
+ * 目录：<workDir>/.topomind/ai/pi-sessions 下的 JSONL，按工作目录隔离。
+ * sessions.json 保留不删：阶段 1 首次进入时一次性导入，此后只作历史归档（2B 已无回退引擎）。
+ */
+import nodeFs from 'node:fs'
+import nodePath from 'node:path'
+
+const SESSION_SCHEMA = 'topomind.ai-session-file'
+const SESSION_VERSION = 1
+const SESSION_DIR_NAME = 'pi-sessions'
+const LEGACY_FILE = 'sessions.json'
+const INDEX_FILE = 'sessions-index.json'
+const MIGRATED_MARK = '.migrated'
+
+const LIMITS = Object.freeze({
+  maxSessions: 60,
+  maxMessages: 100,
+  messageContentMax: 12000,
+  titleMax: 60,
+  idMax: 100,
+})
+
+const ID_PATTERN = /^[A-Za-z0-9._-]{1,100}$/
+const ENTRY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/
+const ROLES = new Set(['user', 'assistant'])
+const REASONING_MODES = new Set(['off', 'on', 'auto'])
+
+/** 会话树只读快照的载荷上限：窗口打开 / settled 刷新时才拉一次，正文一律不进日志。 */
+const TREE_LIMITS = Object.freeze({
+  maxNodes: 1200,
+  previewMax: 160,
+  rawLinesMax: 500,
+  rawLineMax: 2000,
+  rawBytesMax: 240000,
+  entryCharsMax: 120000,
+  stringFieldMax: 4000,
+})
+
+function clipText(value, max) {
+  const text = typeof value === 'string' ? value : ''
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function safeNumber(value) {
+  const num = Number(value)
+  return Number.isFinite(num) ? num : undefined
+}
+
+/**
+ * 把任意 SessionEntry 压成「一行可读摘要 + 少量结构化元数据」。
+ * 长正文（尤其 toolResult）绝不整篇过 IPC：只给字符数 / 行数与一小段预览。
+ */
+function describeEntry(entry) {
+  const result = { type: typeof entry?.type === 'string' ? entry.type : 'unknown', preview: '', chars: 0 }
+  if (!entry || typeof entry !== 'object') return result
+  try { result.chars = JSON.stringify(entry).length } catch { result.chars = 0 }
+  const oneLine = (value) => clipText(String(value ?? '').replace(/\s+/g, ' ').trim(), TREE_LIMITS.previewMax)
+
+  switch (entry.type) {
+    case 'message': {
+      const message = entry.message ?? {}
+      if (typeof message.role === 'string') result.role = message.role
+      const text = messageText(message.content)
+      if (message.role === 'toolResult') {
+        const lines = text ? text.split('\n').length : 0
+        result.preview = `工具结果 · ${text.length} 字符 / ${lines} 行${text ? ` · ${oneLine(text).slice(0, 80)}` : ''}`
+      } else {
+        result.preview = oneLine(text) || oneLine(JSON.stringify(message.content ?? ''))
+      }
+      const usage = message.usage
+      if (usage && typeof usage === 'object') {
+        const tokens = safeNumber(usage.totalTokens)
+        const cost = safeNumber(usage.cost?.total)
+        if (tokens !== undefined) result.tokens = tokens
+        if (cost !== undefined) result.cost = cost
+      }
+      if (typeof message.stopReason === 'string') result.stopReason = message.stopReason
+      if (typeof message.model === 'string') result.model = clipText(message.model, 60)
+      if (Array.isArray(message.content)) {
+        const calls = message.content
+          .filter((part) => part && (part.type === 'toolCall' || part.type === 'tool_use'))
+          .map((part) => clipText(part.name ?? part.toolName ?? '', 60))
+          .filter(Boolean)
+        if (calls.length > 0) result.toolCalls = calls
+      }
+      break
+    }
+    case 'compaction':
+      result.preview = `上下文压缩 · ${oneLine(entry.summary)}`
+      result.firstKeptEntryId = clipText(entry.firstKeptEntryId, 200)
+      break
+    case 'branch_summary':
+      result.preview = `分支摘要 · ${oneLine(entry.summary)}`
+      break
+    case 'model_change':
+      result.preview = `模型切换 · ${oneLine(`${entry.provider ?? ''}/${entry.modelId ?? ''}`)}`
+      break
+    case 'thinking_level_change':
+      result.preview = `思考级别 · ${oneLine(entry.thinkingLevel)}`
+      break
+    case 'usage':
+      result.preview = `用量 · ${oneLine(entry.kind)} · ${oneLine(entry.provider)}/${oneLine(entry.model)}`
+      result.tokens = safeNumber(entry.usage?.totalTokens)
+      result.cost = safeNumber(entry.usage?.cost?.total)
+      break
+    case 'session_info':
+      result.preview = `会话信息 · ${oneLine(entry.name) || '(无标题)'}`
+      break
+    case 'label':
+      result.preview = `标记 · ${oneLine(entry.label) || '(已清除)'} → ${oneLine(entry.targetId)}`
+      break
+    case 'context_edit':
+      result.preview = `上下文编辑 · ${oneLine(entry.targetId)}${entry.replacement ? '' : ' (忽略)'}`
+      break
+    case 'custom':
+      result.preview = `自定义 · ${oneLine(entry.customType)}`
+      break
+    case 'custom_message':
+      result.preview = `自定义消息 · ${oneLine(entry.customType)}`
+      break
+    default:
+      result.preview = oneLine(JSON.stringify(entry))
+      break
+  }
+  return result
+}
+
+/** 递归裁剪长字符串，保证传给 renderer 的原始 JSON 始终是合法、可展开的结构。 */
+function clipJsonValue(value, maxLen, depth = 0) {
+  if (typeof value === 'string') {
+    return value.length > maxLen ? `[已截断 ${value.length} 字符] ${value.slice(0, 200)}` : value
+  }
+  if (depth > 12) return '[已截断：层级过深]'
+  if (Array.isArray(value)) return value.slice(0, 200).map((item) => clipJsonValue(item, maxLen, depth + 1))
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value)) out[key] = clipJsonValue(item, maxLen, depth + 1)
+    return out
+  }
+  return value
+}
+
+function compact(obj) {
+  const out = {}
+  for (const [key, value] of Object.entries(obj)) {
+    // 保留 null：根节点的 parentId 必须是 null，删掉会让树形语义退化成「字段缺失」。
+    if (value !== undefined) out[key] = value
+  }
+  return out
+}
+
+/** 磁盘 JSONL 原文（逐行、逐行截断、总量封顶），只给「原始 JSONL」只读视图用。 */
+function readRawLines(filePath) {
+  if (!filePath) return { lines: [], truncated: false }
+  let all
+  try {
+    all = nodeFs.readFileSync(filePath, 'utf8').split(/\r?\n/).filter((line) => line.trim())
+  } catch {
+    return { lines: [], truncated: false }
+  }
+  const lines = []
+  let bytes = 0
+  for (const line of all.slice(0, TREE_LIMITS.rawLinesMax)) {
+    const clipped = clipText(line, TREE_LIMITS.rawLineMax)
+    bytes += clipped.length
+    if (bytes > TREE_LIMITS.rawBytesMax) break
+    lines.push(clipped)
+  }
+  return { lines, truncated: all.length > lines.length }
+}
+
+function projectTreeNode(node, ctx, depth) {
+  if (!node || ctx.count >= TREE_LIMITS.maxNodes) {
+    ctx.truncated = true
+    return null
+  }
+  ctx.count += 1
+  ctx.maxDepth = Math.max(ctx.maxDepth, depth)
+  const entry = node.entry ?? {}
+  const id = typeof entry.id === 'string' ? entry.id : ''
+  const children = Array.isArray(node.children) ? node.children : []
+  if (children.length > 1) ctx.branchPoints += 1
+  const projected = compact({
+    ...describeEntry(entry),
+    id,
+    parentId: typeof entry.parentId === 'string' ? entry.parentId : null,
+    timestamp: typeof entry.timestamp === 'string' ? entry.timestamp : '',
+    depth,
+    label: typeof node.label === 'string' ? node.label : undefined,
+    childCount: children.length,
+    inPath: ctx.branchIds.has(id),
+    isLeaf: id === ctx.leafId,
+    // getEntries() 就是 append-only 的写盘顺序；lane 视图按它排行序，比 timestamp
+    // 可靠（branch() 追加可能同一毫秒，旧档也可能缺时间字段）。缺 id 的条目兜底 -1。
+    order: ctx.orderById.get(id) ?? -1,
+  })
+  projected.children = children
+    .map((child) => projectTreeNode(child, ctx, depth + 1))
+    .filter(Boolean)
+  return projected
+}
+
+function shortText(value, max, fallback = '') {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, max) : fallback
+}
+
+function boundedTimestamp(value, fallback) {
+  const num = typeof value instanceof Date ? value.getTime() : Date.parse(value)
+  if (!Number.isFinite(num) || num <= 0) return fallback
+  return Math.round(num)
+}
+
+/** 与现有 store 的 deriveTitle 一致：取首条 user 文本，折叠空白、截断。 */
+function deriveTitle(messages) {
+  const first = messages.find((item) => item.role === 'user' && item.content.trim())
+  if (!first) return '新会话'
+  const text = first.content.replace(/\s+/g, ' ').trim()
+  return text.length > 24 ? `${text.slice(0, 24)}…` : text
+}
+
+/** pi AssistantMessage.content 可能是 string 或 TextContent[]；只取纯文本。 */
+function messageText(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('')
+}
+
+/** FNV-1a 短哈希：同一个 entry.id 永远得到同一个 id 后缀，重开不会跳变。 */
+function shortHash(value) {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(36).slice(0, 6)
+}
+
+function toSummary(info, title) {
+  const now = Date.now()
+  return {
+    id: info.id,
+    title: shortText(title, LIMITS.titleMax, '新会话'),
+    createdAt: boundedTimestamp(info.created, now),
+    updatedAt: boundedTimestamp(info.modified, now),
+    messageCount: Number.isFinite(info.messageCount) ? info.messageCount : 0,
+  }
+}
+
+/** 把 pi 的 JSONL entries 投影成 Ui 侧 AiSessionMessage[]。 */
+function projectMessages(manager) {
+  const header = manager.getHeader()
+  const headerTs = boundedTimestamp(header?.timestamp, Date.now())
+  const entries = manager.getEntries()
+  const messages = []
+  for (const entry of entries) {
+    if (entry.type !== 'message') continue
+    const message = entry.message
+    if (!message || !ROLES.has(message.role)) continue
+    const ts = boundedTimestamp(entry.timestamp, headerTs)
+    // 迁移进来的历史消息保留原 id（其中编码了原始时间）；pi 自己写的消息用
+    // timestamp 生成同形 id，保证 AgentQuestionRail 的刻度时间始终可解析。
+    const legacyId = shortText(message.topomindId, LIMITS.idMax)
+    const id = legacyId || `${message.role}-${ts.toString(36)}-${shortHash(String(entry.id))}`
+    const item = {
+      id,
+      role: message.role,
+      content: messageText(message.content).slice(0, LIMITS.messageContentMax),
+    }
+    const agentId = shortText(message.agentId, 120)
+    if (agentId) item.agentId = agentId
+    if (REASONING_MODES.has(message.reasoningMode)) item.reasoningMode = message.reasoningMode
+    messages.push(item)
+  }
+  return messages.slice(-LIMITS.maxMessages)
+}
+
+function toRecord(manager, info) {
+  const messages = projectMessages(manager)
+  const header = manager.getHeader()
+  const now = Date.now()
+  const createdAt = boundedTimestamp(header?.timestamp, now)
+  const entries = manager.getEntries()
+  const last = entries.length > 0 ? entries[entries.length - 1] : null
+  const updatedAt = last ? Math.max(createdAt, boundedTimestamp(last.timestamp, createdAt)) : createdAt
+  const name = manager.getSessionName()
+  return {
+    schema: SESSION_SCHEMA,
+    version: SESSION_VERSION,
+    id: info.id,
+    title: shortText(name, LIMITS.titleMax) || deriveTitle(messages),
+    createdAt,
+    updatedAt,
+    messages,
+  }
+}
+
+/** 迁移时构造 pi 可还原上下文的最小合法消息；未知字段会被 pi 忽略，但投影会读回来。 */
+function legacyMessage(raw) {
+  const timestamp = Date.now()
+  const content = typeof raw.content === 'string' ? raw.content : ''
+  const extra = {}
+  if (typeof raw.agentId === 'string') extra.agentId = raw.agentId
+  if (REASONING_MODES.has(raw.reasoningMode)) extra.reasoningMode = raw.reasoningMode
+  if (typeof raw.id === 'string') extra.topomindId = raw.id.slice(0, LIMITS.idMax)
+  if (raw.role === 'user') {
+    return { role: 'user', content, timestamp, ...extra }
+  }
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text: content }],
+    api: 'openai-completions',
+    provider: 'topomind-legacy',
+    model: 'sessions.json',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: 'stop',
+    timestamp,
+    ...extra,
+  }
+}
+
+/**
+ * @param {{ getWorkDir: () => string, loadSdk: () => Promise<any> }} deps
+ *   loadSdk 由 pi-agent-host 提供，保证开关关闭时连模块都不解析。
+ */
+export function createPiSessionStore({ getWorkDir, loadSdk }) {
+  const cwd = () => getWorkDir()
+  const dir = () => nodePath.join(getWorkDir(), '.topomind', 'ai', SESSION_DIR_NAME)
+  const legacyPath = () => nodePath.join(getWorkDir(), '.topomind', 'ai', LEGACY_FILE)
+  const markPath = () => nodePath.join(dir(), MIGRATED_MARK)
+  const indexPath = () => nodePath.join(dir(), INDEX_FILE)
+
+  /**
+   * pi 只在会话含 user/assistant 消息时才创建 JSONL 文件（_hasConversation()），
+   * 只写标题的空会话不会落盘。索引文件只存 id / 标题 / 时间这类**元数据**，
+   * 不含任何正文（C10 / C15），用来表示「已新建但还没对话」的会话。
+   */
+  function readIndex() {
+    try {
+      if (!nodeFs.existsSync(indexPath())) return []
+      const parsed = JSON.parse(nodeFs.readFileSync(indexPath(), 'utf8'))
+      return Array.isArray(parsed?.sessions) ? parsed.sessions : []
+    } catch {
+      return []
+    }
+  }
+
+  function writeIndex(rows) {
+    nodeFs.mkdirSync(dir(), { recursive: true })
+    const target = indexPath()
+    const temp = `${target}.${process.pid}.tmp`
+    nodeFs.writeFileSync(temp, `${JSON.stringify({ version: 1, sessions: rows }, null, 2)}\n`, 'utf8')
+    nodeFs.renameSync(temp, target)
+  }
+
+  async function SessionManager() {
+    const sdk = await loadSdk()
+    nodeFs.mkdirSync(dir(), { recursive: true })
+    return sdk.SessionManager
+  }
+
+  async function infos() {
+    const SM = await SessionManager()
+    const list = await SM.list(cwd(), dir())
+    return list.filter((info) => ID_PATTERN.test(info.id)).slice(0, LIMITS.maxSessions)
+  }
+
+  async function findInfo(id) {
+    if (typeof id !== 'string' || !ID_PATTERN.test(id)) return null
+    return (await infos()).find((info) => info.id === id) ?? null
+  }
+
+  async function open(info) {
+    const SM = await SessionManager()
+    return SM.open(info.path, dir(), cwd())
+  }
+
+  /** 首次进入工作目录：把 sessions.json 的历史会话一次性导入 pi JSONL。原文件不删。 */
+  async function migrateFromLegacy() {
+    if (nodeFs.existsSync(markPath())) return { ok: true, imported: 0, skipped: true }
+    let parsed
+    try {
+      if (!nodeFs.existsSync(legacyPath())) {
+        nodeFs.writeFileSync(markPath(), `${new Date().toISOString()} empty\n`, 'utf8')
+        return { ok: true, imported: 0, skipped: true }
+      }
+      parsed = JSON.parse(nodeFs.readFileSync(legacyPath(), 'utf8'))
+    } catch {
+      parsed = null
+    }
+    const records = Array.isArray(parsed?.sessions) ? parsed.sessions : []
+    const SM = await SessionManager()
+    const existing = new Set((await infos()).map((info) => info.id))
+    const index = readIndex()
+    let imported = 0
+    for (const raw of records.slice(0, LIMITS.maxSessions)) {
+      const id = shortText(raw?.id, LIMITS.idMax)
+      if (!ID_PATTERN.test(id)) continue
+      const title = shortText(raw?.title, LIMITS.titleMax, deriveTitle(raw?.messages ?? []))
+      // 元数据先进索引：即使历史会话没有任何消息，也不会在迁移后凭空消失。
+      if (!index.some((row) => row?.id === id)) {
+        index.unshift({
+          id,
+          title,
+          createdAt: boundedTimestamp(raw?.createdAt, Date.now()),
+          updatedAt: boundedTimestamp(raw?.updatedAt, Date.now()),
+        })
+      }
+      if (existing.has(id)) continue
+      const messages = (Array.isArray(raw?.messages) ? raw.messages : [])
+        .filter((message) => message && ROLES.has(message.role))
+        .slice(-LIMITS.maxMessages)
+      if (messages.length === 0) continue
+      const manager = SM.create(cwd(), dir(), { id })
+      manager.appendSessionInfo(title)
+      for (const message of messages) manager.appendMessage(legacyMessage(message))
+      imported += 1
+    }
+    writeIndex(index)
+    nodeFs.writeFileSync(markPath(), `${new Date().toISOString()} imported=${imported}\n`, 'utf8')
+    return { ok: true, imported }
+  }
+
+  /** 列表只回摘要：不把全部历史正文常驻渲染层内存。JSONL 优先，索引补空会话。 */
+  async function list() {
+    await migrateFromLegacy()
+    const rows = await infos()
+    const merged = new Map()
+    for (const info of rows) {
+      const title = info.name || (info.firstMessage ? deriveTitle([{ role: 'user', content: info.firstMessage }]) : '')
+      merged.set(info.id, toSummary(info, title))
+    }
+    for (const row of readIndex()) {
+      if (!merged.has(row.id)) merged.set(row.id, {
+        id: row.id,
+        title: shortText(row.title, LIMITS.titleMax, '新会话'),
+        createdAt: boundedTimestamp(row.createdAt, Date.now()),
+        updatedAt: boundedTimestamp(row.updatedAt, Date.now()),
+        messageCount: 0,
+      })
+    }
+    return {
+      schema: SESSION_SCHEMA,
+      version: SESSION_VERSION,
+      sessions: [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LIMITS.maxSessions),
+    }
+  }
+
+  async function get(id) {
+    const info = await findInfo(id)
+    if (info) return toRecord(await open(info), info)
+    const row = readIndex().find((item) => item?.id === id)
+    if (!row) return null
+    return {
+      schema: SESSION_SCHEMA,
+      version: SESSION_VERSION,
+      id: row.id,
+      title: shortText(row.title, LIMITS.titleMax, '新会话'),
+      createdAt: boundedTimestamp(row.createdAt, Date.now()),
+      updatedAt: boundedTimestamp(row.updatedAt, Date.now()),
+      messages: [],
+    }
+  }
+
+/**
+ * 把快照里「JSONL 尚不存在」的 user 消息按序补写进真源。
+ *
+ * 为什么只补 user：assistant 正文由 AgentSession append，而渲染层气泡可能额外
+ * 拼了 notice /「变更未应用」等 UI 提示，内容对不上；若按内容去重去补 assistant，
+ * 流式期间的 debounce 快照就会写出重复回答。user 消息则始终与 prompt() 写入的
+ * 原文一致，用「最长公共前缀」比对既不会写重，也能正确处理用户连续发同一句话。
+ * 返回本次新增条数，供调试与门禁观察。
+ */
+function appendMissingUserMessages(manager, inputMessages) {
+  const existing = projectMessages(manager)
+    .filter((item) => item.role === 'user')
+    .map((item) => item.content.trim())
+  const incoming = (Array.isArray(inputMessages) ? inputMessages : [])
+    .slice(-LIMITS.maxMessages)
+    .filter((raw) => raw && raw.role === 'user'
+      && typeof raw.content === 'string' && raw.content.trim())
+    .map((raw) => ({ raw, content: raw.content.slice(0, LIMITS.messageContentMax) }))
+  let prefix = 0
+  while (prefix < existing.length && prefix < incoming.length
+    && existing[prefix] === incoming[prefix].content.trim()) prefix += 1
+  for (const item of incoming.slice(prefix)) {
+    manager.appendMessage(legacyMessage({ ...item.raw, content: item.content }))
+  }
+  return incoming.length - prefix
+}
+
+/**
+ * 渲染层按整篇快照 upsert；pi 模式下降成「写元数据索引 + 去重写标题 +
+ * 补写缺失的 user 消息」。正文绝不整篇覆盖（会抹掉 toolResult / 分支）。
+ */
+async function upsert(payload) {
+    const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
+    const id = shortText(input.id, LIMITS.idMax)
+    if (!ID_PATTERN.test(id)) throw new Error('会话标识不合法')
+    const title = shortText(input.title, LIMITS.titleMax, '新会话')
+    const now = Date.now()
+    const index = readIndex().filter((row) => row?.id !== id)
+    const previous = readIndex().find((row) => row?.id === id)
+    index.unshift({ id, title, createdAt: boundedTimestamp(previous?.createdAt, now), updatedAt: now })
+    writeIndex(index)
+    const info = await findInfo(id)
+    let manager = null
+    if (info) {
+      const SM = await SessionManager()
+      manager = SM.open(info.path, dir(), cwd())
+      if (manager.getSessionName() !== title) manager.appendSessionInfo(title)
+    } else if (Array.isArray(input.messages) && input.messages.length > 0) {
+      // JSONL 还不存在：由 getSessionManager() 返回同一个 create() 实例，
+      // 否则 pi 第一次 prompt() 时会重置 header 里的会话 id。
+      manager = await getSessionManager(id)
+    }
+    if (manager) appendMissingUserMessages(manager, input.messages)
+    return { id, title, createdAt: boundedTimestamp(previous?.createdAt, now), updatedAt: now, messageCount: info?.messageCount ?? 0 }
+  }
+
+  /**
+   * 给 AgentSession 用：已有 JSONL 则 open，只有索引（空会话）则 create。
+   * 必须返回**同一个 manager 实例**交给 createAgentSession —— pi 在第一次
+   * prompt() 写 user message 时才真正落盘（_hasConversation），此时 header 里
+   * 的 id 才是我们在 index 里分配的 id；用 open(不存在的路径) 会重置成随机 id。
+   */
+  async function getSessionManager(id) {
+    const valid = shortText(id, LIMITS.idMax)
+    if (!ID_PATTERN.test(valid)) throw new Error('会话标识不合法')
+    const SM = await SessionManager()
+    const info = await findInfo(valid)
+    if (info) return SM.open(info.path, dir(), cwd())
+    const row = readIndex().find((item) => item?.id === valid)
+    const manager = SM.create(cwd(), dir(), { id: valid })
+    const title = shortText(row?.title, LIMITS.titleMax, '新会话')
+    if (title !== '新会话') manager.appendSessionInfo(title)
+    return manager
+  }
+
+  async function remove(id) {
+    const info = await findInfo(id)
+    if (info) nodeFs.unlinkSync(info.path)
+    const index = readIndex()
+    const kept = index.filter((row) => row?.id !== id)
+    if (kept.length !== index.length) writeIndex(kept)
+    return { ok: true, removed: Boolean(info) || kept.length !== index.length }
+  }
+
+  /**
+   * 会话树可视化（只读）快照。
+   *
+   * 数据源刻意走 SessionManager.getTree() / getBranch() / getLeafId()：JSONL 里可能
+   * 有旧版本 schema、迁移条目与 inMemory 会话，只有 SDK 的防御性副本才能给出正确的
+   * parentId 树；renderer 绝不自己解析 JSONL。载荷只回摘要，单条完整原文走 entryDetail()，
+   * 磁盘原文逐行截断后回 rawLines，会话正文一律不进日志。
+   */
+  async function treeSnapshot(id) {
+    const valid = shortText(id, LIMITS.idMax)
+    const blank = {
+      ok: false,
+      reason: 'invalid_id',
+      header: null,
+      nodes: [],
+      leafId: null,
+      branchIds: [],
+      rawLines: [],
+      rawTruncated: false,
+      filePath: null,
+      stats: {
+        totalEntries: 0, nodeCount: 0, byType: {}, branchPoints: 0, maxDepth: 0,
+        truncated: false, messageCount: 0, totalTokens: 0, totalCost: 0,
+      },
+    }
+    if (!ID_PATTERN.test(valid)) return blank
+    try {
+      const info = await findInfo(valid)
+      // 只有索引、还没写 JSONL 的空会话：不 create() 新 manager，避免误建文件。
+      if (!info) return { ...blank, ok: true, reason: 'no_file' }
+      const manager = await open(info)
+      const header = manager.getHeader()
+      const leafId = manager.getLeafId() ?? null
+      let branchIds = []
+      try {
+        branchIds = manager.getBranch().map((entry) => entry?.id).filter((item) => typeof item === 'string')
+      } catch {
+        branchIds = []
+      }
+      const entries = manager.getEntries()
+      const ctx = {
+        count: 0, maxDepth: 0, branchPoints: 0, truncated: false,
+        branchIds: new Set(branchIds), leafId,
+        orderById: new Map(entries.map((entry, index) => [entry?.id, index])),
+      }
+      const roots = typeof manager.getTree === 'function' ? manager.getTree() : []
+      const nodes = roots.map((node) => projectTreeNode(node, ctx, 0)).filter(Boolean)
+
+      const byType = {}
+      let messageCount = 0
+      let totalTokens = 0
+      let totalCost = 0
+      for (const entry of entries) {
+        const kind = typeof entry?.type === 'string' ? entry.type : 'unknown'
+        byType[kind] = (byType[kind] ?? 0) + 1
+        if (kind === 'message') {
+          messageCount += 1
+          totalTokens += safeNumber(entry.message?.usage?.totalTokens) ?? 0
+          totalCost += safeNumber(entry.message?.usage?.cost?.total) ?? 0
+        } else if (kind === 'usage') {
+          totalTokens += safeNumber(entry.usage?.totalTokens) ?? 0
+          totalCost += safeNumber(entry.usage?.cost?.total) ?? 0
+        }
+      }
+      const raw = readRawLines(info.path)
+      return {
+        ok: true,
+        reason: 'ok',
+        header: compact({
+          id: header?.id,
+          timestamp: header?.timestamp,
+          cwd: header?.cwd,
+          version: header?.version,
+          parentSession: header?.parentSession,
+        }),
+        nodes,
+        leafId,
+        branchIds,
+        rawLines: raw.lines,
+        rawTruncated: raw.truncated,
+        filePath: info.path,
+        stats: {
+          totalEntries: entries.length,
+          nodeCount: ctx.count,
+          byType,
+          branchPoints: ctx.branchPoints,
+          maxDepth: ctx.maxDepth,
+          truncated: ctx.truncated,
+          messageCount,
+          totalTokens,
+          totalCost,
+        },
+      }
+    } catch (error) {
+      return { ...blank, ok: false, reason: 'read_failed', message: shortText(error?.message, 200) }
+    }
+  }
+
+  /** 点树节点时按需取整条 entry 的裁剪副本与格式化 JSON；同样只读、不落盘。 */
+  async function entryDetail(id, entryId) {
+    const valid = shortText(id, LIMITS.idMax)
+    const target = shortText(entryId, 200)
+    if (!ID_PATTERN.test(valid) || !ENTRY_ID_PATTERN.test(target)) {
+      return { ok: false, reason: 'invalid_id', entry: null, json: '', truncated: false }
+    }
+    try {
+      const info = await findInfo(valid)
+      if (!info) return { ok: true, reason: 'no_file', entry: null, json: '', truncated: false }
+      const manager = await open(info)
+      const entry = manager.getEntry(target)
+      if (!entry) return { ok: true, reason: 'not_found', entry: null, json: '', truncated: false }
+      const safe = clipJsonValue(entry, TREE_LIMITS.stringFieldMax)
+      let json = JSON.stringify(safe, null, 2) ?? ''
+      const truncated = json.length > TREE_LIMITS.entryCharsMax
+      if (truncated) json = `${json.slice(0, TREE_LIMITS.entryCharsMax)}\n…（原始条目过长，已截断）`
+      return { ok: true, reason: 'ok', entry: safe, json, truncated, filePath: info.path }
+    } catch (error) {
+      return {
+        ok: false, reason: 'read_failed', entry: null, json: '', truncated: false,
+        message: shortText(error?.message, 200),
+      }
+    }
+  }
+
+  return { list, get, upsert, remove, getSessionManager, migrateFromLegacy, treeSnapshot, entryDetail }
+}
+
+export default createPiSessionStore

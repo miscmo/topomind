@@ -82,6 +82,12 @@ export function buildMetaFromNodesEdges(
         width: collapsedWidth,
         height: collapsedHeight,
       },
+      // 手动尺寸模式必须随节点写回 _graph.json。NodeResizer 结束拖拽时
+      // applyNodeDimensionChanges 会把 widthMode/heightMode 切成 manual 放进 node.data，
+      // 这里漏写的话磁盘里永远没有标记，重开知识库后 useKnowledgeCardModel 按缺省
+      // 'auto' 用文本测量尺寸渲染，auto-size effect 还会把落盘的自定义宽高覆盖掉。
+      widthMode: node.data.widthMode,
+      heightMode: node.data.heightMode,
       expanded: isExpanded,
       color: node.data.domainColor,
       style: node.data.nodeStyle,

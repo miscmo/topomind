@@ -14,14 +14,11 @@
  */
 import { create } from 'zustand'
 import {
-  cancelAiChat,
-  deleteAiSession,
-  getAiSession,
-  listAiSessions,
-  upsertAiSession,
-} from '@/core/ai-backend'
+  cancelRun,
+  sessionBackend,
+} from '../pi/engineRouter'
 import type { AiSessionMessage, AiSessionRecord, AiSessionSummary } from '@/core/ai-types'
-import { abortToolRun } from './agentToolLoop'
+import { abortAllDelegations } from './agentDelegation'
 import { useAgentSessionStore } from './agentSessionStore'
 
 const ACTIVE_SESSION_KEY = 'topomind:ai-active-session'
@@ -117,11 +114,11 @@ function hydrateFrom(record: AiSessionRecord | null) {
   }
 }
 
-/** 终止在途工具编排与流式请求；迟到的 chunk / done 会被 store 的 taskId 校验丢弃。 */
+/** 终止在途 pi 会话与全部子委托；迟到的事件会被 store 的 taskId 校验丢弃。 */
 function abortCurrentRun() {
   const taskId = useAgentSessionStore.getState().taskId
-  abortToolRun()
-  if (taskId) cancelAiChat(taskId)
+  abortAllDelegations()
+  if (taskId) void cancelRun(taskId)
 }
 
 function buildSnapshot(): AiSessionRecord | null {
@@ -161,7 +158,7 @@ function flushSave(): Promise<void> {
   const write = writeChain.catch(() => undefined).then(async () => {
     const payload = buildSnapshot()
     if (!payload) return
-    const summary = await upsertAiSession(payload)
+    const summary = await sessionBackend.upsert(payload)
     if (gen !== generation) return
     useAgentSessionListStore.setState((state) => ({
       summaries: upsertSummary(state.summaries, summary),
@@ -200,7 +197,7 @@ useAgentSessionStore.subscribe((state, previous) => {
 
 async function safeUpsert(record: AiSessionRecord): Promise<AiSessionSummary | null> {
   try {
-    return await upsertAiSession(record)
+    return await sessionBackend.upsert(record)
   } catch (error) {
     useAgentSessionListStore.setState({ error: `保存历史会话失败：${errorMessage(error)}` })
     return null
@@ -209,7 +206,7 @@ async function safeUpsert(record: AiSessionRecord): Promise<AiSessionSummary | n
 
 async function loadSessions(): Promise<void> {
   const gen = generation
-  const result = await listAiSessions()
+  const result = await sessionBackend.list()
   const summaries = Array.isArray(result?.sessions) ? result.sessions : []
   const savedId = readActiveId()
   let targetId = summaries.find((item) => item.id === savedId)?.id ?? summaries[0]?.id ?? null
@@ -223,7 +220,7 @@ async function loadSessions(): Promise<void> {
   }
   let record: AiSessionRecord | null = null
   try {
-    record = await getAiSession(targetId)
+    record = await sessionBackend.get(targetId)
   } catch (error) {
     useAgentSessionListStore.setState({ error: `读取历史会话失败：${errorMessage(error)}` })
   }
@@ -305,7 +302,7 @@ export const useAgentSessionListStore = create<AgentSessionListState>((set, get)
     hydrateFrom(null)
     let record: AiSessionRecord | null = null
     try {
-      record = await getAiSession(id)
+      record = await sessionBackend.get(id)
     } catch (error) {
       set({ error: `读取历史会话失败：${errorMessage(error)}` })
     }
@@ -324,7 +321,7 @@ export const useAgentSessionListStore = create<AgentSessionListState>((set, get)
       abortCurrentRun()
     }
     try {
-      await deleteAiSession(id)
+      await sessionBackend.delete(id)
     } catch (error) {
       set({ error: `删除历史会话失败：${errorMessage(error)}` })
       return
@@ -339,7 +336,7 @@ export const useAgentSessionListStore = create<AgentSessionListState>((set, get)
     set({ summaries, error: null })
     if (deletingActive) {
       const nextId = summaries[0].id
-      const record = await getAiSession(nextId).catch(() => null)
+      const record = await sessionBackend.get(nextId).catch(() => null)
       hydrateFrom(record ?? emptyRecord(nextId))
       writeActiveId(nextId)
       set({ activeSessionId: nextId })

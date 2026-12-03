@@ -9,9 +9,13 @@
  *   - 每次运行重建最小知识库：一个没有任何文档的节点，用来验证「首次创建」这条
  *     最容易断掉的链路（懒创建的入口不能藏在只有创建后才出现的正文区里）。
  *
- * 覆盖：初始无正文区 → 右键常驻入口 → 懒创建并写回 _graph.json → 节点出现
- *       只读正文区与「编辑」按钮 → 右栏打开同一篇文档 → 文档列表置顶徽标 →
- *       右栏输入保存后节点预览单向刷新 → reload 后按落盘指针恢复。
+ * 覆盖：初始无正文区 → 右键常驻入口 → 懒创建并写回 _graph.json → 文档节点
+ *       默认只展示只读正文（无标题栏 /「节点正文」文字 / 编辑按钮）→ 选中后的
+ *       浮动工具条切换标题显隐并落盘 → 右栏保存后镜像刷新 → reload 后恢复 →
+ *       切到手动尺寸后 widthMode/heightMode 落盘、重开知识库尺寸保持 →
+ *       普通节点与文档节点正文区都能按住直接拖动、位置落盘且重开保持。
+ *       夹具会先用画布空白处的左键平移把节点挪出左栏遮挡范围，避免把
+ *       「鼠标落在左栏上」误判成「节点拖不动」。
  */
 import puppeteer from 'puppeteer'
 import fs from 'node:fs'
@@ -37,6 +41,11 @@ const MARKER = 'NODE_BODY_SYNC_MARKER_8848'
 const results = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const readGraph = () => JSON.parse(fs.readFileSync(GRAPH_FILE, 'utf8'))
+// _graph.json 的 children 是扁平结构：位置写的是 x / y，不是 position:{x,y}。
+const readDiskPos = () => {
+  const c = readGraph().children?.[NODE_ID]
+  return c ? { x: Number(c.x ?? 0), y: Number(c.y ?? 0) } : null
+}
 
 function check(name, ok, detail = '') {
   results.push({ name, ok: !!ok, detail: String(detail) })
@@ -126,6 +135,72 @@ async function waitForGraph(fn, timeout = 12000) {
   return false
 }
 
+/** React Flow 节点的 transform 就是落盘 position 的 DOM 投影，与 viewport pan/zoom 无关。 */
+async function readNodeTransform(page, id) {
+  return page.evaluate((nodeId) =>
+    document.querySelector(`.react-flow__node[data-id="${nodeId}"]`)?.style.transform ?? null, id)
+}
+
+/** 节点中心按下并真实拖动手势：坐标一律实时读取，绝不硬编码。 */
+async function dragNodeBy(page, id, dx, dy) {
+  const center = await page.evaluate((nodeId) => {
+    const n = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`)
+    if (!n) return null
+    const r = n.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  }, id)
+  if (!center) return false
+  await page.mouse.move(center.x, center.y)
+  await sleep(120)
+  await page.mouse.down()
+  await page.mouse.move(center.x + dx, center.y + dy, { steps: 14 })
+  await sleep(120)
+  await page.mouse.up()
+  await sleep(900)
+  return true
+}
+
+/** 拖动失效时的现场：只读闸门、命中元素、nodrag 祖先链。 */
+async function readDragProbe(page, id) {
+  return page.evaluate((nodeId) => {
+    const canvas = document.querySelector('[data-tm-canvas-readonly]')
+    const n = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`)
+    if (!n) return null
+    const r = n.getBoundingClientRect()
+    const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return {
+      readonly: canvas?.getAttribute('data-tm-canvas-readonly') ?? '',
+      reason: canvas?.getAttribute('data-tm-canvas-readonly-reason') ?? '',
+      zoom: canvas?.getAttribute('data-tm-canvas-zoom-percent') ?? '',
+      hidden: canvas?.getAttribute('data-tm-canvas-readonly-hidden') ?? '',
+      hit: el ? `${el.tagName.toLowerCase()}.${String(el.className || '').slice(0, 80)}` : '',
+      nodrag: !!(el && el.closest('.nodrag')),
+      insideNode: !!el && n.contains(el),
+      transform: n.style.transform,
+    }
+  }, id)
+}
+
+/**
+ * 夹具默认节点落在 (50,50)，会被左栏树面板盖住；此时 page.mouse 的真实手势
+ * 打在左栏上，测出来的「拖不动」是假象。用画布空白处的左键平移（panOnDrag=[0]）
+ * 把节点挪进可见区，再用真实手势，才等价于用户所见的拖动。
+ */
+async function ensureNodeVisible(page, id) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const probe = await readDragProbe(page, id)
+    if (probe?.insideNode) return probe
+    await page.mouse.move(700, 620)
+    await sleep(120)
+    await page.mouse.down()
+    await page.mouse.move(1060, 800, { steps: 12 })
+    await sleep(120)
+    await page.mouse.up()
+    await sleep(500)
+  }
+  return readDragProbe(page, id)
+}
+
 async function enterWorkspace(page) {
   await page.setViewport({ width: 1400, height: 900 })
   await page.evaluate((dir) => {
@@ -171,12 +246,24 @@ async function main() {
 
     const initial = await page.evaluate(() => ({
       hasBody: !!document.querySelector('[data-tm-node-body]'),
-      hasEdit: !!document.querySelector('[data-tm-node-body-edit]'),
+      hasTitle: !!document.querySelector('[data-tm-node-title]'),
     }))
     const graphBefore = readGraph()
     check('初始节点没有正文区（懒创建，不给历史节点凭空造文档）',
-      !initial.hasBody && !initial.hasEdit && !graphBefore.children[NODE_ID]?.primaryDocumentId,
+      !initial.hasBody && !graphBefore.children[NODE_ID]?.primaryDocumentId,
       JSON.stringify({ initial, pointer: graphBefore.children[NODE_ID]?.primaryDocumentId ?? null }))
+    check('普通节点标题仍常驻（隐藏标题只作用于带正文的文档节点）', initial.hasTitle,
+      JSON.stringify(initial))
+
+    // 基线：无正文的普通节点本来就能按住直接拖。后面文档节点的拖动断言必须
+    // 与它对照，才能区分「画布级禁拖」和「正文预览层吞掉手势」两类问题。
+    const plainProbe = await ensureNodeVisible(page, NODE_ID)
+    const plainBefore = await readNodeTransform(page, NODE_ID)
+    const plainDragged = await dragNodeBy(page, NODE_ID, 110, 70)
+    const plainAfter = await readNodeTransform(page, NODE_ID)
+    check('普通节点（无正文）可直接拖动', plainDragged && !!plainBefore && plainBefore !== plainAfter,
+      JSON.stringify({ plainBefore, plainAfter, plainProbe }))
+    await dragNodeBy(page, NODE_ID, -110, -70)
 
     await openNodeMenu(page)
     const labels = await page.evaluate(() =>
@@ -194,7 +281,7 @@ async function main() {
     check('右键入口可点击', clicked)
 
     const bodyReady = await waitFor(page, () =>
-      !!document.querySelector('[data-tm-node-body]') && !!document.querySelector('[data-tm-node-body-edit]'), 12000)
+      !!document.querySelector('[data-tm-node-body]'), 12000)
     // 右栏编辑器是异步挂载的：正文区出现时 .bn-editor 可能还没进 DOM。
     const editorReady = await waitFor(page, () => !!document.querySelector('.bn-editor'), 10000)
     const domAfter = await page.evaluate(() => ({
@@ -202,10 +289,57 @@ async function main() {
       bodyCount: document.querySelectorAll('[data-tm-node-body]').length,
       hasEditor: !!document.querySelector('.bn-editor'),
     }))
-    check('点击后出现节点正文区与「编辑」按钮，右栏打开同一篇文档',
+    check('点击后出现节点正文区，右栏打开同一篇文档',
       bodyReady && editorReady && domAfter.docId.startsWith('doc_') && domAfter.bodyCount === 1,
       JSON.stringify({ ...domAfter, bodyReady, editorReady }))
     const docId = domAfter.docId
+
+    // 文档节点默认「只有文档内容」：标题栏、「节点正文」标签、编辑按钮都不渲染。
+    const defaultChrome = await page.evaluate(() => ({
+      hasTitle: !!document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'),
+      hasEdit: !!document.querySelector('[data-tm-node-body-edit]'),
+      titleVisible: document.querySelector('[data-tm-card-anchor]')?.getAttribute('data-tm-node-title-visible'),
+      bodyText: (document.querySelector('[data-tm-node-body]')?.textContent || '').slice(0, 120),
+    }))
+    check('文档节点默认只显示正文：无标题栏 /「节点正文」文字 / 编辑按钮',
+      !defaultChrome.hasTitle && !defaultChrome.hasEdit
+        && !defaultChrome.bodyText.includes('节点正文')
+        && defaultChrome.titleVisible === 'false',
+      JSON.stringify(defaultChrome))
+
+    // 选中节点后出现浮在节点上方的工具条，开关只对该文档节点生效并写回 _graph.json。
+    const nodeCenter = await page.evaluate((id) => {
+      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      if (!n) return null
+      const r = n.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, NODE_ID)
+    if (nodeCenter) await page.mouse.click(nodeCenter.x, nodeCenter.y)
+    const toggleReady = await waitFor(page, () => !!document.querySelector('[data-tm-node-title-toggle]'), 8000)
+    const toggleInitial = await page.evaluate(() =>
+      document.querySelector('[data-tm-node-title-toggle]')?.getAttribute('data-tm-node-title-visible'))
+    check('选中文档节点后浮动工具条出现「显示标题」开关', toggleReady,
+      JSON.stringify({ nodeCenter, toggleInitial }))
+    const toggledOn = await page.evaluate(() => {
+      const btn = document.querySelector('[data-tm-node-title-toggle]')
+      if (!btn) return false
+      btn.click()
+      return true
+    })
+    const titleShown = await waitFor(page, () =>
+      !!document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'), 8000)
+    const styleShown = await waitForGraph(() =>
+      readGraph().children[NODE_ID]?.style?.showNodeTitle === true)
+    check('开关打开后标题出现且配置落盘（nodeStyle.showNodeTitle）',
+      toggledOn && titleShown && styleShown,
+      JSON.stringify({ toggledOn, titleShown, styleShown }))
+    await page.evaluate(() => document.querySelector('[data-tm-node-title-toggle]')?.click())
+    const titleHidden = await waitFor(page, () =>
+      !document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'), 8000)
+    const styleHidden = await waitForGraph(() =>
+      readGraph().children[NODE_ID]?.style?.showNodeTitle === false)
+    check('开关可再次关闭，恢复只显示正文', titleHidden && styleHidden,
+      JSON.stringify({ titleHidden, styleHidden }))
 
     // 首次创建后、尚未在右栏输入任何内容时，只读预览也必须结束加载态。
     // 只读内容靠 storage.readTopoDocument 主动拉取，不能只等右栏 autosave 救场。
@@ -347,10 +481,14 @@ async function main() {
     await waitFor(page, () => !!document.querySelector('[data-tm-node-body]'), 8000)
     const afterReload = await page.evaluate(() => ({
       hasBody: !!document.querySelector('[data-tm-node-body]'),
+      hasTitle: !!document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'),
       docId: document.querySelector('[data-tm-node-body-document-id]')?.getAttribute('data-tm-node-body-document-id') || '',
     }))
     check('刷新后按落盘指针恢复正文区',
       afterReload.hasBody && afterReload.docId === docId, JSON.stringify(afterReload))
+    check('刷新后标题显隐配置保持（默认只显示正文）',
+      !afterReload.hasTitle && readGraph().children[NODE_ID]?.style?.showNodeTitle === false,
+      JSON.stringify({ hasTitle: afterReload.hasTitle, style: readGraph().children[NODE_ID]?.style }))
     await sleep(1200)
     const reloadPreviewText = await page.evaluate(() =>
       document.querySelector('[data-tm-node-body]')?.textContent || '')
@@ -382,7 +520,126 @@ async function main() {
         && [alignment.markedAlign, alignment.headingAlign, alignment.h1Align].includes('center'),
       JSON.stringify(alignment))
 
+    // ---- 节点尺寸模式持久化：浮动工具条切到手动 → 磁盘写出 manual → 重开保持 ----
+    // 历史缺陷：buildMetaFromNodesEdges 漏写 widthMode/heightMode，磁盘没有 manual
+    // 标记，重开后回落 auto 文本测量尺寸，连自定义宽高都被 auto-size effect 覆盖。
+    // 这里复用前面已验证的选中路径：点节点中心 → 浮动工具条 → 第一个按钮
+    // （「取消自适应宽高」）走 updateNodeSizingMode 正规落盘 operation。
+    const readNodeSize = () => page.evaluate((id) => {
+      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      if (!n) return null
+      const r = n.getBoundingClientRect()
+      return {
+        rectW: r.width, rectH: r.height, x: r.x, y: r.y,
+        layoutW: n.offsetWidth, layoutH: n.offsetHeight,
+      }
+    }, NODE_ID)
+    const sizeBefore = await readNodeSize()
+    if (sizeBefore) {
+      const cx = sizeBefore.x + sizeBefore.rectW / 2
+      const cy = sizeBefore.y + sizeBefore.rectH / 2
+      await page.mouse.move(cx, cy)
+      await sleep(200)
+      await page.mouse.click(cx, cy)
+      await sleep(500)
+    }
+    // reload 后真实点击可能被左栏 / 只读预览层挡住；补一次合成 pointerdown/up
+    // 命中卡片根的 onPointerDownCapture，确保 selected 真源置位（配对 up 防挂住手势）。
+    await page.evaluate((id) => {
+      const anchor = document.querySelector(`.react-flow__node[data-id="${id}"] [data-tm-card-anchor]`)
+      if (!anchor) return
+      const r = anchor.getBoundingClientRect()
+      const point = { clientX: Math.round(r.x + r.width / 2), clientY: Math.round(r.y + r.height / 2) }
+      anchor.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, button: 0, buttons: 1,
+        pointerId: 1, isPrimary: true, ...point,
+      }))
+      anchor.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, cancelable: true, button: 0, buttons: 0,
+        pointerId: 1, isPrimary: true, ...point,
+      }))
+    }, NODE_ID)
+    await sleep(450)
+    const sizeToggleReady = await waitFor(page, () =>
+      !!document.querySelector('[data-tm-node-title-toggle]')?.parentElement?.querySelector('button'), 8000)
+    const sizeToggleProbe = await page.evaluate(() => ({
+      buttons: [...document.querySelectorAll('.tm-fade-enter button')]
+        .map((b) => b.getAttribute('title') || '').slice(0, 12),
+      hasTitleToggle: !!document.querySelector('[data-tm-node-title-toggle]'),
+      selectedNode: document.querySelector('.react-flow__node.selected')?.getAttribute('data-id') || '',
+    }))
+    const sizeToggled = await page.evaluate(() => {
+      const root = document.querySelector('[data-tm-node-title-toggle]')?.parentElement
+      const btn = root?.querySelector('button')
+      if (!btn) return false
+      btn.click()
+      return true
+    })
+    const manualPersisted = await waitForGraph(() => {
+      const c = readGraph().children?.[NODE_ID]
+      return c?.widthMode === 'manual' && c?.heightMode === 'manual'
+    }, 12000)
+    check('切到手动尺寸后 widthMode/heightMode 落盘（修复前永远不写）',
+      sizeToggleReady && sizeToggled && manualPersisted,
+      JSON.stringify({ sizeToggleReady, sizeToggled, sizeToggleProbe,
+        disk: readGraph().children?.[NODE_ID] }))
+
+    await enterWorkspace(page)
+    await waitFor(page, () => !!document.querySelector('[data-tm-node-body]'), 10000)
+    await sleep(900)
+    const sizeAfterReopen = await readNodeSize()
+    const diskAfterReopen = readGraph().children?.[NODE_ID]
+    check('关闭后重新打开知识库，手动尺寸模式与节点尺寸保持（不回落 auto）',
+      !!sizeBefore && !!sizeAfterReopen
+        && diskAfterReopen?.widthMode === 'manual'
+        && diskAfterReopen?.heightMode === 'manual'
+        && Math.abs(sizeAfterReopen.layoutW - sizeBefore.layoutW) <= 2
+        && Math.abs(sizeAfterReopen.layoutH - sizeBefore.layoutH) <= 2,
+      JSON.stringify({ sizeBefore, sizeAfterReopen, disk: diskAfterReopen }))
+
+    // ---- 文档节点直接拖动：正文铺满整张卡片时按住正文也要能移动节点 ----
+    // 历史缺陷：NodeDocumentPreview 滚动层带 nodrag + pointer-events-auto，xyflow 的
+    // drag filter 用 hasSelector(target, '.nodrag') 一路查到 node 根，文档节点整张
+    // 卡片都命中 nodrag，pointerdown 被判为不可拖，表现为「节点没法移动」。
+    const previewContract = await page.evaluate(() => {
+      const el = document.querySelector('[data-tm-node-body-preview]')
+      return el ? { nodrag: el.classList.contains('nodrag'), nowheel: el.classList.contains('nowheel') } : null
+    })
+    const docProbe = await ensureNodeVisible(page, NODE_ID)
+    const docTransformBefore = await readNodeTransform(page, NODE_ID)
+    const diskPosBefore = readDiskPos() ?? { x: 0, y: 0 }
+    const docDragged = await dragNodeBy(page, NODE_ID, 130, 80)
+    const docTransformAfter = await readNodeTransform(page, NODE_ID)
+    const posPersisted = await waitForGraph(() => {
+      const p = readDiskPos()
+      return !!p && Math.abs(p.x - diskPosBefore.x) > 80 && Math.abs(p.y - diskPosBefore.y) > 40
+    }, 10000)
+    const diskPosAfter = readDiskPos()
+    check('文档节点正文区可直接按住拖动（预览层不再吞掉 pointerdown）',
+      docDragged && !!docTransformBefore && docTransformBefore !== docTransformAfter && posPersisted,
+      JSON.stringify({ previewContract, docProbe, docTransformBefore, docTransformAfter,
+        diskPosBefore, diskPosAfter }))
+    check('正文预览层保留 nowheel（滚轮内部滚动）且不带 nodrag',
+      !!previewContract && previewContract.nowheel && !previewContract.nodrag,
+      JSON.stringify(previewContract))
+
+    await enterWorkspace(page)
+    await waitFor(page, () => !!document.querySelector('[data-tm-node-body]'), 10000)
+    await sleep(800)
+    const reopenTransform = await readNodeTransform(page, NODE_ID)
+    const reopenPos = readDiskPos()
+    check('拖动后的位置落盘且重开知识库保持',
+      !!reopenTransform && reopenTransform === docTransformAfter
+        && !!reopenPos && !!diskPosAfter
+        && Math.abs(reopenPos.x - diskPosAfter.x) < 1
+        && Math.abs(reopenPos.y - diskPosAfter.y) < 1,
+      JSON.stringify({ docTransformAfter, reopenTransform, diskPosAfter, reopenPos }))
+
     // 补偿量由 GraphCanvas 按连续 zoomLevel 写入，档位变化后必须跟着更新。
+    // 拖动夹具平移过画布，先复位 pan 再跳档，避免节点被 onlyRenderVisibleElements 卸载。
+    await page.evaluate(() =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.())
+    await sleep(300)
     await page.evaluate(() => {
       document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(80)
     })

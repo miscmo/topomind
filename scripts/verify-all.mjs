@@ -14,6 +14,7 @@ const STEPS = [
   ['npm', ['run', 'verify:ai:models']],
   ['npm', ['run', 'typecheck']],
   ['npm', ['run', 'verify:critical']],
+  ['npm', ['run', 'verify:zoom:mode']],
   ['npm', ['run', 'verify:contracts']],
   ['npm', ['run', 'verify:ai:sessions']],
   ['npm', ['run', 'verify:document:session:flush']],

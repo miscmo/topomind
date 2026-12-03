@@ -210,6 +210,8 @@ export interface KnowledgeNodeStyle {
   borderColor?: string
   borderWidth?: number
   borderRadius?: number
+  /** 文档节点（primaryDocumentId 非空）是否展示卡片标题栏；缺省 = 不展示，只显示文档内容 */
+  showNodeTitle?: boolean
 }
 
 /** TopoMind 知识卡片节点 */

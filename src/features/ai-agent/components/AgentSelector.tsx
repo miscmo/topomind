@@ -9,8 +9,9 @@
  * 不新增占文档流的横条，视觉类一律取 TM_UI / controls.css。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Eye, RotateCcw } from 'lucide-react'
+import { Eye, GitBranch, RotateCcw } from 'lucide-react'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
+import { useSessionTreeWindowStore } from '../model/sessionTreeWindowStore'
 import {
   REASONING_MODE_OPTIONS,
   REASONING_PROTOCOLS,
@@ -84,6 +85,8 @@ export default function AgentSelector() {
   const protocol = useAgentPreferencesStore((state) => state.reasoningProtocol)
   const setReasoningMode = useAgentPreferencesStore((state) => state.setReasoningMode)
   const setReasoningProtocol = useAgentPreferencesStore((state) => state.setReasoningProtocol)
+  const treeOpen = useSessionTreeWindowStore((state) => state.open)
+  const toggleTreeWindow = useSessionTreeWindowStore((state) => state.toggleWindow)
 
   useEffect(() => { void ensureLoaded() }, [ensureLoaded])
 
@@ -108,6 +111,17 @@ export default function AgentSelector() {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          title="查看当前 Pi 会话树（只读）"
+          aria-label="查看当前 Pi 会话树"
+          aria-pressed={treeOpen}
+          onClick={toggleTreeWindow}
+          className={treeOpen ? TM_UI.buttonActive : TM_UI.iconButton}
+          data-tm-ai-tree-toggle=""
+        >
+          <GitBranch className="h-3.5 w-3.5" />
+        </button>
         <button
           type="button"
           title="查看本次最终提示词"

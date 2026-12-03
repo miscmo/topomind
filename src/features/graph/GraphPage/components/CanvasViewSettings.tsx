@@ -34,6 +34,14 @@ import {
   isCompactZoom,
 } from '@/domain/graph/zoomScale'
 import {
+  ZOOM_MODE_BOUNDS,
+  ZOOM_MODE_HINTS,
+  ZOOM_MODE_IDS,
+  ZOOM_MODE_LABELS,
+  normalizeZoomMode,
+  type ZoomMode,
+} from '@/domain/graph/zoomModes'
+import {
   clearPinned,
   prunePinned,
   setLodMode,
@@ -73,6 +81,10 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
   const prefs = useLodPreferences()
   const profileId = useGraphUiStore((s) => normalizeGraphProfileId(s.roomProfiles[roomKey]))
   const setRoomProfiles = useGraphUiStore((s) => s.setRoomProfiles)
+  // 缩放模式按房间记忆，与 roomProfiles 同一个 roomKey、同一个 _config.json 字段族。
+  const zoomMode = useGraphUiStore((s) => normalizeZoomMode(s.roomZoomModes[roomKey]))
+  const setRoomZoomModes = useGraphUiStore((s) => s.setRoomZoomModes)
+  const isFarMode = zoomMode === 'far'
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
   // 与旧状态抽屉的 pinTarget 等价：store 选中态为空时回退到 React Flow 的 .selected，
   // 两者本就是同一份选中态的两个视图，避免「画布里选中了、置顶按钮却禁用」。
@@ -96,6 +108,17 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
       setProfileSaveError(error instanceof Error ? error.message : String(error))
     })
   }, [roomKey, setRoomProfiles, storage])
+
+  const handleZoomModeChange = useCallback((next: ZoomMode) => {
+    const normalized = normalizeZoomMode(next)
+    // read-modify-write：从最新 store 取，避免快速切换时覆盖别的房间。
+    const map = { ...useGraphUiStore.getState().roomZoomModes, [roomKey]: normalized }
+    setRoomZoomModes(map)
+    setProfileSaveError('')
+    void storage.writeConfig({ roomZoomModes: map }).catch((error) => {
+      setProfileSaveError(error instanceof Error ? error.message : String(error))
+    })
+  }, [roomKey, setRoomZoomModes, storage])
 
   const handleTogglePin = useCallback((nodeId: string) => {
     togglePinned(roomKey, nodeId)
@@ -130,6 +153,28 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
       )}
 
       <div className={ROW}>
+        <span className={ROW_LABEL}>缩放模式</span>
+        <div data-tm-canvas-zoom-mode-control="" className="flex min-w-0 flex-1 gap-1">
+          {ZOOM_MODE_IDS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              data-tm-zoom-mode={id}
+              aria-pressed={zoomMode === id}
+              title={ZOOM_MODE_HINTS[id]}
+              onClick={() => handleZoomModeChange(id)}
+              className={zoomMode === id ? 'flex-1 tm-btn tm-btn--active' : 'flex-1 tm-btn'}
+            >
+              {ZOOM_MODE_LABELS[id]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div data-tm-canvas-zoom-mode-hint="" className="tm-hint leading-relaxed">
+        {ZOOM_MODE_HINTS[zoomMode]}（{ZOOM_MODE_BOUNDS[zoomMode].minDisplayPercent}%~{ZOOM_MODE_BOUNDS[zoomMode].maxDisplayPercent}%）· 按房间记忆
+      </div>
+
+      <div className={ROW}>
         <span className={ROW_LABEL}>房间图型</span>
         <select
           data-tm-graph-profile-select=""
@@ -157,6 +202,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
           aria-label="永久显示层级"
           title="缩小到最远镜头也保留该深度以内的全部节点（树根算第 1 层），可随时变更"
           value={prefs.preservedDepth}
+          disabled={!isFarMode}
           onChange={(event) => setLodPreservedDepth(Number(event.target.value))}
           className="min-w-0 flex-1 tm-select"
         >
@@ -166,7 +212,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
         </select>
       </div>
 
-      {compactZoom && (
+      {isFarMode && compactZoom && (
         <div
           data-tm-lod-compact-hint=""
           data-tm-lod-compact-glyph-held="true"
@@ -179,6 +225,11 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
         </div>
       )}
 
+      {!isFarMode && (
+        <div data-tm-lod-disabled-hint="" className="tm-hint">
+          普通缩放不隐藏节点，LOD 模式 / 永久显示层数 / 置顶暂不生效
+        </div>
+      )}
       <div className="flex gap-1">
         {MODE_OPTIONS.map((option) => (
           <button
@@ -187,6 +238,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
             data-tm-lod-mode={option.value}
             aria-pressed={prefs.mode === option.value}
             title={option.title}
+            disabled={!isFarMode}
             onClick={() => setLodMode(option.value)}
             className={prefs.mode === option.value ? 'flex-1 tm-btn tm-btn--active' : 'flex-1 tm-btn'}
           >
@@ -199,7 +251,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
         <button
           type="button"
           data-tm-lod-pin-toggle=""
-          disabled={!pinTarget}
+          disabled={!isFarMode || !pinTarget}
           title={pinTarget ? '把当前选中节点置顶（始终显示）' : '先选中一个节点'}
           onClick={() => pinTarget && handleTogglePin(pinTarget)}
           className="min-w-0 flex-1 tm-btn"
@@ -215,6 +267,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
             type="button"
             data-tm-lod-pin-clear=""
             title="清除本房间全部置顶"
+            disabled={!isFarMode}
             onClick={handleClearPin}
             className="tm-btn tm-btn--ghost"
           >

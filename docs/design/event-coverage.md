@@ -16,8 +16,8 @@
 | 指标 | 数值 |
 | ---- | ---- |
 | 事件总数 | 106 |
-| 已接入（静态引用） | 103 |
-| 保留未启用（有书面理由） | 3 |
+| 已接入（静态引用） | 102 |
+| 保留未启用（有书面理由） | 4 |
 | 仅登记待核对（缺口） | 0 |
 | 多产生点事件（需核对） | 51 |
 
@@ -37,7 +37,7 @@
 | `container.create_failed` | 创建容器失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `edge.validation_reject` | 连线校验拒绝 | failure | per-event | 1 | 已接入 | 3 | 1 处：`src/hooks/useGraph/edgeOperations.ts` |
 | `document.save_failed` | 保存文档失败 | failure | per-event | 1 | 已接入 | 2 | 2 处：`src/domain/persistence/saveCoordinator.ts`、`src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx` |
-| `ai.chat_failed` | AI 会话失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`electron/main.js` |
+| `ai.chat_failed` | AI 会话失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`electron/services/pi-agent-host.js` |
 | `ai.patch_reject` | AI 变更放弃 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/components/PatchPreview.tsx` |
 
 ## internal
@@ -61,13 +61,13 @@
 | `app.lifecycle` | 应用生命周期 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/main-log.js` |
 | `app.quit` | 应用退出 | periodic | per-event | 1 | 已接入 | 3 | 2 处：`electron/main-log.js`、`electron/main.js` |
 | `timer.aggregate` | 定时任务汇总 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/core/observe.ts` |
-| `ai.chat` | AI 会话 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/main.js` |
+| `ai.chat` | AI 会话 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/services/pi-agent-host.js` |
 | `ai.config_save` | AI 配置保存 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/main.js` |
 | `ai.agent_save` | AI 智能体配置保存 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/main.js` |
 | `ai.agent_select` | AI 智能体切换 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/model/agentDefinitionStore.ts` |
 | `ai.patch_preview` | AI 变更预览 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/components/PatchPreview.tsx` |
 | `ai.patch_commit` | AI 变更提交 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/patch/commitAgentPatch.ts` |
-| `ai.tool` | AI 工具调用摘要 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/model/agentToolLoop.ts` |
+| `ai.tool` | AI 工具调用摘要 | intent | per-interaction | 1 | 保留未启用 | 0 | 阶段 2B 删除渲染层 agentToolLoop 后，工具聚合摘要不再单独落盘；pi 链路的工具明细只在内存 toolRounds（C10 / C15），由 `pi:tool:request` / `pi:tool:response` 的 IPC 单点审计覆盖。事件 id 保留仅为归一化历史日志 |
 
 ## performance
 
@@ -149,7 +149,7 @@
 
 ## 结论
 
-- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：106 个事件中 103 个有产生点、3 个书面保留、0 个待核对。
+- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：106 个事件中 102 个有产生点、4 个书面保留、0 个待核对。
 - 当前没有「仅登记待核对」项；目录中的每个事件要么有产生点，要么有明文的保留理由。
 - 运行时是否真的每条事件都会产生，仍需 P2 的拦截行为用例（C10）与人工按上表逐项走查共同证明；本表不冒充运行时覆盖率。
 - 新增事件只需登记到 `LOG_ACTIONS` / `PERFORMANCE_METRIC_SPECS`，重新运行 `npm run gen:events && npm run gen:coverage` 即可同步类型、分类产物与本表。

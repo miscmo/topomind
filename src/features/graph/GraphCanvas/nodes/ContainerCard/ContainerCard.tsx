@@ -63,6 +63,8 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   // 只读闸门只影响「布局写操作」（拖节点 / 拉连线 / resize），不碰容器内容编辑：
   // 全屏宿主独立读写，缩小画布或大房间 LOD 隐藏节点时仍可双击进编辑器。
   const canvasReadOnly = useActiveCanvasReadOnly()
+  // 普通模式不按远景阈值降级预览：容器内容跟着镜头等比缩放即可。
+  const activeZoomMode = useGraphUiStore((state) => state.activeZoomMode)
   const nodeSizeLimits = useGraphUiStore((state) => state.nodeSizeLimits)
   const containerLimits = useMemo(() => ({
     minWidth: nodeSizeLimits.minWidth,
@@ -242,7 +244,7 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
               cardPath={cardPath}
               content={content}
               title={title}
-              visible={displayPercent >= PREVIEW_MIN_DISPLAY_PERCENT}
+              visible={activeZoomMode === 'normal' || displayPercent >= PREVIEW_MIN_DISPLAY_PERCENT}
               onIntrinsicSize={handleIntrinsicSize}
             />
           ) : (

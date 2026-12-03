@@ -120,7 +120,7 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
           id="view"
           title="视图"
           icon={Eye}
-          hint="镜头 / 图型 / 置顶"
+          hint="缩放 / 镜头 / 图型 / 置顶"
           open={openSections.view}
           onToggle={toggle('view')}
           trailing={<LeftDockCollapseButton />}

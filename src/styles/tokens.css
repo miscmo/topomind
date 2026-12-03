@@ -50,7 +50,7 @@
   --color-text-muted: #8a96a8;
   --color-text-inverse: #ffffff;
   --color-border: #e0e4ea;
-  --color-border-light: #e8ecf0;
+  --color-border-light: #e6e6e6;
   --color-border-subtle: #edf1f5;
   --color-border-strong: #cbd5e1;
   --color-hover-bg: #eef2f7;
@@ -70,10 +70,10 @@
   --color-edge-depend: #e8913a;
   --color-edge-minor: #cccccc;
   --color-grid-dot: #c8cdd6;
-  --titlebar-bg: #f7f8fb;
-  --titlebar-bg-top: #fbfcfe;
-  --titlebar-bg-unfocused: #f1f3f6;
-  --titlebar-border: #dfe5ee;
+  --titlebar-bg: #f6f6f6;
+  --titlebar-bg-top: #fafafa;
+  --titlebar-bg-unfocused: #f0f0f0;
+  --titlebar-border: #e6e6e6;
   --titlebar-text: #263342;
   --titlebar-text-unfocused: #5d6775;
   --titlebar-muted: #6f7c8f;
@@ -114,6 +114,9 @@
   /* 全局导航栏：常驻宽度 / 画布页边缘触发条宽度 */
   --nav-rail-width: 48px;
   --nav-rail-edge-width: 6px;
+  /* 窗口 chrome：顶栏/导航栏与内容区交界的圆角，以及右/下内侧细衬边。 */
+  --app-chrome-radius: 8px;
+  --window-inner-lining: 16px;
   /* 顶栏 / 横向知识库 tab：32px 是 flex-col 里唯一允许占文档流的高度。
      禁止在 App.tsx 里再加第二条横向 shrink-0 兄弟，否则画布净高永久变小。
      Chrome 式弹性宽度：min / max 之间按可用宽度均分，压到 min 仍放不下才溢出；
@@ -246,6 +249,7 @@
   --z-popover: 1200;
   --z-picker: 1300;
   --z-titlebar-menu: 3001;
+  --z-window-chrome: 2999;
   --z-widget: 4000;
   /* P6 Debug HUD：浮在软件最顶层（含标题栏菜单 3001），但仍低于全局模态 10000，
      避免把致命错误弹窗盖住。它不是 OS 级置顶窗口，随主窗口最小化而隐藏。 */
@@ -351,7 +355,7 @@ html[data-theme='github-light'] {
   --color-text-muted: #8c959f;
   --color-text-inverse: #ffffff;
   --color-border: #d0d7de;
-  --color-border-light: #e5e7eb;
+  --color-border-light: #e6e6e6;
   --color-border-subtle: #eaeef2;
   --color-border-strong: #afb8c1;
   --color-hover-bg: #f3f4f6;
@@ -367,10 +371,10 @@ html[data-theme='github-light'] {
   --color-success-soft: rgba(26, 127, 55, 0.1);
   --color-search-match: #bf8700;
   --color-hover-highlight: var(--tm-brand-highlight, #0969da);
-  --titlebar-bg: #eaeef2;
-  --titlebar-bg-top: #ffffff;
-  --titlebar-bg-unfocused: #e4e8ed;
-  --titlebar-border: #d0d7de;
+  --titlebar-bg: #f6f6f6;
+  --titlebar-bg-top: #fafafa;
+  --titlebar-bg-unfocused: #f0f0f0;
+  --titlebar-border: #e6e6e6;
   --titlebar-text: #24292f;
   --titlebar-text-unfocused: #8c959f;
   --titlebar-muted: #57606a;
@@ -385,5 +389,12 @@ html[data-theme='github-light'] {
   --debug-hud-translucent-border: rgba(208, 215, 222, 0.6);
   --debug-hud-translucent-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
   --debug-hud-translucent-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
+}
+
+/* 失焦变量挂在根层，标题栏与左侧导航栏才能同步换色。 */
+html[data-tm-window-focused='false'] {
+  --titlebar-bg: var(--titlebar-bg-unfocused);
+  --titlebar-text: var(--titlebar-text-unfocused);
+  --titlebar-muted: var(--titlebar-muted-unfocused);
 }
 

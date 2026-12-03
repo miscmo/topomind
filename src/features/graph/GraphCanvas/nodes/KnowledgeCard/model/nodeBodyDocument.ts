@@ -6,7 +6,7 @@
  * AI 按 docId 引用、重命名、删除、附件路径、右栏切换这些既有链路全部可用。
  * 指针随 _graph.json 落盘，逻辑与 treeOrder / linkedDocuments 完全同构。
  *
- * 懒创建：节点第一次点「编辑」时才确定主文档。已有顶层 smart 文档就复用第一篇，
+ * 懒创建：节点第一次从右键菜单选择「编辑节点正文」时才确定主文档。已有顶层 smart 文档就复用第一篇，
  * 避免给历史节点凭空造空文档；一篇都没有才新建。
  */
 import { publishTopoDocumentListChange } from '../../../../../../features/documents/services/topoDocumentListChangeBus'
@@ -99,7 +99,7 @@ export interface EnsureNodeBodyForNodeOptions {
 }
 
 /**
- * 卡片「编辑」按钮与右键「编辑节点正文」共用的唯一入口。
+ * 右键「编辑节点正文」的唯一入口（卡片默认只显示正文，不再放编辑按钮）。
  * 右键是首次创建时唯一可见的入口：卡片正文区（含其编辑按钮）只在指针已存在时渲染，
  * 不能把创建入口反过来藏进它里面。
  */

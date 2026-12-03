@@ -3,7 +3,7 @@
  *
  * 放在 core 层而不是 features：core/ai-backend.ts 与 features/ai-agent 都要用，
  * 不能让 core 反向依赖 features。主进程侧的字段名必须与此文件一一对应，
- * 变更时同步 electron/services/ai-key-store.js 与 ai-service.js。
+ * 变更时同步 electron/services/ai-key-store.js 与 pi-agent-host.js 的 IPC 载荷。
  */
 
 export type AiProviderType = 'openai-compatible' | 'ollama' | 'hosted'
@@ -63,6 +63,7 @@ export type AiErrorCode =
   | 'timeout'
   | 'rate_limit'
   | 'bad_response'
+  | 'length_truncated'
   | 'cancelled'
   | 'key_storage_unavailable'
 
@@ -285,6 +286,7 @@ export const AI_ERROR_LABELS: Record<AiErrorCode, string> = {
   timeout: '响应超时',
   rate_limit: '服务限流',
   bad_response: '响应解析失败',
+  length_truncated: '输出被长度限制截断',
   cancelled: '已停止',
   key_storage_unavailable: '系统不支持安全存储',
 }

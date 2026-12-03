@@ -28,6 +28,11 @@ import {
 } from '../../../../domain/graph/lod'
 import { buildLodPlanSignature } from '../../../../domain/graph/lodPlanSignature'
 import {
+  DEFAULT_ZOOM_MODE,
+  lodModeForZoomMode,
+  type ZoomMode,
+} from '../../../../domain/graph/zoomModes'
+import {
   inferGraphProfile,
   normalizeGraphProfileId,
   recommendedRelationForProfile,
@@ -64,6 +69,8 @@ export interface UseSemanticLodOptions {
   configuredProfileId?: GraphProfileId
   /** graph store 的当前选中节点；诊断面板与置顶按钮共用同一来源 */
   selectedNodeId?: string | null
+  /** 普通缩放模式强制关闭 LOD（全部节点恒显示）；缺省仍是远景 */
+  zoomMode?: ZoomMode
 }
 
 interface LodPlan {
@@ -110,9 +117,16 @@ function removeFadeBatch(current: ReadonlySet<string>, batch: readonly string[])
 }
 
 export function useSemanticLod(options: UseSemanticLodOptions) {
-  const { nodes, edges, zoom, stage, roomPath, configuredProfileId = 'auto', selectedNodeId = null } = options
+  const {
+    nodes, edges, zoom, stage, roomPath,
+    configuredProfileId = 'auto', selectedNodeId = null,
+    zoomMode = DEFAULT_ZOOM_MODE,
+  } = options
   const graphStoreApi = useGraphStoreApi()
   const prefs = useLodPreferences()
+  // 普通缩放是纯几何缩放：无论用户把 LOD 设成自动 / 强制，还是把房间指定为树型，
+  // 都必须恒等 off，否则缩到 30% 仍会按层级藏掉节点。
+  const effectiveLodMode = lodModeForZoomMode(zoomMode, prefs.mode)
   const pinnedIds: readonly string[] = prefs.pinnedByRoom[roomPath] ?? EMPTY_IDS
   const pinnedKey = pinnedIds.join('|')
 
@@ -141,7 +155,7 @@ export function useSemanticLod(options: UseSemanticLodOptions) {
       hierarchyKey: buildLodHierarchyKey(nodes, edges),
       edgeCount: edges.length,
       zoom,
-      mode: prefs.mode,
+      mode: effectiveLodMode,
       preservedDepth: prefs.preservedDepth,
       configuredProfileId,
       pinnedKey,
@@ -150,7 +164,7 @@ export function useSemanticLod(options: UseSemanticLodOptions) {
       selectedKey,
       selectedNodeId,
     })
-  }, [nodes, edges, zoom, prefs.mode, prefs.preservedDepth, configuredProfileId, pinnedKey, revealed, selectedNodeId])
+  }, [nodes, edges, zoom, effectiveLodMode, prefs.preservedDepth, configuredProfileId, pinnedKey, revealed, selectedNodeId])
 
   const cacheRef = useRef<{ signature: string; plan: LodPlan } | null>(null)
   // 上一次可见集合：只作为滞回输入，不进 signature（避免自我触发重算）。
@@ -186,7 +200,7 @@ export function useSemanticLod(options: UseSemanticLodOptions) {
           treeCoverage: stats.treeCoverage,
         })
         effectiveProfileId = resolveEffectiveGraphProfileId(configuredProfileId, inferred)
-        policy = resolveGraphProfileLodPolicy(effectiveProfileId, prefs.mode)
+        policy = resolveGraphProfileLodPolicy(effectiveProfileId, effectiveLodMode)
         return { mode: policy.mode, skipCoverageProtection: policy.skipCoverageProtection }
       },
     })
@@ -203,7 +217,7 @@ export function useSemanticLod(options: UseSemanticLodOptions) {
       effectiveProfileId,
     })
     return next
-  }, [signature, nodes, edges, zoom, prefs.mode, prefs.preservedDepth, configuredProfileId, pinnedIds, pinnedKey, revealed, selectedNodeId, graphStoreApi, roomPath])
+  }, [signature, nodes, edges, zoom, effectiveLodMode, prefs.preservedDepth, configuredProfileId, pinnedIds, pinnedKey, revealed, selectedNodeId, graphStoreApi, roomPath])
 
   const { visibility, effectiveProfileId, policy } = plan
 

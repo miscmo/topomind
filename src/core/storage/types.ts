@@ -2,6 +2,7 @@ import type { GraphMeta } from '../../domain/graph/model'
 import type { CardInfo } from '../../domain/graph/model'
 import type { EdgeRelationDefinition } from '../../domain/graph/edgeRelations'
 import type { GraphProfileId } from '../../domain/graph/graphProfiles'
+import type { ZoomMode } from '../../domain/graph/zoomModes'
 import type { KBListItem } from '../../types'
 import type { DefaultEdgeStyle, DefaultEditorStyle } from '../../domain/style/styleTypes'
 import type { FSBTrashItem, FSBTrashTopoDocumentItem, FSBDocumentCandidate, UnifiedTreeLevel, FSBRoomNodeTarget, FSBNodeMoveOptions } from '../fs-backend'
@@ -34,6 +35,8 @@ export interface VaultConfig {
   showEdgeRelationLabels?: boolean
   /** 房间级图型分类（roomPath → 图型 id），缺省/旧档一律为 auto */
   roomProfiles?: Record<string, GraphProfileId>
+  /** 房间级画布缩放模式（roomPath → far/normal），缺省/旧档一律为远景 */
+  roomZoomModes?: Record<string, ZoomMode>
   kbCovers?: Record<string, string>
   kbCoverOffsets?: Record<string, number>
   kbOrder?: string[]

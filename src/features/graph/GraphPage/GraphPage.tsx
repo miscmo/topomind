@@ -19,6 +19,7 @@ import { useTabStore } from '../../../stores/tabs/tabStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { useWorkspaceGeometry } from '../../layout/useWorkspaceGeometry'
 import AgentSettingsWindow from '@/features/ai-agent/components/AgentSettingsWindow'
+import SessionTreeWindow from '@/features/ai-agent/components/SessionTreeWindow'
 
 interface GraphPageProps {
   tabId: string
@@ -95,6 +96,9 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
               贴住左栏对话页右缘；层级高于右栏文档面板，展开文档时也会被整片盖住。
               常驻挂载的非活跃标签页不渲染，避免出现多份同 id 的浮层 DOM。 */}
           {isActive && <AgentSettingsWindow />}
+          {/* Pi 会话树窗口与 AI 设置共用同一块覆盖层、互斥显示；同样只挂活跃标签页，
+              读本容器的 --tm-workspace-left-boundary 贴住左栏对话页右缘。 */}
+          {isActive && <SessionTreeWindow />}
         </div>
         <GraphPageContextMenu {...contextMenuProps} />
         {moveDialogProps.moveState && (

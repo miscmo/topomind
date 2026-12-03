@@ -237,7 +237,7 @@ export default memo(function NavRail() {
       {railVisible && (
         <nav
           aria-label="全局导航"
-          className="flex h-full shrink-0 flex-col items-center gap-1 border-r border-[var(--color-border-light)] bg-[var(--color-bg-muted)] py-2"
+          className="flex h-full shrink-0 flex-col items-center gap-1 bg-[var(--titlebar-bg)] py-2"
           style={{ width: 'var(--nav-rail-width)' }}
         >
           {renderGroup('workspace', false)}

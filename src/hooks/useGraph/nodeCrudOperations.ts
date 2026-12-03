@@ -28,6 +28,8 @@ function normalizeNodeStylePatch(style: KnowledgeNodeStyle): KnowledgeNodeStyle 
   if (typeof style.borderColor === 'string') next.borderColor = style.borderColor.trim()
   if (Number.isFinite(style.borderWidth)) next.borderWidth = clampNumber(style.borderWidth as number, NODE_STYLE_NUMBER_LIMITS.borderWidth.min, NODE_STYLE_NUMBER_LIMITS.borderWidth.max)
   if (Number.isFinite(style.borderRadius)) next.borderRadius = clampNumber(style.borderRadius as number, NODE_STYLE_NUMBER_LIMITS.borderRadius.min, NODE_STYLE_NUMBER_LIMITS.borderRadius.max)
+  // updateNodeStyle 的入参也是白名单：不放行会让浮动工具条的开关改不动内存。
+  if (typeof style.showNodeTitle === 'boolean') next.showNodeTitle = style.showNodeTitle
   return next
 }
 

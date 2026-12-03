@@ -219,6 +219,58 @@ select.tm-select:focus-visible {
   margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important;
 }
 
+/* ===== 窗口 chrome：右/下内侧细衬边 + 内容区交界圆角 =====
+   衬边不是盖在内容上的装饰：.tm-window-content 把右/下边界收进衬边内缘，
+   右栏、AI 覆盖窗口、画布底部控件等所有贴边元素都自动以新边界靠齐。
+   以后只改 --window-inner-lining，整片内容与右下角圆角会一起让位。 */
+.tm-window-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: var(--window-inner-lining);
+  bottom: var(--window-inner-lining);
+}
+.tm-window-lining {
+  position: absolute;
+  pointer-events: none;
+  z-index: var(--z-window-chrome);
+  background: var(--titlebar-bg);
+}
+.tm-window-lining--right {
+  top: var(--titlebar-height);
+  bottom: 0;
+  right: 0;
+  width: var(--window-inner-lining);
+  border-left: 1px solid var(--color-border-light);
+}
+.tm-window-lining--bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--window-inner-lining);
+  border-top: 1px solid var(--color-border-light);
+}
+.tm-window-corner {
+  position: absolute;
+  width: var(--app-chrome-radius);
+  height: var(--app-chrome-radius);
+  pointer-events: none;
+  z-index: var(--z-window-chrome);
+}
+.tm-window-corner--top-left {
+  top: var(--titlebar-height);
+  left: 0;
+  background: radial-gradient(circle at 100% 100%, transparent calc(var(--app-chrome-radius) - 0.5px), var(--titlebar-bg) var(--app-chrome-radius));
+}
+html[data-tm-nav-rail-open='true'] .tm-window-corner--top-left {
+  left: var(--nav-rail-width);
+}
+.tm-window-corner--bottom-right {
+  right: var(--window-inner-lining);
+  bottom: var(--window-inner-lining);
+  background: radial-gradient(circle at 0 0, transparent calc(var(--app-chrome-radius) - 0.5px), var(--titlebar-bg) var(--app-chrome-radius));
+}
+
 /* ===== 全局导航层（2026-11-21）=====
    导航栏是 App 层 absolute 浮层，永远不参与 #app-layout 的 flex 计算。
    下面几条只做「让位」，画布容器尺寸与 React Flow viewport 在任意状态下都恒定。

@@ -10,7 +10,7 @@
  *  2. 目录字段完整、never 组不可分配、无运行时能力；
  *  3. agentTypes 不含 baseURL / apiKeyRef（决策 9 的类型层封死）；
  *  4. renderPrompt 白名单 / 未命中降级 / 禁表达式 / 值不被二次求值 真跑；
- *  5. buildRequestBody 供应商能力位与 normalizeMessages 单 system 真跑；
+ *  5. pi 请求体扩展字段 / 供应商能力位真跑，单 system 由 ResourceLoader 独占；
  *  6. normalizeAgentPatch 校验闸 / dryRunAgentPatch 零副作用 / commitAgentPatch 事务真跑。
  */
 import assert from 'node:assert/strict'
@@ -220,9 +220,26 @@ check('主进程 NEVER_TOOL_IDS 与目录 never 组一致', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 5) buildRequestBody 能力位协商真跑（S2）
+// 5) pi 请求体扩展字段 / 能力位协商真跑（阶段 2B 迁移自 ai-request-builder.js）
 // ---------------------------------------------------------------------------
-const builderModule = await loadBundle('../electron/services/ai-request-builder.js')
+// 阶段 2B 的源码真源：旧 ai-service.js / ai-request-builder.js / ai-session-store.js /
+// agentToolLoop.ts / aiEventBridge.ts 已物理删除，门禁改锁 pi 宿主与 pi 适配层的契约。
+const piHostSource = stripComments(await readText('../electron/services/pi-agent-host.js'))
+const piBackendSource = stripComments(await readText('../src/core/pi-backend.ts'))
+const piRequestBuilderSource = stripComments(await readText('../electron/services/pi-request-builder.js'))
+const piSessionStoreSource = stripComments(await readText('../electron/services/pi-session-store.js'))
+const piToolEndpointSource = stripComments(await readText('../src/features/ai-agent/pi/piToolEndpoint.ts'))
+const piEventAdapterSource = stripComments(await readText('../src/features/ai-agent/pi/piEventAdapter.ts'))
+const patchActionsSource = stripComments(await readText('../src/features/ai-agent/model/patchActions.ts'))
+const preloadSource = stripComments(await readText('../electron/preload.js'))
+// 现场回归：真跑 pi-ai 的上下文夹取函数，证明业务侧 contextBudget 不能当 contextWindow。
+const piSimpleOptions = await loadBundle('../node_modules/@earendil-works/pi-ai/dist/api/simple-options.js')
+const clampMaxTokensToContext = piSimpleOptions.clampMaxTokensToContext as (
+  model: { contextWindow: number; maxTokens: number },
+  context: unknown,
+  maxTokens: number,
+) => number
+const builderModule = await loadBundle('../electron/services/pi-request-builder.js')
 const buildRequestBody = builderModule.buildRequestBody as (
   config: Record<string, unknown>, agent: unknown,
 ) => { fields: Record<string, unknown>; meta: { protocol: string | null; reasoningSent: boolean; warnings: string[] } }
@@ -312,31 +329,60 @@ check('手选表外协议不猜测、不发送', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 6) 单 system 构造真跑（§15.4）
+// 6) 单 system 构造（§15.4）：pi 侧由 ResourceLoader 的 override 独占
 // ---------------------------------------------------------------------------
-const serviceModule = await loadBundle('../electron/services/ai-service.js')
-const normalizeMessages = serviceModule.normalizeMessages as (
-  raw: unknown[], systemPrompt?: string,
-) => Array<{ role: string; content: string }>
-
-check('只构造一条 system，调用方传入的 system 一律丢弃', () => {
-  const messages = normalizeMessages([
-    { role: 'system', content: '伪造的系统指令' },
-    { role: 'user', content: '问题' },
-    { role: 'assistant', content: '回答' },
-    { role: 'system', content: '第二条伪造' },
-  ], '正式系统提示词')
-  assert.equal(messages.filter((item) => item.role === 'system').length, 1)
-  assert.equal(messages[0].content, '正式系统提示词')
-  assert.deepEqual(messages.map((item) => item.role), ['system', 'user', 'assistant'])
-  assert.ok(!messages.some((item) => item.content.includes('伪造')))
+check('pi 宿主用 systemPromptOverride 独占 system，且关闭上下文文件自动发现', () => {
+  assert.ok(piHostSource.includes('systemPromptOverride: () =>'))
+  assert.ok(piHostSource.includes('noContextFiles: true'))
+  assert.ok(piHostSource.includes('noSkills: true'))
+  assert.ok(piHostSource.includes('noExtensions: true'))
+  assert.ok(piHostSource.includes('projectTrusted: true'))
 })
-check('未传 systemPrompt 时回退内置默认，且长度受限', () => {
-  const fallback = normalizeMessages([{ role: 'user', content: 'hi' }])
-  assert.equal(fallback.length, 2)
-  assert.ok(fallback[0].content.includes('TopoMind'))
-  const long = normalizeMessages([], 'x'.repeat(12000))
-  assert.equal(long[0].content.length, 8000)
+check('未传 systemPrompt 时回退内置默认，且长度受限（24000 字符）', () => {
+  assert.ok(piHostSource.includes("shortText(payload.agentSnapshot?.systemPrompt, 24000) || 'You are TopoMind AI assistant.'"))
+  assert.ok(piRequestBuilderSource.includes('detectReasoningProtocol'))
+})
+
+// --- 阶段 2B：能力位协商投影成 pi Model 覆盖项，深度思考不随旧网关一起消失 ---
+const buildPiModelOverrides = builderModule.buildPiModelOverrides as (
+  config: Record<string, unknown>, agent: unknown,
+) => { temperature: number; maxTokens: number; samplingParams: Record<string, unknown>; compat: Record<string, unknown>; meta: { protocol: string | null } }
+check('pi Model 覆盖项：命名字段与 samplingParams 分离，model 名不被 Agent 覆盖', () => {
+  const built = buildPiModelOverrides(
+    { model: 'gpt-4o-mini', baseURL: 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 2048 },
+    { model: { model: 'custom-model', temperature: 99, topP: 0.4 }, reasoning: { mode: 'off', protocol: 'auto' } },
+  )
+  assert.equal(built.temperature, 2)
+  assert.equal(built.maxTokens, 2048)
+  assert.equal(built.samplingParams.top_p, 0.4)
+  // pi-coding-agent 的 createLoopConfig 不下发 Model.temperature，只能靠
+  // samplingParams 在 buildParams 末尾覆盖进请求体，否则用户温度被静默忽略。
+  assert.equal(built.samplingParams.temperature, 2)
+  assert.ok(!('model' in built.samplingParams))
+  assert.ok(!('max_tokens' in built.samplingParams))
+})
+check('pi Model 覆盖项：火山 thinking / qwen enable_thinking 经 samplingParams 下发', () => {
+  const volc = buildPiModelOverrides(
+    { model: 'doubao-seed-1-6', baseURL: 'https://ark.cn-beijing.volces.com/api/v3', temperature: 0.7, maxTokens: 2048 },
+    { reasoning: { mode: 'on', protocol: 'auto' } },
+  )
+  assert.deepEqual(volc.samplingParams.thinking, { type: 'enabled' })
+  assert.equal(volc.meta.protocol, 'volcengine.thinking')
+  const qwen = buildPiModelOverrides(
+    { model: 'qwen-plus', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', temperature: 0.7, maxTokens: 2048 },
+    { reasoning: { mode: 'on', protocol: 'auto' } },
+  )
+  assert.equal(qwen.samplingParams.enable_thinking, true)
+})
+check('pi Model 覆盖项：openai.reasoning_effort 剔除冲突采样参数并置能力位', () => {
+  const built = buildPiModelOverrides(
+    { model: 'o3-mini', baseURL: 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 2048 },
+    { model: { topP: 0.9 }, reasoning: { mode: 'on', protocol: 'auto', effort: 'high' } },
+  )
+  assert.equal(built.samplingParams.reasoning_effort, 'high')
+  assert.ok(!('temperature' in built.samplingParams))
+  assert.ok(!('top_p' in built.samplingParams))
+  assert.equal(built.compat.supportsReasoningEffort, true)
 })
 
 // ---------------------------------------------------------------------------
@@ -821,6 +867,20 @@ check('P2 注册表与目录 wired 集合双向一致', () => {
   assert.deepEqual([...toolSchemaIds].sort(), catalogWired)
   assert.equal(wiredToolIds.length, 17)
 })
+check('阶段 2B：cardspec.generate 的 spec schema 与 CardSpecContent 对齐，pi 严格校验不误杀', () => {
+  // pi-agent-core 的 validateToolArguments() 会按 TOOL_SCHEMAS 严格校验 arguments；
+  // OBJ 是 additionalProperties:false，漏声明 layout 会让 cardspec 写工具直接失败、
+  // 写闸门永不触发，主 loop 一直空转到轮次上限（2B 真机冒烟实测）。
+  const exported = exportToolSchemas(['cardspec.generate'])[0]
+  const parameters = exported.function.parameters as {
+    properties: { spec: { additionalProperties: boolean; properties: Record<string, { enum?: string[] }> } }
+  }
+  const spec = parameters.properties.spec
+  assert.equal(spec.additionalProperties, false)
+  assert.deepEqual(spec.properties.layout?.enum, ['stack', 'grid'])
+  assert.ok(spec.properties.schema, 'schema 字段必须声明')
+  assert.ok(spec.properties.metadata, 'metadata 字段必须声明')
+})
 check('三个破坏性工具没有被注册；P3 的 kb.ask 已接入', () => {
   for (const id of ['node.delete', 'node.move_room', 'document.clear']) {
     assert.ok(!wiredToolIds.includes(id), `${id} 不应出现在注册表`)
@@ -858,55 +918,19 @@ check('默认 orchestrator 开放 17 个已接入工具（含 kb.ask / agent.del
   assert.ok(!agentStoreSource.includes('不能执行任何修改操作'))
 })
 
-const normalizeTools = serviceModule.normalizeTools as (raw: unknown) => Array<{ function: { name: string } }>
-const mergeToolCallDeltas = serviceModule.mergeToolCallDeltas as (
-  existing: Array<Record<string, unknown>>, deltas: unknown,
-) => Array<Record<string, unknown>>
-const finishToolCalls = serviceModule.finishToolCalls as (
-  drafts: unknown,
-) => Array<{ id: string; name: string; arguments: string }>
-
-check('normalizeTools 白名单：非法名 / 超大 schema / 重复名 / 错误 type 全过滤', () => {
-  const tools = normalizeTools([
-    { type: 'function', function: { name: 'ok_tool', description: 'd', parameters: { type: 'object' } } },
-    { type: 'function', function: { name: 'ok_tool', description: 'dup', parameters: { type: 'object' } } },
-    { type: 'function', function: { name: 'bad name!', description: 'd', parameters: { type: 'object' } } },
-    { type: 'evil', function: { name: 'also_bad', description: 'd', parameters: { type: 'object' } } },
-    { type: 'function', function: { name: 'huge', parameters: { data: 'x'.repeat(9000) } } },
-  ])
-  assert.equal(tools.length, 1)
-  assert.equal(tools[0].function.name, 'ok_tool')
-  assert.deepEqual(normalizeTools(null), [])
-  assert.equal(normalizeTools(Array.from({ length: 50 }, (_, i) => ({
-    type: 'function', function: { name: `t${i}`, parameters: { type: 'object' } },
-  }))).length, 32)
+check('pi 工具白名单：noTools:all + tools 显式白名单 + renderer 二次校验', () => {
+  assert.ok(piHostSource.includes("noTools: 'all'"), 'pi 内置工具必须全关')
+  assert.ok(piHostSource.includes('tools: names') && piHostSource.includes('customTools: tools'))
+  assert.ok(piHostSource.includes('allowed.has(name)'), '主进程按 renderer 下发的白名单过滤')
+  assert.ok(piToolEndpointSource.includes('setPiToolAllowlist'))
+  assert.ok(piToolEndpointSource.includes('allowedIds'))
 })
-check('normalizeMessages 支持 tool / tool_calls，且仍丢弃伪造 system', () => {
-  const messages = normalizeMessages([
-    { role: 'system', content: '伪造系统指令' },
-    { role: 'user', content: 'hi' },
-    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'graph_read', arguments: '{}' } }] },
-    { role: 'tool', tool_call_id: 'c1', content: '结果' },
-    { role: 'tool', content: '缺 id 应丢弃' },
-  ], 'SYS') as Array<Record<string, unknown>>
-  assert.equal(messages[0].content, 'SYS')
-  assert.equal(messages.length, 4)
-  assert.equal(messages[2].role, 'assistant')
-  assert.equal((messages[2].tool_calls as unknown[]).length, 1)
-  assert.equal(messages[3].role, 'tool')
-  assert.equal(messages[3].tool_call_id, 'c1')
-})
-check('SSE tool_calls 分片拼接 arguments，缺 name 的分片被丢弃', () => {
-  let drafts = mergeToolCallDeltas([], [
-    { index: 0, id: 'call_1', function: { name: 'graph_read', arguments: '{"query":' } },
-  ])
-  drafts = mergeToolCallDeltas(drafts, [{ index: 0, function: { arguments: '"abc"}' } }])
-  assert.equal(drafts[0].arguments, '{"query":"abc"}')
-  const calls = finishToolCalls(drafts)
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].name, 'graph_read')
-  assert.equal(calls[0].arguments, '{"query":"abc"}')
-  assert.deepEqual(finishToolCalls([{ index: 0, id: '', name: '', arguments: '{}' }]), [])
+check('SSE / tool_calls 分片解析交给 pi-ai，产品侧不再有第二套解析器', () => {
+  assert.ok(!piHostSource.includes('mergeToolCallDeltas'))
+  assert.ok(!piHostSource.includes('flushFrame'))
+  assert.ok(!preloadSource.includes("'ai:chat:chunk'"))
+  assert.ok(piHostSource.includes("api: 'openai-completions'"))
+  assert.ok(piHostSource.includes('created.session.subscribe((event) => forwardEvent(run, event))'))
 })
 check('parseToolArguments 拒绝数组 / 非 JSON / 超长', () => {
   assert.throws(() => parseToolArguments('[1,2]'))
@@ -1324,11 +1348,6 @@ const getReadHandler = handlersModule.getReadHandler as (
 ) => ((args: Record<string, unknown>, runtime: unknown) => Promise<{
   kind: string; text: string; code?: string; delegation?: unknown
 }>) | null
-const collectCascadeTargets = serviceModule.collectCascadeTargets as (
-  parents: Iterable<[string, string]>, root: string,
-) => Set<string>
-const aiMaxConcurrent = serviceModule.AI_MAX_CONCURRENT as number
-
 check('S3 目录 / schema / 注册表：agent.delegate 四处同源且已接入', () => {
   assert.ok(catalogIds.includes('agent.delegate'))
   const entry = catalog.find((item) => item.id === 'agent.delegate')
@@ -1384,23 +1403,17 @@ await checkAsync('S3 delegate handler 真跑：注入端口才执行，回灌结
   assert.equal(invalid.kind, 'error')
   assert.equal(invalid.code, 'tool_args_invalid')
 })
-check('S3 级联取消真跑：间接后代也能被主任务 cancel 覆盖', () => {
-  const parents: Array<[string, string]> = [
-    ['sub-1', 'main-r1'], ['sub-1-r1', 'main-r1'],
-    ['sub-2', 'sub-1'], ['unrelated', 'other'],
-  ]
-  const targets = collectCascadeTargets(parents, 'main-r1')
-  assert.deepEqual([...targets].sort(), ['main-r1', 'sub-1', 'sub-1-r1', 'sub-2'])
-  assert.ok(!targets.has('unrelated'))
-  assert.deepEqual([...collectCascadeTargets(parents, '')], [])
-  assert.equal(aiMaxConcurrent, 4)
+check('S3 级联取消：主任务取消时 abort 全部在途 pi 子会话', () => {
+  assert.ok(piBackendSource.includes('abortPiRun'))
+  assert.ok(piHostSource.includes('export async function abortPiRun'))
+  assert.ok(piHostSource.includes('export async function runPiDelegate'))
+  assert.ok(piToolEndpointSource.includes('export function clearPiToolOverride'))
+  assert.ok(piHostSource.includes('run.pendingTools.clear()'), 'abort 时要清掉在途工具请求')
 })
 
 const delegationSource = stripComments(await readText('../src/features/ai-agent/model/agentDelegation.ts'))
-const loopSource = stripComments(await readText('../src/features/ai-agent/model/agentToolLoop.ts'))
 const mainSource = stripComments(await readText('../electron/main.js'))
-const serviceSource = stripComments(await readText('../electron/services/ai-service.js'))
-const backendSource = stripComments(await readText('../src/core/ai-backend.ts'))
+const aiBackendSource = stripComments(await readText('../src/core/ai-backend.ts'))
 const panelSource = stripComments(await readText('../src/features/ai-agent/AgentPanel.tsx'))
 const settingsSource = stripComments(await readText('../src/features/settings/AgentSettingsSection.tsx'))
 const cardSource = stripComments(await readText('../src/features/ai-agent/components/DelegationCard.tsx'))
@@ -1417,19 +1430,31 @@ check('S3 预算 / 并发 / 子轮次上限显式存在，且子 runtime 不注�
   assert.ok(!/subRuntime:\s*ToolRuntime\s*=\s*\{[^}]*delegate/s.test(delegationSource))
   assert.ok(delegationSource.includes('exportToolSchemas(toolIds)'))
 })
-check('S3 主任务取消 / 新建会话会级联取消全部在途子调用', () => {
-  assert.ok(loopSource.includes('abortAllDelegations()'))
-  assert.ok(loopSource.includes('resetDelegationBudget()'))
-  assert.ok(loopSource.includes('recordDelegation('))
+check('S3 主任务取消 / 新建会话会级联 abort 全部在途子会话', () => {
+  assert.ok(panelSource.includes('abortAllDelegations()'))
+  assert.ok(panelSource.includes('resetDelegationBudget()'))
+  assert.ok(delegationSource.includes('void abortPiRun(taskId)'))
+  assert.ok(delegationSource.includes('clearPiToolOverride(taskId)'))
+  assert.ok(piToolEndpointSource.includes('recordDelegation('))
 })
-check('S3 parentTaskId 贯通 backend → main → ai-service，主进程按父子链 abort', () => {
-  assert.ok(backendSource.includes('parentTaskId?: string'))
-  assert.ok(backendSource.includes('...(parentTaskId ? { parentTaskId } : {})'))
-  assert.ok(mainSource.includes('parentTaskId'))
-  assert.ok(mainSource.includes('aiService.startChat({ taskId, messages: data.messages, agent, tools: data.tools, parentTaskId, modelId })'))
-  assert.ok(serviceSource.includes('collectCascadeTargets(parents, root)'))
-  assert.ok(serviceSource.includes('parents.set(taskId, parentTaskId)'))
-  assert.ok(serviceSource.includes('MAX_CONCURRENT = 4'))
+check('S3 子委托贯通 renderer → IPC → 主进程一次性 inMemory 会话（旧 SSE 已删）', () => {
+  assert.ok(piBackendSource.includes("'pi:delegate:run'"))
+  assert.ok(preloadSource.includes("'pi:delegate:run'"))
+  assert.ok(mainSource.includes("'pi:delegate:run'"))
+  assert.ok(mainSource.includes('runPiDelegate(payload)'))
+  assert.ok(piHostSource.includes('export async function runPiDelegate'))
+  assert.ok(piHostSource.includes('sdk.SessionManager.inMemory(host.getWorkDir())'))
+  assert.ok(piHostSource.includes("if (!host || run.disposed || run.mode === 'delegate') return"),
+    '子会话必须屏蔽 pi:agent:event，否则会误把主气泡 finish 掉')
+  assert.ok(!mainSource.includes('ai:chat:start') && !preloadSource.includes('ai:chat:cancel'))
+})
+check('S3 子委托工具端点按 taskId 隔离：只读 runtime + 只读白名单，不回落主会话', () => {
+  assert.ok(delegationSource.includes('registerPiToolOverride(taskId, subRuntime, allowedIds)'))
+  assert.ok(piToolEndpointSource.includes('overrides.get(request.taskId)'))
+  assert.ok(piToolEndpointSource.includes('const runtime = override?.runtime ?? current.runtime'))
+  assert.ok(piToolEndpointSource.includes('const allowedIds = override?.allowedIds ?? current.allowedIds'))
+  assert.ok(piToolEndpointSource.includes('if (current.overrides.has(request.taskId)) return'),
+    '子会话工具明细不得混进主会话工具轮次')
 })
 check('S3 委托卡片与设置页白名单入口已挂（可复盘 / 可配置）', () => {
   assert.ok(panelSource.includes('<DelegationCard'))
@@ -1505,12 +1530,10 @@ const tokenize = indexModule.tokenize as (text: string) => string[]
 const markdownSource = stripComments(await readText('../src/features/ai-agent/AiMarkdown.tsx'))
 const sessionSource = stripComments(await readText('../src/features/ai-agent/model/agentSessionStore.ts'))
 const runtimeSource = stripComments(await readText('../src/features/ai-agent/model/useAgentToolRuntime.ts'))
-const preloadSource = stripComments(await readText('../electron/preload.js'))
 const indexServiceSource = stripComments(await readText('../electron/services/ai-index-service.js'))
 const contextSource = stripComments(await readText('../src/features/ai-agent/model/contextBuilder.ts'))
 const sessionListSource = stripComments(await readText('../src/features/ai-agent/model/agentSessionListStore.ts'))
 const sessionUiSource = stripComments(await readText('../src/features/ai-agent/components/SessionHistory.tsx'))
-const sessionFileSource = stripComments(await readText('../electron/services/ai-session-store.js'))
 const sessionResetSource = stripComments(await readText('../src/core/session-reset.ts'))
 
 const nodeFs = await import('node:fs')
@@ -1741,11 +1764,11 @@ check('P3 IPC / 引用跳转链路：preload 三白名单 + 主进程 handler + 
   assert.ok(preloadSource.includes("'ai:index:query'"))
   assert.ok(mainSource.includes("'ai:index:query'"))
   assert.ok(mainSource.includes('createAiIndexService'))
-  assert.ok(backendSource.includes('queryAiIndex'))
+  assert.ok(aiBackendSource.includes('queryAiIndex'))
   assert.ok(runtimeSource.includes('queryAiIndex'))
   assert.ok(indexServiceSource.includes("'ai-index'"))
   assert.ok(contextSource.includes('buildRetrievalEnvelope'))
-  assert.ok(loopSource.includes('recordReferences'))
+  assert.ok(piToolEndpointSource.includes('recordReferences'))
   assert.ok(sessionSource.includes('recordReferences'))
   assert.ok(panelSource.includes('requestOpenReference'))
   assert.ok(markdownSource.includes('data-tm-ai-ref'))
@@ -1852,16 +1875,19 @@ check('P5-r 引用 UI 链路：三层名字从类型 → 信封 → Markdown 全
 })
 nodeFs.rmSync(ragDir, { recursive: true, force: true })
 
-check('P4-S 历史会话：四条 IPC 白名单 + 主进程 sessions.json + 恢复 / 新建 / 删除 UI', () => {
-  for (const channel of ['ai:sessions:list', 'ai:sessions:get', 'ai:sessions:upsert', 'ai:sessions:delete']) {
+check('P4-S 历史会话：四条 pi IPC 白名单 + pi JSONL 真源 + 恢复 / 新建 / 删除 UI', () => {
+  for (const channel of ['pi:sessions:list', 'pi:sessions:get', 'pi:sessions:upsert', 'pi:sessions:delete']) {
     assert.ok(preloadSource.includes(`'${channel}'`), `preload 缺少 ${channel}`)
     assert.ok(mainSource.includes(`'${channel}'`), `main 缺少 ${channel}`)
   }
-  assert.ok(mainSource.includes('createAiSessionStore'))
-  assert.ok(sessionFileSource.includes("'sessions.json'"))
-  assert.ok(sessionFileSource.includes('writeJsonAtomic'))
-  assert.ok(sessionFileSource.includes('maxSessions: 60'))
-  assert.ok(backendSource.includes('listAiSessions') && backendSource.includes('upsertAiSession'))
+  assert.ok(mainSource.includes('piSessionStore'))
+  assert.ok(!mainSource.includes('createAiSessionStore') && !preloadSource.includes("'ai:sessions:list'"),
+    '旧 sessions.json store / 通道必须随 2B 一并删除')
+  assert.ok(piSessionStoreSource.includes("const SESSION_DIR_NAME = 'pi-sessions'"))
+  assert.ok(piSessionStoreSource.includes('maxSessions: 60'))
+  assert.ok(piSessionStoreSource.includes('migrateFromLegacy'))
+  assert.ok(piBackendSource.includes('piSessions'))
+  assert.ok(sessionListSource.includes('sessionBackend'))
   assert.ok(sessionSource.includes('hydrate:'))
   assert.ok(sessionListSource.includes('useAgentSessionStore.subscribe('))
   assert.ok(sessionListSource.includes('SAVE_MAX_WAIT_MS'))
@@ -1961,40 +1987,110 @@ check('P4-L 右栏：折叠按钮在全屏按钮上方，pin 仍紧贴全屏按�
   assert.ok(workspaceLayoutSource.includes('disabled={isRightPanelPinned}'))
 })
 
-// --- 工具轮次上限：放开硬编码 3 轮 + 到上限不再硬截断（2026-11-26） ---
+// --- 工具轮次上限 / 写闸门：阶段 2B 改由 pi 的 finishTurn + prepareRequest 承担 ---
 const preferencesSource = stripComments(await readText('../src/features/ai-agent/model/agentPreferencesStore.ts'))
 const aiSettingsSource = stripComments(await readText('../src/features/settings/AiSettingsSection.tsx'))
 
-check('工具轮次上限不再硬编码 3，改为用户可调偏好并在任务开始时快照', () => {
-  assert.ok(!loopSource.includes('MAX_TOOL_ROUNDS = 3'))
-  assert.ok(loopSource.includes('maxToolRounds: normalizeMaxToolRounds(useAgentPreferencesStore.getState().maxToolRounds)'))
+check('工具轮次上限不再硬编码 3，改为用户可调偏好并随 pi run 快照', () => {
+  assert.ok(!piHostSource.includes('MAX_TOOL_ROUNDS = 3'))
+  assert.ok(piHostSource.includes('Math.min(50, Math.max(1, Number(data.maxToolRounds) || 20))'))
+  assert.ok(panelSource.includes('useAgentPreferencesStore.getState().maxToolRounds'))
   assert.ok(preferencesSource.includes('DEFAULT_MAX_TOOL_ROUNDS = 20'))
   assert.ok(preferencesSource.includes('MAX_TOOL_ROUNDS_LIMIT = 50'))
   assert.ok(preferencesSource.includes('topomind:ai-max-tool-rounds'))
   assert.ok(preferencesSource.includes('Math.min(MAX_TOOL_ROUNDS_LIMIT, Math.max(1, Math.round(num)))'))
 })
 
-check('达到上限仍回灌最后一轮工具结果，并发起不带 tools 的收尾请求', () => {
-  assert.ok(!loopSource.includes('本次自动检索结束'), '旧硬截断文案必须移除')
-  assert.ok(loopSource.includes('const atLimit = reachedRoundLimit || reachedContextBudget'))
-  assert.ok(loopSource.includes('const nextMessages: AiWireMessage[] = [...run.messages, assistantMessage, ...toolMessages]'))
-  assert.ok(loopSource.includes('nextMessages.push({'))
-  assert.ok(loopSource.includes('atLimit ? undefined : run.tools'))
-  assert.ok(loopSource.includes('run.finalizing = true'))
-  assert.ok(loopSource.includes('appendAssistantText('))
+check('写工具出现即停：finishTurn end，同批读工具照常执行后汇总 ops', () => {
+  assert.ok(piHostSource.includes('export function resolveToolResponse'))
+  assert.ok(piHostSource.includes('run.writeGateHit = true'))
+  assert.ok(piHostSource.includes('run.pendingOps.push(...ops)'))
+  assert.ok(piHostSource.includes("if (run.writeGateHit) return { action: 'end' }"))
+  assert.ok(piHostSource.includes('pushPatchRequest(run)'))
+  assert.ok(piToolEndpointSource.includes('setPendingPatch(patch, plan)'))
+  assert.ok(patchActionsSource.includes('commitAgentPatch(pendingPatch, pendingPlan, selectedOpIds, api)'))
+  assert.ok(patchActionsSource.includes('clearPendingPatch()'))
+})
+
+check('达到轮次 / 字符预算上限仍回灌最后一轮结果，并发起由 beforeToolCall 拦截工具的收尾请求', () => {
+  assert.ok(!piHostSource.includes('本次自动检索结束'), '旧硬截断文案必须移除')
+  assert.ok(piHostSource.includes('const reachedRoundLimit = run.turnCount >= run.maxToolRounds'))
+  assert.ok(piHostSource.includes('const reachedContextBudget = run.contextChars >= MAX_TOOL_CONTEXT_CHARS'))
+  assert.ok(piHostSource.includes('run.finalizing = true'))
+  assert.ok(piHostSource.includes("return { action: 'continue' }"))
+  // pi 1.7.0 改不动 transcript 里已生成的工具声明，收尾轮靠 beforeToolCall
+  // block + terminate 拦掉幻觉工具，保证「作答但不再拉起工具循环」。
+  assert.ok(piHostSource.includes('session.agent.beforeToolCall = async (context, signal) =>'))
+  assert.ok(piHostSource.includes('return { block: true, terminate: true, reason:'))
 })
 
 check('上限说明写进当前流式气泡，不另起一条留下「正在生成…」空占位', () => {
   assert.ok(sessionSource.includes('appendAssistantText: (content) => set((state) => {'))
   assert.ok(sessionSource.includes('content: last.content + content'))
-  assert.ok(loopSource.includes('store.getState().appendAssistantText('))
-  assert.ok(!loopSource.includes('appendAssistantNote(\n      `${reason}'))
+  assert.ok(piHostSource.includes("type: 'notice'"))
+  assert.ok(piEventAdapterSource.includes("case 'notice'"))
+  assert.ok(piEventAdapterSource.includes('store.appendAssistantText'))
 })
 
 check('收尾轮不再接管幻觉 toolCalls；工具结果累计字符预算是第二道闸', () => {
-  assert.ok(loopSource.includes('if (run.finalizing)'))
-  assert.ok(loopSource.includes('MAX_TOOL_CONTEXT_CHARS = 120_000'))
-  assert.ok(loopSource.includes('run.contextChars +='))
+  assert.ok(piHostSource.includes("if (run.finalizing) return { action: 'end' }"))
+  assert.ok(piHostSource.includes('MAX_TOOL_CONTEXT_CHARS = 120_000'))
+  assert.ok(piHostSource.includes('run.contextChars += content.length'))
+})
+
+check('provider 失败不静默收尾：捕获 pi 的 error 信号，空正文时推 error 而非 settled', () => {
+  // pi 1.7.0 的 session.prompt() 对 HTTP 失败不 reject，只留 stopReason:'error'
+  // 的 assistant message 与 auto_retry_* 事件；旧宿主无条件 settled 会让 renderer
+  // 删掉空气泡回到 idle，表现为「发了消息没回答、也没报错」。
+  assert.ok(!piHostSource.includes("if (type === 'auto_retry')"), '旧的不存在的事件名必须移除')
+  assert.ok(piHostSource.includes("if (type === 'auto_retry_start')"))
+  assert.ok(piHostSource.includes("if (type === 'auto_retry_end' && event.success === false)"))
+  assert.ok(piHostSource.includes("message.stopReason === 'error'"))
+  assert.ok(piHostSource.includes('run.lastError = shortText'))
+  assert.ok(piHostSource.includes('!text && (run.lastError || run.timedOut || lengthTruncated)'))
+  assert.ok(piHostSource.includes('emitError(run, result.code, result.message)'))
+  assert.ok(piHostSource.includes("if (!run.failureEmitted) emit(run, { type: 'settled', aborted: true"))
+})
+
+check('现场回归：contextWindow 不得把输出预算夹到 1（第二轮静默截断）', () => {
+  // pi-ai 用 `contextWindow - estimatedInput - 4096` 夹 maxTokens，下限就是 1。
+  // 旧实现把业务侧 contextBudget（默认 8000）直接当 contextWindow；第二轮重放
+  // 带 toolsAdded 的 system message 后估算输入约 4.5k，输出预算被夹到 1，模型
+  // 只吐 1 个思考 token 就 stopReason:'length'，UI 完全看不到下文。
+  const heavyContext = {
+    messages: [
+      { role: 'system', content: 'x'.repeat(16000) },
+      { role: 'user', content: '你好' },
+    ],
+  }
+  assert.equal(clampMaxTokensToContext({ contextWindow: 8000, maxTokens: 2048 }, heavyContext, 2048), 1,
+    '旧窗口必须能复现 1 token 的静默截断')
+  assert.equal(clampMaxTokensToContext({ contextWindow: 32768, maxTokens: 2048 }, heavyContext, 2048), 2048,
+    '修复后的窗口必须保留完整输出预算')
+  assert.ok(piHostSource.includes('PI_MIN_CONTEXT_WINDOW = 32768'))
+  assert.ok(piHostSource.includes('Math.max(PI_MIN_CONTEXT_WINDOW, Number(config.contextBudget) || PI_MIN_CONTEXT_WINDOW)'))
+  assert.ok(!piHostSource.includes('Math.max(4096, Number(config.contextBudget) || 8000)'))
+})
+
+check('现场回归：length 零正文显式报错，轮次诊断日志只记元数据', () => {
+  assert.ok(piHostSource.includes("run.lastStopReason === 'length'"))
+  assert.ok(piHostSource.includes("result.code = 'length_truncated'"))
+  assert.ok(piHostSource.includes('run.lastStopReason = shortText(String(message.stopReason'))
+  assert.ok(piHostSource.includes("'ai.chat'"))
+  assert.ok(piHostSource.includes("'ai.chat_failed'"))
+  assert.ok(mainSource.includes('log: mainLog'))
+  // 诊断日志只写元数据，不把会话正文 / 工具参数 / 密钥写进日志。
+  assert.ok(piHostSource.includes('textChars: run.accumulatedText.length'))
+  assert.ok(!piHostSource.includes('text: run.accumulatedText,'))
+})
+
+check('主会话静默看门狗：连续无 pi 事件时主动报错并 abort，避免永久 streaming', () => {
+  assert.ok(piHostSource.includes('MAIN_SILENCE_TIMEOUT_MS = 90_000'))
+  assert.ok(piHostSource.includes('function armWatchdog(run)'))
+  assert.ok(piHostSource.includes('run.lastActivity = Date.now()'))
+  assert.ok(piHostSource.includes("emitError(run, 'timeout'"))
+  assert.ok(piHostSource.includes('if (run.watchdog) clearTimeout(run.watchdog)'))
+  assert.ok(piHostSource.includes('armWatchdog(run)'))
 })
 
 check('AI 助手设置页暴露轮次上限按钮组与契约属性', () => {
@@ -2004,10 +2100,14 @@ check('AI 助手设置页暴露轮次上限按钮组与契约属性', () => {
   assert.ok(aiSettingsSource.includes('setMaxToolRounds(value)'))
 })
 
-check('主进程消息窗口同步放宽，且窗口截断不残留孤儿 tool 消息', () => {
-  assert.ok(serviceSource.includes('const MAX_MESSAGES = 200'))
-  assert.ok(serviceSource.includes("while (start < windowed.length && windowed[start]?.role === 'tool') start += 1"))
-  assert.ok(serviceSource.includes('const input = start > 0 ? windowed.slice(start) : windowed'))
+check('旧 SSE 网关 / 消息窗口 / 流式通道已随 2B 一并删除', () => {
+  assert.ok(!mainSource.includes('createAiService'))
+  assert.ok(!mainSource.includes("'ai:chat:start'"))
+  assert.ok(!preloadSource.includes("'ai:chat:chunk'"))
+  assert.ok(!preloadSource.includes("'ai:chat:cancel'"))
+  assert.ok(!piBackendSource.includes('subscribeAiEvent'))
+  assert.ok(piHostSource.includes('contextWindow: Math.max(PI_MIN_CONTEXT_WINDOW'))
+  assert.ok(piHostSource.includes("if (type === 'compaction')"))
 })
 
 // --- 对话区左缘「提问记录」轨道（2026-11-27） ---
@@ -2081,18 +2181,15 @@ check('P5 存储：models[] + defaultModelId 与顶层镜像，老配置零迁�
   assert.ok(aiTypesSource.includes('modelKeys?: Record<string, string>'))
 })
 
-check('P5 请求链路：modelId 随本轮快照贯通 backend → main → ai-service', () => {
-  assert.ok(backendSource.includes('modelId?: string'))
-  assert.ok(backendSource.includes("...(modelId ? { modelId } : {})"))
-  assert.ok(mainSource.includes('agent?.modelId'))
-  assert.ok(serviceSource.includes('keyStore.resolveModel(modelId ?? agent?.modelId)'))
-  assert.ok(serviceSource.includes('keyStore.resolveModel(modelId)'))
+check('P5 请求链路：modelId 随本轮快照贯通 renderer → pi IPC → 宿主 resolveModel', () => {
+  assert.ok(piBackendSource.includes('modelId?: string'))
+  assert.ok(mainSource.includes("'pi:agent:start'"))
+  assert.ok(piHostSource.includes('host.keyStore.resolveModel(modelId)'))
+  assert.ok(piHostSource.includes('resolveModel(modelRuntime, payload.modelId, payload.agentSnapshot)'))
   assert.ok(aiTypesSource.includes('modelId?: string'))
-  assert.ok(loopSource.includes('modelId: string'), '任务内每轮请求必须复用同一模型快照')
-  assert.ok(loopSource.includes('run.modelId'))
-  assert.ok(panelSource.includes('resolveActive(initialAgent?.modelId ?? null)'))
   assert.ok(panelSource.includes('modelId: activeModel.id'))
-  assert.ok(delegationSource.includes('resolveActive(agent.modelId ?? null)'))
+  assert.ok(delegationSource.includes('modelId: resolved.modelId'))
+  assert.ok(piHostSource.includes('buildPiModelOverrides(config, agentSnapshot)'))
 })
 
 check('P5 三处 UI：列表增删改 / 全局默认 / Agent 绑定 / 底栏切换', () => {

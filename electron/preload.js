@@ -35,14 +35,20 @@ const ALLOWED_CHANNELS = new Set([
   'log:clearBuffer', 'log:getAvailableDates', 'log:getLogDir', 'log:export',
   // P3：一键诊断包（主进程二次脱敏 + 双目录汇总后返回 JSON 字符串）
   'log:exportBundle',
-  // AI（P0）：配置 / 密钥 / 测试连接 / 启动会话；密钥只在主进程解密
-  'ai:config:get', 'ai:config:save', 'ai:chat:test', 'ai:chat:start',
+  // AI（P0）：配置 / 密钥；密钥只在主进程解密
+  'ai:config:get', 'ai:config:save',
   // AI（S1）：智能体定义读 / 写，独立 agents.json，不含任何连接配置
   'ai:agents:get', 'ai:agents:set',
-  // AI（P4-S）：历史会话列表 / 正文读 / 单个 upsert / 删除，独立 sessions.json
-  'ai:sessions:list', 'ai:sessions:get', 'ai:sessions:upsert', 'ai:sessions:delete',
   // AI（P3 / D）：本地简版 RAG 检索；只走主进程本地磁盘，不发起外部网络请求
   'ai:index:query',
+  // 阶段 2B：pi 是唯一引擎。会话正文只走结构化小载荷，不进日志。
+  'pi:agent:probe', 'pi:agent:status', 'pi:agent:test',
+  'pi:agent:start', 'pi:agent:abort', 'pi:delegate:run',
+  'pi:tool:response', 'pi:patch:decision',
+  // 历史会话唯一真源：pi JSONL（旧 sessions.json 只读归档，不再写入）
+  'pi:sessions:list', 'pi:sessions:get', 'pi:sessions:upsert', 'pi:sessions:delete',
+  // 会话树可视化（只读）：主进程 SessionManager 的树快照 + 单条 entry 原文
+  'pi:session:tree:get', 'pi:session:entry:get',
 ]);
 
 const ALLOWED_SEND_CHANNELS = new Set([
@@ -51,8 +57,6 @@ const ALLOWED_SEND_CHANNELS = new Set([
   'log:unsubscribe',
   // P3：原始输入黑匣子的内存镜像，主进程只进内存缓冲、绝不落盘
   'log:breadcrumbs',
-  // AI（P0）：取消当前流式会话（send 通道不触发 invoke 审计）
-  'ai:chat:cancel',
 ]);
 
 const ALLOWED_RECEIVE_CHANNELS = new Set([
@@ -62,8 +66,8 @@ const ALLOWED_RECEIVE_CHANNELS = new Set([
   'app:window-state-change',
   'log:entry',
   'log:level',
-  // AI（P0）：主进程推送的流式 token / 结束 / 错误，不走高频 invoke
-  'ai:chat:chunk', 'ai:chat:done', 'ai:chat:error',
+  // 阶段 2B：pi 引擎的流式事件 / 工具反向请求 / 写闸门变更建议
+  'pi:agent:event', 'pi:tool:request', 'pi:patch:request',
 ]);
 
 // preload loaded — intentionally silent (no console output in production)

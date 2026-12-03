@@ -24,6 +24,7 @@ import {
   useAgentSettingsWindowStore,
   type AiSettingsTabId,
 } from '../model/agentSettingsWindowStore'
+import { useSessionTreeWindowStore } from '../model/sessionTreeWindowStore'
 
 const TAB_ICONS: Record<AiSettingsTabId, typeof Sparkles> = {
   assistant: Sparkles,
@@ -47,6 +48,11 @@ export default function AgentSettingsWindow() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open])
+
+  // 覆盖层互斥：AI 设置一打开就收起 Pi 会话树窗口，避免两层 absolute 窗口叠加。
+  useEffect(() => {
+    if (open) useSessionTreeWindowStore.getState().closeWindow()
   }, [open])
 
   if (!open) return null

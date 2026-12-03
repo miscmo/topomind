@@ -118,9 +118,9 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
   /**
    * 右键「编辑节点正文」：首次懒创建主文档并写回 _graph.json，之后复用同一篇。
    *
-   * 卡片上的正文区（含其中的「编辑」按钮）只在 primaryDocumentId 已存在时渲染，
-   * 所以首次创建必须由这个常驻入口发起；否则懒创建永远没有起点。
-   * 与卡片按钮共用 ensureNodeBodyForNode，避免两处 cardPath / 复用策略漂移。
+   * 卡片上的正文区只在 primaryDocumentId 已存在时渲染，且默认不显示卡片标题与编辑按钮，
+   * 所以首次创建与再次编辑都由这个常驻入口发起；否则懒创建永远没有起点。
+   * 统一走 ensureNodeBodyForNode，避免两处 cardPath / 复用策略漂移。
    */
   const editNodeBody = useCallback((nodeId: string) => {
     const node = graphStoreApi.getState().nodesMap.get(nodeId)

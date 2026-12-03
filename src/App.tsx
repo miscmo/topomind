@@ -76,7 +76,7 @@ export default memo(function App() {
     // 最外层兜底：即使各区域都有自己的边界，这里仍能接住漏网的错误，避免白屏
     <ErrorBoundary label="应用">
       <LearningTrackerProvider>
-        <div className="w-full h-full min-h-0 flex flex-col bg-[var(--color-bg-app)] overflow-hidden">
+        <div className="relative w-full h-full min-h-0 flex flex-col bg-[var(--color-bg-app)] overflow-hidden">
           <Suspense fallback={null}>
             <ConfirmModal />
             <PromptModal />
@@ -85,15 +85,19 @@ export default memo(function App() {
           <Toaster />
           {/* P6 Debug HUD：应用内最顶层浮窗，挂在根层避免被视图容器裁剪；未开启时不加载 chunk。 */}
           <DebugHudHost />
+          <div aria-hidden="true" className="tm-window-lining tm-window-lining--right" />
+          <div aria-hidden="true" className="tm-window-lining tm-window-lining--bottom" />
           {isSetup ? (
             <Suspense fallback={null}>
               <CustomTitleBar mode="setup" />
               <div className="relative flex-1 min-h-0 overflow-hidden">
-                <SetupPage />
+                <div className="tm-window-content">
+                  <SetupPage />
+                </div>
               </div>
             </Suspense>
           ) : (
-            <div className="w-full h-full min-h-0 flex flex-col bg-[var(--color-bg-muted)] overflow-hidden">
+            <div className="relative w-full h-full min-h-0 flex flex-col bg-[var(--titlebar-bg)] overflow-hidden">
               <Suspense fallback={null}>
                 <CustomTitleBar mode="workspace" />
               </Suspense>
@@ -102,83 +106,89 @@ export default memo(function App() {
                   overflow:hidden 的容器），图谱 + 右栏 + 编辑器状态栏会作为整体
                   上移、底部露白，且无法用滚轮滚回。 */}
               <div className="relative w-full flex-1 min-h-0 overflow-clip bg-[var(--color-surface)]">
-                <div
-                  data-tm-app-view="home"
-                  className="absolute inset-0 transition-opacity duration-120 ease-in-out"
-                  inert={activeTab?.type === 'home' ? undefined : true}
-                  style={{
-                    visibility: activeTab?.type === 'home' ? 'visible' : 'hidden',
-                    opacity: activeTab?.type === 'home' ? 1 : 0,
-                    pointerEvents: activeTab?.type === 'home' ? 'auto' : 'none',
-                    zIndex: activeTab?.type === 'home' ? 5 : -1,
-                  }}
-                >
-                  <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">加载首页中...</div>}>
-                    <ErrorBoundary label="首页">
-                      <HomePage />
-                    </ErrorBoundary>
-                  </Suspense>
-                </div>
-                <div
-                  data-tm-app-view="secondary"
-                  className="absolute inset-0 transition-opacity duration-120 ease-in-out"
-                  inert={activeTab?.type === 'secondary-view' ? undefined : true}
-                  style={{
-                    visibility: activeTab?.type === 'secondary-view' ? 'visible' : 'hidden',
-                    opacity: activeTab?.type === 'secondary-view' ? 1 : 0,
-                    pointerEvents: activeTab?.type === 'secondary-view' ? 'auto' : 'none',
-                    background:
-                      activeSecondaryViewId === 'learning.statistics'
-                        ? 'var(--color-bg-app)'
-                        : 'var(--color-surface)',
-                    zIndex: activeTab?.type === 'secondary-view' ? 10 : -1,
-                  }}
-                >
-                  {activeSecondaryViewId && (
-                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">加载页面中...</div>}>
-                      <ErrorBoundary label="二级视图页面" resetKeys={[activeSecondaryViewId]}>
-                        {activeSecondaryViewId === HOST_VIEW_IDS.settings ? (
-                          <SettingsPage />
-                        ) : activeSecondaryViewId === HOST_VIEW_IDS.profile ? (
-                          <ProfilePage />
-                        ) : (
-                          <PluginViewHost viewId={activeSecondaryViewId} />
-                        )}
-                      </ErrorBoundary>
-                    </Suspense>
-                  )}
-                </div>
-                {tabs.filter(t => t.type === 'kb').map(tab => (
+                {/* 衬边内缘就是内容区的新右/下边界：视图、右栏、导航层都挂在这层里，
+                    改 --window-inner-lining 时所有贴边控件自动让位，不需要逐个补偏移。 */}
+                <div className="tm-window-content">
                   <div
-                    key={tab.id}
+                    data-tm-app-view="home"
                     className="absolute inset-0 transition-opacity duration-120 ease-in-out"
-                    inert={activeTabId === tab.id ? undefined : true}
+                    inert={activeTab?.type === 'home' ? undefined : true}
                     style={{
-                      visibility: activeTabId === tab.id ? 'visible' : 'hidden',
-                      opacity: activeTabId === tab.id ? 1 : 0,
-                      pointerEvents: activeTabId === tab.id ? 'auto' : 'none',
-                      // Keep the tab's React/store state alive, but let Chromium skip
-                      // painting and layout work for inactive graph pages.
-                      contentVisibility: activeTabId === tab.id ? 'visible' : 'hidden',
-                      zIndex: activeTabId === tab.id ? 5 : -1,
+                      visibility: activeTab?.type === 'home' ? 'visible' : 'hidden',
+                      opacity: activeTab?.type === 'home' ? 1 : 0,
+                      pointerEvents: activeTab?.type === 'home' ? 'auto' : 'none',
+                      zIndex: activeTab?.type === 'home' ? 5 : -1,
                     }}
                   >
-                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">加载知识库中...</div>}>
-                      {/* 按标签页隔离：所有标签页是常驻挂载的，单个标签页崩溃不应带走整个应用 */}
-                      <ErrorBoundary label={`知识库标签页「${tab.label || tab.kbPath || tab.id}」`} resetKeys={[tab.id, activeTabId === tab.id]}>
-                        <ReactFlowProvider>
-                          <GraphStoreProvider>
-                            <GraphPage tabId={tab.id} isActive={activeTabId === tab.id} />
-                          </GraphStoreProvider>
-                        </ReactFlowProvider>
+                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">加载首页中...</div>}>
+                      <ErrorBoundary label="首页">
+                        <HomePage />
                       </ErrorBoundary>
                     </Suspense>
                   </div>
-                ))}
-                {/* 全局导航层：App 层单例浮层，多知识库标签页常驻挂载也只渲染一次。
-                    绝对定位，不参与任何画布布局计算；画布页默认自动收起。 */}
-                <NavRail />
+                  <div
+                    data-tm-app-view="secondary"
+                    className="absolute inset-0 transition-opacity duration-120 ease-in-out"
+                    inert={activeTab?.type === 'secondary-view' ? undefined : true}
+                    style={{
+                      visibility: activeTab?.type === 'secondary-view' ? 'visible' : 'hidden',
+                      opacity: activeTab?.type === 'secondary-view' ? 1 : 0,
+                      pointerEvents: activeTab?.type === 'secondary-view' ? 'auto' : 'none',
+                      background:
+                        activeSecondaryViewId === 'learning.statistics'
+                          ? 'var(--color-bg-app)'
+                          : 'var(--color-surface)',
+                      zIndex: activeTab?.type === 'secondary-view' ? 10 : -1,
+                    }}
+                  >
+                    {activeSecondaryViewId && (
+                      <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">加载页面中...</div>}>
+                        <ErrorBoundary label="二级视图页面" resetKeys={[activeSecondaryViewId]}>
+                          {activeSecondaryViewId === HOST_VIEW_IDS.settings ? (
+                            <SettingsPage />
+                          ) : activeSecondaryViewId === HOST_VIEW_IDS.profile ? (
+                            <ProfilePage />
+                          ) : (
+                            <PluginViewHost viewId={activeSecondaryViewId} />
+                          )}
+                        </ErrorBoundary>
+                      </Suspense>
+                    )}
+                  </div>
+                  {tabs.filter(t => t.type === 'kb').map(tab => (
+                    <div
+                      key={tab.id}
+                      className="absolute inset-0 transition-opacity duration-120 ease-in-out"
+                      inert={activeTabId === tab.id ? undefined : true}
+                      style={{
+                        visibility: activeTabId === tab.id ? 'visible' : 'hidden',
+                        opacity: activeTabId === tab.id ? 1 : 0,
+                        pointerEvents: activeTabId === tab.id ? 'auto' : 'none',
+                        // Keep the tab's React/store state alive, but let Chromium skip
+                        // painting and layout work for inactive graph pages.
+                        contentVisibility: activeTabId === tab.id ? 'visible' : 'hidden',
+                        zIndex: activeTabId === tab.id ? 5 : -1,
+                      }}
+                    >
+                      <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">加载知识库中...</div>}>
+                        {/* 按标签页隔离：所有标签页是常驻挂载的，单个标签页崩溃不应带走整个应用 */}
+                        <ErrorBoundary label={`知识库标签页「${tab.label || tab.kbPath || tab.id}」`} resetKeys={[tab.id, activeTabId === tab.id]}>
+                          <ReactFlowProvider>
+                            <GraphStoreProvider>
+                              <GraphPage tabId={tab.id} isActive={activeTabId === tab.id} />
+                            </GraphStoreProvider>
+                          </ReactFlowProvider>
+                        </ErrorBoundary>
+                      </Suspense>
+                    </div>
+                  ))}
+                  {/* 全局导航层：App 层单例浮层，多知识库标签页常驻挂载也只渲染一次。
+                      绝对定位，不参与任何画布布局计算；画布页默认自动收起。 */}
+                  <NavRail />
+                </div>
               </div>
+              <div aria-hidden="true" className="tm-window-corner tm-window-corner--top-left" />
+              <div aria-hidden="true" className="tm-window-corner tm-window-corner--bottom-right" />
             </div>
           )}
         </div>

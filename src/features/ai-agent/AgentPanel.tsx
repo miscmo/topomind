@@ -1,10 +1,11 @@
 /**
- * AI Agent 会话面板（P0 只读问答 → P2 tool calling）。
+ * AI Agent 会话面板（阶段 2B：唯一引擎 pi-coding-agent）。
  *
  * 挂载点沿用 Left Dock 的 'agent' 页：NodeTreePanel / NavRail / store 零改动。
- * 所有模型请求都经 core/ai-backend → 主进程 AI 网关；这里不 fetch、不持有
- * 明文 API Key。工具执行体在渲染层，写操作一律经 PatchPreview 人工确认后
- * 才交给 commitAgentPatch —— 面板本身没有任何直接写业务数据的入口。
+ * 所有模型请求都经 core/pi-backend → 主进程 pi 宿主；这里不 fetch、不持有
+ * 明文 API Key。工具执行体在渲染层（piToolEndpoint 反向接收主进程请求），
+ * 写操作一律经 PatchPreview 人工确认后才交给 commitAgentPatch —— 面板本身
+ * 没有任何直接写业务数据的入口。
  *
  * 视觉值全部走 TM_UI / controls.css / 语义 token，避免新增设计系统违规。
  */
@@ -17,8 +18,8 @@ import {
 } from '@/features/documents/SmartDocumentEditor/docLinkBridge'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { executeCommand } from '@/application/commands'
-import { cancelAiChat } from '@/core/ai-backend'
-import type { AiChatAgentPayload, AiWireMessage } from '@/core/ai-types'
+import { startPiRun } from '@/core/pi-backend'
+import type { AiChatAgentPayload } from '@/core/ai-types'
 import AiMarkdown from './AiMarkdown'
 import AgentComposer from './components/AgentComposer'
 import AgentQuestionRail from './components/AgentQuestionRail'
@@ -30,25 +31,31 @@ import SessionHistory from './components/SessionHistory'
 import type { ReasoningMode } from './config/agentTypes'
 import { buildPromptValues } from './config/promptValues'
 import { renderPrompt } from './config/renderPrompt'
-import { ensureAiEventBridge } from './model/aiEventBridge'
 import { useAgentComposerStore } from './model/agentComposerStore'
 import { getActiveAgent, useAgentDefinitionStore } from './model/agentDefinitionStore'
+import { abortAllDelegations, resetDelegationBudget } from './model/agentDelegation'
 import { useAgentPreferencesStore } from './model/agentPreferencesStore'
 import { useAiModelStore } from './model/aiModelStore'
 import { useAgentSessionListStore } from './model/agentSessionListStore'
 import { useAgentSessionTabsStore } from './model/agentSessionTabsStore'
 import { useAgentSettingsWindowStore } from './model/agentSettingsWindowStore'
 import { useAgentSessionStore } from './model/agentSessionStore'
-import { abortToolRun, applyPendingPatch, looksLikeUnfinishedPreamble, rejectPendingPatch, startToolRun } from './model/agentToolLoop'
+import { applyPendingPatch, rejectPendingPatch } from './model/patchActions'
 import { useAgentToolRuntime } from './model/useAgentToolRuntime'
+import { cancelRun } from './pi/engineRouter'
+import { ensurePiEventBridge } from './pi/piEventAdapter'
+import { ensurePiToolEndpoint, registerPiToolRuntime, setPiToolAllowlist } from './pi/piToolEndpoint'
+import { exportToolSchemas } from './tools/toolRegistry'
 import { EMPTY_SELECTION_SNAPSHOT, buildSelectionEnvelope } from './model/aiSelectionSnapshot'
 import { buildSelectionContentEnvelope } from './model/selectionContent'
 import { useAiSelectionStore } from './model/aiSelectionStore'
 
 const BUBBLE_BASE = 'rounded-lg border px-3 py-2'
 
-// 流式事件只注册一条全局管道，不随组件挂载/卸载反复订阅（否则 token 会被重复追加）。
-ensureAiEventBridge()
+// 流式事件 / 工具请求只注册一条全局管道，不随组件挂载/卸载反复订阅
+// （否则 token 会被重复追加、工具会被重复执行）。
+ensurePiEventBridge()
+ensurePiToolEndpoint()
 
 export default function AgentPanel() {
   const [draft, setDraft] = useState('')
@@ -74,6 +81,10 @@ export default function AgentPanel() {
   const openSessionIds = useAgentSessionTabsStore((state) => state.openSessionIds)
   const { runtime, workspaceApi } = useAgentToolRuntime()
   const pendingDraft = useAgentComposerStore((state) => state.pendingDraft)
+  // pi 工具端点需要绑定 store 的 runtime；只在 runtime 变化时重注册，不随每次渲染订阅 IPC。
+  useEffect(() => {
+    registerPiToolRuntime(runtime)
+  }, [runtime])
   // 「让 AI 修改」入口的一次性预填：只写输入框，不自动发送。
   // 这是跨模块的一次性交接信号（外部 store → 本地 draft），必须在本轮
   // effect 内同步消费掉，否则下一次同值信号会被误当成已处理。
@@ -151,11 +162,9 @@ export default function AgentPanel() {
     const workspaceContext = runtime.getContext()
     const selection = workspaceContext.selection ?? EMPTY_SELECTION_SNAPSHOT
     const envelope = buildSelectionEnvelope(selection)
-    // 历史里残留的「我先读取…：」是没有下文的空转声明，回灌给模型只会让它
-    // 顺着再重复一遍；这类消息不是有效回答，组装 wire messages 时直接剔除。
-    const history: AiWireMessage[] = store.messages
-      .filter((item) => item.role !== 'assistant' || !looksLikeUnfinishedPreamble(item.content))
-      .map((item) => ({ role: item.role, content: item.content }))
+    // pi 会话真源由主进程 JSONL 管理，渲染层不再自行组装 wire messages；
+    // 历史里偶发的「我先读取…：」由 patchActions.looksLikeUnfinishedPreamble
+    // 保持纯判定，但不参与请求拼装。
     store.addUserMessage(text, { agentId: initialAgent?.id, reasoningMode: effectiveMode })
     // 输入历史只记「用户发出过什么」，与会话正文落盘互不耦合；无 Key 降级时也成立。
     useAgentComposerStore.getState().pushInput(text)
@@ -211,24 +220,43 @@ export default function AgentPanel() {
       // P2：tools 快照由当前 Agent 的 toolIds 固定，一轮会话内不再变化。
       // 附加引用是一次性意图，已经冻结进本轮信封与 systemPrompt，发完即清。
       useAiSelectionStore.getState().clearPinned()
-      await startToolRun({
-        baseTaskId,
-        messages: [...history, { role: 'user', content: outboundText }],
-        agent: chatAgent,
-        toolIds: active?.toolIds ?? [],
-        runtime,
+      // 阶段 2B（唯一引擎 pi）：把本轮快照交给主进程 AgentSession，工具由
+      // pi:tool:request 反向打回渲染层复用同一个 ToolRuntime；会话真源是 pi JSONL。
+      const sessionId = useAgentSessionListStore.getState().activeSessionId ?? ''
+      if (!sessionId) {
+        useAgentSessionStore.getState().fail('bad_response', '当前没有可用的会话，请新建会话后重试')
+        return
+      }
+      const piToolIds = active?.toolIds ?? []
+      setPiToolAllowlist(piToolIds)
+      // 每次新任务重置委托预算、清掉上一任务残留的子会话（原 startToolRun 职责）。
+      abortAllDelegations()
+      resetDelegationBudget()
+      useAgentSessionStore.getState().startAssistant(baseTaskId)
+      const result = await startPiRun({
+        taskId: baseTaskId,
+        sessionId,
+        text,
+        outboundText,
+        agentSnapshot: chatAgent,
         modelId: activeModel.id,
+        toolDefinitions: exportToolSchemas(piToolIds),
+        allowedToolIds: piToolIds,
+        maxToolRounds: useAgentPreferencesStore.getState().maxToolRounds,
       })
+      if (!result.ok) {
+        useAgentSessionStore.getState().fail('bad_response', result.message ?? '无法启动 AI 引擎')
+      }
     } catch {
-      abortToolRun()
-      useAgentSessionStore.getState().fail('network', '无法连接 AI 网关，请稍后重试')
+      abortAllDelegations()
+      useAgentSessionStore.getState().fail('network', '无法连接 AI 引擎，请稍后重试')
     }
   }, [pendingPlan, runtime])
 
   const stop = useCallback(() => {
     const taskId = useAgentSessionStore.getState().taskId
-    abortToolRun()
-    if (taskId) cancelAiChat(taskId)
+    abortAllDelegations()
+    if (taskId) void cancelRun(taskId)
     if (taskId) useAgentSessionStore.getState().finish(taskId, true)
   }, [])
 

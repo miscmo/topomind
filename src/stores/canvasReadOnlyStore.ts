@@ -42,6 +42,18 @@ export function publishCanvasReadOnly(scope: string, zoom: number, hiddenNodeCou
   }
 }
 
+/** 普通缩放模式：任意比例都可编辑，必须把可编辑态发布到同一份快照，
+ *  否则 useGraph 写闸门与卡片叶子组件仍会读到上一次远景留下的只读状态。 */
+export function publishCanvasEditable(scope: string): void {
+  states.set(scope, CANVAS_EDITABLE_STATE)
+  activeScope = scope
+  const changed = !sameState(activeSnapshot, CANVAS_EDITABLE_STATE)
+  activeSnapshot = CANVAS_EDITABLE_STATE
+  if (changed) {
+    for (const listener of listeners) listener()
+  }
+}
+
 export function clearCanvasReadOnly(scope: string): void {
   if (!states.delete(scope)) return
   if (activeScope !== scope) return

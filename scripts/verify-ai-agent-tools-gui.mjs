@@ -3,8 +3,18 @@
  *
  * 与 verify-ai-agent-gui.mjs 的区别：那个脚本在「无 Key」离线状态下验证配置与
  * UI 口径；本脚本在**本地 mock 模型服务**驱动下验证真实 tool calling 链路：
- *   user → 主进程 SSE 解析 tool_calls → 渲染层执行工具 → role:'tool' 回灌
+ *   user → 主进程 pi AgentSession 解析 tool_calls → 渲染层执行工具 → toolResult 回灌
  *   → 下一轮 → 写工具产出 AgentPatch → PatchPreview 人工确认 → commit → 落盘。
+ *
+ * 阶段 2B 的语义差异（旧自研 SSE 链路已删除）：
+ *  - 会话正文由 pi JSONL 承载，同一会话的请求会带上之前所有轮次的 toolResult；
+ *    因此「本轮 round」必须按**最后一条 user 之后**的 tool 消息数计算，不能按
+ *    整段 messages 累计（见 turnRound）。
+ *  - pi 1.7.0 的工具声明写在 transcript 的 system message 里，收尾请求仍会带
+ *    tools；到轮次上限由 host 的 beforeToolCall 拦掉幻觉工具，所以 mock 按
+ *    「本轮 round 达到上限」给最终正文，不再靠 body.tools 为空判定。
+ *  - pi 不强制下发 tool_choice（只有宿主显式设置才会有），服务端默认即 auto。
+ *  - SSE 帧必须带 role:'assistant' 起始帧与 finish_reason，pi-ai 的解析更严格。
  *
  * 不需要真实 API Key / 不需要外网：mock 是脚本内起的 127.0.0.1 HTTP 服务，
  * 主进程用 Node fetch 访问（不受渲染层 CSP connect-src 'self' 限制）。
@@ -44,6 +54,8 @@ const RAG_ANSWER_MARKER = 'RAGANSWER9527'
 const RAG_MISS_ANSWER_MARKER = 'RAGMISSANSWER9527'
 // 达到轮次上限后的收尾答复标记：验证「到上限仍给出最终答案」而非硬掐断。
 const LONGRUN_LIMIT_MARKER = 'LONGRUNLIMIT9527'
+// 与脚本下方「把轮次上限调为 5 轮」的设置保持一致；mock 据此给出收尾正文。
+const LONGRUN_ROUND_LIMIT = 5
 const ORCHESTRATOR_TOOL_IDS = [
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
   'graph.relations', 'kb.list', 'kb.ask', 'document.draft', 'document.polish',
@@ -110,9 +122,11 @@ function check(name, ok, detail = '') {
 // 本地 mock 模型服务
 // ---------------------------------------------------------------------------
 
-/** SSE 帧：每帧一个完整 JSON，空行分隔；tool_calls 的 arguments 拆两帧模拟流式分片。 */
+/** SSE 帧：每帧一个完整 JSON，空行分隔；tool_calls 的 arguments 拆两帧模拟流式分片。
+ *  pi-ai 的 openai-completions 解析器要求 assistant 起始帧与 finish_reason，
+ *  沿用 poc:pi:phase2b 已验证过的帧结构。 */
 function toolCallFrames(calls) {
-  const frames = []
+  const frames = [{ choices: [{ delta: { role: 'assistant', content: '' } }] }]
   calls.forEach((call, index) => {
     frames.push({
       choices: [{ delta: { tool_calls: [{
@@ -128,11 +142,16 @@ function toolCallFrames(calls) {
       }] } }],
     })
   })
+  frames.push({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
   return frames
 }
 
 function textFrames(text) {
-  return [{ choices: [{ delta: { content: text } }] }]
+  return [
+    { choices: [{ delta: { role: 'assistant', content: '' } }] },
+    { choices: [{ delta: { content: text } }] },
+    { choices: [{ delta: {}, finish_reason: 'stop' }] },
+  ]
 }
 
 function writeSse(res, frames) {
@@ -146,12 +165,43 @@ function writeSse(res, frames) {
   res.end()
 }
 
+/**
+ * 阶段 2B：pi-ai 的 openai-completions 可能把 content 规范化成 TextContent[]，
+ * 旧 mock 只认字符串会把场景标记 / roomPath / 引用文本全部漏掉。
+ */
+function contentText(value) {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value
+    .filter((part) => part && (typeof part === 'string' || part.type === 'text'))
+    .map((part) => (typeof part === 'string' ? part : String(part.text ?? '')))
+    .join('')
+}
+
+/**
+ * 阶段 2B：pi 的 JSONL 会话会把之前所有轮次的工具结果一起回灌，整段 messages
+ * 里的 tool 消息数会跨场景累加。以**最后一条 user 之后**的 tool 消息数作为本轮
+ * round，等价于旧链路「每次发问只带本轮历史」的语义。
+ */
+function turnMessages(messages) {
+  let lastUser = -1
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'user') { lastUser = i; break }
+  }
+  return messages.slice(lastUser + 1)
+}
+function turnRound(messages) {
+  return turnMessages(messages).filter((item) => item?.role === 'tool').length
+}
+
 /** 从回灌的 role:'tool' 消息里解析 workspace.getContext 给出的真实 roomPath。 */
 function extractRoomPath(messages) {
   for (const item of messages) {
-    if (item.role !== 'tool' || typeof item.content !== 'string') continue
+    if (item.role !== 'tool') continue
+    const raw = contentText(item.content)
+    if (!raw) continue
     try {
-      const parsed = JSON.parse(item.content)
+      const parsed = JSON.parse(raw)
       if (typeof parsed.roomPath === 'string') return parsed.roomPath
     } catch { /* 忽略非 JSON 的工具结果 */ }
   }
@@ -159,11 +209,12 @@ function extractRoomPath(messages) {
 }
 
 function scenarioFromMessages(messages) {
-  const users = messages.filter((item) => item.role === 'user' && typeof item.content === 'string')
-  // 达到轮次上限时编排器会追加一条「请基于已有结果作答」的 user 提示，
-  // 它不带场景标记；从后往前找第一条含标记的用户消息，才能继续命中原场景。
+  const users = messages.filter((item) => item.role === 'user' && contentText(item.content))
+  // 阶段 2B：收尾轮不再追加「请基于已有结果作答」的 user 提示（host 改用
+  // notice 事件）；但仍从后往前找第一条含标记的用户消息，才能命中当前场景，
+  // 而不是被会话里更早的 [SCENARIO:*] 标记带偏。
   for (let i = users.length - 1; i >= 0; i -= 1) {
-    const match = /\[SCENARIO:([a-z]+)\]/.exec(users[i].content)
+    const match = /\[SCENARIO:([a-z]+)\]/.exec(contentText(users[i].content))
     if (match) return match[1]
   }
   return 'rename'
@@ -177,9 +228,13 @@ function responseFor(scenario, round, roomPath, toolText = '') {
   if (scenario === 'rounds' && round === 1) {
     return toolCallFrames([{ id: 'call_graph', name: 'graph_read', arguments: { roomPath } }])
   }
-  // 长轮次场景：每轮都只读，不产写工具，直到编排器因轮次上限发改「无 tools 收尾请求」，
-  // mock 见 body.tools 为空才返回正文（见 createMockServer）。用来证明不再是 3 轮硬截断。
+  // 长轮次场景：前 N 轮都只读，不产写工具；到达轮次上限后 host 发收尾请求，
+  // pi 1.7.0 的 transcript 仍带 tools 声明（改不动），真正拦工具的是
+  // beforeToolCall。mock 按「本轮 round 达到上限」给最终正文。
   if (scenario === 'longrun') {
+    if (round >= LONGRUN_ROUND_LIMIT) {
+      return textFrames(`${LONGRUN_LIMIT_MARKER}：已达到轮次上限，已基于前 ${round} 轮只读结果给出最终答复。`)
+    }
     return toolCallFrames([{ id: `call_long_${round}`, name: 'workspace_getContext', arguments: {} }])
   }
   // S3：委托发生在第 1 轮；第 2 轮主会话收尾，避免无限自动循环。
@@ -293,30 +348,40 @@ function createMockServer() {
     req.on('end', () => {
       let body = {}
       try { body = JSON.parse(raw || '{}') } catch { /* 非法请求按空处理 */ }
+      // 「测试连接」是非流式探测，不计入请求序号，否则 answerToken 会错位。
+      if (body.stream === false) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }] }))
+        return
+      }
       const messages = Array.isArray(body.messages) ? body.messages : []
-      const toolMessages = messages.filter((item) => item.role === 'tool')
+      const turnMsgs = turnMessages(messages)
+      const toolMessages = turnMsgs.filter((item) => item.role === 'tool')
       // S3：子调用只有一条 user（委托任务），没有 [SCENARIO:*] 标记，按任务标记识别。
       const isSubRequest = messages.some((item) => item.role === 'user'
-        && typeof item.content === 'string' && item.content.includes(SUB_TASK_MARKER))
+        && contentText(item.content).includes(SUB_TASK_MARKER))
       const scenario = isSubRequest ? 'sub' : scenarioFromMessages(messages)
+      const round = turnRound(messages)
       const seq = requests.length
+      const finalized = scenario === 'longrun' && round >= LONGRUN_ROUND_LIMIT
       requests.push({
         seq,
         scenario,
-        round: toolMessages.length,
+        round,
+        finalized,
         model: body.model,
         toolChoice: body.tool_choice,
         toolNames: (body.tools ?? []).map((item) => item?.function?.name).filter(Boolean),
         systemCount: messages.filter((item) => item.role === 'system').length,
-        systemContent: String(messages.find((item) => item.role === 'system')?.content ?? ''),
-        firstUser: String(messages.find((item) => item.role === 'user')?.content ?? ''),
+        systemContent: contentText(messages.find((item) => item.role === 'system')?.content),
+        firstUser: contentText(messages.find((item) => item.role === 'user')?.content),
         hasToolMessage: toolMessages.length > 0,
         // P3：检查 kb.ask 外发内容只含 [ref:i] / 标题 / 片段，不含 docId / cardPath。
         toolResults: toolMessages.map((item) => ({
           id: String(item.tool_call_id ?? ''),
-          content: String(item.content ?? ''),
+          content: contentText(item.content),
         })),
-        hasAssistantToolCalls: messages.some((item) => item.role === 'assistant' && Array.isArray(item.tool_calls)),
+        hasAssistantToolCalls: turnMsgs.some((item) => item.role === 'assistant' && Array.isArray(item.tool_calls)),
         temperature: body.temperature,
         reasoningEffort: body.reasoning_effort,
         roomPath: extractRoomPath(messages),
@@ -332,13 +397,8 @@ function createMockServer() {
         writeSse(res, textFrames(`本地 mock 已完成检索 ${requests.at(-1).answerToken}，未产生任何变更建议。`))
         return
       }
-      // 轮次上限收尾请求不下发 tools：此时才给出最终正文，验证「达到上限仍作答」。
-      if (scenario === 'longrun' && (body.tools ?? []).length === 0) {
-        writeSse(res, textFrames(`${LONGRUN_LIMIT_MARKER}：已达到轮次上限，已基于前 ${toolMessages.length} 轮只读结果给出最终答复。`))
-        return
-      }
-      const toolText = toolMessages.map((item) => String(item.content ?? '')).join('\n')
-      writeSse(res, responseFor(scenario, toolMessages.length, extractRoomPath(messages), toolText))
+      const toolText = toolMessages.map((item) => contentText(item.content)).join('\n')
+      writeSse(res, responseFor(scenario, round, extractRoomPath(messages), toolText))
     })
   })
   return new Promise((resolve) => {
@@ -787,9 +847,10 @@ async function main() {
     console.log('[diagnostic] 首个回答后面板文本尾部:',
       JSON.stringify(await page.evaluate(() =>
         (document.querySelector('[data-tm-ai-agent-panel]')?.innerText || '').slice(-260))))
-    check('请求体下发 17 个工具 schema（含 kb_ask）与 tool_choice=auto',
-      answerRequest?.toolNames.length === 17 && answerRequest?.toolChoice === 'auto'
-      && answerRequest?.toolNames.includes('kb_ask'),
+    check('请求体下发 17 个工具 schema（含 kb_ask）；pi 不强制 tool_choice，服务端默认 auto',
+      answerRequest?.toolNames.length === 17
+      && answerRequest?.toolNames.includes('kb_ask')
+      && (answerRequest?.toolChoice === undefined || answerRequest?.toolChoice === 'auto'),
       JSON.stringify({ count: answerRequest?.toolNames.length, choice: answerRequest?.toolChoice }))
     check('单 system：请求体恰好一条 system，且不把调用方原始消息当 system',
       answerRequest?.systemCount === 1,
@@ -1293,14 +1354,18 @@ async function main() {
       await waitFor(page, () => !document.querySelector('[data-tm-ai-settings-window]'), 6000)
       && await openAgentPanel(page))
 
+    // addUserMessage 会把 toolRounds 重置成空，所以面板里的轮次数天然就是
+    // 「本场景新增轮数」，不需要再减去上一场景的残留。
     const longrunBefore = mock.requests.length
     await typeInto(page, '[data-tm-ai-composer]', '[SCENARIO:longrun] 请做多轮检索')
     check('发送长轮次只读任务', await clickButton(page, PANEL, '发送'))
     let longrunState = null
-    const longrunEnd = Date.now() + 40000
+    const longrunEnd = Date.now() + 60000
     while (Date.now() < longrunEnd) {
+      // pi 1.7.0 的收尾请求仍带 tools（工具声明锁在 transcript 的 system message），
+      // 所以按 mock 侧「本轮 round 达到上限」判定收尾，而不是 body.tools 为空。
       const finalSeen = mock.requests.slice(longrunBefore).some((item) =>
-        item.scenario === 'longrun' && item.toolNames.length === 0)
+        item.scenario === 'longrun' && item.finalized)
       const state = await page.evaluate((m) => {
         const panel = document.querySelector('[data-tm-ai-agent-panel]')
         if (!panel) return { rendered: false, stopped: false, rounds: 0, text: '' }
@@ -1320,15 +1385,19 @@ async function main() {
       await sleep(200)
     }
     const longrunRequests = mock.requests.slice(longrunBefore)
+    const longrunToolRounds = longrunState?.rounds ?? 0
     check('工具链路连续跑满 5 轮才收尾（不再是 3 轮硬截断）',
-      !!longrunState && longrunState.rounds >= 5 && longrunRequests.length >= 6,
-      JSON.stringify({ rounds: longrunState?.rounds, requests: longrunRequests.length }))
-    check('收尾请求不下发 tools，且最后一轮工具结果确实回灌',
-      longrunRequests.at(-1)?.toolNames.length === 0
+      !!longrunState && longrunToolRounds === LONGRUN_ROUND_LIMIT
+      && longrunRequests.length >= LONGRUN_ROUND_LIMIT + 1,
+      JSON.stringify({ toolRounds: longrunToolRounds, requests: longrunRequests.length }))
+    check('pi 收尾轮仍带 transcript 工具声明，但由 beforeToolCall 拦住工具执行；最后一轮结果已回灌',
+      longrunRequests.at(-1)?.toolNames.length === 17
       && longrunRequests.at(-1)?.hasToolMessage === true
-      && longrunRequests.at(-1)?.hasAssistantToolCalls === true,
+      && longrunRequests.at(-1)?.hasAssistantToolCalls === true
+      && longrunToolRounds === LONGRUN_ROUND_LIMIT
+      && longrunRequests.filter((item) => item.finalized).length === 1,
       JSON.stringify(longrunRequests.map((item) => ({
-        round: item.round, tools: item.toolNames.length, toolMsg: item.hasToolMessage,
+        round: item.round, tools: item.toolNames.length, toolMsg: item.hasToolMessage, finalized: item.finalized,
       }))))
     check('达到上限仍给出最终答复，而非只留一句「已达上限」',
       !!longrunState && longrunState.text.includes(LONGRUN_LIMIT_MARKER)

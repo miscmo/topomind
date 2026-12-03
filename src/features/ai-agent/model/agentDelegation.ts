@@ -1,9 +1,15 @@
 /**
- * S3 自动调度：子 Agent 独立调用运行器（渲染层模块级单例）。
+ * S3 自动调度：子 Agent 独立调用运行器（渲染层模块级单例，阶段 2B 收口到 pi）。
  *
  * 设计依据：docs/design/native-ai-agent-design.md §11.2 / §15.9。
  * 只有 agent.delegate 的**真实 tool_call** 会进入这里；本文件不解析模型自由文本，
  * 也不 import AgentPanel / 任何 UI 组件。
+ *
+ * 阶段 2B 的变化：旧实现自己维护一轮 SSE 订阅 + 多轮 messages 回灌，是产品里
+ * 最后一条自研 SSE 路径，也继承了「单点失败即终止」的老毛病。现在改为一次性
+ * `pi:delegate:run`：主进程用 inMemory AgentSession 跑完整个子循环（不落盘、
+ * 不发 UI 流式事件），工具仍经 `pi:tool:request` 反向打回本渲染层，但执行时
+ * 用本文件注册的 per-task runtime / 白名单覆盖，安全边界不变。
  *
  * 硬约束：
  *  - 子调用沿用子 Agent 自己的 systemPrompt / model / reasoning，不继承主会话 system；
@@ -12,31 +18,23 @@
  *  - 每轮子调用固定一份 tools 快照，中途配置变更不影响在途请求；
  *  - 白名单只允许 AgentConfigFile.allowedSubAgentIds 内、已启用、非 orchestrator 的 Agent；
  *  - 一次主任务最多 MAX_DELEGATIONS_PER_TASK 次委托，同时最多 MAX_PARALLEL_DELEGATIONS 个在途；
- *  - 主任务取消 / 新建会话时 abortAllDelegations() 级联取消全部在途子调用
- *    （主进程还有第二层 parentTaskId 级联，见 ai-service.js）。
+ *  - 主任务取消 / 新建会话时 abortAllDelegations() 级联 abort 全部在途子会话。
  */
-import { cancelAiChat, startAiChat, subscribeAiEvent } from '@/core/ai-backend'
-import type {
-  AiChatAgentPayload,
-  AiDoneEvent,
-  AiErrorEvent,
-  AiToolCall,
-  AiWireMessage,
-  AiWireToolCall,
-} from '@/core/ai-types'
+import { abortPiRun, runPiDelegate } from '@/core/pi-backend'
+import type { AiChatAgentPayload } from '@/core/ai-types'
 import { SUB_AGENT_TOOL_IDS } from '../config/toolCatalog'
 import type { AgentDefinition } from '../config/agentTypes'
 import { buildPromptValues } from '../config/promptValues'
 import { renderPrompt } from '../config/renderPrompt'
-import { executeToolCall, exportToolSchemas } from '../tools/toolRegistry'
+import { exportToolSchemas } from '../tools/toolRegistry'
 import type {
   AgentDelegatePort,
   AgentDelegateRequest,
   AgentDelegateResult,
   ToolRuntime,
 } from '../tools/toolTypes'
+import { clearPiToolOverride, registerPiToolOverride } from '../pi/piToolEndpoint'
 import { useAgentDefinitionStore } from './agentDefinitionStore'
-import { useAgentSessionStore } from './agentSessionStore'
 import { useAiModelStore } from './aiModelStore'
 
 export const MAX_PARALLEL_DELEGATIONS = 3
@@ -54,14 +52,16 @@ let running = 0
 let budget = 0
 let sequence = 0
 
-/** 每轮主任务开始时重置预算；由 agentToolLoop.startToolRun 调用。 */
+/** 每轮主任务开始时重置预算；由 AgentPanel.sendText 调用。 */
 export function resetDelegationBudget(): void {
   budget = 0
 }
 
-/** 主任务取消 / 新建会话：级联取消所有在途子调用，避免孤儿请求继续烧 token。 */
+/** 主任务取消 / 新建会话：级联 abort 所有在途子会话，避免孤儿请求继续烧 token。 */
 export function abortAllDelegations(): void {
-  for (const taskId of activeSubTasks) cancelAiChat(taskId)
+  for (const taskId of activeSubTasks) void abortPiRun(taskId)
+  for (const taskId of activeSubTasks) clearPiToolOverride(taskId)
+  activeSubTasks.clear()
 }
 
 async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
@@ -79,58 +79,6 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
 
 function readOnlySubToolIds(toolIds: readonly string[]): string[] {
   return [...new Set(toolIds.filter((id) => SUB_TOOL_ALLOWLIST.has(id)))].sort()
-}
-
-function toWireToolCalls(calls: readonly AiToolCall[]): AiWireToolCall[] {
-  return calls.map((call) => ({
-    id: call.id,
-    type: 'function' as const,
-    function: { name: call.name, arguments: call.arguments || '{}' },
-  }))
-}
-
-interface TaskOutcome {
-  done?: AiDoneEvent
-  error?: AiErrorEvent
-  timedOut?: boolean
-}
-
-/**
- * 先同步注册监听再发起请求：本地 mock / 快响应端点可能在 invoke 返回前就推完 SSE，
- * 若注册晚于 startAiChat 会丢掉整段回答。返回的 cancel 用于启动失败时清理监听。
- */
-function beginTask(taskId: string, onChunk: (delta: string) => void): {
-  done: Promise<TaskOutcome>
-  cancel: () => void
-} {
-  let settled = false
-  // 超时句柄需要延迟赋值且在 finish 闭包中读取，用 const 状态对象承载，
-  // 既避免 TDZ 也满足 prefer-const / refs 门禁。
-  const state: { timer?: ReturnType<typeof setTimeout> } = {}
-  let resolveDone: (value: TaskOutcome) => void = () => undefined
-  const offs: Array<() => void> = []
-  const done = new Promise<TaskOutcome>((resolve) => { resolveDone = resolve })
-  const finish = (value: TaskOutcome) => {
-    if (settled) return
-    settled = true
-    if (state.timer) clearTimeout(state.timer)
-    for (const off of offs) off()
-    resolveDone(value)
-  }
-  offs.push(subscribeAiEvent('chunk', (payload) => {
-    if (payload.taskId === taskId) onChunk(payload.delta)
-  }))
-  offs.push(subscribeAiEvent('done', (payload) => {
-    if (payload.taskId === taskId) finish({ done: payload })
-  }))
-  offs.push(subscribeAiEvent('error', (payload) => {
-    if (payload.taskId === taskId) finish({ error: payload })
-  }))
-  state.timer = setTimeout(() => {
-    cancelAiChat(taskId)
-    finish({ timedOut: true })
-  }, SUB_TIMEOUT_MS)
-  return { done, cancel: () => finish({}) }
 }
 
 function resolveSubAgent(subAgentId: string): {
@@ -192,8 +140,8 @@ function failure(
 }
 
 /**
- * 执行一次委托。返回结构化结果：既作为 role:'tool' 回灌主会话，也驱动委托卡片。
- * 主进程侧另有 parentTaskId 级联取消，这里只负责渲染层的预算 / 并发 / 快照。
+ * 执行一次委托。返回结构化结果：既作为 tool_result 回灌主会话，也驱动委托卡片。
+ * 渲染层负责预算 / 并发 / 快照 / per-task 工具端口；主进程负责推理循环。
  */
 export async function runAgentDelegation(
   request: AgentDelegateRequest,
@@ -234,71 +182,36 @@ export async function runAgentDelegation(
       ...(runtime.describeDocuments ? { describeDocuments: runtime.describeDocuments } : {}),
       ...(runtime.index ? { index: runtime.index } : {}),
     }
-    // 主进程用 parentTaskId 做第二层级联取消；这里取当前主轮次的 taskId。
-    const parentTaskId = useAgentSessionStore.getState().taskId ?? ''
-    const baseTaskId = `ai-sub-${Date.now().toString(36)}-${(sequence += 1).toString(36)}`
-    const ownedTaskIds: string[] = []
-    let messages: AiWireMessage[] = [{ role: 'user', content: request.task }]
-    let text = ''
-    let rounds = 0
-    let lastNote = ''
-
+    const taskId = `ai-sub-${Date.now().toString(36)}-${(sequence += 1).toString(36)}`
+    activeSubTasks.add(taskId)
+    // 注册 per-task 覆盖：piToolEndpoint 收到该 taskId 的工具请求时，
+    // 只用只读 runtime + 只读白名单，绝不会退回主会话的可写 runtime。
+    registerPiToolOverride(taskId, subRuntime, allowedIds)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      for (let round = 0; round <= MAX_SUB_TOOL_ROUNDS; round += 1) {
-        const taskId = round === 0 ? baseTaskId : `${baseTaskId}-r${round}`
-        ownedTaskIds.push(taskId)
-        activeSubTasks.add(taskId)
-        let chunkText = ''
-        const pending = beginTask(taskId, (delta) => { chunkText += delta })
-        const start = await startAiChat(taskId, messages, chatAgent, tools, parentTaskId, resolved.modelId)
-        if (!start.ok) {
-          pending.cancel()
-          return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
-            start.code ?? 'delegate_start_failed', start.message ?? '子智能体会话启动失败', startedAt)
-        }
-        const outcome = await pending.done
-        activeSubTasks.delete(taskId)
-        if (outcome.timedOut) {
-          return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
-            'delegate_timeout', '子智能体响应超时', startedAt)
-        }
-        if (outcome.error) {
-          return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
-            `delegate_${outcome.error.code}`, outcome.error.message, startedAt)
-        }
-        text = chunkText
-        const done = outcome.done
-        if (!done) {
-          return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
-            'delegate_no_response', '子智能体未返回结果', startedAt)
-        }
-        if (done.cancelled) {
-          return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
-            'delegate_cancelled', '子智能体调用已取消', startedAt)
-        }
-        const calls = done.toolCalls ?? []
-        if (calls.length === 0) break
-        if (round >= MAX_SUB_TOOL_ROUNDS) {
-          lastNote = `（已达到子调用工具轮次上限 ${MAX_SUB_TOOL_ROUNDS}，未继续回灌）`
-          break
-        }
-        // 子调用只执行只读工具；executeToolCall 还会再过一次 allowedIds 快照闸。
-        const results = await Promise.all(calls.map((call) => executeToolCall({
-          call, runtime: subRuntime, allowedIds,
-        })))
-        messages = [
-          ...messages,
-          { role: 'assistant', content: '', tool_calls: toWireToolCalls(calls) },
-          ...results.map((item) => ({
-            role: 'tool' as const,
-            tool_call_id: item.callId,
-            content: item.content,
-          })),
-        ]
-        rounds += 1
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), SUB_TIMEOUT_MS)
+      })
+      const call = runPiDelegate({
+        taskId,
+        text: request.task,
+        agentSnapshot: chatAgent,
+        modelId: resolved.modelId,
+        toolDefinitions: tools,
+        allowedToolIds: toolIds,
+        maxToolRounds: MAX_SUB_TOOL_ROUNDS,
+      })
+      const outcome = await Promise.race([call, timeout])
+      if (outcome === 'timeout') {
+        void abortPiRun(taskId)
+        return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
+          'delegate_timeout', '子智能体响应超时', startedAt)
       }
-      const summary = `${text.trim() || '（子智能体未返回正文）'}${lastNote}`
-        .slice(0, MAX_SUMMARY_LENGTH)
+      if (!outcome.ok) {
+        return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
+          `delegate_${outcome.code ?? 'failed'}`, outcome.message ?? '子智能体会话启动失败', startedAt)
+      }
+      const summary = `${outcome.text.trim() || '（子智能体未返回正文）'}`.slice(0, MAX_SUMMARY_LENGTH)
       return {
         ok: true,
         agentId: resolved.id,
@@ -307,14 +220,16 @@ export async function runAgentDelegation(
         task: request.task,
         summary,
         elapsedMs: Date.now() - startedAt,
-        rounds,
-        toolIds,
+        rounds: outcome.rounds,
+        toolIds: outcome.toolIds.length > 0 ? outcome.toolIds : toolIds,
       }
     } catch (cause) {
       return failure(request, { agentName: resolved.name, systemPrompt, toolIds },
         'delegate_failed', cause instanceof Error ? cause.message : '子智能体调用失败', startedAt)
     } finally {
-      for (const taskId of ownedTaskIds) activeSubTasks.delete(taskId)
+      if (timer) clearTimeout(timer)
+      clearPiToolOverride(taskId)
+      activeSubTasks.delete(taskId)
     }
   })
 }

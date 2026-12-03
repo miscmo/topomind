@@ -386,6 +386,10 @@ export function createStore(backend: StorageBackend) {
         if (config.roomProfiles !== undefined) {
           nextConfig.roomProfiles = config.roomProfiles
         }
+        // 房间缩放模式也是对象映射：与 roomProfiles 同一条白名单铁律，必须显式透传。
+        if (config.roomZoomModes !== undefined) {
+          nextConfig.roomZoomModes = config.roomZoomModes
+        }
         const next = normalizeConfig(nextConfig)
         cachedConfig = next
         await backend.writeConfig(next)

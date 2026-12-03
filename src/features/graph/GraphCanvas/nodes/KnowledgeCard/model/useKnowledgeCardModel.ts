@@ -117,6 +117,9 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     [data.label, nodeStyle, decorations.signature],
   )
   const hasNodeBody = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId.length > 0
+  // 普通节点常驻标题；带节点正文的文档节点默认只展示文档内容（像流程图一样），
+  // 标题由选中后的浮动工具条按节点显式开启，配置随 nodeStyle 一起落盘。
+  const showNodeTitle = !hasNodeBody || data.nodeStyle?.showNodeTitle === true
   const displayWidth = widthMode === 'auto' ? autoSize.width : nodeWidth
   // 有节点正文时，auto 高度 = 标题测量高度 + 固定正文区；正文不进 Canvas 文本测量。
   // manual 高度就是 NodeResizer 拖出来的整体高度，正文区在 DOM 里吃掉剩余空间。
@@ -332,6 +335,11 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     isUpdatingDimensionsRef.current = false
   }, [autoSize.height, autoSize.width, displayHeight, graph, heightMode, id, nodeHeight, nodeWidth, titleEditing, widthMode])
 
+  const toggleNodeTitle = useCallback(async () => {
+    // 复用正规样式 operation（内部 saveLater 落盘），不裸改 graphStore。
+    await graph.updateNodeStyle(id, { showNodeTitle: !showNodeTitle })
+  }, [graph, id, showNodeTitle])
+
   const setSizingMode = useCallback(async (nextAuto: boolean) => {
     await graph.updateNodeSizingMode(id, nextAuto
       ? { widthMode: 'auto', heightMode: 'auto' }
@@ -388,6 +396,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       nodeHeight: displayHeight,
       autoSizeHeight: autoSize.height,
       hasNodeBody,
+      showNodeTitle,
       nodeSizeLimits,
       nodeBadgeSize,
       cardPath,
@@ -405,6 +414,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       confirmTitleEdit,
       cancelTitleEdit,
       startTitleEdit,
+      toggleNodeTitle,
       setSizingMode,
       updateHeaderBackgroundColor,
       updateHeaderFontSize,

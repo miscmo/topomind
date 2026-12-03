@@ -97,7 +97,10 @@ function FloatingEdge({
   // 箭头在极低缩放下只有亚像素大小，却要为每条边额外渲染 <defs>+<marker>+<path>
   // （可见边的 SVG DOM 直接三倍）。低于阈值就不画箭头，只留线条本身。
   // 订阅的是布尔而非 zoom 浮点值，只在跨阈值时重渲染一次。
-  const showArrows = useStore((s) => s.transform[2] >= ARROW_MIN_ZOOM)
+  const showArrowsInFarMode = useStore((s) => s.transform[2] >= ARROW_MIN_ZOOM)
+  // 普通模式不按远景阈值裁掉箭头：连线整体跟镜头等比缩放。
+  const activeZoomMode = useGraphUiStore((s) => s.activeZoomMode)
+  const showArrows = activeZoomMode === 'normal' ? true : showArrowsInFarMode
 
   const handleAnchorCommit = useCallback((patch: EdgeAnchorPatch) => {
     void updateEdgeAnchor(id, patch)

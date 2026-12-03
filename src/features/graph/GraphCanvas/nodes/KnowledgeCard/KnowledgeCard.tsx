@@ -15,19 +15,16 @@ import { getTitleClampStyle } from './model/cardSizeLimits'
 import { getKnowledgeCardStyles } from './utils/styles'
 import QuickNodeToolbar from './QuickNodeToolbar'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
-import { Link2, Pencil } from 'lucide-react'
-import { useStorage } from '../../../../../core/storage'
-import { topoDocumentPath } from '../../../../../features/documents/types/documentTypes'
-import { TM_UI, tmUI } from '../../../../../shared/ui/controlStyles'
+import { Link2 } from 'lucide-react'
 import { NodeDocumentPreview } from './NodeDocumentPreview'
 import { refreshNodeBodyPreview, useNodeBodyPreview } from './model/nodeBodyPreviewStore'
-import { ensureNodeBodyForNode } from './model/nodeBodyDocument'
 import { NODE_BODY_MIN_HEIGHT } from './model/cardSizeLimits'
 import { useLinkedDocumentStore } from '../../../linkedDocumentStore'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
 import { useRightPanelStore } from '../../../../../stores/rightPanelStore'
 import { useDetailPanelStore } from '../../../../../features/right-panel/model/detailPanelStore'
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
+import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { detailTierForZoom } from '../../../../../domain/graph/zoomScale'
 import {
   getCollapsedCount,
@@ -120,7 +117,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
   // 不再各写一套 raw 阈值（旧 0.25/0.45 是重定基前的值，与当前基准已错位）。
   //   2 = 完整；1 = 低细节（去掉 resizer/工具栏/阴影）；0 = 极低（再去掉手柄加号）
   // 视觉装饰与标题的连续淡入淡出交给 CSS 变量 --tm-detail-alpha，不走 React。
-  const zoomDetailLevel = useStore((s) => detailTierForZoom(s.transform[2]))
+  const farZoomDetailLevel = useStore((s) => detailTierForZoom(s.transform[2]))
+  // 普通缩放是纯几何缩放：缩小也不卸载工具栏 / resizer / 手柄，节点只跟着等比变小。
+  const activeZoomMode = useGraphUiStore((s) => s.activeZoomMode)
+  const zoomDetailLevel = activeZoomMode === 'far' ? farZoomDetailLevel : 2
   const {
     titleEditing,
     showHoverControls,
@@ -144,6 +144,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     cardPath,
     autoSizeHeight,
     hasNodeBody,
+    showNodeTitle,
   } = state
 
   // 缩放期间强制降到最低档：缩放会让大批节点在视口边界反复进出
@@ -168,10 +169,11 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     toggleBold,
     toggleItalic,
     toggleFormatPainter,
+    toggleNodeTitle,
     selectNode
   } = actions
 
-  const { updateNodeEmojis, selectNode: selectGraphNode, setNodeBodyDocumentId } = useGraphContext()
+  const { updateNodeEmojis, selectNode: selectGraphNode } = useGraphContext()
   // 文档图标的点击在 pointerdown 阶段就执行：hover 引起的卡片微布局变化可能让
   // mousedown/mouseup 落到不同元素，click 被浏览器重定向到节点本体，表现为
   // 「第一下只选中、第二下才展开」。click 只兜底键盘/程序化触发（detail === 0）。
@@ -188,40 +190,21 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
 
   const { titleInputRef, titleDraftRef } = refs
 
-  // ===== 节点正文：只读预览 + 显式编辑入口 =====
+  // ===== 节点正文：只读预览 =====
   // 只读是硬边界：这里不创建编辑器实例、不写盘、不注册任何模块级单例 handler。
-  // 「编辑」只是把同一篇文档交给右栏唯一的主编辑器，天然不存在双写冲突。
-  const storage = useStorage()
+  // 文档节点默认只显示正文；首次创建与再次编辑都走节点右键菜单，交给右栏唯一主编辑器。
   const primaryDocumentId = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId
     ? data.primaryDocumentId
     : null
   const nodeBodyPreview = useNodeBodyPreview(cardPath, primaryDocumentId)
-  const nodeBodyBusyRef = useRef(false)
   const handleRetryNodeBody = useCallback(() => {
     if (primaryDocumentId) refreshNodeBodyPreview(primaryDocumentId)
   }, [primaryDocumentId])
 
-  const handleEditNodeBody = useCallback(() => {
-    if (nodeBodyBusyRef.current) return
-    nodeBodyBusyRef.current = true
-    void ensureNodeBodyForNode({
-      nodeId: id,
-      data,
-      storage,
-      // 走正规 graph operation：它内部 saveLater 才会把指针合并进 _graph.json。
-      onResolved: (documentId) => setNodeBodyDocumentId(id, documentId),
-    }).then((documentId) => {
-      nodeBodyBusyRef.current = false
-      if (!documentId) return
-      // 先落激活项再切视图，避免右栏闪一下旧文档。
-      useDetailPanelStore.getState().setActiveDocumentPathForNode(id, topoDocumentPath(documentId))
-      openOwnDocument()
-    }).catch(() => { nodeBodyBusyRef.current = false })
-  }, [data, id, openOwnDocument, setNodeBodyDocumentId, storage])
-
-  // 有正文时标题栏不再占满整张卡片：吃掉 autoSize 算出的标题高度，
+  // 显示标题时标题栏不再占满整张卡片：吃掉 autoSize 算出的标题高度，
   // 剩余全部给正文区（manual 尺寸下即 NodeResizer 拖出的高度差）。
-  const titleHeaderHeight = hasNodeBody
+  // 标题隐藏时整张卡片都归正文，尺寸不变、连线端点与 fitView 不受影响。
+  const titleHeaderHeight = hasNodeBody && showNodeTitle
     ? Math.max(24, Math.min(autoSizeHeight, nodeHeight - NODE_BODY_MIN_HEIGHT))
     : undefined
 
@@ -300,11 +283,15 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
       onPointerDownCapture={selectNode}
       onPointerLeave={() => setIsHovered(false)}
       data-tm-card-anchor="true"
+      data-tm-node-title-visible={showNodeTitle ? 'true' : 'false'}
       className="relative w-full h-full overflow-visible box-border"
       style={cardStyle}
     >
       {showQuickToolbar && !dragging && !isLowDetail && (
         <QuickNodeToolbar
+          hasNodeBody={hasNodeBody}
+          showNodeTitle={showNodeTitle}
+          onToggleNodeTitle={() => { void toggleNodeTitle() }}
           autoWidth={widthMode === 'auto'}
           fontSize={nodeStyle.headerFontSize ?? 11}
           backgroundColor={nodeStyle.headerBackgroundColor ?? 'var(--color-bg-muted)'}
@@ -385,8 +372,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
         style={glyphLayerStyle}
       >
       <div className="flex flex-1 flex-col items-stretch justify-start overflow-hidden pointer-events-none min-w-0 min-h-0" style={{ borderRadius }}>
-        {/* Header 层 */}
+        {/* Header 层：普通节点常驻；文档节点默认隐藏，只保留文档内容 */}
+        {showNodeTitle && (
         <div
+          data-tm-node-title={id}
           className={cn("relative flex w-full items-center justify-center shrink-0 min-h-0", !hasNodeBody && "h-full")}
           style={titleHeaderHeight === undefined ? headerStyle : { ...headerStyle, height: titleHeaderHeight }}
         >
@@ -537,11 +526,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
             )}
           </div>
         </div>
+        )}
         {hasNodeBody && primaryDocumentId && (
           <div
             data-tm-node-body={id}
             data-tm-node-body-document-id={primaryDocumentId}
-            className="relative flex min-h-0 flex-1 flex-col border-t border-[var(--color-border-light)]"
+            className={cn("relative flex min-h-0 flex-1 flex-col", showNodeTitle && "border-t border-[var(--color-border-light)]")}
           >
             {/* 节点正文是「嵌入的文档预览」，不该跟着画布镜头一起缩小：用
                 --tm-screen-comp 抵消 viewport 与视觉壳两层 transform，让内部
@@ -557,25 +547,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
                 transformOrigin: 'top left',
               }}
             >
-              <div className="flex shrink-0 items-center justify-between gap-1 px-1.5 py-0.5">
-                <span className={tmUI(TM_UI.hint, 'truncate')}>节点正文</span>
-                <button
-                  type="button"
-                  className={tmUI(TM_UI.button, 'nodrag nowheel pointer-events-auto inline-flex shrink-0 items-center gap-1')}
-                  data-tm-node-body-edit={id}
-                  title="在右侧编辑器打开这篇节点正文"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    event.preventDefault()
-                    void handleEditNodeBody()
-                  }}
-                >
-                  <Pencil className="h-3 w-3" />
-                  编辑
-                </button>
-              </div>
               <div className="min-h-0 flex-1">
                 <NodeDocumentPreview entry={nodeBodyPreview} onRetry={handleRetryNodeBody} />
               </div>

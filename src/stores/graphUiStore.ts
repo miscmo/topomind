@@ -5,6 +5,12 @@ import { STYLE_CONFIG_DEFAULTS } from '../domain/style/styleDefaults'
 import type { EdgeStylePatch, KnowledgeNodeStyle } from '../types'
 import { normalizeEdgeRelationDefinitions, type EdgeRelationDefinition } from '../domain/graph/edgeRelations'
 import { normalizeRoomProfiles, type GraphProfileId } from '../domain/graph/graphProfiles'
+import {
+  DEFAULT_ZOOM_MODE,
+  normalizeRoomZoomModes,
+  normalizeZoomMode,
+  type ZoomMode,
+} from '../domain/graph/zoomModes'
 
 interface GraphUiStore {
   showGrid: boolean
@@ -34,6 +40,10 @@ interface GraphUiStore {
   smartGuidesEnabled: boolean
   /** 房间图型（roomPath → id），由 _config.json hydrate，不进 localStorage */
   roomProfiles: Record<string, GraphProfileId>
+  /** 房间缩放模式（roomPath → far/normal），由 _config.json hydrate，不进 localStorage */
+  roomZoomModes: Record<string, ZoomMode>
+  /** 当前渲染中画布的模式；节点 / 连线这类拿不到 roomKey 的叶子组件只读这一份 */
+  activeZoomMode: ZoomMode
   setSelectedEdgeId: (edgeId: string | null) => void
   setConnectingSourceId: (nodeId: string | null) => void
   setConnectingTargetId: (nodeId: string | null) => void
@@ -55,10 +65,12 @@ interface GraphUiStore {
   setShowEdgeRelationLabels: (visible: boolean) => void
   setSmartGuidesEnabled: (enabled: boolean) => void
   setRoomProfiles: (profiles: Record<string, GraphProfileId>) => void
+  setRoomZoomModes: (modes: Record<string, ZoomMode>) => void
+  setActiveZoomMode: (mode: ZoomMode) => void
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'formatPainterStyle' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeSizeLimits' | 'nodeBadgeSize' | 'edgeRelations' | 'showEdgeRelationLabels' | 'smartGuidesEnabled' | 'roomProfiles'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'formatPainterStyle' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeSizeLimits' | 'nodeBadgeSize' | 'edgeRelations' | 'showEdgeRelationLabels' | 'smartGuidesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
@@ -71,6 +83,8 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   showEdgeRelationLabels: true,
   smartGuidesEnabled: true,
   roomProfiles: {},
+  roomZoomModes: {},
+  activeZoomMode: DEFAULT_ZOOM_MODE,
 }
 
 export const useGraphUiStore = create<GraphUiStore>()(
@@ -108,6 +122,8 @@ export const useGraphUiStore = create<GraphUiStore>()(
       setShowEdgeRelationLabels: (showEdgeRelationLabels) => set({ showEdgeRelationLabels }),
       setSmartGuidesEnabled: (smartGuidesEnabled) => set({ smartGuidesEnabled }),
       setRoomProfiles: (roomProfiles) => set({ roomProfiles: normalizeRoomProfiles(roomProfiles) }),
+      setRoomZoomModes: (roomZoomModes) => set({ roomZoomModes: normalizeRoomZoomModes(roomZoomModes) }),
+      setActiveZoomMode: (activeZoomMode) => set({ activeZoomMode: normalizeZoomMode(activeZoomMode) }),
       resetGraphUi: () => set({ ...GRAPH_UI_INITIAL_STATE }),
     }),
     {

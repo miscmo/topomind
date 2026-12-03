@@ -19,10 +19,21 @@ import { dialogService } from './dialog-service.js';
 import LogService from './log-service.js';
 import { mainLog, mainLifecycle } from './main-log.js';
 import { createAiKeyStore } from './services/ai-key-store.js';
-import { createAiService } from './services/ai-service.js';
 import { createAiAgentStore } from './services/ai-agent-store.js';
-import { createAiSessionStore } from './services/ai-session-store.js';
 import { createAiIndexService } from './services/ai-index-service.js';
+import {
+  abortPiRun,
+  disposePiHost,
+  getPiAgentStatus,
+  getPiSessionStore,
+  initPiHost,
+  probePiAgent,
+  resolvePatchDecision,
+  resolveToolResponse,
+  runPiDelegate,
+  startPiRun,
+  testPiConnection,
+} from './services/pi-agent-host.js';
 
 // 兼容生产运行以及 dev 模式。
 const APP_PATH = app.getAppPath();
@@ -796,26 +807,22 @@ function registerIPC() {
   // P3：一键诊断包（主进程已完成二次脱敏与双目录汇总，返回 JSON 字符串）。
   ipcMain.handle('log:exportBundle', function() { return LogService.exportDiagnosticBundle(); });
 
-  // ----- AI handlers（P0）-----
+  // ----- AI handlers（阶段 2B：唯一引擎 = pi-coding-agent）-----
   // 生产 CSP connect-src 'self' + renderer sandbox:true，模型请求只能在主进程发起；
-  // 增量 token 用 webContents.send 推回，不走高频 invoke。密钥只在本进程解密。
+  // 流式事件 / 工具反向请求由 pi-agent-host 经 webContents.send 推回，不走高频 invoke。
+  // 密钥只在本进程解密，会话正文只落 <workDir>/.topomind/ai/pi-sessions 下的 JSONL。
   const aiKeyStore = createAiKeyStore({ getWorkDir: currentAiWorkDir });
-  const aiEmit = function(event, payload) {
-    const data = payload && typeof payload === 'object' ? payload : {};
-    if (event === 'error') {
-      // 只记 taskId 与错误码，不记密钥、不记对话正文。
-      mainLog.warn('app', 'AI 会话失败', { taskId: data.taskId, code: data.code }, undefined, 'ai.chat_failed');
-    }
-    if (win && !win.isDestroyed()) win.webContents.send(`ai:chat:${event}`, data);
-  };
-  const aiService = createAiService({ keyStore: aiKeyStore, emit: aiEmit });
   const aiAgentStore = createAiAgentStore({ getWorkDir: currentAiWorkDir });
-  // P4-S：历史会话独立存 .topomind/ai/sessions.json；按当前工作目录隔离。
-  // handler 不写日志：会话正文不入日志，IPC 调用本身由 preload 单点审计覆盖。
-  const aiSessionStore = createAiSessionStore({ getWorkDir: currentAiWorkDir });
   // P3 / D：简版 RAG 索引。只在 kb.ask 首次问答时惰性建索引，不在启动时扫描业务文件；
   // 只写 .topomind/ai-index/，绝不改写业务文件；正文不入日志。
   const aiIndexService = createAiIndexService({ getWorkDir: currentAiWorkDir });
+  // initPiHost 本身不 import pi（延迟到 startPiRun / runPiDelegate / 会话读写内部）。
+  const piSend = function(channel, payload) {
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  };
+  // log 只用于写不含正文的轮次诊断元数据（ai.chat / ai.chat_failed）。
+  initPiHost({ keyStore: aiKeyStore, getWorkDir: currentAiWorkDir, send: piSend, log: mainLog });
+  const piSessionStore = getPiSessionStore();
 
   ipcMain.handle('ai:config:get', function() { return aiKeyStore.getPublicConfig(); });
   ipcMain.handle('ai:config:save', function(e, patch) {
@@ -831,37 +838,34 @@ function registerIPC() {
     mainLog.info('app', 'AI 智能体配置已保存', { count: next.agents.length }, undefined, 'ai.agent_save');
     return next;
   });
-  ipcMain.handle('ai:sessions:list', function() { return aiSessionStore.list(); });
-  ipcMain.handle('ai:sessions:get', function(e, id) { return aiSessionStore.get(id); });
-  ipcMain.handle('ai:sessions:upsert', function(e, payload) { return aiSessionStore.upsert(payload); });
-  ipcMain.handle('ai:sessions:delete', function(e, id) { return aiSessionStore.remove(id); });
-  // P5：测试连接可指定模型 id；空串由主进程回退到全局默认模型。
-  ipcMain.handle('ai:chat:test', function(e, modelId) {
-    return aiService.testConnection(typeof modelId === 'string' ? modelId.slice(0, 80) : '');
-  });
-  ipcMain.handle('ai:chat:start', function(e, payload) {
-    const data = payload && typeof payload === 'object' ? payload : {};
-    const taskId = typeof data.taskId === 'string' ? data.taskId.slice(0, 80) : '';
-    if (!taskId) return { ok: false, code: 'invalid_config', message: '缺少会话标识' };
-    // S2：agent 只含渲染后的最终 prompt 与已钳制的参数，不含密钥；日志只记 id。
-    const agent = data.agent && typeof data.agent === 'object' ? data.agent : null;
-    // P5：modelId 只是本轮选中的模型配置 id，不含任何密钥；agent payload 里已快照，
-    // 顶层字段是无 agent 请求的兜底。日志只记 id，不记服务地址 / 模型名。
-    const modelId = typeof data.modelId === 'string' ? data.modelId.slice(0, 80)
-      : (typeof agent?.modelId === 'string' ? agent.modelId.slice(0, 80) : '');
-    // P2：只记工具数量，不记 schema / 参数 / 对话正文（C10 / C15）。
-    const toolCount = Array.isArray(data.tools) ? data.tools.length : 0;
-    // S3：子调用登记父任务 id，cancel 时由 ai-service 级联 abort 全部后代。
-    const parentTaskId = typeof data.parentTaskId === 'string' ? data.parentTaskId.slice(0, 80) : '';
-    mainLog.info('app', 'AI 会话开始', { taskId, agentId: agent?.agentId ?? null, toolCount, hasParent: Boolean(parentTaskId), modelId }, 'ai.chat');
-    // 立即返回，让流式长连接不阻塞 IPC invoke。
-    void aiService.startChat({ taskId, messages: data.messages, agent, tools: data.tools, parentTaskId, modelId });
-    return { ok: true, taskId };
-  });
-  ipcMain.on('ai:chat:cancel', function(e, taskId) { aiService.cancel(taskId); });
   // P3 / D：本地倒排检索（invoke 通道，不新增流式通道）。返回片段带 docId / cardPath /
   // charRange，由渲染层 buildContextEnvelope() 统一组装后才允许外发给模型。
   ipcMain.handle('ai:index:query', function(e, payload) { return aiIndexService.query(payload); });
+  // 阶段 0 PoC：主进程宿主探针。返回结构化元数据，不记正文。
+  // 刻意不写日志：探针失败信息已随 IPC 返回，新增产生点会让事件覆盖率表过期。
+  ipcMain.handle('pi:agent:probe', function() { return probePiAgent(); });
+  ipcMain.handle('pi:agent:status', function() { return getPiAgentStatus(); });
+  // P5：测试连接可指定模型 id；空串由主进程回退到全局默认模型。
+  ipcMain.handle('pi:agent:test', function(e, modelId) {
+    return testPiConnection(typeof modelId === 'string' ? modelId.slice(0, 80) : '');
+  });
+  ipcMain.handle('pi:agent:start', function(e, payload) { return startPiRun(payload); });
+  ipcMain.handle('pi:agent:abort', function(e, taskId) { return abortPiRun(taskId); });
+  // S3 子委托：一次性 inMemory 会话，await 完整 loop 后直接把结论作为 tool result 回灌。
+  ipcMain.handle('pi:delegate:run', function(e, payload) { return runPiDelegate(payload); });
+  ipcMain.handle('pi:tool:response', function(e, payload) { return resolveToolResponse(payload); });
+  ipcMain.handle('pi:patch:decision', function(e, payload) { return resolvePatchDecision(payload); });
+  // 历史会话唯一真源：pi JSONL（旧 sessions.json 只作一次性迁移源，不再写入）。
+  ipcMain.handle('pi:sessions:list', function() { return piSessionStore.list(); });
+  ipcMain.handle('pi:sessions:get', function(e, id) { return piSessionStore.get(id); });
+  ipcMain.handle('pi:sessions:upsert', function(e, payload) { return piSessionStore.upsert(payload); });
+  ipcMain.handle('pi:sessions:delete', function(e, id) { return piSessionStore.remove(id); });
+  // 会话树可视化（一期只读）：树快照回结构化摘要，单条原文按需取；刻意不写日志，
+  // 新增产生点会让事件覆盖率表判过期，会话正文也不允许进日志（C10 / C15）。
+  ipcMain.handle('pi:session:tree:get', function(e, sessionId) { return piSessionStore.treeSnapshot(sessionId); });
+  ipcMain.handle('pi:session:entry:get', function(e, payload) {
+    return piSessionStore.entryDetail(payload?.sessionId, payload?.entryId);
+  });
 
   ipcMain.handle('monitor:open', function() {
     if (win && !win.isDestroyed()) {
@@ -1332,5 +1336,7 @@ app.on('before-quit', async function(event) {
 
   event.preventDefault();
   mainLifecycle('quit.before-quit');
+  // 阶段 1：释放所有在途 pi AgentSession，避免退出时还有后台 loop / 工具请求挂着。
+  disposePiHost();
   await requestSafeQuit('quit-app');
 });

@@ -1,5 +1,7 @@
 # TopoMind native-AI Agent 设计定稿（阶段 6 拆分方案）
 
+> ⚠️ **历史文档，已停止维护**：本文描述的自研 SSE Agent 链路（`ai-service.js` / `ai-request-builder.js` / `ai-session-store.js` / `agentToolLoop.ts` / `aiEventBridge.ts`）已在 2026-12-02 阶段 2B 物理删除，产品唯一引擎改为 `@earendil-works/pi-coding-agent v1.7.0`。当前实现与门禁真源见 `docs/design/pi-coding-agent-integration.md`。本文仅保留架构决策与 GUI 冒烟的历史口径，勿据此改代码。
+
 - 版本：v1.7
 - 日期：2026-11-25（v1.1 增补同日晚；v1.2 深夜补 P1 实现记录；2026-11-26 补真机 GUI 冒烟记录 §18、P2 实现记录 §19、遗留补齐与 S3 实现记录 §20、P3 / D 简版 RAG 实现记录 §21、P4 / E 决策评估 §22，以及阶段 6 闭环收尾 §23）
 - 定位：`docs/design/ai-knowledge-card-master-plan.md` **阶段 6 的超集与拆分**；本文只描述设计、类型契约与实施顺序，**不含任何实现代码**

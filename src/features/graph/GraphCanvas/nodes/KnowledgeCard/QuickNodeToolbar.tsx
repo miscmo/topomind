@@ -1,5 +1,5 @@
 import { memo, useState, useRef, useEffect } from 'react'
-import { Bold, Italic, ChevronDown, Type, Maximize2, PaintBucket, PaintRoller } from 'lucide-react'
+import { Bold, Italic, ChevronDown, Type, Maximize2, PaintBucket, PaintRoller, Heading1 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface QuickNodeToolbarProps {
@@ -9,6 +9,10 @@ interface QuickNodeToolbarProps {
   bold: boolean
   italic: boolean
   isFormatPainterActive: boolean
+  /** 只有带节点正文的文档节点才需要「显示标题」这一项 */
+  hasNodeBody: boolean
+  showNodeTitle: boolean
+  onToggleNodeTitle: () => void
   onToggleAutoWidth: () => void
   onBackgroundColorChange: (value: string) => void
   onFontSizeChange: (value: number) => void
@@ -28,6 +32,9 @@ function QuickNodeToolbar({
   bold,
   italic,
   isFormatPainterActive,
+  hasNodeBody,
+  showNodeTitle,
+  onToggleNodeTitle,
   onToggleAutoWidth,
   onBackgroundColorChange,
   onFontSizeChange,
@@ -173,6 +180,27 @@ function QuickNodeToolbar({
       >
         <PaintRoller className="h-4 w-4" strokeWidth={isFormatPainterActive ? 2.5 : 2} />
       </button>
+
+      {hasNodeBody && (
+        <>
+          <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
+          <button
+            type="button"
+            data-tm-node-title-toggle=""
+            data-tm-node-title-visible={showNodeTitle ? 'true' : 'false'}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded-xl transition-all duration-200",
+              showNodeTitle
+                ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] shadow-sm"
+                : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
+            )}
+            onClick={onToggleNodeTitle}
+            title={showNodeTitle ? "隐藏节点标题（只显示文档内容）" : "显示节点标题"}
+          >
+            <Heading1 className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </>
+      )}
     </div>
   )
 }
