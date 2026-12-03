@@ -139,9 +139,16 @@ export function shortTraceId(traceId: string | null | undefined): string {
   return clean.length <= 8 ? clean : clean.slice(-8)
 }
 
-/** formatTimestamp 是 `YYYY-MM-DD HH:mm:ss.SSS`；HUD 只要时钟段。 */
+/** HUD 只要时钟段。时间戳落盘是 UTC ISO，须转本地时区后再取（本文件运行时零依赖，不引 logFormatting）。 */
 export function debugClock(iso: string | undefined): string {
-  return iso && iso.length >= 23 ? iso.slice(11, 23) : '--:--:--.---'
+  if (!iso) return '--:--:--.---'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '--:--:--.---'
+  const h = String(date.getHours()).padStart(2, '0')
+  const m = String(date.getMinutes()).padStart(2, '0')
+  const s = String(date.getSeconds()).padStart(2, '0')
+  const ms = String(date.getMilliseconds()).padStart(3, '0')
+  return `${h}:${m}:${s}.${ms}`
 }
 
 export function debugEntryTitle(entry: LogEntry): string {

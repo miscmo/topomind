@@ -8,6 +8,7 @@ import {
   sortByTime,
 } from '@/shared/observability/logViewModel'
 import { EmptyState } from '@/shared/ui/EmptyState'
+import { formatClock, formatTimestamp } from '@/shared/observability/logFormatting'
 import { useMonitorHost } from '../hostContext'
 import { downloadDiagnosticBundle } from '../utils/bundleExport'
 
@@ -22,8 +23,7 @@ const TM_UI = {
 
 function clock(value: string | number | undefined): string {
   if (value === undefined) return '—'
-  const iso = typeof value === 'number' ? new Date(value).toISOString() : value
-  return iso.slice(11, 23) || '—'
+  return formatClock(value) || '—'
 }
 
 function errorText(entry: LogEntry | null): string {
@@ -71,7 +71,7 @@ export function ErrorView() {
                 <div key={report.id ?? index} className="border border-[var(--color-warning-border)] rounded-md bg-[var(--color-warning-soft)] p-2 mb-2" style={{ fontSize: 'var(--font-size-xs)' }}>
                   <div className="text-[var(--color-text-primary)]">{report.message || report.label}</div>
                   <div className="text-[var(--color-text-muted)] font-mono mt-1">
-                    {report.timestamp} · session={report.sessionId ?? '—'}
+                    {formatTimestamp(report.timestamp || '')} · session={report.sessionId ?? '—'}
                   </div>
                   <div className="text-[var(--color-text-muted)] mt-1">
                     面包屑 {report.breadcrumbs?.length ?? 0} 条 · dump {report.dumpRef?.available ? report.dumpRef.file ?? '有' : '无'}
@@ -132,7 +132,7 @@ export function ErrorView() {
                   )}
                 </div>
                 <div className="mt-2 text-[var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
-                  {selected.count} 次 · 首次 {selected.firstSeen} · 最近 {selected.lastSeen} · 涉及 {selected.sessions.length} 个会话 · 面包屑 {selected.breadcrumbCount} 条
+                  {selected.count} 次 · 首次 {formatTimestamp(selected.firstSeen || '')} · 最近 {formatTimestamp(selected.lastSeen || '')} · 涉及 {selected.sessions.length} 个会话 · 面包屑 {selected.breadcrumbCount} 条
                 </div>
                 {detailed && sample.error && typeof sample.error !== 'string' && sample.error.stack && (
                   <pre className="mt-2 p-2 rounded bg-[var(--color-danger-soft)] text-[var(--color-danger)] overflow-x-auto whitespace-pre" style={{ fontSize: 'var(--font-size-xs)' }}>

@@ -1305,7 +1305,12 @@ try {
   const c14Short = c14Buffer.shortTraceId('trace-abcdefghijk')
   expect('C14', c14Short.length === 8 && 'trace-abcdefghijk'.endsWith(c14Short) && c14Buffer.shortTraceId(null) === '—',
     'trace 短码压缩或独立事件占位错误')
-  expect('C14', c14Buffer.debugClock('2026-11-24T09:00:00.123Z') === '09:00:00.123', '时钟段格式化错误')
+  // 时钟段必须按用户本地时区显示（落盘是 UTC ISO，直接截字符串会差 8 小时这类时区偏移）。
+  const c14ClockDate = new Date('2026-11-24T09:00:00.123Z')
+  const c14ClockExpected = `${String(c14ClockDate.getHours()).padStart(2, '0')}:${String(c14ClockDate.getMinutes()).padStart(2, '0')}:${String(c14ClockDate.getSeconds()).padStart(2, '0')}.${String(c14ClockDate.getMilliseconds()).padStart(3, '0')}`
+  expect('C14', c14Buffer.debugClock('2026-11-24T09:00:00.123Z') === c14ClockExpected, '时钟段未按本地时区格式化')
+  expect('C14', c14Buffer.debugClock(undefined) === '--:--:--.---' && c14Buffer.debugClock('not-a-date') === '--:--:--.---',
+    '时钟段无效输入占位错误')
   const c14Detail = c14Buffer.debugEntryDetail(c14Mk(1, { params: { blob: 'x'.repeat(5000) } }))
   expect('C14', c14Detail.includes('已截断') && c14Detail.length < 2500, '超长 params 未截断，会撑爆浮窗')
 

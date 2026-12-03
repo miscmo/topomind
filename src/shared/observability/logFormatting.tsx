@@ -17,6 +17,19 @@ export function formatTimestamp(iso: string): string {
   }
 }
 
+/** 本地时区时钟段 `HH:mm:ss.SSS`。时间戳落盘是 UTC ISO，直接截字符串会差时区；
+ * 无效/空输入返回空串，由调用方决定占位符。 */
+export function formatClock(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const h = String(date.getHours()).padStart(2, '0')
+  const m = String(date.getMinutes()).padStart(2, '0')
+  const s = String(date.getSeconds()).padStart(2, '0')
+  const ms = String(date.getMilliseconds()).padStart(3, '0')
+  return `${h}:${m}:${s}.${ms}`
+}
+
 export function formatDate(iso: string): string {
   try {
     const date = new Date(iso)

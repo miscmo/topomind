@@ -9,6 +9,7 @@ import {
   type TraceGroup,
 } from '@/shared/observability/logViewModel'
 import { EmptyState } from '@/shared/ui/EmptyState'
+import { formatClock } from '@/shared/observability/logFormatting'
 import { CATEGORY_COLORS, LEVEL_COLORS } from '../constants'
 
 /**
@@ -25,7 +26,7 @@ const TM_UI = {
 }
 
 function clock(entry: { timestamp?: string }): string {
-  return entry.timestamp?.slice(11, 23) ?? '--:--:--.---'
+  return formatClock(entry.timestamp) || '--:--:--.---'
 }
 
 /** 链内阶段标签：让「触发 → 内部 → 耗时 → 结果」读得出来，而不是一串平铺消息。 */
@@ -199,7 +200,7 @@ function TraceCard({
                   style={{ fontSize: 'var(--font-size-xs)', paddingLeft: 26, cursor: 'default' }}
                 >
                   <span className="font-mono text-[var(--color-text-muted)] shrink-0">
-                    {new Date(step.at).toISOString().slice(11, 23)}
+                    {formatClock(step.at) || '--:--:--.---'}
                   </span>
                   <span className="shrink-0 text-[var(--color-text-secondary)]">{step.outcome ?? '步骤'}</span>
                   <span className="truncate flex-1 font-mono text-[var(--color-text-primary)]">{step.name}</span>

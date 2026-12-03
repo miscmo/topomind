@@ -10,6 +10,7 @@ import {
   userEventForTrace,
 } from '@/shared/observability/logViewModel'
 import { EmptyState } from '@/shared/ui/EmptyState'
+import { formatClock } from '@/shared/observability/logFormatting'
 import { CATEGORY_COLORS, LEVEL_COLORS } from '../constants'
 
 /**
@@ -22,7 +23,7 @@ const TM_UI = {
 }
 
 function clock(entry: { timestamp?: string }): string {
-  return entry.timestamp?.slice(11, 23) ?? '--:--:--.---'
+  return formatClock(entry.timestamp) || '--:--:--.---'
 }
 
 export function SpanView() {
