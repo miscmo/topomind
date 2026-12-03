@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
@@ -85,7 +85,14 @@ export default memo(function GraphPageContextMenu({
   onClose,
 }: GraphPageContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
-  const [menuSize, setMenuSize] = useState({ width: 200, height: 0 })
+  const [menuGeom, setMenuGeom] = useState({
+    width: 200,
+    height: 0,
+    left: 0,
+    top: 0,
+    right: window.innerWidth,
+    bottom: window.innerHeight,
+  })
   const [focusedIndex, setFocusedIndex] = useState(-1)
   // 「让 AI 修改」需要把选中节点 id 原样交给 AI；标题只用于 chip 展示。
   // 用 optional store：画布未在 GraphStoreProvider 内时退化为空集合，不抛错。
@@ -320,10 +327,45 @@ export default memo(function GraphPageContextMenu({
     setFocusedIndex(-1)
   }, [visible, navigableItems.length])
 
+  // 钳制依赖真实尺寸与可用边界。每次渲染后同步测量：菜单可见期间右键切换类型
+  // （空白菜单 → 节点菜单）visible 不变、DOM 复用，只靠 [visible] 或
+  // ResizeObserver 都会拿到旧高度（RO 通知依赖渲染帧，节流窗口里不派发），
+  // 底部菜单项会伸出窗口外点不到。等值守卫避免测量触发多余重渲染。
+  const measureMenu = () => {
+    const el = menuRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    // 可用边界是衬边内缘（.tm-window-content），不是裸窗口：钳到窗口边缘
+    // 会被右/下 chrome 衬边盖住。衬边宽度变化时这里自动让位。
+    const content = el.closest('.tm-window-content')?.getBoundingClientRect()
+    const next = {
+      width: rect.width,
+      height: rect.height,
+      left: content?.left ?? 0,
+      top: content?.top ?? 0,
+      right: content?.right ?? window.innerWidth,
+      bottom: content?.bottom ?? window.innerHeight,
+    }
+    setMenuGeom((prev) =>
+      prev.width === next.width && prev.height === next.height
+      && prev.left === next.left && prev.top === next.top
+      && prev.right === next.right && prev.bottom === next.bottom
+        ? prev
+        : next,
+    )
+  }
+
+  useLayoutEffect(() => {
+    if (visible) measureMenu()
+  })
+
+  // 兜底：非 React 渲染引起的尺寸变化（如字体异步加载完成）。
   useEffect(() => {
-    if (!menuRef.current || !visible) return
-    const measured = menuRef.current.getBoundingClientRect()
-    setMenuSize({ width: measured.width, height: measured.height })
+    const el = menuRef.current
+    if (!el || !visible) return
+    const observer = new ResizeObserver(measureMenu)
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [visible])
 
   useEffect(() => {
@@ -395,8 +437,8 @@ export default memo(function GraphPageContextMenu({
     return () => document.removeEventListener('keydown', handler)
   }, [visible, onClose, navigableItems, focusedIndex])
 
-  const adjustedX = Math.max(0, Math.min(x, window.innerWidth - menuSize.width))
-  const adjustedY = Math.max(0, Math.min(y, window.innerHeight - menuSize.height))
+  const adjustedX = Math.max(menuGeom.left, Math.min(x, menuGeom.right - menuGeom.width))
+  const adjustedY = Math.max(menuGeom.top, Math.min(y, menuGeom.bottom - menuGeom.height))
 
   if (!visible) return null
 
@@ -405,8 +447,8 @@ export default memo(function GraphPageContextMenu({
   return (
     <div
       ref={menuRef}
-      className="fixed z-[50] min-w-[200px] bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] p-1.5 overflow-hidden backdrop-blur-xl tm-popover-enter"
-      style={{ left: adjustedX, top: adjustedY }}
+      className="fixed z-[50] min-w-[200px] bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] p-1.5 overflow-y-auto backdrop-blur-xl tm-popover-enter"
+      style={{ left: adjustedX, top: adjustedY, maxHeight: Math.max(0, menuGeom.bottom - menuGeom.top - 8) }}
       onMouseLeave={() => setFocusedIndex(-1)}
     >
       {items.map((item, i) => {
