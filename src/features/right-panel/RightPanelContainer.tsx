@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
+import { PanelRightClose } from 'lucide-react'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { applyGeometryPatch, resolveWorkspaceContainer } from '../layout/useWorkspaceGeometry'
 import type { WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
@@ -100,8 +101,10 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
     },
   })
 
-  // 【2026-11-21 按需展开 + 失焦隐藏】界面上不再有手动折叠按钮。
-  // 只在「焦点确实从右栏内部移出」时自动折叠，避免误伤：
+  // 【2026-11-21 按需展开 + 失焦隐藏 / 2026-12-05 折叠按钮常驻】
+  // 折叠入口已上提到容器层（下面那枚按钮），展开态的任何内容分支里都存在；
+  // 文档 rail 不再各自渲染第二枚。这里仍只在「焦点确实从右栏内部移出」时自动折叠，
+  // 避免误伤：
   // - 右栏从未获得焦点时（例如刚点画布文档图标展开），点画布不会立刻把它收掉；
   // - 编辑器块间切换、颜色选择器 / 对话框 / 菜单等 portal 交互都不会触发；
   // - **焦点没有明确落点（relatedTarget === null）时绝不折叠**：contenteditable
@@ -210,6 +213,23 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
       data-tm-right-panel-left-boundary={geometry.boundary}
       aria-hidden={collapsed}
     >
+      {/*
+        常驻折叠入口：与内部的 DetailPanel / 样式分区 / 空状态 / 引用预览完全解耦，
+        「右栏展开」的任一时刻都只有这一枚按钮，绝不随选中节点或文档有无而消失。
+        位置刻意贴在文档 rail 第一格（rail 顶部相应留出 pt-10），视觉顺序仍是
+        折叠 → 全屏 → 固定。pin 时按钮保留但禁用，语义由 store 统一短路。
+      */}
+      <button
+        type="button"
+        data-tm-right-panel-collapse=""
+        aria-label="折叠右侧面板"
+        title={pinned ? '已固定右侧面板，先取消固定再折叠' : '折叠右侧面板'}
+        disabled={pinned}
+        onClick={collapse}
+        className="absolute left-1 top-2 z-40 flex h-7 w-7 items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <PanelRightClose className="h-4 w-4" aria-hidden="true" />
+      </button>
       {!maximized && edgeHint && isResizing && (
         <div className={`pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 font-medium text-[var(--color-text-secondary)] shadow-[var(--shadow-md)] tm-popover-enter ${TM_UI.hint}`}>
           {edgeHint}
@@ -239,7 +259,6 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
         rightPanelTab={activeTab}
         width={maximized ? '100%' : 'var(--tm-right-panel-width, 600px)'}
         onTabChange={setActiveTab}
-        onCollapse={collapse}
         isActive={isActive && !collapsed}
       />
     </div>

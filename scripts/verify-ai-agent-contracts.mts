@@ -1959,6 +1959,7 @@ const canvasSettingsSource = stripComments(await readText('../src/features/graph
 const dockStoreSource = stripComments(await readText('../src/stores/nodeTreePanelStore.ts'))
 const collapseButtonSource = stripComments(await readText('../src/features/layout/LeftDockCollapseButton.tsx'))
 const workspaceLayoutSource = stripComments(await readText('../src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx'))
+const rightPanelContainerSource = stripComments(await readText('../src/features/right-panel/RightPanelContainer.tsx'))
 
 check('P4-L 左栏：三页共用冗余标题行已删，展开/收起按钮下移到搜索行', () => {
   assert.ok(!dockShellSource.includes('PANEL_HEADER'))
@@ -1977,14 +1978,23 @@ check('P4-L 左栏：三页共用冗余标题行已删，展开/收起按钮下�
   assert.ok(designDoc.includes('P4-L'))
 })
 
-check('P4-L 右栏：折叠按钮在全屏按钮上方，pin 仍紧贴全屏按钮下方', () => {
-  const collapseIdx = workspaceLayoutSource.indexOf('data-tm-right-panel-collapse')
+check('P4-L 右栏：折叠按钮常驻容器层，文档 rail 保持 全屏 → 固定', () => {
+  // 折叠入口上提到 RightPanelContainer：空状态 / 样式分区 / 引用预览 / 无文档节点
+  // 展开时都只有这一枚按钮；文档布局的 rail 不再条件渲染第二枚。
+  assert.ok(rightPanelContainerSource.includes('data-tm-right-panel-collapse')
+    && rightPanelContainerSource.includes('onClick={collapse}')
+    && rightPanelContainerSource.includes('aria-label="折叠右侧面板"')
+    && rightPanelContainerSource.includes('disabled={pinned}'),
+  '容器层必须有唯一、常驻且 pin 时禁用的折叠按钮')
+  assert.ok(!workspaceLayoutSource.includes('data-tm-right-panel-collapse')
+    && !workspaceLayoutSource.includes('PanelRightClose'),
+  '文档 rail 不得再自带折叠按钮（否则空状态会消失、展开态会出现两枚）')
   const maximizeIdx = workspaceLayoutSource.indexOf('onClick={toggleMaximized}')
   const pinIdx = workspaceLayoutSource.indexOf('onClick={toggleRightPanelPinned}')
-  assert.ok(collapseIdx > 0 && collapseIdx < maximizeIdx && maximizeIdx < pinIdx,
-    '竖 rail 顺序必须是：折叠 → 全屏 → 固定')
-  assert.ok(workspaceLayoutSource.includes('useRightPanelStore((s) => s.collapseRightPanel)'))
-  assert.ok(workspaceLayoutSource.includes('disabled={isRightPanelPinned}'))
+  assert.ok(maximizeIdx > 0 && maximizeIdx < pinIdx,
+    '竖 rail 顺序必须是：全屏 → 固定')
+  assert.ok(workspaceLayoutSource.includes('pt-10 pb-2'),
+    'rail 顶部必须让出容器层常驻折叠按钮的位置')
 })
 
 // --- 工具轮次上限 / 写闸门：阶段 2B 改由 pi 的 finishTurn + prepareRequest 承担 ---

@@ -46,6 +46,10 @@ import {
   publishCanvasReadOnly,
 } from '../../../stores/canvasReadOnlyStore'
 import { useActiveContainerStore, deactivateActiveContainer } from './containers/activeContainerStore'
+import {
+  CANVAS_GRID_CELL_WIDTH,
+  CANVAS_GRID_CELL_HEIGHT,
+} from '../../../domain/graph/canvasGrid'
 
 const nodeTypes = { knowledgeCard: KnowledgeCard, containerCard: ContainerCard }
 const edgeTypes = {
@@ -403,8 +407,8 @@ export default memo(function GraphCanvas({
 
         proOptions={{ hideAttribution: true }}
         
-        snapToGrid={false}
-        snapGrid={[20, 20]}
+        snapToGrid={true}
+        snapGrid={[CANVAS_GRID_CELL_WIDTH, CANVAS_GRID_CELL_HEIGHT]}
 
         selectionOnDrag={false}
         selectionKeyCode="Shift"
@@ -453,7 +457,13 @@ export default memo(function GraphCanvas({
         <ViewportReturnButton tabId={tabId} />
         <CanvasZoomBridge hostRef={containerRef} zoomMode={zoomMode} />
         {showGrid && (
-          <Background id={tabId} variant={'dots' as BackgroundVariant} gap={20} size={1} color="var(--color-canvas-grid)" />
+          <Background
+            id={tabId}
+            variant={'lines' as BackgroundVariant}
+            gap={[CANVAS_GRID_CELL_WIDTH, CANVAS_GRID_CELL_HEIGHT]}
+            lineWidth={1}
+            color="var(--color-canvas-grid)"
+          />
         )}
       </ReactFlow>
     </div>

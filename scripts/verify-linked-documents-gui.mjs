@@ -2831,13 +2831,14 @@ async function main() {
     const toggleRightPanel = async () => {
       const clicked = await page.evaluate(() => {
         const button = document.querySelector('button[aria-label="折叠右侧面板"]')
-          || document.querySelector('button[aria-label="展开右侧面板"]')
-        if (!button) return false
+        // 折叠态下常驻按钮仍在 DOM（父容器 display:none），必须按真实可见性判断，
+        // 否则第二次调用会点到一个不可见的「折叠」而永远展不开。
+        if (!button || button.disabled || button.getClientRects().length === 0) return false
         button.click()
         return true
       })
       if (clicked) return true
-      // 标题栏手动按钮已移除，统一走全局 Ctrl+Tab 键盘入口。
+      // 面板已折叠（或 pin 中）：统一走全局 Ctrl+Tab 键盘入口。
       await page.keyboard.down('Control')
       await page.keyboard.press('Tab')
       await page.keyboard.up('Control')

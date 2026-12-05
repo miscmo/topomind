@@ -30,6 +30,7 @@ import {
   normalizeZoomMode,
   rebaseViewportForMode,
 } from '../../../../domain/graph/zoomModes'
+import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
 
@@ -228,7 +229,9 @@ export function useGraphCanvasModel({
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
     const nextChanges = onNodesChangeIntercept(changes)
-    graph.onNodesChange(nextChanges)
+    // 格子是画布的坐标尺：智能参考线之后、落盘之前统一吸附。
+    // 必须在 intercept 之后，格子优先级高于参考线；存量数据不经这条链路，保持原样。
+    graph.onNodesChange(applyCanvasGridSnap(nextChanges))
   }, [graph, onNodesChangeIntercept])
 
   // 只有 React Flow 真正派发的画布点击（带事件对象）才触发右栏自动折叠；

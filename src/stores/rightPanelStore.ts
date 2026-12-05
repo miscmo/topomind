@@ -146,7 +146,11 @@ export const useRightPanelStore = create<RightPanelStore>((set, get) => ({
   })),
   applyRightPanelAutoVisibility: (hasDocument) => {
     if (get().rightPanelPinned) return
-    set((state) => withUi(state, { rightPanelCollapsed: !hasDocument }))
+    // 表格选区 / 键盘导航会连续派发同一结论；先短路，避免每帧都写一次分桶、
+    // 让常驻挂载的右栏跟着做无意义的订阅通知（与表格交互性能契约一致）。
+    const collapsed = !hasDocument
+    if (get().rightPanelCollapsed === collapsed) return
+    set((state) => withUi(state, { rightPanelCollapsed: collapsed }))
   },
   setRightPanelWidth: (width) => set((state) => withUi(state, {
     rightPanelWidth: Math.max(RIGHT_PANEL_WIDTH_FLOOR, Math.round(width)),

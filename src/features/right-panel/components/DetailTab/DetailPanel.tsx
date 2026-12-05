@@ -576,30 +576,33 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
   if (!selectedNodeId || !hasSelectedNode) {
     return (
       <div id="detail-panel" className="relative w-full flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--color-surface)] shrink-0 overflow-hidden transition-opacity">
-        <button
-          type="button"
-          className={`absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-text-muted)] bg-transparent transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] ${
-            isRightPanelPinned ? '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]' : ''
-          }`}
-          onClick={toggleRightPanelPinned}
-          title={isRightPanelPinned ? '已固定右侧面板（点击取消固定）' : '固定右侧面板（不随节点/画布点击自动折叠）'}
-          aria-label={isRightPanelPinned ? '取消固定右侧面板' : '固定右侧面板'}
-          data-tm-right-panel-pin={isRightPanelPinned ? 'true' : 'false'}
-        >
-          {isRightPanelPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-        </button>
-        {lockedTarget && (
+        {/* 容器层的常驻折叠按钮占住 top-2，空状态的工具按钮整体下移一行，绝不互相盖住。 */}
+        <div className="absolute left-1 top-11 z-10 flex flex-col gap-1">
           <button
             type="button"
-            className="absolute left-2 top-10 z-10 flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-accent)] bg-[var(--color-accent-soft)] transition-colors hover:bg-[var(--color-hover-bg)]"
-            onClick={() => unlock(kbPath)}
-            title={`已锁定节点${nodeLabel ? `：${nodeLabel}` : ''}（点击解锁）`}
-            aria-label="解锁节点"
-            data-tm-detail-unlock-empty="true"
+            className={`flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-text-muted)] bg-transparent transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] ${
+              isRightPanelPinned ? '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]' : ''
+            }`}
+            onClick={toggleRightPanelPinned}
+            title={isRightPanelPinned ? '已固定右侧面板（点击取消固定）' : '固定右侧面板（不随节点/画布点击自动折叠）'}
+            aria-label={isRightPanelPinned ? '取消固定右侧面板' : '固定右侧面板'}
+            data-tm-right-panel-pin={isRightPanelPinned ? 'true' : 'false'}
           >
-            <Lock className="h-4 w-4" />
+            {isRightPanelPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
           </button>
-        )}
+          {lockedTarget && (
+            <button
+              type="button"
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-accent)] bg-[var(--color-accent-soft)] transition-colors hover:bg-[var(--color-hover-bg)]"
+              onClick={() => unlock(kbPath)}
+              title={`已锁定节点${nodeLabel ? `：${nodeLabel}` : ''}（点击解锁）`}
+              aria-label="解锁节点"
+              data-tm-detail-unlock-empty="true"
+            >
+              <Lock className="h-4 w-4" />
+            </button>
+          )}
+        </div>
         <div className="p-4 text-xs text-[var(--color-text-muted)] text-center mt-[40%]">
           {lockedTarget ? `已锁定节点${nodeLabel ? `：${nodeLabel}` : ''}，点击左上角解锁` : '选择一个节点查看详情'}
         </div>

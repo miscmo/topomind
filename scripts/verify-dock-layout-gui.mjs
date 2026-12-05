@@ -254,17 +254,23 @@ async function main() {
       const fullscreen = document.querySelector('button[aria-label="最大化面板"], button[aria-label="还原面板"]')
       const labels = [...(fullscreen?.parentElement?.querySelectorAll('button') ?? [])]
         .map((b) => b.getAttribute('aria-label') || '')
+      const collapse = document.querySelector('[data-tm-right-panel-collapse]')
+      const container = document.querySelector('.right-panel-container')
       return {
         labels,
-        collapseIndex: labels.indexOf('折叠右侧面板'),
+        collapseInRail: labels.indexOf('折叠右侧面板'),
         fullscreenIndex: labels.findIndex((l) => l === '最大化面板' || l === '还原面板'),
         pinIndex: labels.findIndex((l) => l === '固定右侧面板' || l === '取消固定右侧面板'),
         collapseCount: document.querySelectorAll('[data-tm-right-panel-collapse]').length,
+        collapseInContainer: !!collapse && !!container && container.contains(collapse)
+          && !fullscreen?.parentElement?.contains(collapse),
+        collapseVisible: !!collapse && getComputedStyle(collapse).display !== 'none',
       }
     })
-    check('右栏折叠按钮在全屏按钮正上方，pin 仍在全屏正下方且唯一',
-      rail.collapseIndex === 0 && rail.fullscreenIndex === 1 && rail.pinIndex === 2
-      && rail.collapseCount === 1, JSON.stringify(rail))
+    check('右栏折叠按钮常驻容器层（不在文档 rail 内），全屏 → 固定 顺序不变且唯一',
+      rail.collapseInRail === -1 && rail.fullscreenIndex === 0 && rail.pinIndex === 1
+      && rail.collapseCount === 1 && rail.collapseInContainer && rail.collapseVisible,
+      JSON.stringify(rail))
 
     await page.evaluate(() => document.querySelector('[data-tm-right-panel-collapse]')?.click())
     const rightCollapsed = await waitFor(page, () => {

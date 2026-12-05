@@ -12,7 +12,6 @@ interface RightPanelShellProps {
   rightPanelTab: RightPanelTab
   width: number | string
   onTabChange: (tab: RightPanelTab) => void
-  onCollapse: () => void
   isActive?: boolean
 }
 
