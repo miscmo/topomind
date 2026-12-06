@@ -14,10 +14,10 @@ export function hydrateGraphUiConfig(config: AppConfig): void {
   graphUi.replaceDefaultNodeStyle(styleConfig.defaultNodeStyle)
   graphUi.replaceDefaultNodeSize(styleConfig.defaultNodeSize)
   graphUi.replaceDefaultEditorStyle(styleConfig.defaultEditorStyle)
-  graphUi.replaceNodeSizeLimits(styleConfig.nodeSizeLimits)
   graphUi.setNodeBadgeSize(styleConfig.nodeBadgeSize)
   graphUi.setEdgeRelations(normalizeEdgeRelationDefinitions(config.edgeRelations))
   graphUi.setShowEdgeRelationLabels(config.showEdgeRelationLabels !== false)
+  graphUi.setNodeConnectHandlesEnabled(config.nodeConnectHandlesEnabled !== false)
   graphUi.setRoomProfiles(normalizeRoomProfiles(config.roomProfiles))
   graphUi.setRoomZoomModes(normalizeRoomZoomModes(config.roomZoomModes))
 }

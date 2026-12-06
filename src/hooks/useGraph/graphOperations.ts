@@ -10,6 +10,7 @@ import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import { readCanvasScale } from './canvasPerformanceContext'
 import { buildMetaFromNodesEdges } from './graphBuilder'
 import { buildNodeTreeOperations } from './nodeTreeOperations'
+import { buildGridOperations } from './gridOperations'
 import { buildNodeCrudOperations } from './nodeCrudOperations'
 import { buildEdgeOperations } from './edgeOperations'
 import { buildNodeChangeOperations } from './nodeChangeOperations'
@@ -19,7 +20,7 @@ import { buildSelectionSubtreeOperations } from './selectionSubtreeOperations'
 import type { GraphState, GraphStoreApi } from '../../stores/graphStore'
 
 import type { GraphSession } from '../../stores/tabs/tabStore'
-import { useGraphUiStore } from '../../stores/graphUiStore'
+import { getRoomGrid, useGraphUiStore } from '../../stores/graphUiStore'
 
 export interface StorageApi {
   saveGraphDebounced: (dirPath: string, buildMeta: () => GraphMeta, onSaved: (() => void) | undefined) => Promise<void>
@@ -76,6 +77,7 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
         Array.from(store.nodesMap.values()),
         Array.from(store.edgesMap.values()),
         { zoom: store.viewport.zoom, pan: { x: store.viewport.x, y: store.viewport.y } },
+        getRoomGrid(dirPath),
       )
       span.end({ metaNodeCount: Object.keys(meta.nodes ?? {}).length })
       return meta
@@ -169,6 +171,14 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
 
   const selectionSubtreeOps = buildSelectionSubtreeOperations({ storeApi })
 
+  // ===== 房间级格子尺寸（改一次只重算当前房间，不做全库迁移） =====
+
+  const gridOps = buildGridOperations({
+    getActiveGraphSession,
+    saveNow,
+    storeApi,
+  })
+
   // ===== 左侧节点树拖动排序（写闸门在 useGraph 统一包住） =====
 
   const nodeTreeOps = buildNodeTreeOperations({
@@ -192,6 +202,8 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     ...selectionSubtreeOps,
     // 左侧节点树排序（只写 data.treeOrder）
     ...nodeTreeOps,
+    // 房间格子尺寸
+    ...gridOps,
     updateNodeEmojis: nodeCrudOps.updateNodeEmojis,
     // Internal
     captureSaveSnapshot,

@@ -19,8 +19,10 @@ import type { KnowledgeNode } from '../../../../../types'
 import { useStorage } from '../../../../../core/storage'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
-import { useGraphStoreApi } from '../../../../../stores/graphStore'
+import { useGraphStore, useGraphStoreApi } from '../../../../../stores/graphStore'
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
+import { useActiveRoomGrid } from '../../../../../hooks/useActiveRoomGrid'
+import { snapCanvasGridDimensions } from '../../../../../domain/graph/canvasGrid'
 import { resolveRoomChildRef } from '../../../../../domain/graph/path-utils'
 import { toDisplayPercent } from '../../../../../domain/graph/zoomScale'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
@@ -32,14 +34,11 @@ import { useActiveContainerStore } from '../../containers/activeContainerStore'
 const PREVIEW_MIN_DISPLAY_PERCENT = 60
 
 /**
- * 【2026-11-24】容器节点（流程图 / 知识卡片 / 图片）统一放宽 resize 上限。
- * 普通知识节点仍走用户样式配置里的 nodeSizeLimits(默认 640×480)，不受影响：
- * 容器承载的是白板 / 卡片 / 大图，640×480 远不够看。这里只抬 max，min 继续
- * 沿用全局配置，保证用户调过的最小尺寸仍然生效。max 取「配置值 vs 放宽值」的
- * 较大者，避免用户把全局上限调到更大时反而被这里压回去。
+ * 图片首次适配时的内容上限：只用于把超大原图压到可读范围，不是节点的尺寸约束。
+ * 节点尺寸一律由格子决定（最小 1 格、不设上限），这里不参与 NodeResizer。
  */
-const CONTAINER_MAX_WIDTH = 1600
-const CONTAINER_MAX_HEIGHT = 1200
+const CONTAINER_FIT_MAX_WIDTH = 1600
+const CONTAINER_FIT_MAX_HEIGHT = 1200
 
 function ContainerMessage({ text }: { text: string }) {
   return (
@@ -63,15 +62,19 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   // 只读闸门只影响「布局写操作」（拖节点 / 拉连线 / resize），不碰容器内容编辑：
   // 全屏宿主独立读写，缩小画布或大房间 LOD 隐藏节点时仍可双击进编辑器。
   const canvasReadOnly = useActiveCanvasReadOnly()
+  // 多选 + 连线手柄开关：两者都让容器不再参与拉线（容器手柄本身不可见，
+  // 但 React Flow 仍会用 source handle 建立连接，所以必须走 isConnectable）。
+  const connectHandlesEnabled = useGraphUiStore((state) => state.nodeConnectHandlesEnabled !== false)
+  const isMultiSelected = useGraphStore((state) => state.selectedNodeCount > 1)
   // 普通模式不按远景阈值降级预览：容器内容跟着镜头等比缩放即可。
   const activeZoomMode = useGraphUiStore((state) => state.activeZoomMode)
-  const nodeSizeLimits = useGraphUiStore((state) => state.nodeSizeLimits)
-  const containerLimits = useMemo(() => ({
-    minWidth: nodeSizeLimits.minWidth,
-    minHeight: nodeSizeLimits.minHeight,
-    maxWidth: Math.max(nodeSizeLimits.maxWidth, CONTAINER_MAX_WIDTH),
-    maxHeight: Math.max(nodeSizeLimits.maxHeight, CONTAINER_MAX_HEIGHT),
-  }), [nodeSizeLimits.minWidth, nodeSizeLimits.minHeight, nodeSizeLimits.maxWidth, nodeSizeLimits.maxHeight])
+  const grid = useActiveRoomGrid()
+  const containerFitLimits = useMemo(() => ({
+    minWidth: grid.width,
+    minHeight: grid.height,
+    maxWidth: CONTAINER_FIT_MAX_WIDTH,
+    maxHeight: CONTAINER_FIT_MAX_HEIGHT,
+  }), [grid.width, grid.height])
   const [hovered, setHovered] = useState(false)
   const [loaded, setLoaded] = useState<{ key: string; value: unknown } | null>(null)
 
@@ -103,11 +106,14 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   const preferred = useMemo(() => {
     if (!spec || content === undefined) return null
     try {
-      return spec.getPreferredNodeSize?.(content, containerLimits, intrinsic
+      const fitted = spec.getPreferredNodeSize?.(content, containerFitLimits, intrinsic
         ? { intrinsicWidth: intrinsic.width, intrinsicHeight: intrinsic.height }
-        : undefined) ?? null
+        : undefined)
+      if (!fitted) return null
+      // 所有节点一律整格：图片按外接矩形吸附，比例锁定下允许极轻微留白。
+      return { ...fitted, ...snapCanvasGridDimensions(fitted, grid) }
     } catch { return null }
-  }, [spec, content, containerLimits, intrinsic])
+  }, [spec, content, containerFitLimits, intrinsic, grid])
 
   useEffect(() => {
     if (!preferred || canvasReadOnly || isEditingThis) return
@@ -204,15 +210,21 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
       aria-label={title}
     >
       <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
-      <Handle type="source" position={Position.Right} className="w-0 h-0 border-none opacity-0" />
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="w-0 h-0 border-none opacity-0"
+        // 不传则继承 nodesConnectable（只读 / 开关关闭整体禁连）；多选显式禁掉。
+        isConnectable={isMultiSelected ? false : (connectHandlesEnabled ? undefined : false)}
+      />
 
       {showResizeHandles && (
         <NodeResizer
           isVisible
-          minWidth={containerLimits.minWidth}
-          minHeight={containerLimits.minHeight}
-          maxWidth={containerLimits.maxWidth}
-          maxHeight={containerLimits.maxHeight}
+          // 唯一的尺寸下限是几何下限「1 格 × 1 格」，不设上限；
+          // 松手后由 applyCanvasGridSnap 把宽高吸附到整数格。
+          minWidth={grid.width}
+          minHeight={grid.height}
           // 图片容器节点已被纠正成图片的宽高比，锁住比例后任意拖边框都不会
           // 让图片与节点之间出现空隙或拉伸；其他容器保持自由 resize。
           keepAspectRatio={Boolean(preferred)}

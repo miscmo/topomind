@@ -27,12 +27,13 @@ export interface VaultConfig {
   defaultNodeSize?: { width?: number; height?: number }
   /** 与运行时共享同一份定义：新增编辑器样式字段（如内容宽度比例）时无需再同步这里 */
   defaultEditorStyle?: Partial<DefaultEditorStyle>
-  nodeSizeLimits?: { minWidth?: number; minHeight?: number; maxWidth?: number; maxHeight?: number }
   nodeBadgeSize?: number
   /** 连线关系定义（内置 4 种 + 用户自定义），全局工作区共用 */
   edgeRelations?: EdgeRelationDefinition[]
   /** 是否在连线上显示关系名小标签 */
   showEdgeRelationLabels?: boolean
+  /** 是否开启节点连线手柄；关闭后节点不显示连线手柄且画布禁止拉线，缺省 true */
+  nodeConnectHandlesEnabled?: boolean
   /** 房间级图型分类（roomPath → 图型 id），缺省/旧档一律为 auto */
   roomProfiles?: Record<string, GraphProfileId>
   /** 房间级画布缩放模式（roomPath → far/normal），缺省/旧档一律为远景 */

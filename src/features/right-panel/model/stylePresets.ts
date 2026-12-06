@@ -18,7 +18,8 @@ export const NODE_STYLE_PRESETS: Array<{ label: string; style: DefaultNodeStyle;
       borderWidth: 1,
       borderRadius: 8,
     },
-    size: { width: 120, height: 52 },
+    // 尺寸语义是「列数 × 行数」，不是像素；格子大小按房间独立配置。
+    size: { width: 4, height: 3 },
   },
   {
     label: '蓝调',
@@ -33,7 +34,7 @@ export const NODE_STYLE_PRESETS: Array<{ label: string; style: DefaultNodeStyle;
       borderWidth: 1,
       borderRadius: 10,
     },
-    size: { width: 132, height: 56 },
+    size: { width: 4, height: 3 },
   },
   {
     label: '高对比',
@@ -48,7 +49,7 @@ export const NODE_STYLE_PRESETS: Array<{ label: string; style: DefaultNodeStyle;
       borderWidth: 2,
       borderRadius: 6,
     },
-    size: { width: 136, height: 58 },
+    size: { width: 5, height: 3 },
   },
 ]
 

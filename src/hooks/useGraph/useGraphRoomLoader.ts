@@ -5,6 +5,7 @@ import { logAction } from '../../core/log-backend'
 import { recordStep } from '../../core/traceBuffer'
 import { logPerformanceMetric, PERFORMANCE_METRICS } from '../../core/performance-log'
 import { loadRoomGraph } from './roomLoader'
+import { useGraphUiStore } from '../../stores/graphUiStore'
 import type { GraphSession } from '../../stores/tabs/tabStore'
 import { replaceGraphSession, type GraphState, type GraphStoreApi } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
@@ -14,6 +15,8 @@ interface UseGraphRoomLoaderOptions {
   getActiveGraphSession: () => GraphSession
   storeApi: StoreApi<GraphState>
   currentLoadedRoomPathRef: { current: string }
+  /** 惰性对齐后走正规 debounced 保存链路的回调，由 useGraph 在 ops 建好后填入 */
+  gridAlignedSaveRef: { current: ((dirPath: string) => void) | null }
 }
 
 /** loadRoomGraph 的结果类型：并发去重的 in-flight Map 用它避免 any。 */
@@ -30,6 +33,7 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
     getActiveGraphSession,
     storeApi,
     currentLoadedRoomPathRef,
+    gridAlignedSaveRef,
   } = options
   const loadRequestSeqRef = useRef(0)
   const latestAppliedLoadSeqRef = useRef(0)
@@ -97,6 +101,9 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
 
         const applyStartedAt = performance.now()
         latestAppliedLoadSeqRef.current = requestSeq
+        // 房间级格子尺寸：磁盘真源 → 运行时镜像。画布 Background / snapGrid /
+        // NodeResizer 下限 / 新建节点尺寸全部从这里读，绝不再用全局硬编码常量。
+        useGraphUiStore.getState().setRoomGrid(dirPath, loaded.grid)
         const nextNodes = currentNodeLayout
           ? loaded.nodes.map((node) => {
               const current = currentNodeLayout.get(node.id)
@@ -115,6 +122,8 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
           zoom: loaded.meta.viewport.zoom,
         })
         currentLoadedRoomPathRef.current = dirPath
+        // 旧档惰性对齐：只在打开这个房间时对齐一次，走正规保存链路落盘，不做全库迁移。
+        if (loaded.gridAligned) gridAlignedSaveRef.current?.(dirPath)
         store.setLoading(false)
         const applyMs = Math.round(performance.now() - applyStartedAt)
 
@@ -157,7 +166,7 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
         }
       }
     },
-    [currentLoadedRoomPathRef, storage, getActiveGraphSession, storeApi]
+    [currentLoadedRoomPathRef, gridAlignedSaveRef, storage, getActiveGraphSession, storeApi]
   )
 
   return { loadRoom }

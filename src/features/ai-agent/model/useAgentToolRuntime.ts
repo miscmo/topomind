@@ -12,6 +12,7 @@
 import { useMemo } from 'react'
 import { useGraphStoreApi } from '@/stores/graphStore'
 import { tabStore } from '@/stores/tabs/tabStore'
+import { getRoomGrid } from '@/stores/graphUiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDetailPanelStore } from '@/features/right-panel/model/detailPanelStore'
 import { topoDocumentIdFromPath } from '@/features/documents/types/documentTypes'
@@ -106,6 +107,7 @@ export function useAgentToolRuntime(): AgentToolBinding {
         nodes as unknown as KnowledgeNode[],
         edges as unknown as KnowledgeEdge[],
         { zoom: viewport?.zoom ?? 1, pan: { x: viewport?.x ?? 0, y: viewport?.y ?? 0 } },
+        getRoomGrid(tabStore.getState().getGraphSession(activeTabId).roomPath),
       )
     }
     return { storage, buildMeta }

@@ -7,6 +7,7 @@ import { normalizeLinkedDocuments } from './linkedDocuments.ts'
 import { normalizeEdgeRelationLabel, readEdgeRelationId } from './edgeRelations.ts'
 import { normalizeTreeOrder } from './treeOrder.ts'
 import { normalizeContainerRef } from './containerRef.ts'
+import { normalizeCanvasGridSize } from './canvasGrid.ts'
 
 const DEFAULT_VIEWPORT = { zoom: 1, pan: { x: 0, y: 0 } }
 const DEFAULT_NODE_SIZE = { width: 120, height: 52 }
@@ -186,5 +187,7 @@ export function normalizeGraphMeta(input: unknown): GraphMeta {
       zoom: asFiniteNumber(rawViewport.zoom, DEFAULT_VIEWPORT.zoom),
       pan: normalizePoint(rawViewport.pan, DEFAULT_VIEWPORT.pan),
     },
+    // 房间级格子尺寸：顶层字段，读写两端都过这里，漏放行会让设置刷新即丢。
+    grid: normalizeCanvasGridSize(raw.grid),
   }
 }

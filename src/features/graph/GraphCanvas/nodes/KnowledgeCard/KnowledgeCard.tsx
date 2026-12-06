@@ -18,7 +18,7 @@ import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { Link2 } from 'lucide-react'
 import { NodeDocumentPreview } from './NodeDocumentPreview'
 import { refreshNodeBodyPreview, useNodeBodyPreview } from './model/nodeBodyPreviewStore'
-import { NODE_BODY_MIN_HEIGHT } from './model/cardSizeLimits'
+import { NODE_BODY_MIN_HEIGHT, NODE_TITLE_HEADER_HEIGHT } from './model/cardSizeLimits'
 import { useLinkedDocumentStore } from '../../../linkedDocumentStore'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
 import { useRightPanelStore } from '../../../../../stores/rightPanelStore'
@@ -31,15 +31,12 @@ import {
   subscribeCollapsedCount,
 } from '../../model/lodCollapseStore'
 
-interface KnowledgeCardProps extends NodeProps<KnowledgeNode> {
-  resizing?: boolean
-}
+type KnowledgeCardProps = NodeProps<KnowledgeNode>
 
 type AddEmojiEvent = CustomEvent<{ nodeId: string; position?: { x: number; y: number } }>
 type AddEmojiListener = (event: AddEmojiEvent) => void
 
-// 标题截断与 autoSize 的高度计算共用 MAX_TITLE_LINES（见 cardSizeLimits.ts），
-// 纯常量提到模块级，避免每个节点每次渲染都新建样式对象。
+// 标题截断样式是纯常量，提到模块级，避免每个节点每次渲染都新建样式对象。
 const TITLE_CLAMP_STYLE = getTitleClampStyle()
 
 const addEmojiListeners = new Map<string, AddEmojiListener>()
@@ -92,14 +89,15 @@ function LodCollapseBadge({ nodeId }: { nodeId: string }) {
   )
 }
 
-function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }: KnowledgeCardProps) {
-  const { state, actions, refs } = useKnowledgeCardModel(id, data, selected, width, height, resizing)
+function KnowledgeCard({ id, data, selected, dragging, width, height }: KnowledgeCardProps) {
+  const { state, actions, refs } = useKnowledgeCardModel(id, data, selected, width, height)
   // 只读时把「加号连线手柄 / emoji 编辑」这类视觉编辑入口一并收起，
   // 只订阅布尔，缩放期间不会让所有卡片重渲染。
   const canvasReadOnly = useActiveCanvasReadOnly()
+  // 连线手柄开关：关闭后画布整体禁连，这里也不再渲染可见的「+」手柄。
+  const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
   // 语义层标记：与右槽位的「自身文档」纸片图标分离，不进格式刷。
-  // 装饰的显示条件与数量统一来自 state.decorations —— 它同时是 autoSize 的测量输入，
-  // 两边同源，不会再出现「渲染加了图标、测量忘了算宽度」。
+  // 装饰的显示条件与数量统一来自 state.decorations，渲染侧单一真源。
   const {
     linkedDocumentCount,
     emojis,
@@ -126,6 +124,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     showHoverControls,
     showResizeLabel,
     resizeLabel,
+    resizeCells,
     visuallySelected,
     visuallyHovered,
     isConnectTarget,
@@ -136,13 +135,11 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     nodeStyle,
     nodeWidth,
     nodeHeight,
-    nodeSizeLimits,
+    grid,
     nodeBadgeSize,
-    widthMode,
     showQuickToolbar,
     isFormatPainterActive,
     cardPath,
-    autoSizeHeight,
     hasNodeBody,
     showNodeTitle,
   } = state
@@ -157,13 +154,13 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
 
   const {
     setIsHovered,
+    startResizePreview,
     updateResizePreview,
     hideResizePreviewSoon,
     handleDrillDown,
     confirmTitleEdit,
     cancelTitleEdit,
     startTitleEdit,
-    setSizingMode,
     updateHeaderBackgroundColor,
     updateHeaderColor,
     resetHeaderColor,
@@ -203,11 +200,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
     if (primaryDocumentId) refreshNodeBodyPreview(primaryDocumentId)
   }, [primaryDocumentId])
 
-  // 显示标题时标题栏不再占满整张卡片：吃掉 autoSize 算出的标题高度，
-  // 剩余全部给正文区（manual 尺寸下即 NodeResizer 拖出的高度差）。
-  // 标题隐藏时整张卡片都归正文，尺寸不变、连线端点与 fitView 不受影响。
+  // 显示标题时标题栏不再占满整张卡片：取固定标题高度，剩余全部给正文区。
+  // 节点整体尺寸由格子决定，改标题文字不会撑大卡片；标题隐藏时整张卡片都归正文。
   const titleHeaderHeight = hasNodeBody && showNodeTitle
-    ? Math.max(24, Math.min(autoSizeHeight, nodeHeight - NODE_BODY_MIN_HEIGHT))
+    ? Math.max(24, Math.min(NODE_TITLE_HEADER_HEIGHT, nodeHeight - NODE_BODY_MIN_HEIGHT))
     : undefined
 
   const {
@@ -277,6 +273,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
   }, [id, canvasReadOnly])
 
   const hasChildBadge = childCount > 0
+  // 多选时拉线手柄无意义（选区里的节点不该被单独拖出一条线）：整组收起。
+  // 开关关闭 / 画布只读同理；Handle 元素本身仍保留，React Flow 要用它测量连线端点。
+  const showConnectHandle = connectHandlesEnabled && !isMultiSelected
+    && !canvasReadOnly && showHoverControls
 
   return (
     <div
@@ -294,14 +294,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
           hasNodeBody={hasNodeBody}
           showNodeTitle={showNodeTitle}
           onToggleNodeTitle={() => { void toggleNodeTitle() }}
-          autoWidth={widthMode === 'auto'}
           fontSize={nodeStyle.headerFontSize ?? 11}
           backgroundColor={nodeStyle.headerBackgroundColor ?? 'var(--color-bg-muted)'}
           fontColor={data.nodeStyle?.headerColor}
           bold={nodeStyle.headerFontWeight === 'bold'}
           italic={nodeStyle.headerFontStyle === 'italic'}
           isFormatPainterActive={isFormatPainterActive}
-          onToggleAutoWidth={() => { void setSizingMode(widthMode !== 'auto') }}
           onBackgroundColorChange={(value) => { void updateHeaderBackgroundColor(value) }}
           onFontColorChange={(value) => { void updateHeaderColor(value) }}
           onFontColorReset={() => { void resetHeaderColor() }}
@@ -319,20 +317,25 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
       {!isLowDetail && !isMultiSelected && !canvasReadOnly && (
       <NodeResizer
         isVisible={showHoverControls && !canvasReadOnly}
-        minWidth={nodeSizeLimits.minWidth}
-        minHeight={nodeSizeLimits.minHeight}
-        maxWidth={nodeSizeLimits.maxWidth}
-        maxHeight={nodeSizeLimits.maxHeight}
+        // 唯一的尺寸下限是几何下限「1 格 × 1 格」，不设上限；
+        // 松手后由 applyCanvasGridSnap 把宽高吸附到整数格。
+        minWidth={grid.width}
+        minHeight={grid.height}
         handleClassName="w-2 h-2 bg-[var(--color-surface)] border-[1.5px] border-[var(--color-accent)] rounded-sm shadow-sm z-30"
         lineClassName="border-transparent z-20"
-        onResizeStart={(_, params) => updateResizePreview(params)}
+        onResizeStart={(_, params) => startResizePreview(params)}
         onResize={(_, params) => updateResizePreview(params)}
         onResizeEnd={(_, params) => hideResizePreviewSoon(params)}
       />
       )}
 
       {showResizeLabel && !isLowDetail && (
-        <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded px-2 py-0.5 text-xs text-[var(--color-text-muted)] shadow-sm pointer-events-none whitespace-nowrap z-50">
+        <div
+          data-tm-resize-label=""
+          data-tm-resize-columns={resizeCells.columns}
+          data-tm-resize-rows={resizeCells.rows}
+          className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded px-2 py-0.5 text-xs text-[var(--color-text-muted)] shadow-sm pointer-events-none whitespace-nowrap z-50"
+        >
           {resizeLabel}
         </div>
       )}
@@ -340,10 +343,13 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
       <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
       <Handle 
         type="source" 
-        position={Position.Right} 
+        position={Position.Right}
+        // 传 undefined 时继承 ReactFlow 的 nodesConnectable（只读 / 开关关闭会整体禁连）；
+        // 多选则显式禁掉这个手柄，避免选中集合里还能拉出单条线。
+        isConnectable={isMultiSelected ? false : undefined}
         className={cn(
           "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[0_2px_4px_var(--color-accent-soft)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75 cursor-crosshair",
-          showHoverControls && !canvasReadOnly ? "opacity-100" : "opacity-0 pointer-events-none",
+          showConnectHandle ? "opacity-100" : "opacity-0 pointer-events-none",
           isConnectSource
             ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
             : "bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent)]"
@@ -464,10 +470,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height, resizing }
                     ))}
                   </div>
                 )}
-                {/* 最多 4 行 + 省略号。截断样式与 autoSize 的高度上限同源于
-                    cardSizeLimits.MAX_TITLE_LINES：DOM 真实截断，测量同步封顶，
-                    不会再出现「算出 4 行、DOM 渲染 6 行被裁掉」的失配。
-                    被省略的内容仍可通过 title 查看完整文本。 */}
+                {/* 最多 4 行 + 省略号，行数上限由 cardSizeLimits.MAX_TITLE_LINES
+                    单点定义；节点尺寸不再随标题变化，被省略的内容可通过 title 查看。 */}
                 <span
                   className="min-w-0 flex-1 text-center leading-[inherit] tracking-[-0.005em]"
                   style={TITLE_CLAMP_STYLE}

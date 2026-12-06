@@ -2,6 +2,7 @@ import type { EdgeRelation, EdgeWeight, EdgeLineMode, EdgeLineStyle, EdgeArrowSh
 import type { EdgeAnchor } from './edgeAnchors'
 import type { CurveControl } from './edgeCurve'
 import type { LinkedDocumentRef } from './linkedDocuments'
+import type { CanvasGridSize } from './canvasGrid.ts'
 
 export interface CardInfo {
   ref: string
@@ -134,6 +135,8 @@ export interface GraphMeta {
   nodes: Record<string, KBNode>
   edges: KBEdge[]
   viewport: RoomGraphViewport
+  /** 房间级格子尺寸（画布像素）。缺省/旧档 = DEFAULT_CANVAS_GRID_SIZE。 */
+  grid?: CanvasGridSize
 }
 
 export interface RoomGraph {
@@ -141,6 +144,7 @@ export interface RoomGraph {
   nodes: Record<string, RoomGraphNode>
   edges: RoomGraphEdge[]
   viewport: RoomGraphViewport
+  grid?: CanvasGridSize
 }
 
 export const DEFAULT_VIEWPORT: RoomGraphViewport = {

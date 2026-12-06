@@ -1,4 +1,5 @@
-import type { DefaultEdgeStyle, DefaultEditorStyle, DefaultNodeSize, DefaultNodeStyle, EditorPaperBackground, NodeSizeLimits, StyleConfigDefaults } from './styleTypes'
+import type { DefaultEdgeStyle, DefaultEditorStyle, DefaultNodeSize, DefaultNodeStyle, EditorPaperBackground, StyleConfigDefaults } from './styleTypes'
+import { DEFAULT_CANVAS_GRID_SIZE } from '../graph/canvasGrid.ts'
 import { STYLE_CONFIG_DEFAULTS } from './styleDefaults.ts'
 import { CURVE_MODE_DEFAULT_CONTROL, normalizeCurveControl } from '../graph/edgeCurve.ts'
 import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, EDITOR_STYLE_NUMBER_LIMITS, NODE_BADGE_SIZE_LIMIT, NODE_STYLE_NUMBER_LIMITS, clampNumber, finiteNumber } from './styleConstraints.ts'
@@ -63,22 +64,21 @@ export function normalizeDefaultNodeStyle(raw: unknown): DefaultNodeStyle {
   }
 }
 
-export function normalizeNodeSizeLimits(raw: unknown): NodeSizeLimits {
-  const limits = asRecord(raw)
-  const defaults = STYLE_CONFIG_DEFAULTS.nodeSizeLimits
-  const minWidth = Math.max(1, finiteNumber(limits.minWidth, defaults.minWidth))
-  const minHeight = Math.max(1, finiteNumber(limits.minHeight, defaults.minHeight))
-  const maxWidth = Math.max(minWidth, finiteNumber(limits.maxWidth, defaults.maxWidth))
-  const maxHeight = Math.max(minHeight, finiteNumber(limits.maxHeight, defaults.maxHeight))
-  return { minWidth, minHeight, maxWidth, maxHeight }
-}
-
-export function normalizeDefaultNodeSize(raw: unknown, limits: NodeSizeLimits): DefaultNodeSize {
+/**
+ * 默认节点尺寸 = 格数（列 / 行），最小 1 格、上限 32 格。
+ * 旧档存的是像素（120×52 之类），>32 的一律按缺省格子尺寸换算回格数，
+ * 避免旧配置被解释成「120 列 × 52 行」。没有最大/最小宽高约束。
+ */
+export function normalizeDefaultNodeSize(raw: unknown): DefaultNodeSize {
   const size = asRecord(raw)
   const defaults = STYLE_CONFIG_DEFAULTS.defaultNodeSize
+  const width = finiteNumber(size.width, defaults.width)
+  const height = finiteNumber(size.height, defaults.height)
+  const legacyWidth = width > 32 ? Math.max(1, Math.round(width / DEFAULT_CANVAS_GRID_SIZE.width)) : width
+  const legacyHeight = height > 32 ? Math.max(1, Math.round(height / DEFAULT_CANVAS_GRID_SIZE.height)) : height
   return {
-    width: clampNumber(finiteNumber(size.width, defaults.width), limits.minWidth, limits.maxWidth),
-    height: clampNumber(finiteNumber(size.height, defaults.height), limits.minHeight, limits.maxHeight),
+    width: clampNumber(Math.round(legacyWidth), 1, 32),
+    height: clampNumber(Math.round(legacyHeight), 1, 32),
   }
 }
 
@@ -109,14 +109,12 @@ export function normalizeNodeBadgeSize(raw: unknown): number {
 export function normalizeStyleConfig(raw: unknown): StyleConfigDefaults & { edgeDefaultsVersion: 2 } {
   const config = asRecord(raw)
   const edgeDefaultsVersion = config.edgeDefaultsVersion === 2 ? 2 : undefined
-  const nodeSizeLimits = normalizeNodeSizeLimits(config.nodeSizeLimits)
   return {
     edgeDefaultsVersion: 2,
     defaultEdgeStyle: normalizeDefaultEdgeStyle(config.defaultEdgeStyle, edgeDefaultsVersion),
     defaultNodeStyle: normalizeDefaultNodeStyle(config.defaultNodeStyle),
-    defaultNodeSize: normalizeDefaultNodeSize(config.defaultNodeSize, nodeSizeLimits),
+    defaultNodeSize: normalizeDefaultNodeSize(config.defaultNodeSize),
     defaultEditorStyle: normalizeDefaultEditorStyle(config.defaultEditorStyle),
-    nodeSizeLimits,
     nodeBadgeSize: normalizeNodeBadgeSize(config.nodeBadgeSize),
   }
 }

@@ -22,7 +22,7 @@
  *     裁掉一个树节点时连它的整棵子树一起裁，绝不出现「子可见、父已隐藏」。
  *  4. **几何同源**：碰撞盒 = 锚点壳 × compensation（视觉壳 transform 的等效 flow 尺寸）
  *     × padding，与 `zoomScale.glyphCompensationForZoom` 唯一源一致；
- *     尺寸取 nodes[].width/height（autoSize 会写回 DOM 实测值），缺省用磁盘默认值。
+ *     尺寸取 nodes[].width/height（手动 resize / 格子重算后的整格尺寸），缺省用磁盘默认值。
  *
  * 【为什么障碍是「所有更高优先级节点」而不是「已保留节点」】2026-11-09 回归实测：
  * 只拿已保留节点当障碍时，某个高优先级节点在更小 ratio 下被裁后，它就不再是障碍，

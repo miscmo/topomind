@@ -77,6 +77,8 @@ export interface FSBGraphMeta {
   }>
   zoom?: number | null
   pan?: { x: number; y: number } | null
+  /** 房间级格子尺寸（画布像素），写在 _graph.json 顶层 */
+  grid?: { width: number; height: number } | null
   canvasBounds?: object | null
 }
 

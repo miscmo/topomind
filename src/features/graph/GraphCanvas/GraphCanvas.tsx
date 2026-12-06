@@ -1,8 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Background, Panel, ReactFlow, type BackgroundVariant, type Edge, type Node, type NodeTypes } from '@xyflow/react'
-import SelectionMirrorMenu from './components/SelectionMirrorMenu'
 import { useGraphStore } from '../../../stores/graphStore'
-import { MIRROR_MIN_SELECTED_NODES } from '../../../domain/graph/mirrorSelection'
 import { PaintRoller } from 'lucide-react'
 import KnowledgeCard from './nodes/KnowledgeCard'
 import ContainerCard from './nodes/ContainerCard'
@@ -16,6 +14,7 @@ import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRe
 import CanvasDiagnostics from './components/CanvasDiagnostics'
 import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
+import CanvasZoomIndicator from './components/CanvasZoomIndicator'
 import RoomBreadcrumb from './components/RoomBreadcrumb'
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
@@ -47,8 +46,8 @@ import {
 } from '../../../stores/canvasReadOnlyStore'
 import { useActiveContainerStore, deactivateActiveContainer } from './containers/activeContainerStore'
 import {
-  CANVAS_GRID_CELL_WIDTH,
-  CANVAS_GRID_CELL_HEIGHT,
+  CANVAS_GRID_LINE_WIDTH,
+  DEFAULT_CANVAS_GRID_SIZE,
 } from '../../../domain/graph/canvasGrid'
 
 const nodeTypes = { knowledgeCard: KnowledgeCard, containerCard: ContainerCard }
@@ -95,6 +94,11 @@ export default memo(function GraphCanvas({
     isShiftPressed,
     isSearchOpen,
   } = state
+  // 房间级格子尺寸：运行时镜像由 loadRoom 从 _graph.json 灌入，缺省回落 30×24。
+  const grid = useGraphUiStore((s) => s.roomGrids[roomPath] ?? DEFAULT_CANVAS_GRID_SIZE)
+  // 节点连线手柄开关（工作区 _config.json，缺省开启）：关闭时画布整体禁连，
+  // 卡片 / 容器也会收起右侧手柄，不留下「看得见却拖不动」的死入口。
+  const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
 
   const {
     handleNodesChange,
@@ -175,12 +179,9 @@ export default memo(function GraphCanvas({
   const farReadOnlyState = computeCanvasReadOnly(zoomLevel, hiddenNodeCount)
   const readOnlyState = zoomMode === 'far' ? farReadOnlyState : CANVAS_EDITABLE_STATE
   const canvasReadOnly = readOnlyState.readOnly
-  // 选中操作菜单：选区 >=1 且画布可写才出现；镜像区另要求 >=2。
-  // 只读时整块收起，避免与 top-center 的只读提示条叠在一起（隐藏节点也不该被批量选中）。
+  // 选中态只用于 Shift 提示条的让位：顶部「已选 N 个节点」浮层已整体下线，
+  // 镜像与选中子树统一走右键菜单，这里不再有第二个功能入口。
   const selectedNodeCount = useGraphStore((s) => s.selectedNodeCount)
-  const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds)
-  const showSelectionMirror = selectedNodeCount >= MIRROR_MIN_SELECTED_NODES && !canvasReadOnly
-  const showSelectionMenu = selectedNodeCount >= 1 && !canvasReadOnly
   // 【恢复固定步进 2026-11-11 晚】灵敏度统一取 zoomScale 规则源：当前配置关闭密度
   // 自适应，渐隐区与紧凑区都恒为 1（一格约 10 个百分点）。保留这个调用点，
   // 开关切回 true 即恢复大图限速，无需改接线。
@@ -339,9 +340,9 @@ export default memo(function GraphCanvas({
         </>
       )}
 
-      {/* 已有选中节点时改显示选中操作菜单，避免两个 top-center 浮层叠在一起。 */}
+      {/* 有选中节点时不再叠一条 Shift 提示：选中的批量操作入口全在右键菜单。 */}
       {isShiftPressed && state.isMouseOverCanvas && !isFormatPainterActive && !state.isInputFocused
-        && !canvasReadOnly && !showSelectionMirror && !showSelectionMenu && (
+        && !canvasReadOnly && selectedNodeCount === 0 && (
         <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
           <div className="bg-[var(--color-primary)] text-[var(--color-text-inverse)] p-1 px-2 rounded flex items-center justify-center font-bold text-[12px]">
             Shift
@@ -381,9 +382,9 @@ export default memo(function GraphCanvas({
         onNodesChange={handleNodesChange}
         onEdgesChange={graph.onEdgesChange}
 
-        onConnect={graph.onConnect}
-        onConnectStart={graph.onConnectStart}
-        onConnectEnd={graph.onConnectEnd}
+        onConnect={connectHandlesEnabled ? graph.onConnect : undefined}
+        onConnectStart={connectHandlesEnabled ? graph.onConnectStart : undefined}
+        onConnectEnd={connectHandlesEnabled ? graph.onConnectEnd : undefined}
         connectionRadius={12}
         connectionLineComponent={CardSnappedConnectionLine}
 
@@ -408,7 +409,7 @@ export default memo(function GraphCanvas({
         proOptions={{ hideAttribution: true }}
         
         snapToGrid={true}
-        snapGrid={[CANVAS_GRID_CELL_WIDTH, CANVAS_GRID_CELL_HEIGHT]}
+        snapGrid={[grid.width, grid.height]}
 
         selectionOnDrag={false}
         selectionKeyCode="Shift"
@@ -416,7 +417,7 @@ export default memo(function GraphCanvas({
         deleteKeyCode={null}
 
         nodesDraggable={!canvasReadOnly}
-        nodesConnectable={!canvasReadOnly}
+        nodesConnectable={!canvasReadOnly && connectHandlesEnabled}
         nodesFocusable={!canvasReadOnly}
         elementsSelectable
         elevateNodesOnSelect
@@ -427,22 +428,13 @@ export default memo(function GraphCanvas({
         }}
       >
         <SmartGuidesRenderer guideLines={guideLines} />
-        {/* 【画布顶部浮层 2026-11-27】唯一一个 top-center Panel 统一托管三行内容，
-            按「只读提示条 → 房间面包屑 → 选中操作菜单」纵向排列：缩放比例滑动条已下线，
-            房间面包屑占据它原来的位置；多个同位置 Panel 会互相遮挡，这里绝不再拆。 */}
+        {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条与房间面包屑。
+            「已选 N 个节点」浮层已整体下线：水平镜像翻转收进多选右键菜单，
+            选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。 */}
         <Panel position="top-center" className="!m-3">
           <div className="pointer-events-none flex flex-col items-center gap-2">
             <CanvasReadOnlyBanner state={readOnlyState} zoomLevel={zoomLevel} />
             <RoomBreadcrumb tabId={tabId} />
-            {showSelectionMenu && (
-              <SelectionMirrorMenu
-                selectedCount={selectedNodeCount}
-                selectedIds={selectedNodeIds}
-                canMirror={showSelectionMirror}
-                onSelectSubtree={graph.selectSubtree}
-                onFlip={graph.flipSelectionHorizontally}
-              />
-            )}
           </div>
         </Panel>
         <CanvasDiagnostics
@@ -460,12 +452,14 @@ export default memo(function GraphCanvas({
           <Background
             id={tabId}
             variant={'lines' as BackgroundVariant}
-            gap={[CANVAS_GRID_CELL_WIDTH, CANVAS_GRID_CELL_HEIGHT]}
-            lineWidth={1}
+            gap={[grid.width, grid.height]}
+            lineWidth={CANVAS_GRID_LINE_WIDTH}
             color="var(--color-canvas-grid)"
           />
         )}
       </ReactFlow>
+      {/* 左下角瞬时缩放比例：不是 Panel、不常驻可见，缩放停止后自动淡出。 */}
+      <CanvasZoomIndicator zoomLevel={zoomLevel} />
     </div>
   )
 })

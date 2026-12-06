@@ -152,7 +152,7 @@ export interface LodNodeLike {
   hidden?: boolean
   /** React Flow 的 flow 坐标，P1 几何压力只读；缺省时曲线退回恒等 */
   position?: LodPosition | null
-  /** 锚点壳尺寸（autoSize 会写回 DOM 实测值）；P1.9 碰撞盒用，缺省退回磁盘默认值 */
+  /** 锚点壳尺寸（手动 resize / 格子重算后的整格尺寸）；P1.9 碰撞盒用，缺省退回磁盘默认值 */
   width?: number
   height?: number
   measured?: { width?: number; height?: number } | null

@@ -84,6 +84,7 @@ export function graphMetaToRoomGraph(roomRef: string, meta: GraphMeta): RoomGrap
       zoom: Number.isFinite(meta.viewport?.zoom) ? meta.viewport.zoom : DEFAULT_VIEWPORT.zoom,
       pan: normalizePoint(meta.viewport?.pan, DEFAULT_VIEWPORT.pan),
     },
+    grid: meta.grid,
   }
 }
 
@@ -141,5 +142,6 @@ export function roomGraphToGraphMeta(graph: RoomGraph): GraphMeta {
       faded: edge.faded,
     })),
     viewport: graph.viewport,
+    grid: graph.grid,
   }
 }

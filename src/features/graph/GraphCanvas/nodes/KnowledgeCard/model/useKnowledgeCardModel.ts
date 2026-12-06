@@ -1,14 +1,14 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
-import { useReactFlow, type NodeChange } from '@xyflow/react'
+import { useReactFlow } from '@xyflow/react'
 import type { KnowledgeNode, KnowledgeNodeStyle } from '../../../../../../types'
 import { resolveRoomChildRef } from '../../../../../../domain/graph/path-utils'
 import { useGraphUiStore } from '../../../../../../stores/graphUiStore'
 import { useActiveCanvasReadOnly } from '../../../../../../stores/canvasReadOnlyStore'
 import { useGraphStore, useGraphStoreApi } from '../../../../../../stores/graphStore'
 import { useGraphContext } from '../../../../../../contexts/GraphContext'
-import { calculateKnowledgeCardAutoSize } from './autoSize'
-import { NODE_BODY_DEFAULT_HEIGHT } from './cardSizeLimits'
 import { describeKnowledgeCardTitle } from './titleDecorations'
+import { useActiveRoomGrid } from '../../../../../../hooks/useActiveRoomGrid'
+import { gridCellsToDimensions } from '../../../../../../domain/graph/canvasGrid'
 import { useConfirmStore } from '../../../../../../shared/ui/ConfirmModal/confirmStore'
 import { rememberViewportJump } from '../../../model/viewportReturnStore'
 
@@ -39,7 +39,7 @@ function subscribeToResizePointerRelease(listener: () => void) {
   }
 }
 
-export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], selected: boolean, width?: number, height?: number, resizing?: boolean) {
+export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], selected: boolean, width?: number, height?: number) {
   const storeApi = useGraphStoreApi()
   const graph = useGraphContext()
   const reactFlow = useReactFlow()
@@ -66,27 +66,41 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const [isHovered, setIsHovered] = useState<boolean>(false)
   const [titleEditing, setTitleEditing] = useState(false)
   const [resizePreviewSize, setResizePreviewSize] = useState<{ width: number; height: number } | null>(null)
-  
   const titleInputRef = useRef<HTMLInputElement>(null)
   const titleDraftRef = useRef(data.label)
   const titleSavingRef = useRef(false)
   const resizeHideTimerRef = useRef<number | null>(null)
-  const isUpdatingDimensionsRef = useRef(false)
+  // 松手后到隐藏之间的闸门：挡住迟到的 onResize 把 tooltip 又「复活」。
+  const resizeEndedRef = useRef(false)
   
   const defaultNodeStyle = useGraphUiStore((state) => state.defaultNodeStyle)
   const defaultNodeSize = useGraphUiStore((state) => state.defaultNodeSize)
-  const nodeSizeLimits = useGraphUiStore((state) => state.nodeSizeLimits)
   const nodeBadgeSize = useGraphUiStore((state) => state.nodeBadgeSize)
+  const grid = useActiveRoomGrid()
   const isConnecting = useGraphUiStore((state) => state.connectingSourceId !== null)
   
   const isConnectTarget = useGraphUiStore((state) => !!state.connectingSourceId && state.connectingTargetId === id)
   const isConnectSource = useGraphUiStore((state) => state.connectingSourceId === id)
   
-  const nodeWidth = width ?? defaultNodeSize.width
-  const nodeHeight = height ?? defaultNodeSize.height
+  // 尺寸真源是节点自己的 width/height（像素，落盘值）。只有节点尚未被 xyflow 测量
+  // 时才回落到「默认列数/行数 × 当前房间格子尺寸」，绝不按标题文字重新计算。
+  const fallbackSize = useMemo(
+    () => gridCellsToDimensions(defaultNodeSize, grid),
+    [defaultNodeSize, grid],
+  )
+  const nodeWidth = width ?? fallbackSize.width
+  const nodeHeight = height ?? fallbackSize.height
   const resizeDisplaySize = resizePreviewSize ?? { width: nodeWidth, height: nodeHeight }
-  const showResizeLabel = resizing === true || resizePreviewSize !== null
-  const resizeLabel = `${Math.round(resizeDisplaySize.width)} × ${Math.round(resizeDisplaySize.height)}`
+  // tooltip 按「占几列 × 几行」显示，与样式面板 / 格子坐标尺同一套单位；
+  // 拖动中还没吸附到整格，用四舍五入给出松手后的落点格数。
+  const resizeCells = {
+    columns: Math.max(1, Math.round(resizeDisplaySize.width / grid.width)),
+    rows: Math.max(1, Math.round(resizeDisplaySize.height / grid.height)),
+  }
+  // 显示只认本地预览状态：NodeProps 的 resizing 未必可靠（松手后可能卡在 true），
+  // 把它并进显示条件正是「调完 tooltip 不消失」的老根因。
+  const showResizeLabel = resizePreviewSize !== null
+  const resizeLabel = `${resizeCells.columns} × ${resizeCells.rows} 格`
   
   const visuallySelected = selected
   // 悬停纯本地：由组件内 isHovered 驱动。data.hovered 历史上预留给"外部高亮"，
@@ -99,33 +113,17 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     () => ({ ...defaultNodeStyle, ...(data.nodeStyle ?? {}) }),
     [data.nodeStyle, defaultNodeStyle],
   )
-  const widthMode = data.widthMode ?? 'auto'
-  const heightMode = data.heightMode ?? 'auto'
-  // 标题栏装饰的唯一事实来源：渲染侧与测量侧都消费同一份 decorations。
-  // 这一步很廉价（只读几个字段 + 拼字符串），所以放心依赖整个 data；任何装饰写入
-  // （含 linkedDocuments）都会重建描述，不会像旧实现那样因为「漏列依赖」而命中旧缓存。
+  // 标题栏装饰的唯一事实来源：这一步很廉价（只读几个字段 + 拼字符串），所以放心
+  // 依赖整个 data；任何装饰写入（含 linkedDocuments）都会重建描述，不会像旧实现
+  // 那样因为「漏列依赖」而命中旧缓存。
   const decorations = useMemo(
     () => describeKnowledgeCardTitle(data, nodeStyle, nodeBadgeSize),
     [data, nodeStyle, nodeBadgeSize],
-  )
-  // 昂贵的 Canvas 文本测量只在 signature / label / 字体变化时重跑。
-  // signature 由全部渲染输入序列化而来：以后新增装饰字段会自动进入签名，
-  // 无需再手工往依赖数组里补字段（这正是关联文档链环丢失自适应能力的根因）。
-  const autoSize = useMemo(
-    () => calculateKnowledgeCardAutoSize(data.label, nodeStyle, decorations),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.label, nodeStyle, decorations.signature],
   )
   const hasNodeBody = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId.length > 0
   // 普通节点常驻标题；带节点正文的文档节点默认只展示文档内容（像流程图一样），
   // 标题由选中后的浮动工具条按节点显式开启，配置随 nodeStyle 一起落盘。
   const showNodeTitle = !hasNodeBody || data.nodeStyle?.showNodeTitle === true
-  const displayWidth = widthMode === 'auto' ? autoSize.width : nodeWidth
-  // 有节点正文时，auto 高度 = 标题测量高度 + 固定正文区；正文不进 Canvas 文本测量。
-  // manual 高度就是 NodeResizer 拖出来的整体高度，正文区在 DOM 里吃掉剩余空间。
-  const displayHeight = heightMode === 'auto'
-    ? autoSize.height + (hasNodeBody ? NODE_BODY_DEFAULT_HEIGHT : 0)
-    : nodeHeight
   
   const cardPath = useMemo(() => {
     const parent = typeof data.parent === 'string' ? data.parent : ''
@@ -170,36 +168,45 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     resizeHideTimerRef.current = null
   }, [])
 
+  const scheduleHideResizePreview = useCallback(() => {
+    clearResizeHideTimer()
+    resizeHideTimerRef.current = window.setTimeout(() => {
+      resizeHideTimerRef.current = null
+      setResizePreviewSize(null)
+    }, 500)
+  }, [clearResizeHideTimer])
+
   const updateResizePreview = useCallback((params: { width: number; height: number }) => {
+    if (resizeEndedRef.current) return
     clearResizeHideTimer()
     setResizePreviewSize({ width: params.width, height: params.height })
   }, [clearResizeHideTimer])
 
-  const hideResizePreviewSoon = useCallback((params: { width: number; height: number }) => {
+  const startResizePreview = useCallback((params: { width: number; height: number }) => {
+    resizeEndedRef.current = false
     updateResizePreview(params)
-    resizeHideTimerRef.current = window.setTimeout(() => {
-      setResizePreviewSize(null)
-      resizeHideTimerRef.current = null
-    }, 500)
   }, [updateResizePreview])
 
+  const hideResizePreviewSoon = useCallback((params: { width: number; height: number }) => {
+    // onResizeEnd 一定写最终尺寸；即使 pointerup 先到也照写并重新计时。
+    // 迟到的 onResize 被 resizeEndedRef 挡住，不会让 tooltip 复活。
+    resizeEndedRef.current = true
+    clearResizeHideTimer()
+    setResizePreviewSize({ width: params.width, height: params.height })
+    scheduleHideResizePreview()
+  }, [clearResizeHideTimer, scheduleHideResizePreview])
+
+  // 松手兜底：指针在画布外释放 / 手柄被卸载时 onResizeEnd 可能不触发。
+  // 旧实现只在 resizing === true 时订阅，而该 prop 未必由 NodeProps 可靠传入，
+  // 于是 tooltip 会永久停在最后一次 onResize 的尺寸。改为「预览在显示就订阅」。
+  const hasResizePreview = resizePreviewSize !== null
   useEffect(() => {
-    if (!resizing) return
-
-    const handlePointerRelease = () => {
-      setResizePreviewSize((current) => {
-        if (current !== null && resizeHideTimerRef.current === null) {
-          resizeHideTimerRef.current = window.setTimeout(() => {
-            setResizePreviewSize(null)
-            resizeHideTimerRef.current = null
-          }, 500)
-        }
-        return current
-      })
-    }
-
-    return subscribeToResizePointerRelease(handlePointerRelease)
-  }, [resizing])
+    if (!hasResizePreview) return
+    return subscribeToResizePointerRelease(() => {
+      resizeEndedRef.current = true
+      scheduleHideResizePreview()
+    })
+  }, [hasResizePreview, scheduleHideResizePreview])
 
   const handleDrillDown = useCallback((e: React.MouseEvent | React.PointerEvent) => {
     e.preventDefault()
@@ -315,36 +322,10 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     setTitleEditing(false)
   }, [contentInteractionsEnabled])
 
-  useEffect(() => {
-    if (titleEditing) return
-    if (widthMode !== 'auto' && heightMode !== 'auto') return
-    if (isUpdatingDimensionsRef.current) return
-
-    const nextWidth = widthMode === 'auto' ? autoSize.width : nodeWidth
-    const nextHeight = heightMode === 'auto' ? displayHeight : nodeHeight
-    if (Math.abs(nextWidth - nodeWidth) < 1 && Math.abs(nextHeight - nodeHeight) < 1) return
-
-    isUpdatingDimensionsRef.current = true
-    graph.onNodesChange([{
-      id,
-      type: 'dimensions',
-      dimensions: { width: nextWidth, height: nextHeight },
-      resizing: false,
-      origin: 'auto-size',
-    } as unknown as NodeChange])
-    isUpdatingDimensionsRef.current = false
-  }, [autoSize.height, autoSize.width, displayHeight, graph, heightMode, id, nodeHeight, nodeWidth, titleEditing, widthMode])
-
   const toggleNodeTitle = useCallback(async () => {
     // 复用正规样式 operation（内部 saveLater 落盘），不裸改 graphStore。
     await graph.updateNodeStyle(id, { showNodeTitle: !showNodeTitle })
   }, [graph, id, showNodeTitle])
-
-  const setSizingMode = useCallback(async (nextAuto: boolean) => {
-    await graph.updateNodeSizingMode(id, nextAuto
-      ? { widthMode: 'auto', heightMode: 'auto' }
-      : { widthMode: 'manual', heightMode: 'manual' })
-  }, [graph, id])
 
   const updateHeaderBackgroundColor = useCallback(async (value: string) => {
     await graph.updateNodeStyle(id, { headerBackgroundColor: value })
@@ -393,6 +374,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       showHoverControls,
       showResizeLabel,
       resizeLabel,
+      resizeCells,
       visuallySelected,
       visuallyHovered,
       isConnectTarget,
@@ -401,22 +383,20 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       isMultiSelected,
       zoomDegradedDuringZoom,
       nodeStyle,
-      nodeWidth: displayWidth,
-      nodeHeight: displayHeight,
-      autoSizeHeight: autoSize.height,
+      nodeWidth,
+      nodeHeight,
+      grid,
       hasNodeBody,
       showNodeTitle,
-      nodeSizeLimits,
       nodeBadgeSize,
       cardPath,
-      widthMode,
-      heightMode,
       showQuickToolbar: showQuickToolbarForNode && !titleEditing && !isFormatPainterActive && !isConnecting && !canvasReadOnly,
       decorations,
       isFormatPainterActive,
     },
     actions: {
       setIsHovered,
+      startResizePreview,
       updateResizePreview,
       hideResizePreviewSoon,
       handleDrillDown,
@@ -424,7 +404,6 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       cancelTitleEdit,
       startTitleEdit,
       toggleNodeTitle,
-      setSizingMode,
       updateHeaderBackgroundColor,
       updateHeaderColor,
       resetHeaderColor,

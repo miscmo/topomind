@@ -4,22 +4,16 @@ import type { KnowledgeNodeData, KnowledgeNodeStyle } from '../../../../../../ty
  * 标题栏「装饰」的唯一事实来源（single source of truth）。
  *
  * 历史 bug：KnowledgeCard.tsx 在标题前新增了关联文档链环（flex item，真实占位），
- * 但 autoSize.ts 的 getKnowledgeCardAccessoryWidth / leftPadding 都没算它，
- * useKnowledgeCardModel 的 useMemo 依赖也没列 linkedDocuments —— 四处同时漏，
+ * 但当时的 Canvas 影子测量与 useMemo 依赖都没列 linkedDocuments，四处同时漏，
  * 表现为「加了关联文档后节点宽度不再自适应、标题被挤成多行又被裁掉」。
  *
- * 根因不是某一行漏写，而是「DOM 渲染」与「Canvas 影子测量」本来是两套事实来源，
- * 靠人工同步：JSX 渲染、宽度常量、计算公式、useMemo 依赖数组。漏一处就失配，
- * 以后加任何图标/徽章都会重现同一类 bug。
- *
- * 本模块把装饰收敛成一份 descriptor：
- *   - 渲染侧（KnowledgeCard.tsx）消费 descriptor 的字段，决定显示什么；
- *   - 测量侧（autoSize.ts）消费 descriptor 的 leading/trailing 宽度；
- *   - signature 由「渲染输入」整体序列化得来，新增装饰字段自动进入签名，
- *     上游 useMemo 因此自动失效，不再需要手工维护依赖数组。
+ * 根因是「DOM 渲染」与「影子测量」两套事实来源靠人工同步。现在节点尺寸一律
+ * 由格数决定，autoSize.ts 已删除，本模块只服务渲染：KnowledgeCard.tsx 消费
+ * descriptor 决定显示什么，signature 由渲染输入整体序列化得来，新增装饰字段
+ * 自动进入签名，上游 useMemo 因此自动失效，不再需要手工维护依赖数组。
  *
  * 以后新增装饰：只需在 renderInputs 加一个字段、在 JSX 里消费它，
- * 宽度测量与缓存失效同时生效，不可能再出现「只改渲染、忘了测量」。
+ * 渲染与缓存失效同时生效，不可能再出现「只改渲染、忘了描述」。
  */
 
 /** KnowledgeCard.tsx: paddingLeft 8px / paddingRight 下限 8px */
@@ -123,7 +117,7 @@ export function describeKnowledgeCardTitle(
     trailingWidth: computeTrailingWidth(renderInputs),
     horizontalPadding: TITLE_HORIZONTAL_PADDING,
     // 直接序列化「渲染输入」而不是手工拼字段：以后往 renderInputs 加装饰，
-    // 签名自动覆盖，上游 autoSize 的 useMemo 自动失效，无需再改依赖数组。
+    // 签名自动覆盖，上游 useMemo 自动失效，无需再改依赖数组。
     signature: JSON.stringify(renderInputs),
   }
 }

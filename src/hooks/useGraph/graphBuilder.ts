@@ -10,7 +10,7 @@ import type { KnowledgeNode, KnowledgeEdge, KnowledgeNodeStyle, NodeStylePatch }
 import type { GraphMeta } from '../../core/storage'
 import { basenameRef, resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { graphMetaToRoomGraph, roomGraphToGraphMeta } from '../../domain/graph/graphMapper'
-import { DEFAULT_NODE_SIZE, type RoomGraph, type RoomGraphEdge, type RoomGraphNode } from '../../domain/graph/model'
+import { type RoomGraph, type RoomGraphEdge, type RoomGraphNode } from '../../domain/graph/model'
 import { STYLE_CONFIG_DEFAULTS } from '../../domain/style/styleDefaults'
 import { normalizeEdgeAnchor } from '../../domain/graph/edgeAnchors'
 import { normalizeCurveControl, type CurveControl } from '../../domain/graph/edgeCurve'
@@ -18,6 +18,13 @@ import { normalizeLinkedDocuments } from '../../domain/graph/linkedDocuments'
 import { normalizeContainerRef } from '../../domain/graph/containerRef'
 import { normalizeEdgeRelationLabel, readEdgeRelationId } from '../../domain/graph/edgeRelations'
 import { normalizeTreeOrder } from '../../domain/graph/treeOrder.ts'
+import {
+  DEFAULT_CANVAS_GRID_SIZE,
+  gridCellsToDimensions,
+  snapCanvasGridDimensions,
+  snapCanvasGridPosition,
+  type CanvasGridSize,
+} from '../../domain/graph/canvasGrid.ts'
 import { buildEdgeView } from './edgeView'
 
 export function generateId(prefix: string): string {
@@ -61,14 +68,29 @@ export interface BuildNodeSummary {
 export function buildMetaFromNodesEdges(
   nodes: KnowledgeNode[],
   edges: KnowledgeEdge[],
-  viewport?: { zoom: number; pan: { x: number; y: number } } | null
+  viewport?: { zoom: number; pan: { x: number; y: number } } | null,
+  grid?: CanvasGridSize
 ): GraphMeta {
   const roomNodes: RoomGraph['nodes'] = {}
+  const fallbackSize = gridCellsToDimensions(
+    STYLE_CONFIG_DEFAULTS.defaultNodeSize,
+    grid ?? DEFAULT_CANVAS_GRID_SIZE,
+  )
   for (const node of nodes) {
-    const isExpanded = (node.width ?? node.initialWidth ?? node.measured?.width ?? 120) >= 160
-      && (node.height ?? node.initialHeight ?? node.measured?.height ?? 52) >= 96
-    const collapsedWidth = node.data.collapsedWidth ?? (isExpanded ? 120 : (node.width ?? node.initialWidth ?? node.measured?.width ?? 120))
-    const collapsedHeight = node.data.collapsedHeight ?? (isExpanded ? 36 : (node.height ?? node.initialHeight ?? node.measured?.height ?? 52))
+    const currentWidth = node.width ?? node.initialWidth ?? node.measured?.width ?? fallbackSize.width
+    const currentHeight = node.height ?? node.initialHeight ?? node.measured?.height ?? fallbackSize.height
+    // 展开态由「当前尺寸 == 记录过的展开尺寸」判定，不再用 160×96 像素阈值：
+    // 格子尺寸房间级可调，同一个 6×4 格节点换成 8px 格子只有 48×32，
+    // 像素阈值会把它误判成折叠态，刷新后占格数就变了。
+    const expandedWidth = node.data.expandedWidth
+    const expandedHeight = node.data.expandedHeight
+    const isExpanded = typeof expandedWidth === 'number' && Number.isFinite(expandedWidth)
+      && typeof expandedHeight === 'number' && Number.isFinite(expandedHeight)
+      && Math.abs(currentWidth - expandedWidth) < 1
+      && Math.abs(currentHeight - expandedHeight) < 1
+    // 缺省折叠尺寸也按格数给，不能留 120×36 这种非整格的旧像素常量。
+    const collapsedWidth = node.data.collapsedWidth ?? (isExpanded ? fallbackSize.width : currentWidth)
+    const collapsedHeight = node.data.collapsedHeight ?? (isExpanded ? fallbackSize.height : currentHeight)
     roomNodes[node.id] = {
       id: node.id,
       cardRef: node.id,
@@ -128,6 +150,7 @@ export function buildMetaFromNodesEdges(
     nodes: roomNodes,
     edges: roomEdges,
     viewport: viewport ?? { zoom: 1, pan: { x: 0, y: 0 } },
+    grid,
   })
 }
 
@@ -148,22 +171,35 @@ export function buildCreatedKnowledgeNode(options: {
   editTitle?: boolean
   /** 未显式给坐标时，按房间现有节点数复现 buildNodes 的默认排布。 */
   fallbackIndex?: number
+  /** 目标房间的格子尺寸；缺省按 30×24。新建节点的位置与尺寸都必须是整格。 */
+  grid?: CanvasGridSize
 }): KnowledgeNode {
   const { roomPath, kbPath, cardId, name, size, editTitle, fallbackIndex = 0 } = options
+  const grid = options.grid ?? DEFAULT_CANVAS_GRID_SIZE
   const nodeCount = fallbackIndex + 1
   const spacingX = Math.max(60, 200 - nodeCount * 5)
   const spacingY = Math.max(50, 120 - nodeCount * 3)
-  const position = options.position ?? {
+  const rawPosition = options.position ?? {
     x: 50 + fallbackIndex * spacingX,
     y: 50 + fallbackIndex * spacingY,
   }
+  // 新建节点是程序化插入，不经过 applyCanvasGridSnap 的 change 链路：
+  // 这里必须自己把左上角钉到格点，否则它会落在两条格线之间。
+  const position = snapCanvasGridPosition(rawPosition, grid)
+  const fallbackSize = gridCellsToDimensions(STYLE_CONFIG_DEFAULTS.defaultNodeSize, grid)
+  // 调用方偶尔会直接给像素尺寸（AI 工具 / 旧调用点）：在这里统一吸附，
+  // 保证「新建节点一定是整数格」不依赖每个调用方自觉。
+  const dimensions = snapCanvasGridDimensions({
+    width: size?.width ?? fallbackSize.width,
+    height: size?.height ?? fallbackSize.height,
+  }, grid)
   const [node] = buildNodes(roomPath, {
     nodes: {
       [cardId]: {
         id: cardId,
         card: { ref: cardId, name },
-        width: size?.width ?? DEFAULT_NODE_SIZE.width,
-        height: size?.height ?? DEFAULT_NODE_SIZE.height,
+        width: dimensions.width,
+        height: dimensions.height,
         position,
       },
     },

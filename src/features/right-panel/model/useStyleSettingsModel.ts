@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { useOptionalGraphContext } from '../../../contexts/GraphContext'
@@ -9,7 +9,9 @@ import { useStorage } from '../../../core/storage'
 import { GRAPH_UI_INITIAL_STATE } from '../../../stores/graphUiStore'
 import type { KnowledgeNode, KnowledgeNodeStyle } from '../../../types'
 import type { NodeDimensionChange } from '@xyflow/react'
-import type { DefaultEdgeStyle, DefaultNodeSize, DefaultNodeStyle, NodeSizeLimits } from '../../../types/uiStoreTypes'
+import type { DefaultEdgeStyle, DefaultNodeSize, DefaultNodeStyle } from '../../../types/uiStoreTypes'
+import { dimensionsToGridCells, gridCellsToDimensions } from '../../../domain/graph/canvasGrid'
+import { useActiveRoomGrid } from '../../../hooks/useActiveRoomGrid'
 import { NODE_BADGE_SIZE_LIMIT, NODE_STYLE_NUMBER_LIMITS, clampNumber } from '../../../domain/style/styleConstraints'
 import { STYLE_CONFIG_DEFAULTS } from '../../../domain/style/styleDefaults'
 import { EDGE_STYLE_PRESETS, NODE_STYLE_PRESETS } from './stylePresets'
@@ -22,7 +24,9 @@ import {
   type NodeStyleNumberKey,
 } from './styleSectionModel'
 
-type NodeSizeLimitKey = keyof NodeSizeLimits
+/** 默认节点尺寸的格数区间：最小 1 格，上限 32 格（与 normalizeDefaultNodeSize 同源）。 */
+const NODE_SIZE_CELLS_MIN = 1
+const NODE_SIZE_CELLS_MAX = 32
 
 /**
  * 面板不可见（被另一个 Tab 用 CSS 隐藏但保持挂载）时返回的空选中集。
@@ -37,13 +41,12 @@ export function useStyleSettingsModel(active = true) {
   const defaultEdgeStyle = useGraphUiStore((s) => s.defaultEdgeStyle)
   const defaultNodeStyle = useGraphUiStore((s) => s.defaultNodeStyle)
   const defaultNodeSize = useGraphUiStore((s) => s.defaultNodeSize)
-  const nodeSizeLimits = useGraphUiStore((s) => s.nodeSizeLimits)
   const nodeBadgeSize = useGraphUiStore((s) => s.nodeBadgeSize)
   const setDefaultEdgeStyle = useGraphUiStore((s) => s.setDefaultEdgeStyle)
   const setDefaultNodeStyle = useGraphUiStore((s) => s.setDefaultNodeStyle)
   const setDefaultNodeSize = useGraphUiStore((s) => s.setDefaultNodeSize)
-  const setNodeSizeLimits = useGraphUiStore((s) => s.setNodeSizeLimits)
   const setNodeBadgeSize = useGraphUiStore((s) => s.setNodeBadgeSize)
+  const grid = useActiveRoomGrid()
 
   // 设置页不在 GraphContextProvider 内：拿不到画布时用可选上下文降级，
   // 全局默认样式仍可编辑，节点 / 连线级写入自动变成空操作。
@@ -89,10 +92,21 @@ export function useStyleSettingsModel(active = true) {
     ...defaultNodeStyle,
     ...(selectedNode?.data.nodeStyle ?? {}),
   }
-  const currentNodeWidth = selectedNode?.width ?? selectedNode?.initialWidth ?? selectedNode?.measured?.width ?? defaultNodeSize.width
-  const currentNodeHeight = selectedNode?.height ?? selectedNode?.initialHeight ?? selectedNode?.measured?.height ?? defaultNodeSize.height
-  const selectedNodeWidthValue = mixedValue(selectedNodes.map(node => getNodeWidth(node, defaultNodeSize)), currentNodeWidth)
-  const selectedNodeHeightValue = mixedValue(selectedNodes.map(node => getNodeHeight(node, defaultNodeSize)), currentNodeHeight)
+  // 预览卡片按像素画，输入与展示一律用「格数」：两条口径严格分开，
+  // 否则默认尺寸 4 格会被当成 4px 塞进预览。
+  const fallbackPixels = useMemo(
+    () => gridCellsToDimensions(defaultNodeSize, grid),
+    [defaultNodeSize, grid],
+  )
+  const nodeCells = useCallback((node: KnowledgeNode) => dimensionsToGridCells({
+    width: getNodeWidth(node, fallbackPixels),
+    height: getNodeHeight(node, fallbackPixels),
+  }, grid), [fallbackPixels, grid])
+  const currentNodeWidth = selectedNode?.width ?? selectedNode?.initialWidth ?? selectedNode?.measured?.width ?? fallbackPixels.width
+  const currentNodeHeight = selectedNode?.height ?? selectedNode?.initialHeight ?? selectedNode?.measured?.height ?? fallbackPixels.height
+  const currentNodeCells = dimensionsToGridCells({ width: currentNodeWidth, height: currentNodeHeight }, grid)
+  const selectedNodeWidthValue = mixedValue(selectedNodes.map(node => nodeCells(node).columns), currentNodeCells.columns)
+  const selectedNodeHeightValue = mixedValue(selectedNodes.map(node => nodeCells(node).rows), currentNodeCells.rows)
   const selectedNodeNumberStyleValue = (key: NodeStyleNumberKey) => getSelectedNodeNumberStyleValue(selectedNodes, defaultNodeStyle, currentNodeStyle, key)
   const selectedNodeColorStyleValue = (key: 'headerColor' | 'headerBackgroundColor' | 'borderColor') => getSelectedNodeColorStyleValue(selectedNodes, defaultNodeStyle, currentNodeStyle, key)
 
@@ -155,22 +169,12 @@ export function useStyleSettingsModel(active = true) {
 
   const updateDefaultNodeSize = useCallback((patch: Partial<DefaultNodeSize>) => {
     const next = {
-      width: clampNumber(patch.width ?? defaultNodeSize.width, nodeSizeLimits.minWidth, nodeSizeLimits.maxWidth),
-      height: clampNumber(patch.height ?? defaultNodeSize.height, nodeSizeLimits.minHeight, nodeSizeLimits.maxHeight),
+      width: clampNumber(Math.round(patch.width ?? defaultNodeSize.width), NODE_SIZE_CELLS_MIN, NODE_SIZE_CELLS_MAX),
+      height: clampNumber(Math.round(patch.height ?? defaultNodeSize.height), NODE_SIZE_CELLS_MIN, NODE_SIZE_CELLS_MAX),
     }
     setDefaultNodeSize(next)
     writeStyleConfig({ defaultNodeSize: next })
-  }, [defaultNodeSize, nodeSizeLimits, setDefaultNodeSize, writeStyleConfig])
-
-  const updateNodeSizeLimits = useCallback((key: NodeSizeLimitKey, value: string) => {
-    const nextValue = Number(value)
-    if (!Number.isFinite(nextValue)) return
-    const next = { ...nodeSizeLimits, [key]: Math.max(1, nextValue) }
-    if (next.maxWidth < next.minWidth) next.maxWidth = next.minWidth
-    if (next.maxHeight < next.minHeight) next.maxHeight = next.minHeight
-    setNodeSizeLimits(next)
-    writeStyleConfig({ nodeSizeLimits: next })
-  }, [nodeSizeLimits, setNodeSizeLimits, writeStyleConfig])
+  }, [defaultNodeSize, setDefaultNodeSize, writeStyleConfig])
 
   const updateNodeBadgeSize = useCallback((value: string) => {
     const nextValue = Number(value)
@@ -229,33 +233,30 @@ export function useStyleSettingsModel(active = true) {
     applyToSelectedNode({ [key]: clampNumber(nextValue, limits.min, limits.max) })
   }, [applyToSelectedNode])
 
+  // 输入是「列数 / 行数」：按当前房间格子尺寸换算成像素再派发 dimensions change。
+  // 走正规 onNodesChange，尺寸会随保存链路一起落盘。
   const applySizeToSelectedNode = useCallback((key: keyof DefaultNodeSize, value: string) => {
     if (selectedNodes.length === 0) return
     const nextValue = Number(value)
     if (!Number.isFinite(nextValue)) return
-    
+    const cells = clampNumber(Math.round(nextValue), NODE_SIZE_CELLS_MIN, NODE_SIZE_CELLS_MAX)
+
     const changes = selectedNodes.map(node => {
-      const nodeWidth = node.width ?? node.initialWidth ?? node.measured?.width ?? defaultNodeSize.width
-      const nodeHeight = node.height ?? node.initialHeight ?? node.measured?.height ?? defaultNodeSize.height
-      
-      const nextWidth = key === 'width'
-        ? clampNumber(nextValue, nodeSizeLimits.minWidth, nodeSizeLimits.maxWidth)
-        : nodeWidth
-      const nextHeight = key === 'height'
-        ? clampNumber(nextValue, nodeSizeLimits.minHeight, nodeSizeLimits.maxHeight)
-        : nodeHeight
-        
+      const current = nodeCells(node)
+      const columns = key === 'width' ? cells : current.columns
+      const rows = key === 'height' ? cells : current.rows
+      const { width, height } = gridCellsToDimensions({ columns, rows }, grid)
       return {
         id: node.id,
         type: 'dimensions',
-        dimensions: { width: nextWidth, height: nextHeight },
+        dimensions: { width, height },
         updateStyle: true,
         resizing: false,
       } as NodeDimensionChange
     })
-    
+
     graph?.onNodesChange(changes)
-  }, [selectedNodes, defaultNodeSize, nodeSizeLimits, graph])
+  }, [selectedNodes, nodeCells, grid, graph])
 
   return {
     state: {
@@ -270,7 +271,6 @@ export function useStyleSettingsModel(active = true) {
       selectedEdgeTargetLabel,
       defaultNodeStyle,
       defaultNodeSize,
-      nodeSizeLimits,
       nodeBadgeSize,
       defaultEdgeStyle,
       currentNodeStyle,
@@ -286,7 +286,6 @@ export function useStyleSettingsModel(active = true) {
       updateDefaultStyle,
       updateDefaultNodeStyle,
       updateDefaultNodeSize,
-      updateNodeSizeLimits,
       updateNodeBadgeSize,
       applyToSelectedEdge,
       applyToSelectedNode,

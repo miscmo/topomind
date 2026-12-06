@@ -10,6 +10,7 @@ import { normalizeCurveControl, type CurveControl } from '../../domain/graph/edg
 import { normalizeLinkedDocuments, type LinkedDocumentRef, type DocumentResolution } from '../../domain/graph/linkedDocuments'
 import { normalizeEdgeRelationLabel, readEdgeRelationId } from '../../domain/graph/edgeRelations'
 import { normalizeTreeOrder } from '../../domain/graph/treeOrder.ts'
+import { normalizeCanvasGridSize, type CanvasGridSize } from '../../domain/graph/canvasGrid.ts'
 
 interface FSBGraphChild {
   name: string
@@ -67,6 +68,8 @@ interface FSBGraphLike {
   children?: Record<string, FSBGraphChild>
   zoom?: number | null
   pan?: { x: number; y: number } | null
+  /** 房间级格子尺寸；写在该房间 _graph.json 顶层，v1/v2 分片都原样透传。 */
+  grid?: CanvasGridSize | null
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
@@ -174,6 +177,7 @@ export function convertFSBToGraph(raw: FSBGraphLike, _roomRef = ''): GraphMeta {
         ? raw.pan
         : { x: 0, y: 0 },
     },
+    grid: normalizeCanvasGridSize(raw.grid),
   }
 }
 
@@ -188,6 +192,7 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
     highlighted?: boolean; faded?: boolean
   }>
   zoom?: number; pan?: { x: number; y: number }
+  grid?: CanvasGridSize
 } {
   const children: Record<string, FSBGraphChild> = {}
   for (const node of Object.values(meta.nodes)) {
@@ -246,6 +251,8 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
     })),
     zoom: meta.viewport.zoom,
     pan: meta.viewport.pan,
+    // 房间级格子尺寸必须写在 map 本体里：只在返回类型加字段会「画面生效、刷新即丢」。
+    grid: normalizeCanvasGridSize(meta.grid),
   }
 }
 

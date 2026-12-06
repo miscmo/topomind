@@ -1,5 +1,4 @@
 import type { StyleConfigDefaults } from './styleTypes'
-import { NODE_SIZE_LIMIT_DEFAULTS } from './styleConstraints.ts'
 
 /**
  * 连线颜色的预设色板。右侧样式面板与画布浮窗菜单共用同一份定义，
@@ -88,9 +87,10 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
     borderWidth: 1,
     borderRadius: 8,
   },
+  // 格数：默认 4 列 × 3 行（30×24 格时 = 120×72 px）
   defaultNodeSize: {
-    width: 120,
-    height: 52,
+    width: 4,
+    height: 3,
   },
   defaultEditorStyle: {
     fontSize: 16,
@@ -106,6 +106,5 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
     fontWeight: 400,
     paperBackground: 'plain',
   },
-  nodeSizeLimits: NODE_SIZE_LIMIT_DEFAULTS,
   nodeBadgeSize: 14,
 }

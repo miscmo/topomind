@@ -2,6 +2,7 @@ import type { GraphMeta } from '../../core/storage'
 import type { KnowledgeEdge, KnowledgeNode } from '../../types'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { graphMetaToRoomGraph } from '../../domain/graph/graphMapper'
+import { normalizeCanvasGridSize, rescaleNodesToGrid, type CanvasGridSize } from '../../domain/graph/canvasGrid'
 import { buildEdges, buildNodes } from './graphBuilder'
 
 export interface RoomLoaderStorage {
@@ -18,6 +19,34 @@ export interface LoadedRoomGraph {
   nodes: KnowledgeNode[]
   edges: KnowledgeEdge[]
   savedPositions: Record<string, { x: number; y: number }>
+  /** 房间自己的格子尺寸；旧档没有 grid 时按 30×24 解释 */
+  grid: CanvasGridSize
+  /** 本次打开是否把存量非整格节点对齐过（惰性迁移，幂等） */
+  gridAligned: boolean
+}
+
+/**
+ * 惰性对齐：房间打开时按「该房间自己的格子尺寸」把节点吸附到整格。
+ * 从 = 到 = 房间 grid，所以只做 round 取整，不改变格数含义；已经是整格的房间
+ * 完全幂等。旧档没有 grid 字段时按缺省 30×24 解释，不做全库迁移。
+ */
+function alignMetaNodesToGrid(meta: GraphMeta, grid: CanvasGridSize): { meta: GraphMeta; aligned: boolean } {
+  const entries = Object.entries(meta.nodes ?? {})
+  if (entries.length === 0) return { meta: { ...meta, grid }, aligned: false }
+  const alignedNodes = rescaleNodesToGrid(entries.map(([, node]) => node), grid, grid)
+  let aligned = false
+  const nodes: GraphMeta['nodes'] = {}
+  entries.forEach(([id, node], index) => {
+    const next = alignedNodes[index]
+    nodes[id] = next
+    if (
+      next.width !== node.width
+      || next.height !== node.height
+      || next.position?.x !== node.position?.x
+      || next.position?.y !== node.position?.y
+    ) aligned = true
+  })
+  return { meta: { ...meta, grid, nodes }, aligned }
 }
 
 export async function loadRoomGraph(
@@ -25,7 +54,9 @@ export async function loadRoomGraph(
   dirPath: string,
   kbPath: string
 ): Promise<LoadedRoomGraph> {
-  const meta = await storage.readLayout(dirPath)
+  const rawMeta = await storage.readLayout(dirPath)
+  const grid = normalizeCanvasGridSize(rawMeta.grid)
+  const { meta, aligned: gridAligned } = alignMetaNodesToGrid(rawMeta, grid)
   const roomPaths = Object.entries(meta.nodes ?? {}).map(([nodeId, node]) => (
     resolveRoomChildRef(dirPath, node.card?.ref || node.id || nodeId)
   ))
@@ -45,6 +76,8 @@ export async function loadRoomGraph(
   const roomGraph = graphMetaToRoomGraph(dirPath, meta)
   return {
     meta,
+    grid,
+    gridAligned,
     savedPositions,
     nodes: buildNodes(dirPath, meta, summaries, kbPath, roomGraph),
     edges: buildEdges(meta, dirPath, roomGraph),

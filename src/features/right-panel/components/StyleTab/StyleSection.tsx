@@ -24,7 +24,6 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
     selectedEdgeTargetLabel,
     defaultNodeStyle,
     defaultNodeSize,
-    nodeSizeLimits,
     nodeBadgeSize,
     defaultEdgeStyle,
     currentNodeStyle,
@@ -41,7 +40,6 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
     updateDefaultStyle,
     updateDefaultNodeStyle,
     updateDefaultNodeSize,
-    updateNodeSizeLimits,
     updateNodeBadgeSize,
     applyToSelectedEdge,
     applyToSelectedNode,
@@ -92,7 +90,6 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
             currentNodeHeight={currentNodeHeight}
             nodeBadgeSize={nodeBadgeSize}
             title={selectedNode?.data.label || '节点示例'}
-            nodeSizeLimits={nodeSizeLimits}
             defaultNodeSize={defaultNodeSize}
             defaultNodeStyle={defaultNodeStyle}
             selectedNodesCount={selectedNodes.length}
@@ -102,7 +99,6 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
             selectedNodeHeightValue={selectedNodeHeightValue}
             expandedBlocks={expandedBlocks}
             onToggleBlock={toggleBlock}
-            onUpdateNodeSizeLimits={updateNodeSizeLimits}
             onUpdateNodeBadgeSize={updateNodeBadgeSize}
             onResetDefaultNodeAppearance={resetDefaultNodeAppearance}
             onApplyNodePreset={applyNodePreset}

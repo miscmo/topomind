@@ -1,4 +1,4 @@
-import type { NodeStylePatch, NodeSizingMode } from '../../types'
+import type { NodeStylePatch } from '../../types'
 import { logger } from '../../core/logger'
 import { logAction } from '../../core/log-backend'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
@@ -11,11 +11,30 @@ import {
   generateId,
 } from './graphBuilder'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
-import { useGraphUiStore } from '../../stores/graphUiStore'
+import { getRoomGrid, useGraphUiStore } from '../../stores/graphUiStore'
+import { gridCellsToDimensions, snapCanvasGridPosition } from '../../domain/graph/canvasGrid'
 import { createChildCardNode, renameCardNode } from '../../application/graph'
 import type { StorageApi } from './graphOperations'
 import type { GraphStoreApi } from '../../stores/graphStore'
 import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '../../domain/style/styleConstraints'
+
+/**
+ * 新建节点尺寸按「格数」配置，落盘/内存存的是像素：用目标房间自己的格子尺寸换算。
+ * 于是格子一变，新节点自动跟着变，且永远是整数格。
+ */
+function resolveCreatedNodeSize(roomPath: string): { width: number; height: number } {
+  return gridCellsToDimensions(useGraphUiStore.getState().defaultNodeSize, getRoomGrid(roomPath))
+}
+
+/**
+ * 画布右键等入口给的是鼠标落点的任意像素坐标；新建节点不走 change 链路，
+ * 所以这里显式钉到房间格点，保证新节点一出现就贴着格线。
+ * 不给坐标时仍交给 buildCreatedKnowledgeNode 的默认排布（那边同样吸附）。
+ */
+function resolveCreatedNodePosition(roomPath: string, position?: { x: number; y: number }) {
+  if (!position) return undefined
+  return snapCanvasGridPosition(position, getRoomGrid(roomPath))
+}
 
 function normalizeNodeStylePatch(style: NodeStylePatch): NodeStylePatch {
   const next: NodeStylePatch = {}
@@ -89,14 +108,13 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     try {
       if (reloadPath) await saveNow(reloadPath)
       const cardId = generateId('card-')
-      const defaultNodeSize = useGraphUiStore.getState().defaultNodeSize
       const result = await createChildCardNode(storage, {
         name,
         parentRef: targetPath,
         reloadRef: reloadPath,
         cardId,
-        position,
-        size: defaultNodeSize,
+        position: resolveCreatedNodePosition(graphSession.roomPath || reloadPath, position),
+        size: resolveCreatedNodeSize(graphSession.roomPath || reloadPath),
       })
       logAction('node.create', 'graphOperations', {
         nodeName: name,
@@ -173,10 +191,11 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
         kbPath: graphSession.kbPath,
         cardId,
         name,
-        position,
-        size: useGraphUiStore.getState().defaultNodeSize,
+        position: resolveCreatedNodePosition(roomPath, position),
+        size: resolveCreatedNodeSize(roomPath),
         editTitle: options?.editTitle === true,
         fallbackIndex: store.nodes.length,
+        grid: getRoomGrid(roomPath),
       })
       // 唯一一次同步写入：未变更节点保持原引用，reconcileMap 只补一条。
       store.setNodes([...store.nodes, newNode])
@@ -366,35 +385,6 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     logAction('node.style_update', 'graphOperations', { nodeIds })
   }
 
-  const updateNodeSizingMode = async (
-    nodeId: string,
-    patch: Partial<{ widthMode: NodeSizingMode; heightMode: NodeSizingMode }>,
-  ): Promise<void> => {
-    const store = storeApi.getState()
-    const node = store.nodesMap.get(nodeId)
-    if (!node) return
-
-    const nextWidthMode = patch.widthMode ?? node.data.widthMode
-    const nextHeightMode = patch.heightMode ?? node.data.heightMode
-    if (nextWidthMode === node.data.widthMode && nextHeightMode === node.data.heightMode) {
-      return
-    }
-
-    store.updateNode(nodeId, (currentNode) => ({
-      ...currentNode,
-      data: {
-        ...currentNode.data,
-        ...(patch.widthMode ? { widthMode: patch.widthMode } : {}),
-        ...(patch.heightMode ? { heightMode: patch.heightMode } : {}),
-      },
-    }))
-
-    const graphSession = getActiveGraphSession()
-    const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
-    if (currentRoomPath) await saveLater(currentRoomPath)
-    logAction('node.style_update', 'graphOperations', { nodeId, ...patch })
-  }
-
   const updateNodeEmojis = async (nodeId: string, emojis: string[] | undefined): Promise<void> => {
     const store = storeApi.getState()
     const node = store.nodesMap.get(nodeId)
@@ -445,7 +435,6 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     updateNodeStyle,
     updateNodesStyle,
     clearNodesStyle,
-    updateNodeSizingMode,
     updateNodeEmojis,
     setNodeBodyDocumentId,
   }

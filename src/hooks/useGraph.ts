@@ -10,7 +10,7 @@
  * - React Flow event handlers
  * - room navigation
  */
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useGraphUiStore } from '../stores/graphUiStore'
 import { tabStore } from '../stores/tabs/tabStore'
 import { useStorage, type Store } from '../core/storage'
@@ -50,6 +50,8 @@ export function useGraph(tabId: string) {
 
   const isCreatingRef = useRef(false)
   const currentLoadedRoomPathRef = useRef('')
+  /** roomLoader 先于 ops 创建：惰性对齐的落盘回调在 ops 建好后回填这个 ref。 */
+  const gridAlignedSaveRef = useRef<((dirPath: string) => void) | null>(null)
 
   const getActiveGraphSession = useCallback(() => tabStore.getState().getGraphSession(tabId), [tabId])
 
@@ -58,6 +60,7 @@ export function useGraph(tabId: string) {
     getActiveGraphSession,
     storeApi,
     currentLoadedRoomPathRef,
+    gridAlignedSaveRef,
   })
 
   const storageApi = useGraphStorageApi(storage)
@@ -76,6 +79,12 @@ export function useGraph(tabId: string) {
     }),
     [tabId, storageApi, getActiveGraphSession, loadRoom, storeApi]
   )
+  // 回填必须在 effect 里做：渲染期直接写 ref 会被并发渲染丢弃，也违反
+  // react-hooks/refs。loadRoom 由后续 effect / 事件触发，读盘是异步的，
+  // 等它完成时这里早已填好；即使首次没填上，惰性对齐本身幂等，下次打开会重试。
+  useEffect(() => {
+    gridAlignedSaveRef.current = (dirPath: string) => { void ops.saveLater(dirPath) }
+  }, [ops])
 
   // ===== React Flow event handlers =====
 
@@ -174,7 +183,7 @@ export function useGraph(tabId: string) {
     updateNodeStyle: edit(ops.updateNodeStyle, noAsync),
     updateNodesStyle: edit(ops.updateNodesStyle, noAsync),
     clearNodesStyle: edit(ops.clearNodesStyle, noAsync),
-    updateNodeSizingMode: edit(ops.updateNodeSizingMode, noAsync),
+    updateRoomGridSize: edit(ops.updateRoomGridSize, noAsync),
     updateNodeEmojis: edit(ops.updateNodeEmojis, noAsync),
     setNodeBodyDocumentId: edit(ops.setNodeBodyDocumentId, noAsync),
     selectNode: ops.selectNode,
@@ -220,7 +229,7 @@ export function useGraph(tabId: string) {
     ops.updateNodeStyle,
     ops.updateNodesStyle,
     ops.clearNodesStyle,
-    ops.updateNodeSizingMode,
+    ops.updateRoomGridSize,
     ops.updateNodeEmojis,
     ops.selectNode,
     ops.deselectNode,

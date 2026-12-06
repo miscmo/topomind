@@ -30,6 +30,10 @@ export interface DefaultNodeStyle {
   borderRadius: number
 }
 
+/**
+ * 默认节点尺寸，语义是「格数」：width = 列数、height = 行数（最小 1）。
+ * 实际像素 = 格数 × 房间格子尺寸；改格子尺寸时新建节点自动跟着变。
+ */
 export interface DefaultNodeSize {
   width: number
   height: number
@@ -57,18 +61,10 @@ export interface DefaultEditorStyle {
   paperBackground: EditorPaperBackground
 }
 
-export interface NodeSizeLimits {
-  minWidth: number
-  minHeight: number
-  maxWidth: number
-  maxHeight: number
-}
-
 export interface StyleConfigDefaults {
   defaultEdgeStyle: DefaultEdgeStyle
   defaultNodeStyle: DefaultNodeStyle
   defaultNodeSize: DefaultNodeSize
   defaultEditorStyle: DefaultEditorStyle
-  nodeSizeLimits: NodeSizeLimits
   nodeBadgeSize: number
 }

@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useReactFlow, type Viewport, type NodeChange, type Node, type Edge } from '@xyflow/react'
-import { useGraphUiStore } from '../../../../stores/graphUiStore'
+import { getRoomGrid, useGraphUiStore } from '../../../../stores/graphUiStore'
 import { useRightPanelStore } from '../../../../stores/rightPanelStore'
 import { getActiveCanvasReadOnly, isCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
 import { useGraphStore, useGraphStoreApi } from '../../../../stores/graphStore'
@@ -231,8 +231,8 @@ export function useGraphCanvasModel({
     const nextChanges = onNodesChangeIntercept(changes)
     // 格子是画布的坐标尺：智能参考线之后、落盘之前统一吸附。
     // 必须在 intercept 之后，格子优先级高于参考线；存量数据不经这条链路，保持原样。
-    graph.onNodesChange(applyCanvasGridSnap(nextChanges))
-  }, [graph, onNodesChangeIntercept])
+    graph.onNodesChange(applyCanvasGridSnap(nextChanges, getRoomGrid(roomPath)))
+  }, [graph, onNodesChangeIntercept, roomPath])
 
   // 只有 React Flow 真正派发的画布点击（带事件对象）才触发右栏自动折叠；
   // 关系浮层关闭等程序化 onPaneClick 不带事件，不能把用户正在看的面板一起收掉。

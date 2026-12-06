@@ -1,4 +1,4 @@
-import type { DefaultNodeSize, DefaultNodeStyle, NodeSizeLimits } from '../../../../types/uiStoreTypes'
+import type { DefaultNodeSize, DefaultNodeStyle } from '../../../../types/uiStoreTypes'
 import type { KnowledgeNodeStyle } from '../../../../types'
 import { NODE_BADGE_SIZE_LIMIT, NODE_STYLE_NUMBER_LIMITS } from '../../../../domain/style/styleConstraints'
 import { CollapsibleBlock, ColorField, NumberField, PresetButtonGrid, StyleCard, ToggleButton } from './StyleControls'
@@ -6,9 +6,11 @@ import { NodeStylePreview } from './StylePreviews'
 import { NODE_STYLE_PRESETS } from '../../model/stylePresets'
 import type { NodeColorStyleKey, NodeStyleNumberKey } from '../../model/styleSectionModel'
 
-type NodeSizeLimitKey = keyof NodeSizeLimits
-
 type NodeStylePreset = typeof NODE_STYLE_PRESETS[number]
+
+/** 尺寸输入的格数区间，与 normalizeDefaultNodeSize / useStyleSettingsModel 同源。 */
+const CELLS_MIN = 1
+const CELLS_MAX = 32
 
 interface NodeStylePanelProps {
   currentNodeStyle: DefaultNodeStyle
@@ -16,7 +18,6 @@ interface NodeStylePanelProps {
   currentNodeHeight: number
   nodeBadgeSize: number
   title: string
-  nodeSizeLimits: NodeSizeLimits
   defaultNodeSize: DefaultNodeSize
   defaultNodeStyle: DefaultNodeStyle
   selectedNodesCount: number
@@ -26,7 +27,6 @@ interface NodeStylePanelProps {
   selectedNodeHeightValue: number | ''
   expandedBlocks: Record<string, boolean>
   onToggleBlock: (key: string) => void
-  onUpdateNodeSizeLimits: (key: NodeSizeLimitKey, value: string) => void
   onUpdateNodeBadgeSize: (value: string) => void
   onResetDefaultNodeAppearance: () => void
   onApplyNodePreset: (preset: NodeStylePreset) => void
@@ -47,7 +47,6 @@ export function NodeStylePanel({
   currentNodeHeight,
   nodeBadgeSize,
   title,
-  nodeSizeLimits,
   defaultNodeSize,
   defaultNodeStyle,
   selectedNodesCount,
@@ -57,7 +56,6 @@ export function NodeStylePanel({
   selectedNodeHeightValue,
   expandedBlocks,
   onToggleBlock,
-  onUpdateNodeSizeLimits,
   onUpdateNodeBadgeSize,
   onResetDefaultNodeAppearance,
   onApplyNodePreset,
@@ -83,23 +81,19 @@ export function NodeStylePanel({
       <StyleCard>
         <CollapsibleBlock
           title="全局设置"
-          hint="所有节点共享，仅限制之后的 resize 操作。"
+          hint="所有节点共享的显示细节；节点尺寸只按格子计算，没有额外的最小 / 最大宽高。"
           expandedKey="globalNode"
           expandedState={expandedBlocks}
           onToggle={onToggleBlock}
         >
           <div className="grid grid-cols-2 gap-y-3 gap-x-4">
-            <NumberField label="最小宽度" unit="px" min={1} value={nodeSizeLimits.minWidth} onChange={(value) => onUpdateNodeSizeLimits('minWidth', value)} />
-            <NumberField label="最小高度" unit="px" min={1} value={nodeSizeLimits.minHeight} onChange={(value) => onUpdateNodeSizeLimits('minHeight', value)} />
-            <NumberField label="最大宽度" unit="px" min={nodeSizeLimits.minWidth} value={nodeSizeLimits.maxWidth} onChange={(value) => onUpdateNodeSizeLimits('maxWidth', value)} />
-            <NumberField label="最大高度" unit="px" min={nodeSizeLimits.minHeight} value={nodeSizeLimits.maxHeight} onChange={(value) => onUpdateNodeSizeLimits('maxHeight', value)} />
             <NumberField className="col-span-full" label="徽章大小" unit="px" min={NODE_BADGE_SIZE_LIMIT.min} max={NODE_BADGE_SIZE_LIMIT.max} value={nodeBadgeSize} onChange={onUpdateNodeBadgeSize} />
           </div>
         </CollapsibleBlock>
 
         <CollapsibleBlock
           title="默认设置"
-          hint="没有自有样式的节点会跟随这里变化，新建节点默认继承这里。"
+          hint="没有自有样式的节点会跟随这里变化，新建节点默认继承这里。尺寸按「列数 / 行数」填，格子大小在左栏画布设置里按房间调整。"
           expandedKey="defaultNode"
           expandedState={expandedBlocks}
           onToggle={onToggleBlock}
@@ -109,8 +103,8 @@ export function NodeStylePanel({
               <button type="button" className="h-7 px-2.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={onResetDefaultNodeAppearance}>重置默认</button>
             </div>
             <PresetButtonGrid presets={NODE_STYLE_PRESETS} onApply={onApplyNodePreset} />
-            <NumberField label="默认宽度" unit="px" min={nodeSizeLimits.minWidth} max={nodeSizeLimits.maxWidth} value={defaultNodeSize.width} onChange={(value) => onUpdateDefaultNodeSize({ width: Number(value) })} />
-            <NumberField label="默认高度" unit="px" min={nodeSizeLimits.minHeight} max={nodeSizeLimits.maxHeight} value={defaultNodeSize.height} onChange={(value) => onUpdateDefaultNodeSize({ height: Number(value) })} />
+            <NumberField label="默认列数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={defaultNodeSize.width} onChange={(value) => onUpdateDefaultNodeSize({ width: Number(value) })} />
+            <NumberField label="默认行数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={defaultNodeSize.height} onChange={(value) => onUpdateDefaultNodeSize({ height: Number(value) })} />
             
             <div className="flex flex-col gap-[6px] mb-0 col-span-full">
               <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">排版样式</label>
@@ -161,8 +155,8 @@ export function NodeStylePanel({
               <div className="col-span-full flex justify-end">
                 <button type="button" className="h-7 px-2.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={onClearSelectedNodesStyle}>清除自有样式</button>
               </div>
-              <NumberField label="宽度" unit="px" min={nodeSizeLimits.minWidth} max={nodeSizeLimits.maxWidth} step={1} value={selectedNodeWidthValue} onChange={(value) => onApplySizeToSelectedNode('width', value)} placeholder={isMultiSelection ? "多值" : ""} />
-              <NumberField label="高度" unit="px" min={nodeSizeLimits.minHeight} max={nodeSizeLimits.maxHeight} step={1} value={selectedNodeHeightValue} onChange={(value) => onApplySizeToSelectedNode('height', value)} placeholder={isMultiSelection ? "多值" : ""} />
+              <NumberField label="列数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={selectedNodeWidthValue} onChange={(value) => onApplySizeToSelectedNode('width', value)} placeholder={isMultiSelection ? "多值" : ""} />
+              <NumberField label="行数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={selectedNodeHeightValue} onChange={(value) => onApplySizeToSelectedNode('height', value)} placeholder={isMultiSelection ? "多值" : ""} />
               
               <div className="flex flex-col gap-[6px] mb-0 col-span-full">
                 <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">排版样式</label>

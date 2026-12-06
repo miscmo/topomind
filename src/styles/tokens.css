@@ -43,7 +43,7 @@
   --color-bg-app: #f4f6f9;
   --color-bg-muted: #eef2f7;
   --color-canvas-bg: #eef0f4;
-  --color-canvas-grid: #c8cdd6;
+  --color-canvas-grid: #e1e5ec;
   --color-text: #2d3436;
   --color-text-primary: #2d3436;
   --color-text-secondary: #555555;
@@ -275,7 +275,7 @@ html[data-theme='dark'], html.dark {
   --color-bg-app: #0f141b;
   --color-bg-muted: #202a37;
   --color-canvas-bg: #0f141b;
-  --color-canvas-grid: #263447;
+  --color-canvas-grid: #1b2431;
   --color-text: #e7edf6;
   --color-text-primary: #e7edf6;
   --color-text-secondary: #aab6c7;
@@ -348,7 +348,7 @@ html[data-theme='github-light'] {
   --color-bg-app: #ffffff;
   --color-bg-muted: #f6f8fa;
   --color-canvas-bg: #ffffff;
-  --color-canvas-grid: #d0d7de;
+  --color-canvas-grid: #e8ecf1;
   --color-text: #24292f;
   --color-text-primary: #24292f;
   --color-text-secondary: #57606a;

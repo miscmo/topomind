@@ -147,6 +147,11 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     })
   }, [])
 
+  /** 多选水平镜像的唯一入口：右键菜单。写闸门与撤销历史都在 graph operation 里。 */
+  const flipSelection = useCallback(async () => {
+    await graph.flipSelectionHorizontally()
+  }, [graph])
+
   const openNodeMenu = useCallback((nodeId: string, event: MouseEvent | React.MouseEvent) => {
     event.preventDefault()
     event.stopPropagation()
@@ -293,6 +298,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       onOpenNodeDocument: openNodeDocument,
       onEditNodeBody: editNodeBody,
       onLinkDocument: openLinkDocument,
+      onFlipSelection: flipSelection,
       onClose: closeContextMenu,
     },
     moveDialogProps: { moveState, closeMoveToRoom, handleMoveNodesToRoom },

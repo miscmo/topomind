@@ -361,9 +361,6 @@ export function createStore(backend: StorageBackend) {
         if (config.defaultEditorStyle) {
           nextConfig.defaultEditorStyle = { ...cachedConfig.defaultEditorStyle, ...config.defaultEditorStyle }
         }
-        if (config.nodeSizeLimits) {
-          nextConfig.nodeSizeLimits = { ...cachedConfig.nodeSizeLimits, ...config.nodeSizeLimits }
-        }
         if (config.nodeBadgeSize !== undefined) {
           nextConfig.nodeBadgeSize = config.nodeBadgeSize
         }

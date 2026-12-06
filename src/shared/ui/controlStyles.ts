@@ -44,6 +44,8 @@ export const TM_UI = {
   composerHistory: 'tm-composer-history',
   chipButton: 'tm-chip-btn',
   select: 'tm-select',
+  colorInput: 'tm-color-input',
+  zoomIndicator: 'tm-zoom-indicator',
   badge: 'tm-badge',
   badgeAccent: 'tm-badge tm-badge--accent',
   badgeDanger: 'tm-badge tm-badge--danger',

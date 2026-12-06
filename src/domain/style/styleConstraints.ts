@@ -1,17 +1,10 @@
-import type { DefaultEditorStyle, DefaultNodeStyle, NodeSizeLimits } from './styleTypes'
+import type { DefaultEditorStyle, DefaultNodeStyle } from './styleTypes'
 
 export const NODE_STYLE_NUMBER_LIMITS: Record<keyof Pick<DefaultNodeStyle, 'headerFontSize' | 'bodyFontSize' | 'borderWidth' | 'borderRadius'>, { min: number; max: number }> = {
   headerFontSize: { min: 8, max: 28 },
   bodyFontSize: { min: 8, max: 24 },
   borderWidth: { min: 0, max: 8 },
   borderRadius: { min: 0, max: 32 },
-}
-
-export const NODE_SIZE_LIMIT_DEFAULTS: NodeSizeLimits = {
-  minWidth: 120,
-  minHeight: 52,
-  maxWidth: 640,
-  maxHeight: 480,
 }
 
 export const NODE_BADGE_SIZE_LIMIT = { min: 8, max: 28 }

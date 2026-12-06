@@ -8,8 +8,9 @@
  */
 import { createContext, useContext, useMemo, type Context } from 'react'
 import { useGraph } from '../hooks/useGraph'
-import type { KnowledgeNodeData, NodeStylePatch, EdgeRelation, EdgeWeight, EdgeStylePatch, NodeSizingMode } from '../types'
+import type { KnowledgeNodeData, NodeStylePatch, EdgeRelation, EdgeWeight, EdgeStylePatch } from '../types'
 import type { EdgeAnchorPatch } from '../domain/graph/edgeAnchors'
+import type { CanvasGridSize } from '../domain/graph/canvasGrid'
 import type { Node, Edge, NodeChange, EdgeChange, Connection, FinalConnectionState } from '@xyflow/react'
 
 export interface GraphContextValue {
@@ -42,7 +43,8 @@ export interface GraphContextValue {
   /** headerColor 传 null = 清除自定义字体颜色、恢复默认 */
   updateNodesStyle: (nodeIds: string[], style: NodeStylePatch) => Promise<void>
   clearNodesStyle: (nodeIds: string[]) => Promise<void>
-  updateNodeSizingMode: (nodeId: string, patch: Partial<{ widthMode: NodeSizingMode; heightMode: NodeSizingMode }>) => Promise<void>
+  /** 调整当前房间的格子尺寸：按格数不变重算全部节点并即时落盘，其它房间不动 */
+  updateRoomGridSize: (patch: Partial<CanvasGridSize>) => Promise<void>
   updateNodeEmojis: (nodeId: string, emojis: string[] | undefined) => Promise<void>
   /** 写回节点正文主文档指针；走 saveLater 把 primaryDocumentId 合并进 _graph.json */
   setNodeBodyDocumentId: (nodeId: string, documentId: string) => Promise<void>
@@ -100,7 +102,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     updateNodeStyle: graph.updateNodeStyle,
     updateNodesStyle: graph.updateNodesStyle,
     clearNodesStyle: graph.clearNodesStyle,
-    updateNodeSizingMode: graph.updateNodeSizingMode,
+    updateRoomGridSize: graph.updateRoomGridSize,
     updateNodeEmojis: graph.updateNodeEmojis,
     setNodeBodyDocumentId: graph.setNodeBodyDocumentId,
     selectNode: graph.selectNode,

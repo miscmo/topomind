@@ -1,7 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil } from 'lucide-react'
+import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
+import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
+import { MIRROR_MIN_SELECTED_NODES } from '@/domain/graph/mirrorSelection'
 import { requestAiEdit, targetForNode, targetForNodes } from '@/features/ai-agent/model/aiSelectionActions'
 
 interface MenuItem {
@@ -54,6 +56,8 @@ interface GraphPageContextMenuProps {
   /** 节点正文的常驻入口：无主文档时懒创建，已有则直接按 docId 打开右栏 */
   onEditNodeBody: (nodeId: string) => void
   onLinkDocument: (nodeId: string) => void
+  /** 多选水平镜像：唯一入口是右键菜单（顶部浮动菜单已整体下线） */
+  onFlipSelection: () => Promise<void>
   onClose: () => void
 }
 
@@ -82,6 +86,7 @@ export default memo(function GraphPageContextMenu({
   onOpenNodeDocument,
   onEditNodeBody,
   onLinkDocument,
+  onFlipSelection,
   onClose,
 }: GraphPageContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
@@ -98,6 +103,36 @@ export default memo(function GraphPageContextMenu({
   // 用 optional store：画布未在 GraphStoreProvider 内时退化为空集合，不抛错。
   const selectedNodeIds = useOptionalGraphStore((state) => state.selectedNodeIds)
   const nodesMap = useOptionalGraphStore((state) => state.nodesMap)
+  const edges = useOptionalGraphStore((state) => state.edges) ?? []
+  const canvasReadOnly = useActiveCanvasReadOnly()
+  // 「游离节点」= 没有任何连线（既非起点也非终点）。这种节点没有下级子树，
+  // 「选中子树」点了也只选自己，菜单里不该留这个空操作。
+  const targetHasEdges = !!targetId && edges.some(
+    (edge) => edge.source === targetId || edge.target === targetId,
+  )
+  // 镜像是写操作：>=2 个节点且画布可写时才给唯一入口（顶部浮动菜单已下线）。
+  const canMirror = selectedCount >= MIRROR_MIN_SELECTED_NODES && !canvasReadOnly
+  const mirrorItem: MenuItem = {
+    label: '水平镜像翻转',
+    icon: <ArrowLeftRight className="w-4 h-4" />,
+    action: async () => {
+      // 先关菜单再执行：翻转链路里 await saveLater，若等写完才 onClose，
+      // 菜单会在这段时间继续挂着，用户紧接着再右键想翻回去时，document 的
+      // contextmenu 兜底会把它当成「点在菜单外」只关菜单，第二次翻转被吞掉。
+      onClose()
+      await onFlipSelection()
+    },
+  }
+  const separatorItem: MenuSeparator = { separator: true }
+  // 「选中子树」只在非空 / 非游离节点上出现；右键明确指定了根，与顶部旧菜单不同。
+  const subtreeItem: MenuItem = {
+    label: '选中子树',
+    icon: <ListTree className="w-4 h-4" />,
+    action: () => {
+      if (targetId) onSelectSubtree(targetId)
+      onClose()
+    },
+  }
   const readNodeLabel = (id: string): string => {
     const label = nodesMap.get(id)?.data?.label
     return typeof label === 'string' && label.trim() ? label.trim() : id
@@ -191,6 +226,7 @@ export default memo(function GraphPageContextMenu({
         onClose()
       },
     },
+    ...(canMirror ? [separatorItem, mirrorItem] : []),
     {
       label: '取消选择',
       icon: <X className="w-4 h-4" />,
@@ -264,14 +300,9 @@ export default memo(function GraphPageContextMenu({
         onClose()
       },
     },
-    {
-      label: '选中子树',
-      icon: <ListTree className="w-4 h-4" />,
-      action: () => {
-        if (targetId) onSelectSubtree(targetId)
-        onClose()
-      },
-    },
+    ...(targetHasEdges ? [subtreeItem] : []),
+    // 多选后右键落在选区内某个节点上：同样给镜像入口，不必非得点在包围盒空白处。
+    ...(canMirror && targetInSelection ? [separatorItem, mirrorItem] : []),
     {
       label: '添加表情',
       icon: <SmilePlus className="w-4 h-4" />,

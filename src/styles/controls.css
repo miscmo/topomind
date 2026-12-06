@@ -1920,3 +1920,43 @@
   color: var(--color-accent);
   font-weight: 600;
 }
+
+/* 画布左下角的瞬时缩放比例：只在镜头变化时淡入，停止缩放后自动隐藏。
+   常驻 DOM + pointer-events-none，绝不拦画布手势；可见性由语义属性驱动，
+   让 GUI 回归能直读状态，不必靠 opacity 反推。 */
+.tm-zoom-indicator {
+  position: absolute;
+  left: var(--space-md);
+  bottom: var(--space-md);
+  z-index: var(--z-popover);
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--control-radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+  pointer-events: none;
+  user-select: none;
+}
+.tm-zoom-indicator[data-tm-canvas-zoom-indicator-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 画布设置里的原生取色器：只统一尺寸与边框，颜色仍由用户选取。 */
+.tm-color-input {
+  width: 100%;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  cursor: pointer;
+}

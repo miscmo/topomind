@@ -1,11 +1,10 @@
 import { memo, useState, useRef, useEffect } from 'react'
-import { Bold, Italic, ChevronDown, Type, Maximize2, PaintBucket, PaintRoller, Heading1, Baseline, RotateCcw } from 'lucide-react'
+import { Bold, Italic, ChevronDown, Type, PaintBucket, PaintRoller, Heading1, Baseline, RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { EDGE_COLOR_PRESETS, STYLE_CONFIG_DEFAULTS } from '@/domain/style/styleDefaults'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 interface QuickNodeToolbarProps {
-  autoWidth: boolean
   fontSize: number
   backgroundColor: string
   /** 标题字体颜色；undefined = 未自定义（跟随主题默认文字色） */
@@ -17,7 +16,6 @@ interface QuickNodeToolbarProps {
   hasNodeBody: boolean
   showNodeTitle: boolean
   onToggleNodeTitle: () => void
-  onToggleAutoWidth: () => void
   onBackgroundColorChange: (value: string) => void
   onFontColorChange: (value: string) => void
   onFontColorReset: () => void
@@ -32,7 +30,6 @@ function stopEvent(event: React.SyntheticEvent) {
 }
 
 function QuickNodeToolbar({
-  autoWidth,
   fontSize,
   backgroundColor,
   fontColor,
@@ -42,7 +39,6 @@ function QuickNodeToolbar({
   hasNodeBody,
   showNodeTitle,
   onToggleNodeTitle,
-  onToggleAutoWidth,
   onBackgroundColorChange,
   onFontColorChange,
   onFontColorReset,
@@ -89,22 +85,6 @@ function QuickNodeToolbar({
       onMouseDown={stopEvent}
       onDoubleClick={stopEvent}
     >
-      <button
-        type="button"
-        className={cn(
-          "flex h-7 w-7 items-center justify-center rounded-xl transition-all duration-200",
-          autoWidth
-            ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] shadow-sm"
-            : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
-        )}
-        onClick={onToggleAutoWidth}
-        title={autoWidth ? "取消自适应宽高" : "启用自适应宽高"}
-      >
-        <Maximize2 className="h-4 w-4" strokeWidth={2} />
-      </button>
-
-      <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
-
       <div 
         className="relative flex h-7 w-7 items-center justify-center rounded-xl text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)] transition-all duration-200 cursor-pointer"
         title="更改背景色"

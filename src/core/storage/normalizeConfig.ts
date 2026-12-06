@@ -28,6 +28,8 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     // 漏一个就会让自定义关系写进 _config.json 后读回来凭空消失（字段白名单铁律）。
     edgeRelations: normalizeEdgeRelationDefinitions(c.edgeRelations),
     showEdgeRelationLabels: typeof c.showEdgeRelationLabels === 'boolean' ? c.showEdgeRelationLabels : true,
+    // 连线手柄开关同理：漏列会让关闭状态写进 _config.json 后读回来又变回开启。
+    nodeConnectHandlesEnabled: typeof c.nodeConnectHandlesEnabled === 'boolean' ? c.nodeConnectHandlesEnabled : true,
     // 房间图型必须显式重建：normalizeConfig 会丢弃所有未列出的字段（字段白名单铁律）。
     roomProfiles: normalizeRoomProfiles(c.roomProfiles),
     // 房间缩放模式同理：漏列会让 UI 切换生效但 _config.json 读回来凭空消失。
