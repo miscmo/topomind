@@ -12,7 +12,7 @@
  * 覆盖：初始无正文区 → 右键常驻入口 → 懒创建并写回 _graph.json → 文档节点
  *       默认只展示只读正文（无标题栏 /「节点正文」文字 / 编辑按钮）→ 选中后的
  *       浮动工具条切换标题显隐并落盘 → 右栏保存后镜像刷新 → reload 后恢复 →
- *       切到手动尺寸后 widthMode/heightMode 落盘、重开知识库尺寸保持 →
+ *       节点尺寸按格子整数倍落盘、重开知识库尺寸保持（auto 自适应已下线）→
  *       普通节点与文档节点正文区都能按住直接拖动、位置落盘且重开保持。
  *       夹具会先用画布空白处的左键平移把节点挪出左栏遮挡范围，避免把
  *       「鼠标落在左栏上」误判成「节点拖不动」。
@@ -59,7 +59,8 @@ function setupWorkDir() {
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
   fs.mkdirSync(KB_DIR, { recursive: true })
   fs.writeFileSync(GRAPH_FILE, JSON.stringify({
-    children: { [NODE_ID]: { name: '正文节点', kind: 'knowledge' } },
+    // 4 列 × 3 行 = 120 × 72（缺省格子 30 × 24），夹具本身就是整格节点。
+    children: { [NODE_ID]: { name: '正文节点', kind: 'knowledge', x: 0, y: 0, width: 120, height: 72 } },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
   // 空 manifest：节点没有任何文档，强制走「新建主文档」分支而非复用分支。
@@ -520,82 +521,32 @@ async function main() {
         && [alignment.markedAlign, alignment.headingAlign, alignment.h1Align].includes('center'),
       JSON.stringify(alignment))
 
-    // ---- 节点尺寸模式持久化：浮动工具条切到手动 → 磁盘写出 manual → 重开保持 ----
-    // 历史缺陷：buildMetaFromNodesEdges 漏写 widthMode/heightMode，磁盘没有 manual
-    // 标记，重开后回落 auto 文本测量尺寸，连自定义宽高都被 auto-size effect 覆盖。
-    // 这里复用前面已验证的选中路径：点节点中心 → 浮动工具条 → 第一个按钮
-    // （「取消自适应宽高」）走 updateNodeSizingMode 正规落盘 operation。
-    const readNodeSize = () => page.evaluate((id) => {
-      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
-      if (!n) return null
-      const r = n.getBoundingClientRect()
-      return {
-        rectW: r.width, rectH: r.height, x: r.x, y: r.y,
-        layoutW: n.offsetWidth, layoutH: n.offsetHeight,
-      }
-    }, NODE_ID)
-    const sizeBefore = await readNodeSize()
-    if (sizeBefore) {
-      const cx = sizeBefore.x + sizeBefore.rectW / 2
-      const cy = sizeBefore.y + sizeBefore.rectH / 2
-      await page.mouse.move(cx, cy)
-      await sleep(200)
-      await page.mouse.click(cx, cy)
-      await sleep(500)
-    }
-    // reload 后真实点击可能被左栏 / 只读预览层挡住；补一次合成 pointerdown/up
-    // 命中卡片根的 onPointerDownCapture，确保 selected 真源置位（配对 up 防挂住手势）。
-    await page.evaluate((id) => {
-      const anchor = document.querySelector(`.react-flow__node[data-id="${id}"] [data-tm-card-anchor]`)
-      if (!anchor) return
-      const r = anchor.getBoundingClientRect()
-      const point = { clientX: Math.round(r.x + r.width / 2), clientY: Math.round(r.y + r.height / 2) }
-      anchor.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, cancelable: true, button: 0, buttons: 1,
-        pointerId: 1, isPrimary: true, ...point,
-      }))
-      anchor.dispatchEvent(new PointerEvent('pointerup', {
-        bubbles: true, cancelable: true, button: 0, buttons: 0,
-        pointerId: 1, isPrimary: true, ...point,
-      }))
-    }, NODE_ID)
-    await sleep(450)
-    const sizeToggleReady = await waitFor(page, () =>
-      !!document.querySelector('[data-tm-node-title-toggle]')?.parentElement?.querySelector('button'), 8000)
-    const sizeToggleProbe = await page.evaluate(() => ({
-      buttons: [...document.querySelectorAll('.tm-fade-enter button')]
-        .map((b) => b.getAttribute('title') || '').slice(0, 12),
-      hasTitleToggle: !!document.querySelector('[data-tm-node-title-toggle]'),
-      selectedNode: document.querySelector('.react-flow__node.selected')?.getAttribute('data-id') || '',
-    }))
-    const sizeToggled = await page.evaluate(() => {
-      const root = document.querySelector('[data-tm-node-title-toggle]')?.parentElement
-      const btn = root?.querySelector('button')
-      if (!btn) return false
-      btn.click()
-      return true
-    })
-    const manualPersisted = await waitForGraph(() => {
-      const c = readGraph().children?.[NODE_ID]
-      return c?.widthMode === 'manual' && c?.heightMode === 'manual'
-    }, 12000)
-    check('切到手动尺寸后 widthMode/heightMode 落盘（修复前永远不写）',
-      sizeToggleReady && sizeToggled && manualPersisted,
-      JSON.stringify({ sizeToggleReady, sizeToggled, sizeToggleProbe,
-        disk: readGraph().children?.[NODE_ID] }))
+    // ---- 节点尺寸：一律按格子整数倍落盘，刷新后保持（auto 自适应已下线）----
+    // 历史实现按标题文字自算尺寸，还有「取消自适应宽高」开关写 widthMode/heightMode。
+    // 现在尺寸只由「占几格 × 房间格子尺寸」决定，浮动工具条不再有自适应开关。
+    const GRID_W = 30
+    const GRID_H = 24
+    const isWholeCells = (w, h) => Number.isFinite(w) && Number.isFinite(h)
+      && w >= GRID_W && h >= GRID_H
+      && Math.abs(w / GRID_W - Math.round(w / GRID_W)) < 0.01
+      && Math.abs(h / GRID_H - Math.round(h / GRID_H)) < 0.01
+    const diskSizeBefore = readGraph().children?.[NODE_ID]
+    check('节点尺寸是格子的整数倍，且不小于 1 格',
+      isWholeCells(diskSizeBefore?.width, diskSizeBefore?.height),
+      JSON.stringify(diskSizeBefore))
+    const noAutoToggle = await page.evaluate(() => ![...document.querySelectorAll('button')]
+      .some((b) => /自适应宽高/.test(b.getAttribute('title') || '')))
+    check('浮动工具条不再提供自适应宽高开关', noAutoToggle)
 
     await enterWorkspace(page)
     await waitFor(page, () => !!document.querySelector('[data-tm-node-body]'), 10000)
     await sleep(900)
-    const sizeAfterReopen = await readNodeSize()
-    const diskAfterReopen = readGraph().children?.[NODE_ID]
-    check('关闭后重新打开知识库，手动尺寸模式与节点尺寸保持（不回落 auto）',
-      !!sizeBefore && !!sizeAfterReopen
-        && diskAfterReopen?.widthMode === 'manual'
-        && diskAfterReopen?.heightMode === 'manual'
-        && Math.abs(sizeAfterReopen.layoutW - sizeBefore.layoutW) <= 2
-        && Math.abs(sizeAfterReopen.layoutH - sizeBefore.layoutH) <= 2,
-      JSON.stringify({ sizeBefore, sizeAfterReopen, disk: diskAfterReopen }))
+    const diskSizeAfter = readGraph().children?.[NODE_ID]
+    check('关闭后重新打开知识库，节点尺寸仍是格子整数倍且不回落 auto 文本测量',
+      isWholeCells(diskSizeAfter?.width, diskSizeAfter?.height)
+        && diskSizeAfter?.width === diskSizeBefore?.width
+        && diskSizeAfter?.height === diskSizeBefore?.height,
+      JSON.stringify({ before: diskSizeBefore, after: diskSizeAfter }))
 
     // ---- 文档节点直接拖动：正文铺满整张卡片时按住正文也要能移动节点 ----
     // 历史缺陷：NodeDocumentPreview 滚动层带 nodrag + pointer-events-auto，xyflow 的

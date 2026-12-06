@@ -1,10 +1,11 @@
 /**
- * 画布格子定位（最小验证版）单项验证：纯函数 esbuild 真跑 + 源码接线契约。
+ * 画布格子定位 单项验证：纯函数 esbuild 真跑 + 源码接线契约。
  *
  * 跑法：npm run verify:canvas:grid
  *
- * 只验证「画布 = 唯一视图，格子 = 坐标尺」的最小契约：纯函数真跑 + 源码接线。
- * 表格视图已整体下线，本脚本不依赖任何表格代码。
+ * 契约：格子是房间自己的离散坐标尺（不再是全局硬编码常量），节点位置与尺寸
+ * 一律是整数格；改格子尺寸 = 换单位，格数不变。这里同时守住画布外观的
+ * 几条同源契约（格线淡化、瞬时缩放比例、当前画布节点批量外观）。
  */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -27,15 +28,35 @@ async function loadBundled(relative: string): Promise<Record<string, any>> {
 
 const grid = await loadBundled('../src/domain/graph/canvasGrid.ts')
 const {
+  DEFAULT_CANVAS_GRID_SIZE,
   CANVAS_GRID_CELL_WIDTH,
   CANVAS_GRID_CELL_HEIGHT,
+  CANVAS_GRID_CELL_MIN,
+  CANVAS_GRID_CELL_MAX,
+  CANVAS_GRID_LINE_WIDTH,
+  normalizeCanvasGridSize,
   snapCanvasGridPosition,
   snapCanvasGridDimensions,
   applyCanvasGridSnap,
+  pixelsToGridSteps,
+  rescaleNodesToGrid,
+  dimensionsToGridCells,
+  gridCellsToDimensions,
 } = grid
 
-assert.equal(CANVAS_GRID_CELL_WIDTH, 30, '格子宽固定 30')
-assert.equal(CANVAS_GRID_CELL_HEIGHT, 24, '格子高固定 24')
+// 缺省只是「没有 grid 记录的旧房间」的回落值，运行时一律读房间配置。
+assert.deepEqual(DEFAULT_CANVAS_GRID_SIZE, { width: 30, height: 24 }, '旧档回落 30×24')
+assert.equal(CANVAS_GRID_CELL_WIDTH, 30, '兼容常量仍指向缺省格宽')
+assert.equal(CANVAS_GRID_CELL_HEIGHT, 24, '兼容常量仍指向缺省格高')
+assert.equal(CANVAS_GRID_LINE_WIDTH, 0.6, '格线宽度固定 0.6，比默认 1px 更轻')
+assert.deepEqual([CANVAS_GRID_CELL_MIN, CANVAS_GRID_CELL_MAX], [8, 200], '格子尺寸可调区间')
+
+// 读写边界归一化：脏值回落、越界夹到区间、兼容旧字段名。
+assert.deepEqual(normalizeCanvasGridSize(undefined), { width: 30, height: 24 }, '无 grid 的旧档回落缺省')
+assert.deepEqual(normalizeCanvasGridSize({ width: 40, height: 32 }), { width: 40, height: 32 }, '房间级尺寸原样保留')
+assert.deepEqual(normalizeCanvasGridSize({ width: 1, height: 9999 }), { width: 8, height: 200 }, '越界夹到可调区间')
+assert.deepEqual(normalizeCanvasGridSize({ cellWidth: 36, cellHeight: 30 }), { width: 36, height: 30 }, '兼容旧字段名')
+assert.deepEqual(normalizeCanvasGridSize({ width: Number.NaN, height: 'x' }), { width: 30, height: 24 }, '脏值回落缺省')
 
 // 位置：左上角吸附到格点，含 0 / 负方向（格子向四周无限延伸）。
 assert.deepEqual(snapCanvasGridPosition({ x: 13, y: 17 }), { x: 0, y: 24 })
@@ -51,13 +72,13 @@ assert.deepEqual(snapCanvasGridDimensions({ width: 95, height: 100 }), { width: 
 assert.deepEqual(snapCanvasGridDimensions({ width: 0, height: 0 }), { width: 30, height: 24 })
 assert.deepEqual(snapCanvasGridDimensions({ width: 30, height: 48 }), { width: 30, height: 48 })
 
-// change 过滤：只认手动交互，存量数据 / auto-size / 自动测量一律不碰。
+// change 过滤：只认手动交互，自动测量 / 程序化定位一律不碰。
 const changes = [
   { type: 'position', id: 'a', position: { x: 123, y: 87 }, dragging: true },
   { type: 'position', id: 'a', position: { x: 124, y: 88 }, dragging: false },
   { type: 'dimensions', id: 'a', dimensions: { width: 95, height: 100 }, resizing: true },
   { type: 'dimensions', id: 'a', dimensions: { width: 95, height: 100 }, resizing: false },
-  { type: 'dimensions', id: 'a', dimensions: { width: 137, height: 63 }, resizing: false, origin: 'auto-size' },
+  { type: 'dimensions', id: 'a', dimensions: { width: 137, height: 63 }, origin: 'programmatic' },
   { type: 'dimensions', id: 'a', dimensions: { width: 137, height: 63 } },
   { type: 'select', id: 'a', selected: true },
   { type: 'remove', id: 'b' },
@@ -67,21 +88,197 @@ assert.deepEqual(changes[0].position, { x: 120, y: 96 }, '拖动过程帧吸附'
 assert.deepEqual(changes[1].position, { x: 120, y: 96 }, '松手结束帧也必须吸附，否则回弹')
 assert.deepEqual(changes[2].dimensions, { width: 90, height: 96 }, '手动 resize 过程帧吸附')
 assert.deepEqual(changes[3].dimensions, { width: 90, height: 96 }, '手动 resize 结束帧吸附')
-assert.deepEqual(changes[4].dimensions, { width: 137, height: 63 }, 'auto-size 不被格子破坏')
+assert.deepEqual(changes[4].dimensions, { width: 137, height: 63 }, '程序化定位不带 resizing，不吸附')
 assert.deepEqual(changes[5].dimensions, { width: 137, height: 63 }, '自动测量不被格子破坏')
 assert.equal(changes[6].selected, true, '选中 change 不动')
 assert.equal(changes[7].type, 'remove', '删除 change 不动')
 
-// 源码接线：背景格线与拖动吸附的常量必须与纯函数同源。
+// 自定义房间格子：吸附必须跟着房间配置走，不能再用全局 30×24。
+const bigGrid = { width: 40, height: 32 }
+assert.deepEqual(snapCanvasGridPosition({ x: 123, y: 87 }, bigGrid), { x: 120, y: 96 }, '自定义格宽高的位置吸附')
+assert.deepEqual(snapCanvasGridDimensions({ width: 95, height: 100 }, bigGrid), { width: 80, height: 96 }, '自定义格宽高的尺寸吸附')
+const customChanges = [{ type: 'position', position: { x: 123, y: 87 }, dragging: true }]
+assert.deepEqual(applyCanvasGridSnap(customChanges, bigGrid)[0].position, { x: 120, y: 96 }, 'change 链路接收房间格子参数')
+
+// 格数 ↔ 像素：UI 与新建节点都只填格数，换算统一走这两支纯函数。
+assert.deepEqual(gridCellsToDimensions({ columns: 4, rows: 3 }), { width: 120, height: 72 }, '默认 4 列 × 3 行')
+assert.deepEqual(gridCellsToDimensions({ width: 4, height: 3 }, bigGrid), { width: 160, height: 96 }, '兼容 DefaultNodeSize 字段名')
+assert.deepEqual(gridCellsToDimensions({ columns: 0, rows: -2 }), { width: 30, height: 24 }, '最小 1 格')
+assert.deepEqual(dimensionsToGridCells({ width: 160, height: 96 }, bigGrid), { columns: 4, rows: 3 }, '像素尺寸回读成格数')
+assert.equal(pixelsToGridSteps(-45, 30), -1, '负坐标按格数就近取整')
+assert.equal(pixelsToGridSteps(5, 30, 1), 1, '宽高至少 1 格')
+
+// 格数不变重算：改格子尺寸时 (col,row) 与 (cols,rows) 不变，只换像素单位。
+const before = [
+  { id: 'a', position: { x: 120, y: 48 }, width: 120, height: 72, label: 'A' },
+  { id: 'b', position: { x: 0, y: 0 }, width: 30, height: 24 },
+  { id: 'c', position: null, width: 95, height: 100, extra: 1 },
+]
+const after = rescaleNodesToGrid(before, DEFAULT_CANVAS_GRID_SIZE, bigGrid)
+assert.deepEqual(after[0], { id: 'a', position: { x: 160, y: 64 }, width: 160, height: 96, label: 'A' },
+  '位置与尺寸一起按格数换算，其它字段原样保留')
+assert.deepEqual(after[1], { id: 'b', position: { x: 0, y: 0 }, width: 40, height: 32 }, '最小卡片仍是 1 格')
+assert.equal(after[2].position, null, '没有 position 的磁盘节点不能被凭空塞 (0,0)')
+assert.deepEqual({ width: after[2].width, height: after[2].height }, { width: 120, height: 128 }, '非整格尺寸先就近取整再换算')
+assert.deepEqual(rescaleNodesToGrid(after, bigGrid, bigGrid), after, 'from === to 是幂等的整格对齐（惰性迁移用）')
+
+// 折叠 / 展开是两套独立尺寸，落盘读的是 data 里的那两组值。只换 node.width/height
+// 会「画面变了、刷新又回退」，必须一起按格数换算（含 xyflow 的 initial*）。
+const withDualSize = [{
+  id: 'd', position: { x: 90, y: 96 }, width: 180, height: 96,
+  initialWidth: 180, initialHeight: 96,
+  data: {
+    label: 'D', collapsedWidth: 150, collapsedHeight: 72,
+    expandedWidth: 180, expandedHeight: 96, nodeStyle: { borderRadius: 4 },
+  },
+}]
+const dualAfter = rescaleNodesToGrid(withDualSize, DEFAULT_CANVAS_GRID_SIZE, bigGrid)[0]
+assert.deepEqual(dualAfter.position, { x: 120, y: 128 }, '双尺寸节点位置按格数换算')
+assert.deepEqual({ width: dualAfter.width, height: dualAfter.height },
+  { width: 240, height: 128 }, '运行时尺寸按格数换算')
+assert.deepEqual({ width: dualAfter.initialWidth, height: dualAfter.initialHeight },
+  { width: 240, height: 128 }, 'xyflow 初始尺寸同步换算')
+assert.equal(dualAfter.data.collapsedWidth, 200, '折叠宽度 5 格 → 5×40')
+assert.equal(dualAfter.data.collapsedHeight, 96, '折叠高度 3 格 → 3×32')
+assert.equal(dualAfter.data.expandedWidth, 240, '展开宽度 6 格 → 6×40')
+assert.equal(dualAfter.data.expandedHeight, 128, '展开高度 4 格 → 4×32')
+assert.deepEqual(dualAfter.data.nodeStyle, { borderRadius: 4 }, '非尺寸字段原样保留')
+
+// 源码接线：格线 / 吸附 / 房间配置 / 惰性迁移 / 设置 UI 必须是同一条链。
 const canvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
 const modelSrc = await readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
+const roomLoaderSrc = await readSrc('src/hooks/useGraph/roomLoader.ts')
+const roomHookSrc = await readSrc('src/hooks/useGraph/useGraphRoomLoader.ts')
+const gridOpsSrc = await readSrc('src/hooks/useGraph/gridOperations.ts')
+const settingsPanelSrc = await readSrc('src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx')
+const gridSettingsSrc = await readSrc('src/features/graph/GraphPage/components/CanvasGridSettings.tsx')
+const stylePanelSrc = await readSrc('src/features/right-panel/components/StyleTab/NodeStylePanel.tsx')
+const cardModelSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts')
+const cardSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
+const containerSrc = await readSrc('src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx')
+const crudSrc = await readSrc('src/hooks/useGraph/nodeCrudOperations.ts')
+const builderSrc = await readSrc('src/hooks/useGraph/graphBuilder.ts')
+const storageSrc = await readSrc('src/core/storage/file.ts')
+const mapperSrc = await readSrc('src/domain/graph/graphMapper.ts')
+
 assert.match(canvasSrc, /snapToGrid=\{true\}/, 'React Flow 拖拽层开启格点吸附')
-assert.match(canvasSrc, /snapGrid=\{\[CANVAS_GRID_CELL_WIDTH, CANVAS_GRID_CELL_HEIGHT\]\}/, '拖拽吸附用同一组格子常量')
+assert.match(canvasSrc, /snapGrid=\{\[grid\.width, grid\.height\]\}/, '拖拽吸附读房间格子')
 assert.match(canvasSrc, /variant=\{'lines' as BackgroundVariant\}/, '背景必须是格线而不是点阵')
-assert.match(canvasSrc, /gap=\{\[CANVAS_GRID_CELL_WIDTH, CANVAS_GRID_CELL_HEIGHT\]\}/, '格线间距必须是 30×24')
-assert.match(canvasSrc, /lineWidth=\{1\}/, '格线宽度固定 1')
+assert.match(canvasSrc, /gap=\{\[grid\.width, grid\.height\]\}/, '格线间距读房间格子')
+assert.match(canvasSrc, /roomGrids\[roomPath\]/, '画布格线从按房间索引的运行时镜像取值')
+assert.match(canvasSrc, /lineWidth=\{CANVAS_GRID_LINE_WIDTH\}/, '格线宽度取自唯一真源')
+assert.match(canvasSrc, /color="var\(--color-canvas-grid\)"/, '格线颜色引用设计 token，不写死色值')
+assert.match(canvasSrc, /<CanvasZoomIndicator zoomLevel=\{zoomLevel\} \/>/, '左下角瞬时缩放比例已接线')
 assert.doesNotMatch(canvasSrc, /variant=\{'dots'/, '点阵背景已下线')
-assert.match(modelSrc, /graph\.onNodesChange\(applyCanvasGridSnap\(nextChanges\)\)/, '落盘前统一吸附')
+assert.match(modelSrc, /applyCanvasGridSnap\(nextChanges, getRoomGrid\(roomPath\)\)/, '落盘前按房间格子统一吸附')
 assert.match(modelSrc, /from '\.\.\/\.\.\/\.\.\/\.\.\/domain\/graph\/canvasGrid'/, '模型层从唯一真源取吸附函数')
 
-console.log('CANVAS_GRID_VERIFIED  格子 30×24 / 手动交互吸附 / 存量与自动尺寸不动 / 源码接线齐全')
+assert.match(roomLoaderSrc, /normalizeCanvasGridSize\(rawMeta\.grid\)/, '房间打开时从 _graph.json 读自己的格子')
+assert.match(roomLoaderSrc, /alignMetaNodesToGrid/, '旧档惰性对齐只在打开房间时发生')
+assert.match(roomHookSrc, /setRoomGrid\(dirPath, loaded\.grid\)/, '加载完成后写入运行时镜像')
+assert.match(roomHookSrc, /gridAlignedSaveRef\.current\?\.\(dirPath\)/, '对齐结果走正规保存链路落盘')
+assert.match(gridOpsSrc, /rescaleNodesToGrid\(store\.nodes, from, to\)/, '改格子尺寸按格数重算全部节点')
+assert.match(gridOpsSrc, /setRoomGrid\(roomPath, to\)/, '改完先更新运行时镜像')
+assert.match(gridOpsSrc, /await saveNow\(roomPath\)/, '格子设置即时落盘')
+assert.match(storageSrc, /grid:/, '房间 meta 的 grid 字段透传到磁盘')
+assert.match(mapperSrc, /grid:/, 'GraphMeta ↔ RoomGraph 双向透传 grid')
+assert.doesNotMatch(builderSrc, />= 160/, '展开态判定不能再用 160×96 像素阈值（格子可调后会误判）')
+assert.match(builderSrc, /node\.data\.expandedWidth/, '展开态由记录过的展开尺寸判定')
+assert.match(builderSrc, /gridCellsToDimensions\(\s*STYLE_CONFIG_DEFAULTS\.defaultNodeSize/, '缺省折叠尺寸按格数换算')
+
+assert.match(settingsPanelSrc, /<CanvasGridSettings \/>/, '左栏画布设置已挂格子分区')
+assert.match(gridSettingsSrc, /graph\.updateRoomGridSize\(next\)/, '格子设置走唯一写入口')
+assert.match(gridSettingsSrc, /data-tm-canvas-grid-current/, '当前格子尺寸暴露语义属性供回归直读')
+assert.match(gridSettingsSrc, /格子宽/, '格子宽输入')
+assert.match(gridSettingsSrc, /格子高/, '格子高输入')
+assert.doesNotMatch(gridSettingsSrc, /unit="px"/, '格子输入不带 px 单位')
+
+assert.match(stylePanelSrc, /默认列数/, '默认尺寸按列数输入')
+assert.match(stylePanelSrc, /默认行数/, '默认尺寸按行数输入')
+assert.doesNotMatch(stylePanelSrc, /最小宽度|最大宽度|最小高度|最大高度/, 'min/max 宽高四项已下线')
+assert.match(stylePanelSrc, /label="列数"/, '选中节点按列数输入')
+assert.match(stylePanelSrc, /label="行数"/, '选中节点按行数输入')
+assert.doesNotMatch(cardSrc, /maxWidth=|maxHeight=/, '知识卡片不再有尺寸上限')
+assert.match(cardSrc, /minWidth=\{grid\.width\}/, '知识卡片唯一下限是 1 格')
+assert.doesNotMatch(containerSrc, /maxWidth=|maxHeight=|CONTAINER_MAX_/, '容器节点也不再有尺寸上限')
+assert.match(containerSrc, /minWidth=\{grid\.width\}/, '容器节点唯一下限是 1 格')
+assert.doesNotMatch(cardModelSrc, /calculateKnowledgeCardAutoSize/, 'auto 自算尺寸已下线')
+assert.doesNotMatch(cardModelSrc, /widthMode|heightMode/, '模型层不再区分 auto/manual 尺寸模式')
+assert.match(crudSrc, /gridCellsToDimensions\(useGraphUiStore\.getState\(\)\.defaultNodeSize, getRoomGrid\(roomPath\)\)/,
+  '新建节点用目标房间的格子把格数换算成像素')
+assert.match(crudSrc, /snapCanvasGridPosition\(position, getRoomGrid\(roomPath\)\)/, '新建节点左上角钉到格点')
+assert.match(builderSrc, /snapCanvasGridPosition\(rawPosition, grid\)/, '默认排布的新建节点同样吸附格点')
+
+// ---- 画布外观：格线淡化 / 瞬时比例 / 当前画布节点批量样式 ----
+const tokensSrc = await readSrc('src/styles/tokens.css')
+const gridColors = [...tokensSrc.matchAll(/--color-canvas-grid:\s*(#[0-9a-fA-F]{6})/g)].map((m) => m[1])
+// 旧值 #c8cdd6 / #263447 / #d0d7de 仍是别的 token，不能全局禁；这里只锁格线自己这三行。
+assert.deepEqual(gridColors, ['#e1e5ec', '#1b2431', '#e8ecf1'],
+  '三套主题的格线色都已淡化，顺序与 tokens.css 一致')
+
+const indicatorSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasZoomIndicator.tsx')
+assert.match(indicatorSrc, /ZOOM_INDICATOR_HOLD_MS = 900/, '停止缩放后 900ms 自动隐藏')
+assert.match(indicatorSrc, /formatZoomPercent\(zoomLevel\)/, '比例文本与语义属性共用同一份换算')
+assert.match(indicatorSrc, /data-tm-canvas-zoom-indicator-visible/, '可见性暴露为语义属性供回归直读')
+assert.ok(!indicatorSrc.includes('<Panel'), '瞬时比例不是 xyflow Panel，底部 Panel 保持下线')
+const controlsSrc = await readSrc('src/styles/controls.css')
+const contractSrc = await readSrc('src/shared/ui/controlStyles.ts')
+assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*opacity: 0/, '默认不可见')
+assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*pointer-events: none/, '绝不拦画布手势')
+assert.match(contractSrc, /zoomIndicator: 'tm-zoom-indicator'/, '新增类已在控件契约登记')
+
+const nodeStyleSrc = await readSrc('src/features/graph/GraphPage/components/CanvasNodeStyleSettings.tsx')
+assert.match(settingsPanelSrc, /<CanvasNodeStyleSettings \/>/, '画布设置页已挂当前画布节点分区')
+assert.match(nodeStyleSrc, /graph\.updateNodesStyle\(ids, patch\)/, '批量覆盖走唯一写入口，必然落盘')
+assert.match(nodeStyleSrc, /storage\.writeConfig\(\{ defaultNodeStyle/, '同步写回全局默认，新建节点继承')
+assert.match(nodeStyleSrc, /data-tm-canvas-node-style-apply/, '批量应用按钮暴露语义选择器')
+assert.match(controlsSrc, /\.tm-color-input\s*\{/, '取色器样式已登记')
+assert.match(contractSrc, /colorInput: 'tm-color-input'/, '取色器类已在控件契约登记')
+
+// ---- 画布交互小优化（2026-12-06）：连线手柄开关 / 多选手柄 / 右键菜单 / resize 格数 ----
+const configMod = await loadBundled('../src/core/storage/normalizeConfig.ts')
+assert.equal(configMod.normalizeConfig({}).nodeConnectHandlesEnabled, true, '连线手柄缺省开启')
+assert.equal(configMod.normalizeConfig({ nodeConnectHandlesEnabled: false }).nodeConnectHandlesEnabled, false,
+  '关闭状态必须能写进 _config.json 并原样读回')
+const configNormalizeSrc = await readSrc('src/core/storage/normalizeConfig.ts')
+const configTypesSrc = await readSrc('src/core/storage/types.ts')
+const configHydrateSrc = await readSrc('src/application/config/configService.ts')
+const uiStoreSrc = await readSrc('src/stores/graphUiStore.ts')
+const ctxMenuSrc = await readSrc('src/features/graph/GraphPage/components/GraphPageContextMenu.tsx')
+const pageActionsSrc = await readSrc('src/features/graph/GraphPage/model/useGraphPageActions.ts')
+assert.match(configTypesSrc, /nodeConnectHandlesEnabled\?: boolean/, 'VaultConfig 声明开关字段')
+assert.match(configNormalizeSrc, /nodeConnectHandlesEnabled:/, '配置白名单不得漏列该字段')
+assert.match(configHydrateSrc, /setNodeConnectHandlesEnabled\(config\.nodeConnectHandlesEnabled !== false\)/,
+  'hydrate 时旧档回落开启')
+assert.match(uiStoreSrc, /nodeConnectHandlesEnabled: true/, '运行时初始状态缺省开启')
+assert.match(settingsPanelSrc, /data-tm-canvas-connect-handles-off/, '画布设置有「关闭」按钮')
+assert.match(settingsPanelSrc, /storage\.writeConfig\(\{ nodeConnectHandlesEnabled: next \}\)/, '开关写工作区配置')
+assert.match(canvasSrc, /nodesConnectable=\{!canvasReadOnly && connectHandlesEnabled\}/, '关闭后画布整体禁连')
+assert.match(canvasSrc, /onConnect=\{connectHandlesEnabled \? graph\.onConnect : undefined\}/,
+  '关闭后连 onConnect 入口都不挂，程序化拉线也不成立')
+assert.match(cardSrc, /isConnectable=\{isMultiSelected \? false : undefined\}/, '多选节点不能从手柄拉线')
+assert.match(cardSrc, /showConnectHandle = connectHandlesEnabled && !isMultiSelected/,
+  '多选 / 开关关闭时可见「+」手柄一并收起')
+assert.match(containerSrc, /isConnectable=\{isMultiSelected \? false : \(connectHandlesEnabled \? undefined : false\)\}/,
+  '容器节点同样遵守多选与开关')
+
+assert.doesNotMatch(canvasSrc, /<SelectionMirrorMenu/, '画布顶部选中操作浮动菜单已整体下线')
+assert.match(ctxMenuSrc, /MIRROR_MIN_SELECTED_NODES/, '镜像仍要求 >=2 个节点')
+assert.match(ctxMenuSrc, /label: '水平镜像翻转'/, '右键菜单是镜像唯一入口')
+assert.match(pageActionsSrc, /onFlipSelection: flipSelection/, '右键菜单动作接到 graph operation')
+assert.match(ctxMenuSrc, /targetHasEdges/, '游离节点判定读真实连线')
+assert.match(ctxMenuSrc, /\.\.\.\(targetHasEdges \? \[subtreeItem\] : \[\]\)/, '没有任何连线的节点不再展示选中子树')
+
+assert.match(cardModelSrc, /resizeCells = \{/, 'resize tooltip 按格数计算')
+assert.match(cardModelSrc, /Math\.round\(resizeDisplaySize\.width \/ grid\.width\)/, '宽度按房间格宽换算格数')
+assert.match(cardModelSrc, /showResizeLabel = resizePreviewSize !== null/,
+  '显示条件不再依赖 NodeProps.resizing（松手后卡 true 会让 tooltip 不消失）')
+assert.match(cardModelSrc, /if \(!hasResizePreview\) return/, '松手兜底订阅只在预览显示时挂')
+assert.match(cardModelSrc, /subscribeToResizePointerRelease/, 'pointerup / pointercancel 兜底隐藏')
+assert.match(cardModelSrc, /resizeEndedRef\.current = true/, '迟到的 onResize 不能让 tooltip 复活')
+assert.doesNotMatch(cardModelSrc, /showResizeLabel = resizing|if \(!resizing\) return/,
+  'resizing 不再参与显示判定与松手兜底订阅')
+assert.match(cardSrc, /data-tm-resize-columns=\{resizeCells\.columns\}/, 'tooltip 暴露格数供回归直读')
+assert.match(cardSrc, /onResizeStart=\{\(_, params\) => startResizePreview\(params\)\}/, '每次 resize 重置结束闸门')
+
+console.log('CANVAS_GRID_VERIFIED  房间级可调格子 / 格数不变重算 / 惰性对齐 / 整格新建与 resize / 无 min-max 与 auto 尺寸 / 连线手柄开关 / 右键镜像 / 格数 tooltip / 画布外观接线齐全')

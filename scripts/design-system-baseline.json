@@ -44,7 +44,6 @@
     "src/features/graph/GraphCanvas/components/CardSnappedConnectionLine.tsx",
     "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx",
     "src/features/graph/GraphCanvas/components/NodeSearchBox.tsx",
-    "src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx",
     "src/features/graph/GraphCanvas/components/ViewportReturnButton.tsx",
     "src/features/graph/GraphCanvas/containers/ContainerFullscreenEditorHost.tsx",
     "src/features/graph/GraphCanvas/containers/ContainerSvgPreview.tsx",
@@ -217,9 +216,6 @@
     },
     "src/features/graph/GraphCanvas/components/NodeSearchBox.tsx": {
       "zIndex": 1,
-      "fontSize": 3
-    },
-    "src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx": {
       "fontSize": 3
     },
     "src/features/graph/GraphCanvas/containers/ContainerFullscreenEditorHost.tsx": {

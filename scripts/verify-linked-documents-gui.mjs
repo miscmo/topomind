@@ -316,6 +316,21 @@ async function openNodeMenu(page, id) {
   await sleep(450)
 }
 
+async function contextMenuLabels(page) {
+  return page.evaluate(() => [...document.querySelectorAll('[data-context-menu-item]')]
+    .map((b) => b.getAttribute('data-tm-context-menu-label') || ''))
+}
+
+async function clickContextMenuItem(page, label) {
+  return page.evaluate((label) => {
+    const btn = [...document.querySelectorAll('[data-context-menu-item]')]
+      .find((b) => b.getAttribute('data-tm-context-menu-label') === label)
+    if (!btn) return false
+    btn.click()
+    return true
+  }, label)
+}
+
 async function openLinkDialog(page) {
   await openNodeMenu(page, 'node-a')
   const ok = await page.evaluate(() => {
@@ -1776,6 +1791,8 @@ async function main() {
       const control = document.querySelector('[data-tm-lod-control]')
       return {
         exists: !!el,
+        hidden: !!el && (el.classList.contains('hidden')
+          || getComputedStyle(el).display === 'none'),
         maxDepth: el?.getAttribute('data-tm-lod-tree-max-depth') || '',
         selectedDepth: el?.getAttribute('data-tm-lod-selected-depth') || '',
         controlMaxDepth: control?.getAttribute('data-tm-lod-tree-max-depth') || '',
@@ -1784,10 +1801,12 @@ async function main() {
         text: el?.textContent || '',
       }
     })
-    check('层级诊断属性挂在状态面板与根节点（最大深度 / 可见层数 / 选中深度）',
-      depthPanel.exists && depthPanel.maxDepth === '3' && depthPanel.controlMaxDepth === '3'
-      && Number(depthPanel.visibleDepthLevels) >= 2 && Number(depthPanel.visibleCount) > 0
-      && (depthPanel.text.includes('选中节点深度') || depthPanel.text.includes('点选节点查看深度')),
+    // 【阶段 Q 后】深度诊断收口成隐藏语义宿主（className="hidden"），可见正文行与
+    // 旧状态抽屉一起下线；最大深度 / 可见层数 / 选中深度全部改由 data-* 属性直读。
+    check('层级诊断属性挂在隐藏语义宿主与控制根节点（最大深度 / 可见层数 / 选中深度）',
+      depthPanel.exists && depthPanel.hidden && depthPanel.text === ''
+      && depthPanel.maxDepth === '3' && depthPanel.controlMaxDepth === '3'
+      && Number(depthPanel.visibleDepthLevels) >= 2 && Number(depthPanel.visibleCount) > 0,
       JSON.stringify(depthPanel))
     // 【P1.9 碰撞硬约束】P0 把视觉壳钉在屏幕尺寸上，密集布局缩小时会真的压在一起
     // （改密集布局前实测逐档为 [0,1,2,2,2]）。逐档用真实 getBoundingClientRect 验证
@@ -2228,9 +2247,11 @@ async function main() {
       && read100.alpha === 1 && read100.hit === 'auto',
       JSON.stringify(read100))
     const atFloorControl = await canvasZoomRead()
-    check('20% 渐隐终点：提示条 / 恢复按钮 / 滑块同源出现，比例读作 20%',
+    // 缩放滑动条已在阶段 Q 下线：单一读数只剩比例 + 只读提示条 / 恢复按钮，
+    // noZoomControls 是「没有滑块、画布里没有任何 range input」的反向确认。
+    check('20% 渐隐终点：比例读作 20%，提示条 / 恢复按钮同源出现且无缩放滑块',
       atFloorControl.percent === '20%' && atFloorControl.atMax === 'false'
-      && atFloorControl.banner && atFloorControl.restore && atFloorControl.slider,
+      && atFloorControl.banner && atFloorControl.restore && atFloorControl.noZoomControls,
       JSON.stringify(atFloorControl))
     check('20% 时视觉壳按 glyphScale/0.2 补偿，屏幕节点尺寸不再缩小',
       !!read30 && Math.abs(read30.comp - 1.3 / 0.2) < 0.15
@@ -2517,19 +2538,25 @@ async function main() {
       await page.mouse.click(beforeMirror[1].cx, beforeMirror[1].cy)
       await page.keyboard.up('Shift')
     }
-    check('Shift 多选两个节点后上方出现镜像菜单（显示选中数）', await waitFor(page, () => {
-      const menu = document.querySelector('[data-tm-selection-mirror-menu]')
-      return menu?.getAttribute('data-tm-selection-mirror-count') === '2'
-        && !!document.querySelector('[data-tm-selection-mirror-flip]')
-    }, 6000), JSON.stringify({ beforeMirror, diag: mirrorDiag }))
 
-    const flipRect = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-selection-mirror-flip]')
-      if (!el) return null
-      const r = el.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }
-    })
-    if (flipRect && flipRect.w > 10) await page.mouse.click(flipRect.x, flipRect.y)
+    // 画布顶部「已选 N 个节点」浮层已整体下线：水平镜像翻转唯一入口是多选后的右键菜单。
+    const openMultiSelectMenu = async () => { await openNodeMenu(page, 'lod-c1') }
+    const mirrorItemInMenu = () => page.evaluate(() =>
+      [...document.querySelectorAll('[data-context-menu-item]')]
+        .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'))
+    check('顶部「已选 N 个节点」浮动菜单已下线', await page.evaluate(() =>
+      !document.querySelector('[data-tm-selection-menu]')
+      && !document.querySelector('[data-tm-selection-mirror-menu]')
+      && !document.querySelector('[data-tm-selection-subtree]')))
+
+    await openMultiSelectMenu()
+    const mirrorItemShown = await waitFor(page, () =>
+      [...document.querySelectorAll('[data-context-menu-item]')]
+        .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 6000)
+    check('Shift 多选两个节点后右键出现镜像菜单（浮动菜单已下线）', mirrorItemShown,
+      JSON.stringify({ beforeMirror, labels: await contextMenuLabels(page), diag: mirrorDiag }))
+
+    const flipped = await clickContextMenuItem(page, '水平镜像翻转')
     let afterMirror = null
     for (let i = 0; i < 20; i += 1) {
       const rects = await mirrorRects()
@@ -2542,17 +2569,24 @@ async function main() {
     const edgeCountAfterMirror = await page.evaluate(() =>
       document.querySelectorAll('.react-flow__edge').length)
     check('水平镜像翻转：节点左右互换、纵坐标不变、连线仍在',
-      !!afterMirror && beforeMirror.every(Boolean)
+      flipped && !!afterMirror && beforeMirror.every(Boolean)
       && beforeMirror[0].x < beforeMirror[1].x && afterMirror[0].x > afterMirror[1].x
       && Math.abs(afterMirror[0].y - beforeMirror[0].y) < 0.01
       && Math.abs(afterMirror[1].y - beforeMirror[1].y) < 0.01
       && edgeCountAfterMirror >= 2,
-      JSON.stringify({ beforeMirror, afterMirror, edgeCountAfterMirror }))
+      JSON.stringify({ flipped, beforeMirror, afterMirror, edgeCountAfterMirror }))
 
     // 再点一次：纯函数保证幂等，端到端必须逐值回到原布局。
-    if (flipRect && flipRect.w > 10 && afterMirror) {
+    // 菜单点击是 async（翻转链路含 saveLater）：必须等菜单真的关掉再发下一次右键，
+    // 否则旧菜单的 document contextmenu 兜底会把第二次右键当成「点在外面」只关菜单。
+    let secondFlipClicked = false
+    let secondFlipLabels = []
+    if (flipped && afterMirror) {
+      await waitFor(page, () => document.querySelectorAll('[data-context-menu-item]').length === 0, 6000)
       await sleep(200)
-      await page.mouse.click(flipRect.x, flipRect.y)
+      await openMultiSelectMenu()
+      secondFlipLabels = await contextMenuLabels(page)
+      secondFlipClicked = await clickContextMenuItem(page, '水平镜像翻转')
     }
     let restoredMirror = false
     for (let i = 0; i < 20; i += 1) {
@@ -2566,27 +2600,35 @@ async function main() {
       await sleep(150)
     }
     check('再次点击翻转回到原布局（幂等，可来回切换左右方向）',
-      !!afterMirror && restoredMirror, JSON.stringify(await mirrorRects()))
+      !!afterMirror && secondFlipClicked && restoredMirror,
+      JSON.stringify({ rects: await mirrorRects(), secondFlipClicked, secondFlipLabels }))
 
-    // 缩小进入只读：菜单必须收起（位置失真时禁止任何编辑）；恢复 100% 再回来。
-    // 翻转菜单的点击把鼠标留在浮层上，滚轮会被浮层的 nowheel 吃掉；先移回画布空白区。
+    // 缩小进入只读：右键菜单不再提供镜像入口；恢复 100% 再回来。
     await page.mouse.move(500, 750)
     await wheelOnPane(page, 220)
     const mirrorReadonly = await waitFor(page, () =>
       document.querySelector('[data-shortcut-scope="canvas"]')?.getAttribute('data-tm-canvas-readonly') === 'true', 8000)
-    const menuWhileReadOnly = await page.evaluate(() =>
-      !!document.querySelector('[data-tm-selection-mirror-menu]'))
-    check('缩小进入只读时多选菜单收起（位置失真时禁止翻转）',
+    await openMultiSelectMenu()
+    const menuWhileReadOnly = await mirrorItemInMenu()
+    check('缩小进入只读时右键不再提供镜像入口（位置失真时禁止翻转）',
       mirrorReadonly && !menuWhileReadOnly,
-      JSON.stringify({ mirrorReadonly, menuWhileReadOnly, percent: await zoomPercent() }))
+      JSON.stringify({ mirrorReadonly, menuWhileReadOnly, labels: await contextMenuLabels(page), percent: await zoomPercent() }))
+    await page.keyboard.press('Escape')
+
     await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
-    check('恢复 100% 后菜单重新出现（选中态保留）', await waitFor(page, () =>
-      document.querySelector('[data-tm-selection-mirror-menu]')?.getAttribute('data-tm-selection-mirror-count') === '2', 6000))
+    await openMultiSelectMenu()
+    check('恢复 100% 后右键镜像入口重新出现（选中态保留）', await waitFor(page, () =>
+      [...document.querySelectorAll('[data-context-menu-item]')]
+        .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 6000))
+    await page.keyboard.press('Escape')
     await page.mouse.click(500, 800)
-    check('取消多选后菜单收起', await waitFor(page, () =>
-      !document.querySelector('[data-tm-selection-mirror-menu]'), 4000))
+    await openMultiSelectMenu()
+    check('取消多选后右键不再有镜像入口', await waitFor(page, () =>
+      ![...document.querySelectorAll('[data-context-menu-item]')]
+        .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 4000))
+    await page.keyboard.press('Escape')
 
     // ===== pin 夹具（画布全宽后移到视口复位的位置） =====
     // 连续缩放的 pan 漂移会把节点推出 onlyRenderVisibleElements 视口；总览 / 多选
@@ -2606,20 +2648,22 @@ async function main() {
       !document.querySelector('[data-tm-lod-pin-toggle]')?.disabled)))
     const selectedDepthOk = await waitFor(page, () => {
       const el = document.querySelector('[data-tm-lod-depth-panel]')
-      // 诊断明细收口后正文只剩「选中节点深度 N」，节点类型在 selected-kind 属性里。
+      // 阶段 Q：状态抽屉整体下线，深度 / 类型不再有可见正文，只留在隐藏语义宿主的属性上。
       return el?.getAttribute('data-tm-lod-selected-depth') === '1'
         && el?.getAttribute('data-tm-lod-selected-kind') === 'root'
-        && (el?.textContent || '').includes('选中节点深度 1')
+        && el?.classList.contains('hidden')
+        && (el?.textContent || '') === ''
     }, 4000)
     const selectedDepthState = await page.evaluate(() => {
       const el = document.querySelector('[data-tm-lod-depth-panel]')
       return {
         depth: el?.getAttribute('data-tm-lod-selected-depth') ?? '',
         kind: el?.getAttribute('data-tm-lod-selected-kind') ?? '',
+        hidden: el?.classList.contains('hidden') ?? false,
         text: (el?.textContent || '').slice(-70),
       }
     })
-    check('选中节点后左上角显示它的深度与节点类型', selectedDepthOk, JSON.stringify(selectedDepthState))
+    check('选中节点后诊断宿主记录它的深度与节点类型（隐藏语义属性）', selectedDepthOk, JSON.stringify(selectedDepthState))
     await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-pin-toggle]')?.click()))
     await sleep(250)
     const pinState = await withCanvasSettings(page, () => page.evaluate(() => ({
@@ -2693,9 +2737,11 @@ async function main() {
       await sleep(450)
       await page.keyboard.press('Enter')
     }
-    const selectionIds = () => page.evaluate(() =>
-      (document.querySelector('[data-tm-selection-menu]')?.getAttribute('data-tm-selection-ids') || '')
-        .split('|').filter(Boolean).sort().join('|'))
+    // DOM 的 .selected 是选中态唯一可读证据：顶部浮动菜单的 ids 属性随组件一起下线。
+    const domSelectedIds = () => page.evaluate(() =>
+      [...document.querySelectorAll('.react-flow__node.selected')]
+        .map((n) => n.getAttribute('data-id')).filter(Boolean).sort().join('|'))
+    const selectionIds = domSelectedIds
     await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
@@ -2704,52 +2750,66 @@ async function main() {
     await page.mouse.click(500, 800)
     await sleep(200)
     await searchNode('LOD 树根')
-    const singleMenu = await waitFor(page, () =>
-      document.querySelector('[data-tm-selection-menu]')?.getAttribute('data-tm-selection-count') === '1'
-      && !!document.querySelector('[data-tm-selection-subtree]')
-      && !document.querySelector('[data-tm-selection-mirror-menu]'), 8000)
-    check('选中子树：单选节点也出现选中操作菜单（镜像区仍要求多选）', singleMenu,
-      JSON.stringify(await selectionIds()))
+    const singleSelected = await waitFor(page, () =>
+      [...document.querySelectorAll('.react-flow__node.selected')].length === 1
+      && !!document.querySelector('.react-flow__node.selected[data-id="lod-root"]'), 8000)
+    check('选中子树：单选树根后画布只选中 1 个节点（浮动菜单已下线）', singleSelected,
+      JSON.stringify(await domSelectedIds()))
 
-    await page.evaluate(() => document.querySelector('[data-tm-selection-subtree]')?.click())
-    // ids 与 count 必须在同一帧一起满足：菜单会随 React 重渲染瞬时卸载，分两次 CDP 读取会偶发读到空值。
-    const subtreeDone = await waitFor(page, () => {
-      const menu = document.querySelector('[data-tm-selection-menu]')
-      const ids = (menu?.getAttribute('data-tm-selection-ids') || '')
-        .split('|').filter(Boolean).sort().join('|')
-      return ids === 'lod-c1|lod-c2|lod-g1|lod-root'
-        && menu?.getAttribute('data-tm-selection-count') === '4'
-    }, 6000)
+    await openNodeMenu(page, 'lod-root')
+    const rootSubtreeClicked = await clickContextMenuItem(page, '选中子树')
+    const subtreeDone = await waitFor(page, () =>
+      [...document.querySelectorAll('.react-flow__node.selected')]
+        .map((n) => n.getAttribute('data-id')).sort().join('|') === 'lod-c1|lod-c2|lod-g1|lod-root', 6000)
     const domSelected = await page.evaluate(() =>
       [...document.querySelectorAll('.react-flow__node.selected')].map((n) => n.getAttribute('data-id')))
-    const subtreeCount = await page.evaluate(() =>
-      document.querySelector('[data-tm-selection-menu]')?.getAttribute('data-tm-selection-count'))
-    check('选中子树：整棵从属树被选中，related / 游离 / 其它节点不入',
-      subtreeDone && domSelected.includes('lod-root')
+    check('选中子树：右键整棵从属树被选中，related / 游离 / 其它节点不入',
+      rootSubtreeClicked && subtreeDone && domSelected.includes('lod-root')
       && domSelected.every((id) => ['lod-root', 'lod-c1', 'lod-c2', 'lod-g1'].includes(id)),
-      JSON.stringify({ domSelected, subtreeCount, ids: await selectionIds() }))
+      JSON.stringify({ domSelected, ids: await domSelectedIds() }))
 
-    await page.evaluate(() => document.querySelector('[data-tm-selection-subtree]')?.click())
+    await openNodeMenu(page, 'lod-root')
+    await clickContextMenuItem(page, '选中子树')
     await sleep(300)
-    check('选中子树：再次点击幂等，且多选镜像区随选区出现', await waitFor(page, () =>
-      document.querySelector('[data-tm-selection-mirror-menu]')?.getAttribute('data-tm-selection-mirror-count') === '4'
-      && document.querySelector('[data-tm-selection-menu]')?.getAttribute('data-tm-selection-count') === '4', 6000),
-      JSON.stringify(await selectionIds()))
+    await openNodeMenu(page, 'lod-root')
+    const multiMirrorLabels = await contextMenuLabels(page)
+    check('选中子树：再次点击幂等，且多选后右键提供水平镜像翻转',
+      (await domSelectedIds()) === 'lod-c1|lod-c2|lod-g1|lod-root'
+      && multiMirrorLabels.includes('水平镜像翻转'),
+      JSON.stringify({ ids: await domSelectedIds(), labels: multiMirrorLabels }))
+    await page.keyboard.press('Escape')
+
+    // 游离节点（夹具里 node-a 没有任何连线）：「选中子树」点了也只选自己，不再出现在右键。
+    await searchNode('节点 A')
+    await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="node-a"]'), 8000)
+    await openNodeMenu(page, 'node-a')
+    const freeNodeLabels = await contextMenuLabels(page)
+    check('选中子树：游离节点（没有任何连线）右键不再展示该菜单项',
+      freeNodeLabels.length > 0 && !freeNodeLabels.includes('选中子树'),
+      JSON.stringify(freeNodeLabels))
+    await page.keyboard.press('Escape')
 
     await searchNode('LOD 一级 A')
     await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="lod-c1"]'), 8000)
+    // 搜索会把镜头钉到目标节点，子节点可能被 onlyRenderVisibleElements 裁出 DOM。
+    // DOM 的 .selected 是选中态唯一可读证据，先把整棵 lod 夹具带回视口再断言子树。
+    const g1InDom = () => page.evaluate(() =>
+      !!document.querySelector('.react-flow__node[data-id="lod-g1"]'))
+    if (!(await g1InDom())) {
+      await page.evaluate(() =>
+        document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.())
+      await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="lod-g1"]'), 8000)
+      await sleep(200)
+    }
     await openNodeMenu(page, 'lod-c1')
-    const ctxItem = await page.evaluate(() => {
-      const btn = [...document.querySelectorAll('[data-context-menu-item]')]
-        .find((b) => (b.textContent || '').trim() === '选中子树')
-      btn?.click()
-      return !!btn
-    })
+    const ctxItem = await clickContextMenuItem(page, '选中子树')
+    const subtreeRootDone = await waitFor(page, () =>
+      [...document.querySelectorAll('.react-flow__node.selected')]
+        .map((n) => n.getAttribute('data-id')).sort().join('|') === 'lod-c1|lod-g1', 6000)
     check('选中子树：右键菜单以该节点为根（不含父节点）',
-      ctxItem && await waitFor(page, () =>
-        (document.querySelector('[data-tm-selection-menu]')?.getAttribute('data-tm-selection-ids') || '')
-          .split('|').filter(Boolean).sort().join('|') === 'lod-c1|lod-g1', 6000),
-      JSON.stringify(await selectionIds()))
+      ctxItem && subtreeRootDone,
+      JSON.stringify({ ids: await domSelectedIds(), ctxItem, g1InDom: await g1InDom(),
+        labels: await contextMenuLabels(page) }))
 
     // ===== 阶段 S：缩放滑动条下线 + 无界面语义桥精确设比例（2026-11-27）=====
     const zoomReadout = () => page.evaluate(() =>

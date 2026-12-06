@@ -597,8 +597,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && cardSrc.includes('overflow-hidden')
     && cardSrc.includes('useActiveCanvasReadOnly()')
     && cardSrc.includes('closest') && cardSrc.includes('.react-flow__resize-control')
-    && cardSrc.includes('nodeSizeLimits'),
-  '【P4-v1.5】容器必须可拖拽边框：双层壳不裁手柄、遵守画布只读、双击不被手柄误触发、尺寸上限同源')
+    && cardSrc.includes('minWidth={grid.width}')
+    && !cardSrc.includes('maxWidth=')
+    && !cardSrc.includes('nodeSizeLimits'),
+  '【P4-v1.5】容器必须可拖拽边框：双层壳不裁手柄、遵守画布只读、双击不被手柄误触发、唯一下限是 1 格')
   assert.ok(previewSrc.includes('ResizeObserver')
     && previewSrc.includes('preserveAspectRatio')
     && previewSrc.includes('xMidYMid meet')
@@ -4347,14 +4349,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【P0】返回历史是纯运行时状态，不得落盘')
 }
 
-// --- 节点标题栏自适应：装饰必须与测量同源，任何装饰变化都要驱动宽度重算 ---
-// 历史 bug：加了「关联文档」链环后节点宽度不再自适应、标题折行被裁。根因是
-// 渲染（JSX）与测量（Canvas + 手工常量）两套事实来源，且 useMemo 手工枚举依赖漏了
-// linkedDocuments。这里用 esbuild 打包真跑纯函数，逐项验证 width/signature/height。
+// --- 节点尺寸：格数 x 房间格子；标题装饰仍是渲染侧单一真源 ---
+// 用户决策：取消按标题文字自动测量尺寸、删除节点 min/max 宽高。节点尺寸只由
+// 「占几格」和「当前房间一格多少像素」决定。这里真跑纯函数验证换算与重算，
+// 并锁住「auto 自算尺寸不得回灌」与标题栏装饰的单一事实来源。
 {
   const { build } = await import('esbuild')
   const { fileURLToPath } = await import('node:url')
-  const loadBundled = async (relative: string) => {
+  const loadBundled = async (relative) => {
     const entry = fileURLToPath(new URL(relative, import.meta.url))
     const bundle = await build({
       entryPoints: [entry],
@@ -4363,149 +4365,79 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
   }
   const modelPath = '../src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/'
-  const autoSizeMod = await loadBundled(`${modelPath}autoSize.ts`) as unknown as {
-    calculateKnowledgeCardAutoSize: (
-      label: string,
-      style: Record<string, unknown>,
-      decorations: Record<string, unknown>,
-    ) => {
-      width: number
-      height: number
-      maxTextWidth: number
-      maxAutoWidth: number
-      lines: number
-      clamped: boolean
-    }
-  }
-  const limitsMod = await loadBundled(`${modelPath}cardSizeLimits.ts`) as unknown as {
-    MAX_TITLE_LINES: number
-    MAX_TITLE_WIDTH_CHARS: number
-    getTitleClampStyle: () => Record<string, unknown>
-  }
-  const decorationsMod = await loadBundled(`${modelPath}titleDecorations.ts`) as unknown as {
-    describeKnowledgeCardTitle: (
-      data: Record<string, unknown>,
-      style: Record<string, unknown>,
-      badgeSize: number,
-    ) => {
-      signature: string
-      leadingWidth: number
-      trailingWidth: number
-      horizontalPadding: number
-      linkedDocumentCount: number
-      emojis: string[]
-      hasDetail: boolean
-      childCount: number
-    }
-  }
-  const measure = autoSizeMod.calculateKnowledgeCardAutoSize
-  const describe = decorationsMod.describeKnowledgeCardTitle
+  const gridMod = await loadBundled('../src/domain/graph/canvasGrid.ts')
+  const limitsMod = await loadBundled(`${modelPath}cardSizeLimits.ts`)
+  const decorationsMod = await loadBundled(`${modelPath}titleDecorations.ts`)
 
+  // 格数与像素：新建节点、样式面板、resize 只填格数，换算必须同源。
+  const roomGrid = { width: 40, height: 32 }
+  assert.deepEqual(gridMod.gridCellsToDimensions({ columns: 4, rows: 3 }, roomGrid),
+    { width: 160, height: 96 }, '默认 4x3 格按房间格子换算')
+  assert.deepEqual(gridMod.dimensionsToGridCells({ width: 160, height: 96 }, roomGrid),
+    { columns: 4, rows: 3 }, '像素尺寸回读成格数')
+  assert.deepEqual(gridMod.snapCanvasGridDimensions({ width: 13, height: 17 }, roomGrid),
+    { width: 40, height: 32 }, '最小卡片就是 1 个最小方格')
+  assert.deepEqual(gridMod.snapCanvasGridDimensions({ width: 95, height: 100 }, roomGrid),
+    { width: 80, height: 96 }, '任意像素尺寸吸附到整数格')
+  const nodeBefore = { id: 'a', position: { x: 120, y: 48 }, width: 120, height: 72, label: 'A' }
+  assert.deepEqual(gridMod.rescaleNodesToGrid([nodeBefore], { width: 30, height: 24 }, roomGrid)[0],
+    { id: 'a', position: { x: 160, y: 64 }, width: 160, height: 96, label: 'A' },
+    '改格子尺寸时格数不变，位置与尺寸一起换算')
+
+  // 标题栏装饰：仍由 describeKnowledgeCardTitle 单点描述，渲染侧不得各读各的 data。
+  const describe = decorationsMod.describeKnowledgeCardTitle
   const style = { headerFontSize: 11 }
   const badgeSize = 14
   const LABEL = '关联文档测试节点'
-  const baseData: Record<string, unknown> = { label: LABEL }
-  const base = describe(baseData, style, badgeSize)
-  const baseWidth = measure(LABEL, style, base).width
-
-  const linkData = (count: number): Record<string, unknown> => ({
+  const base = describe({ label: LABEL }, style, badgeSize)
+  const linkData = (count) => ({
     label: LABEL,
     linkedDocuments: Array.from({ length: count }, (_, i) => ({
       docId: `doc_${i}`, cardRef: `card-${i}`, title: `文档${i}`,
     })),
   })
-
-  // P0：直接复现「加关联文档后宽度不自适应」——签名必须失效、链环必须计入宽度。
   const withOne = describe(linkData(1), style, badgeSize)
-  assert.notEqual(withOne.signature, base.signature,
-    '【P0】linkedDocuments 必须进入 signature，否则 autoSize 命中旧缓存、宽度永不重算')
-  assert.ok(withOne.leadingWidth > base.leadingWidth,
-    '【P0】关联文档链环是标题左侧 flex item，必须计入 leadingWidth')
-  const withOneWidth = measure(LABEL, style, withOne).width
-  assert.ok(withOneWidth > baseWidth,
-    '【P0】加关联文档后节点必须变宽，否则标题被挤成多行')
-  assert.ok(withOneWidth - baseWidth >= withOne.leadingWidth - base.leadingWidth - 1,
-    '【P0】宽度增量必须覆盖链环占位')
-
-  const withMany = describe(linkData(8), style, badgeSize)
-  assert.ok(withMany.leadingWidth >= withOne.leadingWidth, '多篇关联文档的数字标记不应让宽度变窄')
-  assert.notEqual(withMany.signature, withOne.signature, '关联文档数量变化必须让 signature 失效')
-
-  // 装饰矩阵：每种装饰都必须「签名变化 + 宽度增加」，防止未来新增装饰只改渲染、忘了测量。
-  const decorationCases: Array<[string, Record<string, unknown>, number]> = [
+  assert.notEqual(withOne.signature, base.signature, '关联文档必须进入 signature')
+  assert.ok(withOne.leadingWidth > base.leadingWidth, '链环占位必须计入 leadingWidth')
+  const decorationCases = [
     ['emoji', { label: LABEL, emojis: ['🧭'] }, badgeSize],
     ['hasDetail', { label: LABEL, hasDetail: true }, badgeSize],
     ['childCount', { label: LABEL, childCount: 3 }, badgeSize],
-    ['linkedDocuments', linkData(1), badgeSize],
     ['badgeSize', { label: LABEL, childCount: 3 }, 28],
   ]
   for (const [name, data, size] of decorationCases) {
-    const decorations = describe(data, style, size)
-    assert.notEqual(decorations.signature, base.signature, `${name} 必须改变 signature（自动失效）`)
-    const width = measure(LABEL, style, decorations).width
-    assert.ok(width > baseWidth, `${name} 的占位必须撑宽节点`)
+    assert.notEqual(describe(data, style, size).signature, base.signature, `${name} 必须改变 signature`)
   }
   assert.ok(
     describe({ label: LABEL, childCount: 3 }, style, 28).trailingWidth
       > describe({ label: LABEL, childCount: 3 }, style, 14).trailingWidth,
-    '右槽位宽度必须跟随 nodeBadgeSize，不能再写死常量',
+    '右槽位宽度必须跟随 nodeBadgeSize',
   )
 
-  // 「最多 4 行 + 省略号」+「保留节点最大长度」：
-  // DOM 的 -webkit-line-clamp 与 Canvas 高度/宽度上限必须同源于 cardSizeLimits，
-  // 否则会回到「测量封顶但 DOM 不截断」被裁掉，或「DOM 截断但测量不封顶」底部留白。
+  // 标题截断：DOM 侧仍由 cardSizeLimits 单点定义，与尺寸测量彻底解耦。
   assert.equal(limitsMod.MAX_TITLE_LINES, 4, '标题最多渲染 4 行')
-  assert.equal(limitsMod.MAX_TITLE_WIDTH_CHARS, 20, '自动宽度天花板：20 个汉字宽')
   const clampStyle = limitsMod.getTitleClampStyle()
-  assert.equal(clampStyle.display, '-webkit-box', '省略号需要 -webkit-box')
-  assert.equal(clampStyle.WebkitBoxOrient, 'vertical', 'line-clamp 需要纵向 box-orient')
-  assert.equal(clampStyle.WebkitLineClamp, limitsMod.MAX_TITLE_LINES,
-    '【P0】DOM 的 line-clamp 必须与 autoSize 的高度封顶共用同一个 MAX_TITLE_LINES')
-  assert.equal(clampStyle.overflow, 'hidden', 'line-clamp 需要 overflow:hidden')
+  assert.equal(clampStyle.display, '-webkit-box')
+  assert.equal(clampStyle.WebkitLineClamp, 4)
+  assert.equal(clampStyle.overflow, 'hidden')
 
-  const longLabel = '汉'.repeat(120)
-  const longSize = measure(longLabel, style, base)
-  const shortSize = measure('汉'.repeat(20), style, base)
-
-  // 节点最大长度：任何长标题都不能把自动宽度撑过天花板。
-  assert.ok(longSize.maxAutoWidth > baseWidth, '最大长度上限必须存在且大于普通节点宽度')
-  assert.ok(longSize.width <= longSize.maxAutoWidth,
-    '【P1】自动宽度不得超过节点最大长度上限')
-  assert.equal(longSize.width, longSize.maxAutoWidth,
-    '【P1】超长单行标题应恰好撑到最大长度上限，而不是无限变宽')
-  assert.ok(measure('汉'.repeat(400), style, base).width <= longSize.maxAutoWidth,
-    '【P1】再长的标题也不得突破最大长度上限')
-
-  assert.ok(longSize.height > shortSize.height, '长标题高度必须跟随行数增长')
-  assert.equal(longSize.lines, limitsMod.MAX_TITLE_LINES, '【P0】超长标题行数必须封顶 4 行')
-  assert.equal(longSize.clamped, true, '【P0】超长标题必须标记为被截断')
-  const maxClampedHeight = Math.max(
-    36,
-    Math.ceil(Math.max(24, limitsMod.MAX_TITLE_LINES * Math.round(11 * 1.3)) + 12),
-  )
-  assert.equal(longSize.height, maxClampedHeight,
-    '【P0】高度必须等于 4 行 clamp 后的高度，与 DOM 实际渲染一致')
-  assert.equal(shortSize.clamped, false, '短标题不应被截断')
-
-  // 接线保障：渲染侧与测量侧必须消费同一份 decorations，不得各读各的 data。
+  // 接线保障：auto 自算尺寸与 min/max 宽高不得回灌。
   const cardSource = await readFile(new URL('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx', import.meta.url), 'utf-8')
   const modelSource = await readFile(new URL(`${modelPath}useKnowledgeCardModel.ts`, import.meta.url), 'utf-8')
-  const autoSizeSource = await readFile(new URL(`${modelPath}autoSize.ts`, import.meta.url), 'utf-8')
   const decorationsSource = await readFile(new URL(`${modelPath}titleDecorations.ts`, import.meta.url), 'utf-8')
   assert.ok(cardSource.includes('state.decorations'), '节点渲染必须消费同一份 decorations')
+  assert.ok(cardSource.includes('style={TITLE_CLAMP_STYLE}'), '标题截断样式必须真的应用')
+  assert.ok(cardSource.includes('getTitleClampStyle'), '截断样式从共享常量模块取')
+  assert.ok(!cardSource.includes('nodeSizeLimits'), '节点上不得再有 min/max 宽高配置')
+  assert.ok(modelSource.includes('describeKnowledgeCardTitle'), '模型仍消费装饰单一真源')
+  assert.ok(modelSource.includes('gridCellsToDimensions'), '缺省尺寸按格数换算')
+  assert.ok(!modelSource.includes('calculateKnowledgeCardAutoSize'), 'auto 文本测量尺寸已下线')
+  assert.ok(!modelSource.includes('widthMode') && !modelSource.includes('heightMode'),
+    '模型层不再区分 auto/manual 尺寸模式')
   assert.equal(cardSource.includes('data.linkedDocuments?.length'), false, '渲染侧不得再自己读 data.linkedDocuments')
   assert.equal(cardSource.includes('data.emojis'), false, '渲染侧不得再自己读 data.emojis')
   assert.equal(cardSource.includes('data.childCount'), false, '渲染侧不得再自己读 data.childCount')
   assert.equal(cardSource.includes('data.hasDetail'), false, '渲染侧不得再自己读 data.hasDetail')
-  assert.ok(modelSource.includes('decorations.signature'), 'autoSize 必须依赖 signature 自动失效')
-  assert.equal(modelSource.includes('emojiCount, hasDetail, childCount, nodeStyle'), false, '不得再手工枚举装饰依赖')
-  assert.ok(cardSource.includes('style={TITLE_CLAMP_STYLE}'),
-    '【P0】渲染侧必须把同源 clamp 样式应用到标题，否则 DOM 不会真正截断')
-  assert.ok(cardSource.includes('getTitleClampStyle'), '渲染侧必须从共享常量模块取截断样式')
-  assert.ok(autoSizeSource.includes('MAX_TITLE_LINES'), '测量侧必须消费同一个行数上限')
-  assert.ok(autoSizeSource.includes('MAX_TITLE_WIDTH_CHARS'), '最大长度上限必须来自共享常量')
-  assert.equal(autoSizeSource.includes('MAX_AUTO_LINES'), false, '不得再出现独立的行数封顶常量')
-  assert.equal(autoSizeSource.includes('MAX_AUTO_CHINESE_CHARS'), false, '不得再出现独立的最大宽度常量')
   for (const field of ['data.linkedDocuments', 'data.emojis', 'data.hasDetail', 'data.childCount']) {
     assert.ok(decorationsSource.includes(field), `装饰单一事实来源必须读取 ${field}`)
   }
@@ -6293,7 +6225,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   for (const method of [
     'onConnect:', 'onConnectStart:', 'onConnectEnd:', 'createChildNode:', 'deleteChildNode:',
     'renameNode:', 'updateNodeStyle:', 'updateNodesStyle:', 'clearNodesStyle:',
-    'updateNodeSizingMode:', 'updateNodeEmojis:', 'createEdge:', 'updateEdgeRelation:',
+    'updateRoomGridSize:', 'updateNodeEmojis:', 'createEdge:', 'updateEdgeRelation:',
     'updateEdgeStyle:', 'updateEdgeAnchor:', 'deleteEdge:',
   ]) {
     assert.ok(graphSource18.includes(`${method} edit(`),
@@ -6309,8 +6241,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && canvasSource18.includes('useLayoutEffect(() => {'),
     '【只读】画布必须按同源判定发布只读状态，且在绘制前生效')
   assert.ok(canvasSource18.includes('nodesDraggable={!canvasReadOnly}')
-    && canvasSource18.includes('nodesConnectable={!canvasReadOnly}'),
-    '【只读】React Flow 手势层必须关掉拖节点 / 拉连线')
+    && canvasSource18.includes('nodesConnectable={!canvasReadOnly && connectHandlesEnabled}'),
+    '【只读】React Flow 手势层必须关掉拖节点 / 拉连线（连线手柄开关关闭时同样禁连）')
   assert.ok(canvasSource18.includes('data-tm-canvas-readonly={canvasReadOnly')
     && canvasSource18.includes('<CanvasReadOnlyBanner state={readOnlyState}'),
     '【只读】必须暴露诊断属性与只读横幅')
@@ -6679,7 +6611,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(applyHorizontalMirror(nodes, edges, []), null, '空选区不翻转')
   assert.equal(applyHorizontalMirror(nodes, edges, ['nope', 'nope2']), null, '脏 id 不翻转')
 
-  // 源码接线守卫：写闸门 / 单步 undo / 上方菜单 / 只读 / 文字保持 / GUI 实测。
+  // 源码接线守卫：写闸门 / 单步 undo / 右键唯一入口 / 只读 / 文字保持 / GUI 实测。
   const readSrc20 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
   const graphSource20 = await readSrc20('src/hooks/useGraph.ts')
   assert.ok(graphSource20.includes('flipSelectionHorizontally: edit('),
@@ -6692,17 +6624,19 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const contextSource20 = await readSrc20('src/contexts/GraphContext.tsx')
   assert.ok(contextSource20.includes('flipSelectionHorizontally'),
     '【多选镜像】方法必须经 GraphContext 暴露给画布')
-  const canvasSource20 = await readSrc20('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-  assert.ok(canvasSource20.includes('MIRROR_MIN_SELECTED_NODES')
-    && canvasSource20.includes('!canvasReadOnly')
-    && canvasSource20.includes('showSelectionMirror')
-    && canvasSource20.includes('!showSelectionMirror'),
-    '【多选镜像】菜单只在多选且可写时出现，且与 Shift 提示条互斥')
-  const menuSource20 = await readSrc20('src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx')
-  assert.ok(!menuSource20.includes('Panel position=')
-    && menuSource20.includes('pointer-events-auto')
-    && menuSource20.includes('data-tm-selection-mirror-flip'),
-    '【多选镜像】菜单由唯一 top-center Panel 托管但自身真实可点（外层 pointer-events:none）')
+  const ctxMenuSource20 = await readSrc20('src/features/graph/GraphPage/components/GraphPageContextMenu.tsx')
+  const pageActionsSource20 = await readSrc20('src/features/graph/GraphPage/model/useGraphPageActions.ts')
+  assert.ok(ctxMenuSource20.includes('MIRROR_MIN_SELECTED_NODES')
+    && ctxMenuSource20.includes('!canvasReadOnly')
+    && ctxMenuSource20.includes("label: '水平镜像翻转'")
+    && ctxMenuSource20.includes('onFlipSelection')
+    && pageActionsSource20.includes('onFlipSelection: flipSelection'),
+    '【多选镜像】入口只在 >=2 且画布可写时出现，且由右键菜单唯一提供')
+  const { existsSync: exists20 } = await import('node:fs')
+  const { fileURLToPath: toPath20 } = await import('node:url')
+  assert.ok(!exists20(toPath20(new URL('../src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx', import.meta.url)))
+    && !ctxMenuSource20.includes('data-tm-selection-mirror-menu'),
+    '【多选镜像】画布顶部浮动菜单已整体下线，不留第二个功能入口')
   const mirrorSource20 = await readSrc20('src/domain/graph/mirrorSelection.ts')
   assert.ok(mirrorSource20.includes('return { ...edge, data: { ...(edge.data ?? {}), ...dataPatch } }'),
     '【多选镜像】边字段必须展开透传，不能重建白名单')
@@ -6711,7 +6645,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && zoomSource20.includes('文字仍保持'),
     '【文字保持】紧凑区必须按 1/ratio 撑大补偿，而不是冻结')
   const guiSource20 = await readSrc20('scripts/verify-linked-documents-gui.mjs')
-  assert.ok(guiSource20.includes('Shift 多选两个节点后上方出现镜像菜单')
+  assert.ok(guiSource20.includes('Shift 多选两个节点后右键出现镜像菜单')
     && guiSource20.includes('水平镜像翻转：节点左右互换')
     && guiSource20.includes('5% 紧凑镜头：文字保持可读字号'),
     '【多选镜像 / 文字保持】GUI 必须端到端实测')
@@ -6731,7 +6665,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const pathSrc21 = await readSrc21('src/features/layout/Breadcrumb/Breadcrumb.tsx')
   const diagnosticsSrc21 = await readSrc21('src/features/graph/GraphCanvas/components/CanvasDiagnostics.tsx')
   const bannerSrc21 = await readSrc21('src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx')
-  const menuSrc21 = await readSrc21('src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx')
   const bridgeSrc21 = await readSrc21('src/features/graph/GraphCanvas/components/CanvasZoomBridge.tsx')
   const viewSrc21 = await readSrc21('src/features/graph/GraphPage/components/CanvasViewSettings.tsx')
   const settingsPanelSrc21 = await readSrc21('src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx')
@@ -6756,13 +6689,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !pageSrc21.includes('absolute top-3 left-3'),
     '【顶部浮层】页面层不得再挂第二套绝对定位的房间导航浮层')
 
-  // 2) 唯一一个 top-center Panel：只读条 → 房间面包屑 → 选中菜单，纵向排列不叠加。
+  // 2) 唯一一个 top-center Panel：只读条 → 房间面包屑，纵向排列不叠加。
+  //    「已选 N 个节点」浮层已整体下线：镜像收进多选右键菜单，选中子树本就在单选右键。
   assert.ok((canvasSrc21.match(/<Panel position="top-center"/g) ?? []).length === 1
     && canvasSrc21.includes('pointer-events-none flex flex-col items-center gap-2')
     && canvasSrc21.indexOf('<CanvasReadOnlyBanner') < canvasSrc21.indexOf('<RoomBreadcrumb')
-    && canvasSrc21.indexOf('<RoomBreadcrumb') < canvasSrc21.indexOf('<SelectionMirrorMenu')
-    && !bannerSrc21.includes('Panel position=') && !menuSrc21.includes('Panel position='),
-    '【顶部浮层】三行内容共用一个 Panel，顺序固定且子内容不再自包 Panel')
+    && !canvasSrc21.includes('<SelectionMirrorMenu')
+    && !bannerSrc21.includes('Panel position='),
+    '【顶部浮层】两行内容共用一个 Panel，顺序固定且子内容不再自包 Panel')
+  assert.ok(!existsSync(fileURLToPath(new URL('../src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx', import.meta.url))),
+    '【顶部浮层】旧选中操作浮动菜单组件必须已删除')
   assert.ok(canvasSrc21.includes('<RoomBreadcrumb tabId={tabId} />')
     && canvasSrc21.includes('<CanvasDiagnostics') && canvasSrc21.includes('<CanvasZoomBridge hostRef={containerRef} zoomMode={zoomMode} />'),
     '【顶部浮层】面包屑 / LOD 语义宿主 / 缩放语义桥都按 tab 与画布根容器接线')
@@ -6925,25 +6861,19 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(contextSrc22.includes('selectSubtree: graph.selectSubtree'),
     '【选中子树】方法必须经 GraphContext 暴露给画布与右键菜单')
   const canvasSrc22 = await readSrc22('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-  assert.ok(canvasSrc22.includes('showSelectionMenu') && canvasSrc22.includes('selectedIds={selectedNodeIds}')
-    && canvasSrc22.includes('onSelectSubtree={graph.selectSubtree}'),
-    '【选中子树】单选就要出菜单，且必须传真实选中 id 列表')
-  const menuSrc22 = await readSrc22('src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx')
-  assert.ok(!menuSrc22.includes('Panel position=')
-    && menuSrc22.includes('data-tm-selection-menu') && menuSrc22.includes('data-tm-selection-subtree')
-    && menuSrc22.includes('data-tm-selection-ids') && menuSrc22.includes('data-tm-selection-mirror-menu')
-    && menuSrc22.includes('data-tm-selection-mirror-flip'),
-    '【选中子树】上方菜单同时保留镜像诊断契约，并暴露选中 ids 供 GUI 断言')
+  assert.ok(!canvasSrc22.includes('<SelectionMirrorMenu') && !canvasSrc22.includes('showSelectionMenu'),
+    '【选中子树】顶部浮动菜单已下线，选中子树只由右键菜单提供')
   const ctxMenuSrc22 = await readSrc22('src/features/graph/GraphPage/components/GraphPageContextMenu.tsx')
-  assert.ok(ctxMenuSrc22.includes("label: '选中子树'") && ctxMenuSrc22.includes('onSelectSubtree(targetId)'),
-    '【选中子树】节点右键菜单必须有独立入口')
+  assert.ok(ctxMenuSrc22.includes("label: '选中子树'") && ctxMenuSrc22.includes('onSelectSubtree(targetId)')
+    && ctxMenuSrc22.includes('targetHasEdges') && ctxMenuSrc22.includes('...(targetHasEdges ? [subtreeItem] : [])'),
+    '【选中子树】节点右键菜单有独立入口，且游离（无任何连线）节点不再展示')
   const pageActionsSrc22 = await readSrc22('src/features/graph/GraphPage/model/useGraphPageActions.ts')
   assert.ok(pageActionsSrc22.includes('graph.selectSubtree([nodeId])'),
     '【选中子树】右键入口必须以被右键的节点为根')
   const guiSrc22 = await readSrc22('scripts/verify-linked-documents-gui.mjs')
-  assert.ok(guiSrc22.includes('选中子树：') && guiSrc22.includes('data-tm-selection-subtree')
-    && guiSrc22.includes('data-tm-selection-ids'),
-    '【选中子树】GUI 必须端到端实测单选菜单 / 整树选中 / 幂等 / 右键入口')
+  assert.ok(guiSrc22.includes('选中子树：') && guiSrc22.includes('游离节点')
+    && guiSrc22.includes('data-tm-context-menu-label'),
+    '【选中子树】GUI 必须端到端实测右键入口 / 整树选中 / 游离节点隐藏')
 }
 
 // --- 第 23 组：学习统计面板信息架构精简（2026-11-11）---
@@ -7677,9 +7607,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   })
   assert.equal(created31.id, 'card-x', '【新建节点丝滑】新节点 id 必须是 cardId')
   assert.equal(created31.type, 'knowledgeCard', '【新建节点丝滑】节点类型必须与加载路径一致')
-  assert.deepEqual(created31.position, { x: 10, y: 20 }, '【新建节点丝滑】必须保留右键 / 快捷键给出的坐标')
-  assert.equal(created31.width, 130, '【新建节点丝滑】必须继承默认节点宽度')
-  assert.equal(created31.height, 60, '【新建节点丝滑】必须继承默认节点高度')
+  // 右键 / 快捷键给的是落点像素，新建节点要钉到房间格点；尺寸同样吸附到整数格。
+  assert.deepEqual(created31.position, { x: 0, y: 24 }, '【新建节点丝滑】右键坐标必须吸附到格点')
+  assert.equal(created31.width, 120, '【新建节点丝滑】宽度必须是格子的整数倍')
+  assert.equal(created31.height, 72, '【新建节点丝滑】高度必须是格子的整数倍')
   assert.equal(created31.selected, true, '【新建节点丝滑】新节点应直接选中')
   assert.equal(created31.data.label, '新节点', '【新建节点丝滑】显示名必须写进 data.label')
   assert.equal(created31.data.cardRef, 'card-x', '【新建节点丝滑】cardRef 必须指向自身')
@@ -7688,13 +7619,13 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const meta31 = graphBuilder31.buildMetaFromNodesEdges([created31], [])
   assert.equal(meta31.nodes['card-x'].card.name, '新节点',
     '【新建节点丝滑】乐观节点必须能被保存通道原样序列化')
-  assert.equal(meta31.nodes['card-x'].width, 130,
-    '【新建节点丝滑】序列化不能丢尺寸')
+  assert.equal(meta31.nodes['card-x'].width, 120,
+    '【新建节点丝滑】序列化不能丢尺寸（吸附后的整格尺寸）')
   const auto31 = graphBuilder31.buildCreatedKnowledgeNode({
     roomPath: '计算机', kbPath: '计算机', cardId: 'card-y', name: '自动排布', fallbackIndex: 2,
   })
-  assert.deepEqual(auto31.position, { x: 420, y: 272 },
-    '【新建节点丝滑】未给坐标时必须复现 buildNodes 的默认排布')
+  assert.deepEqual(auto31.position, { x: 420, y: 264 },
+    '【新建节点丝滑】未给坐标时复现默认排布，并把落点吸附到格点')
   assert.equal(auto31.data.titleEditRequested, undefined,
     '【新建节点丝滑】未要求编辑标题时不得带运行时编辑标记')
 }
@@ -7742,9 +7673,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【删除节点丝滑】回收站标签必须透传到主进程 .trash.json')
 
   const batchStart32 = crudSrc32.indexOf('const updateNodesStyle = async')
-  const batchEnd32 = crudSrc32.indexOf('const updateNodeSizingMode = async')
+  // auto 尺寸模式切换已下线：批量样式区段的右边界顺延到下一个 operation。
+  const batchEnd32 = crudSrc32.indexOf('const updateNodeEmojis = async')
   assert.ok(batchStart32 > 0 && batchEnd32 > batchStart32,
     '【批量样式】必须存在批量样式与清除样式实现')
+  assert.ok(!crudSrc32.includes('updateNodeSizingMode'),
+    '【批量样式】auto 尺寸模式切换 operation 已下线，不得回灌')
   const batchSrc32 = crudSrc32.slice(batchStart32, batchEnd32)
   assert.ok(!batchSrc32.includes('store.updateNode(') && !batchSrc32.includes('forEach('),
     '【批量样式】不得逐节点 updateNode（每次都触发一次全量 store 更新）')
@@ -11335,7 +11269,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     'src/features/layout/CustomTitleBar/CustomTitleBar.tsx',
     'src/features/layout/TabBar/TabBar.tsx',
     'src/features/graph/GraphCanvas/components/NodeSearchBox.tsx',
-    'src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx',
     'src/features/graph/GraphCanvas/GraphCanvas.tsx',
     'src/features/graph/GraphCanvas/edges/QuickEdgeToolbar.tsx',
     'src/features/graph/GraphCanvas/edges/EdgeToolbarAnchor.tsx',
@@ -12060,18 +11993,22 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   ])
   const pkg71 = JSON.parse(pkg71raw)
 
-  // 1) 容器节点放宽到 1600×1200，普通知识节点仍走全局配置（640×480）。
-  assert.ok(card71.includes('const CONTAINER_MAX_WIDTH = 1600')
-    && card71.includes('const CONTAINER_MAX_HEIGHT = 1200')
-    && card71.includes('Math.max(nodeSizeLimits.maxWidth, CONTAINER_MAX_WIDTH)')
-    && card71.includes('Math.max(nodeSizeLimits.maxHeight, CONTAINER_MAX_HEIGHT)'),
-  '【容器尺寸】容器节点上限必须放宽到 1600×1200，且不得压回用户已调大的全局配置')
-  assert.ok(card71.includes('maxWidth={containerLimits.maxWidth}')
-    && card71.includes('maxHeight={containerLimits.maxHeight}')
-    && card71.includes('minWidth={containerLimits.minWidth}'),
-  '【容器尺寸】NodeResizer 必须实际使用放宽后的 limits，不能仍绑 nodeSizeLimits')
-  assert.ok(knowledge71.includes('maxWidth={nodeSizeLimits.maxWidth}'),
-    '【容器尺寸】普通知识节点必须保持全局尺寸配置，不能被容器放宽顺带改掉')
+  // 1) 尺寸约束统一：所有节点（含容器）都只有「1 格」这个几何下限，不设上限。
+  //    min/max 宽高配置已整体下线；1600×1200 只剩图片首次适配的内容上限，
+  //    不参与 NodeResizer。
+  assert.ok(card71.includes('minWidth={grid.width}')
+    && card71.includes('minHeight={grid.height}')
+    && !card71.includes('maxWidth=') && !card71.includes('maxHeight=')
+    && !card71.includes('CONTAINER_MAX_')
+    && !card71.includes('nodeSizeLimits'),
+  '【容器尺寸】容器节点只认房间格子的 1 格下限，不再有 min/max 宽高')
+  assert.ok(knowledge71.includes('minWidth={grid.width}')
+    && knowledge71.includes('minHeight={grid.height}')
+    && !knowledge71.includes('maxWidth=') && !knowledge71.includes('maxHeight=')
+    && !knowledge71.includes('nodeSizeLimits'),
+  '【容器尺寸】知识节点与容器同口径，尺寸上限一律下线')
+  assert.ok(card71.includes('snapCanvasGridDimensions(fitted, grid)'),
+    '【容器尺寸】图片首次适配的外接矩形必须吸附到整格（比例锁定允许极轻微留白）')
 
   // 2) 通用机制：能力挂在领域 spec 上，ContainerCard 不硬编码 image 分支。
   assert.ok(specTypes71.includes('getPreferredNodeSize?(')

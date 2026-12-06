@@ -4,8 +4,8 @@
  * 用法（项目根目录执行）：node scripts/verify-canvas-grid-gui.mjs
  *
  * 独立 CDP 端口 9245 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222。
- * 夹具刻意写一个非格点的存量节点 (13,17)：用来同时证明「旧数据不自动吸附」
- * 与「手动拖动后必须吸附到 30×24 格点」这两条相反方向的行为。
+ * 夹具刻意写一个非格点的存量节点 (13,17)：用来证明「旧档打开时惰性对齐」、
+ * 「手动拖动后吸附到 30×24 格点」，以及「改格子尺寸后全部节点按格数不变重新适配」。
  */
 import puppeteer from 'puppeteer'
 import fs from 'node:fs'
@@ -23,6 +23,7 @@ const PROFILE = path.join(ROOT, 'profile')
 const KB_NAME = '格子测试库'
 const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
 const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
+const CONFIG_FILE = path.join(WORKDIR, '_config.json')
 const NODE_ID = 'grid-node'
 const CELL_W = 30
 const CELL_H = 24
@@ -31,6 +32,7 @@ const LEGACY_POS = { x: 13, y: 17 }
 const results = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const readGraph = () => JSON.parse(fs.readFileSync(GRAPH_FILE, 'utf8'))
+const readConfig = () => JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
 // _graph.json 的 children 是扁平结构：位置写的是 x / y，不是 position:{x,y}。
 const readDiskPos = () => {
   const c = readGraph().children?.[NODE_ID]
@@ -135,7 +137,7 @@ async function readNodePos(page, id) {
 }
 
 /** 右下角 resize 手柄：选中节点后 NodeResizer 才可见。 */
-async function resizeNodeBy(page, id, dx, dy) {
+async function resizeNodeBy(page, id, dx, dy, onDragging) {
   const center = await page.evaluate((nodeId) => {
     const n = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`)
     if (!n) return null
@@ -160,9 +162,11 @@ async function resizeNodeBy(page, id, dx, dy) {
   await page.mouse.down()
   await page.mouse.move(handle.x + dx, handle.y + dy, { steps: 14 })
   await sleep(120)
+  // 仍按住鼠标：此刻尺寸 tooltip 必须显示格数；松手后由下面的断言验证它自动消失。
+  const dragging = onDragging ? await onDragging() : null
   await page.mouse.up()
   await sleep(900)
-  return handle
+  return { ...handle, dragging }
 }
 
 async function readNodeSize(page, id) {
@@ -190,10 +194,55 @@ async function readBackground(page) {
       width: Number(pattern?.getAttribute('width') ?? Number.NaN),
       height: Number(pattern?.getAttribute('height') ?? Number.NaN),
       cls: String(line?.getAttribute('class') ?? ''),
+      strokeWidth: Number(line?.getAttribute('stroke-width') ?? Number.NaN),
+      stroke: line ? getComputedStyle(line).stroke : '',
       zoom: m ? Number(m[1]) : 1,
       rectCount: svg.querySelectorAll('rect').length,
     }
   })
+}
+
+/** 左下角瞬时缩放比例：可见性走语义属性，opacity 用于确认真的淡出了。 */
+async function readZoomIndicator(page) {
+  return page.evaluate(() => {
+    const el = document.querySelector('[data-tm-canvas-zoom-indicator]')
+    if (!el) return null
+    return {
+      visible: el.getAttribute('data-tm-canvas-zoom-indicator-visible') === 'true',
+      text: (el.textContent || '').trim(),
+      opacity: Number(getComputedStyle(el).opacity),
+    }
+  })
+}
+
+/** 打开左栏画布设置页，等「当前画布节点」分区真正挂载。 */
+async function openCanvasNodeStyleSettings(page) {
+  await page.evaluate(() => {
+    const rail = document.querySelector('[data-tm-nav-rail-root]')
+    if (rail?.getAttribute('data-tm-nav-rail-visible') === 'false') {
+      document.querySelector('button[aria-label="展开全局导航栏"]')?.click()
+    }
+  })
+  const tabReady = await waitFor(page,
+    () => !!document.querySelector('[data-tm-left-dock-tab="canvasSettings"]'), 8000)
+  if (!tabReady) return false
+  await page.evaluate(() => {
+    if (!document.querySelector('[data-tm-left-dock-panel="canvasSettings"]')) {
+      document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
+    }
+  })
+  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-node-style]'), 8000)
+}
+
+/** React 受控输入必须用原生 setter + input 事件，直接赋值不会触发 onChange。 */
+async function setReactInput(page, selector, value) {
+  await page.evaluate((sel, next) => {
+    const el = document.querySelector(sel)
+    if (!el) return
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+    setter?.call(el, next)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }, selector, value)
 }
 
 async function dragNodeBy(page, id, dx, dy) {
@@ -278,11 +327,25 @@ async function main() {
       && Math.abs(bg.width - CELL_W * bg.zoom) < 0.6
       && Math.abs(bg.height - CELL_H * bg.zoom) < 0.6,
       JSON.stringify(bg))
+    check('格线更细更淡（描边 0.6px、颜色走淡化后的 token）',
+      !!bg && bg.strokeWidth === 0.6 && bg.stroke !== '',
+      JSON.stringify({ strokeWidth: bg?.strokeWidth, stroke: bg?.stroke }))
 
     const loaded = await readNodePos(page, NODE_ID)
-    check('存量非格点节点加载后保持原样，绝不自动吸附',
-      !!loaded && loaded.x === LEGACY_POS.x && loaded.y === LEGACY_POS.y,
-      JSON.stringify({ loaded, disk: readDiskPos() }))
+    // 旧档惰性对齐：格数 = round(像素 / 房间格子)，13,17 → 0,24，且要落盘一次。
+    const legacyAligned = {
+      x: Math.round(LEGACY_POS.x / CELL_W) * CELL_W,
+      y: Math.round(LEGACY_POS.y / CELL_H) * CELL_H,
+    }
+    check('旧档打开时惰性对齐到最近格点（13,17 → 0,24），不再保持非格点',
+      !!loaded && loaded.x === legacyAligned.x && loaded.y === legacyAligned.y,
+      JSON.stringify({ loaded, expected: legacyAligned, disk: readDiskPos() }))
+    const alignedOnDisk = await waitForGraph(() => {
+      const p = readDiskPos()
+      return !!p && p.x === legacyAligned.x && p.y === legacyAligned.y
+    }, 15000)
+    check('惰性对齐结果走正规保存链路落盘，下次打开不会重复错位',
+      alignedOnDisk, JSON.stringify({ disk: readDiskPos(), expected: legacyAligned }))
 
     const probe = await ensureNodeVisible(page, NODE_ID)
     const before = await readNodePos(page, NODE_ID)
@@ -297,21 +360,189 @@ async function main() {
 
     const saved = await waitForGraph(() => {
       const p = readDiskPos()
-      return !!p && (p.x !== LEGACY_POS.x || p.y !== LEGACY_POS.y)
+      return !!p && !!after && Math.abs(p.x - after.x) < 0.5 && Math.abs(p.y - after.y) < 0.5
     }, 15000)
     const diskAfter = readDiskPos()
-    check('松手后吸附坐标落盘，13,17 被格子坐标替换',
+    check('松手后吸附坐标落盘，磁盘与画布位置一致且落在格点',
       saved && !!diskAfter
       && Number.isInteger(diskAfter.x / CELL_W) && Number.isInteger(diskAfter.y / CELL_H),
-      JSON.stringify({ saved, diskAfter }))
+      JSON.stringify({ saved, after, diskAfter }))
 
-    const handle = await resizeNodeBy(page, NODE_ID, 65, 53)
+    const handle = await resizeNodeBy(page, NODE_ID, 65, 53, () => page.evaluate(() => {
+      const el = document.querySelector('[data-tm-resize-label]')
+      return el ? {
+        text: (el.textContent || '').trim(),
+        columns: Number(el.getAttribute('data-tm-resize-columns')),
+        rows: Number(el.getAttribute('data-tm-resize-rows')),
+      } : null
+    }))
     const sizeAfter = await readNodeSize(page, NODE_ID)
     check('手动 resize 后宽高是 30×24 的整数倍',
       !!handle?.x && !!sizeAfter
       && Number.isInteger(Math.round(sizeAfter.w) / CELL_W)
       && Number.isInteger(Math.round(sizeAfter.h) / CELL_H),
-      JSON.stringify({ handle, sizeAfter }))
+      JSON.stringify({ handle: { x: handle?.x, y: handle?.y }, sizeAfter }))
+    check('调节过程中尺寸 tooltip 按格数显示（列 × 行，不出现 px）',
+      !!handle?.dragging && handle.dragging.columns >= 1 && handle.dragging.rows >= 1
+      && /^\d+ × \d+ 格$/.test(handle.dragging.text) && !/px/.test(handle.dragging.text),
+      JSON.stringify(handle?.dragging ?? null))
+    check('松手后尺寸 tooltip 自动消失，不会卡在画布上',
+      await waitFor(page, () => !document.querySelector('[data-tm-resize-label]'), 4000),
+      JSON.stringify({ dragging: handle?.dragging }))
+
+    // ---- 画布设置：批量覆盖当前画布所有节点的外观 ----
+    const settingsOpened = await openCanvasNodeStyleSettings(page)
+    check('左栏画布设置能打开「当前画布节点」分区', settingsOpened)
+    if (settingsOpened) {
+      await setReactInput(page, '[data-tm-canvas-node-style-radius]', '16')
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-node-style-apply]')?.click())
+      const styled = await waitForGraph(() => {
+        const s = readGraph().children?.[NODE_ID]?.style
+        return s?.borderRadius === 16 && Number.isFinite(s?.borderWidth) && typeof s?.borderColor === 'string'
+      }, 15000)
+      check('批量应用把圆角 / 边框 / 颜色写进当前画布节点并落盘',
+        styled, JSON.stringify(readGraph().children?.[NODE_ID]?.style ?? null))
+      const applied = await page.evaluate(() => Number(
+        document.querySelector('[data-tm-canvas-node-style-status]')
+          ?.getAttribute('data-tm-canvas-node-style-applied') ?? 0))
+      check('批量应用状态反馈显示已处理 1 个节点', applied === 1, String(applied))
+    }
+
+    // ---- 连线手柄开关：默认开启，关闭后节点无「+」手柄且画布禁连 ----
+    const connectPanelReady = await openCanvasNodeStyleSettings(page)
+    const connectPanel = connectPanelReady && await waitFor(page, () =>
+      !!document.querySelector('[data-tm-canvas-connect-handles]'), 8000)
+    const nodeCenter = await page.evaluate(() => {
+      const n = document.querySelector('.react-flow__node[data-id="grid-node"]')
+      if (!n) return null
+      const r = n.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    const sourceHandleClass = () => page.evaluate(() =>
+      String(document.querySelector('.react-flow__node[data-id="grid-node"] .react-flow__handle-right')?.className ?? ''))
+    if (nodeCenter) await page.mouse.move(nodeCenter.x, nodeCenter.y)
+    await sleep(250)
+    const handleClsOn = await sourceHandleClass()
+    const switchOn = connectPanel && await page.evaluate(() =>
+      document.querySelector('[data-tm-canvas-connect-handles]')?.getAttribute('data-tm-canvas-connect-handles-state') === 'on')
+    check('画布设置提供连线手柄开关，默认开启且 hover 可见「+」手柄',
+      !!switchOn && !!handleClsOn && !handleClsOn.includes('opacity-0'),
+      JSON.stringify({ connectPanel, handleClsOn }))
+
+    if (connectPanel) {
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-connect-handles-off]')?.click())
+      const offState = await waitFor(page, () =>
+        document.querySelector('[data-tm-canvas-connect-handles]')?.getAttribute('data-tm-canvas-connect-handles-state') === 'off', 8000)
+      const offOnDisk = await waitForGraph(() => readConfig().nodeConnectHandlesEnabled === false, 15000)
+      check('关闭后状态写入工作区 _config.json（缺省开启才不会回弹）',
+        offState && offOnDisk, JSON.stringify({ offState, offOnDisk, config: readConfig().nodeConnectHandlesEnabled }))
+      if (nodeCenter) await page.mouse.move(nodeCenter.x, nodeCenter.y)
+      await sleep(250)
+      const handleClsOff = await sourceHandleClass()
+      check('关闭后 hover 节点也不再显示连线手柄',
+        !!handleClsOff && handleClsOff.includes('opacity-0'), JSON.stringify({ handleClsOff }))
+
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-connect-handles-on]')?.click())
+      const onAgain = await waitForGraph(() => readConfig().nodeConnectHandlesEnabled === true, 15000)
+      if (nodeCenter) await page.mouse.move(nodeCenter.x, nodeCenter.y)
+      await sleep(250)
+      const handleClsRestored = await sourceHandleClass()
+      check('重新开启后连线手柄恢复可见',
+        onAgain && !handleClsRestored.includes('opacity-0'), JSON.stringify({ onAgain, handleClsRestored }))
+    }
+
+    // ---- 房间级格子尺寸：改坐标尺后，全部节点按「占几格不变」重新适配 ----
+    // 这是本次需求的主体验证：格子宽高 30×24 → 40×32，节点所在的列/行与
+    // 占的列数/行数必须完全不变，只有像素坐标与尺寸按新格子换算并即时落盘。
+    const diskBeforeGrid = readGraph().children?.[NODE_ID]
+    const gridBefore = {
+      pos: await readNodePos(page, NODE_ID),
+      size: await readNodeSize(page, NODE_ID),
+    }
+    const cellsBefore = gridBefore.pos && gridBefore.size ? {
+      col: Math.round(gridBefore.pos.x / CELL_W),
+      row: Math.round(gridBefore.pos.y / CELL_H),
+      cols: Math.round(gridBefore.size.w / CELL_W),
+      rows: Math.round(gridBefore.size.h / CELL_H),
+    } : null
+    check('改格子前节点确实占据整数格',
+      !!cellsBefore && cellsBefore.cols >= 1 && cellsBefore.rows >= 1,
+      JSON.stringify({ gridBefore, cellsBefore }))
+
+    const gridPanelOpened = await openCanvasNodeStyleSettings(page)
+    const gridPanelReady = gridPanelOpened && await waitFor(page,
+      () => !!document.querySelector('[data-tm-canvas-grid-settings]'), 8000)
+    check('左栏画布设置能打开「格子」分区', !!gridPanelReady)
+    if (gridPanelReady) {
+      const NEW_W = 40
+      const NEW_H = 32
+      await setReactInput(page, '[data-tm-canvas-grid-width]', String(NEW_W))
+      await setReactInput(page, '[data-tm-canvas-grid-height]', String(NEW_H))
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-grid-apply]')?.click())
+
+      const gridSaved = await waitForGraph(() => {
+        const g = readGraph().grid
+        return g?.width === NEW_W && g?.height === NEW_H
+      }, 15000)
+      check('格子尺寸写入当前房间 _graph.json 顶层 grid',
+        gridSaved, JSON.stringify(readGraph().grid ?? null))
+
+      const current = await page.evaluate(() =>
+        document.querySelector('[data-tm-canvas-grid-settings]')
+          ?.getAttribute('data-tm-canvas-grid-current') ?? '')
+      check('设置面板显示新格子尺寸 40×32', current === '40x32', current)
+
+      const bgAfter = await readBackground(page)
+      check('画布格线间距跟着改成 40×32',
+        !!bgAfter && Math.abs(bgAfter.width - NEW_W * bgAfter.zoom) < 0.6
+        && Math.abs(bgAfter.height - NEW_H * bgAfter.zoom) < 0.6,
+        JSON.stringify(bgAfter))
+
+      const expected = cellsBefore ? {
+        x: cellsBefore.col * NEW_W, y: cellsBefore.row * NEW_H,
+        w: cellsBefore.cols * NEW_W, h: cellsBefore.rows * NEW_H,
+      } : null
+      const posAfterGrid = await readNodePos(page, NODE_ID)
+      const sizeAfterGrid = await readNodeSize(page, NODE_ID)
+      check('格数不变：节点位置与尺寸按新格子换算',
+        !!expected && !!posAfterGrid && !!sizeAfterGrid
+        && Math.abs(posAfterGrid.x - expected.x) < 0.6 && Math.abs(posAfterGrid.y - expected.y) < 0.6
+        && Math.abs(sizeAfterGrid.w - expected.w) < 0.6 && Math.abs(sizeAfterGrid.h - expected.h) < 0.6,
+        JSON.stringify({ expected, posAfterGrid, sizeAfterGrid }))
+
+      // 磁盘同时存「折叠」(width/height) 与「展开」(expandedWidth/Height) 两套尺寸，
+      // 只换其中一套会「画面变了、刷新又回退」。
+      const diskNode = readGraph().children?.[NODE_ID]
+      const collapsedExpected = diskBeforeGrid ? {
+        w: Math.round(Number(diskBeforeGrid.width) / CELL_W) * NEW_W,
+        h: Math.round(Number(diskBeforeGrid.height) / CELL_H) * NEW_H,
+      } : null
+      check('重算后的位置与折叠/展开两套尺寸一起落盘',
+        !!expected && !!diskNode && !!collapsedExpected
+        && Number(diskNode.x) === expected.x && Number(diskNode.y) === expected.y
+        && Number(diskNode.width) === collapsedExpected.w
+        && Number(diskNode.height) === collapsedExpected.h
+        && Number(diskNode.expandedWidth) === expected.w
+        && Number(diskNode.expandedHeight) === expected.h,
+        JSON.stringify({ diskNode, expected, collapsedExpected }))
+    }
+
+    // ---- 左下角瞬时缩放比例：静止隐藏 → 缩放显示 → 停止后自动隐藏 ----
+    const idle = await readZoomIndicator(page)
+    check('未缩放时左下角比例保持隐藏',
+      !!idle && idle.visible === false && idle.opacity === 0, JSON.stringify(idle))
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-zoom-percent]')
+      host?.__tmZoomTo?.(80)
+    })
+    await sleep(250)
+    const during = await readZoomIndicator(page)
+    check('缩放过程中左下角出现当前比例 80%',
+      !!during && during.visible === true && during.text === '80%', JSON.stringify(during))
+    await sleep(1300)
+    const afterIdle = await readZoomIndicator(page)
+    check('停止缩放后左下角比例自动隐藏',
+      !!afterIdle && afterIdle.visible === false && afterIdle.opacity === 0, JSON.stringify(afterIdle))
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()
