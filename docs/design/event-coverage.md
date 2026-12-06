@@ -118,7 +118,7 @@
 | `node.select` | 选中节点 | state | per-state-change | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/selectionOperations.ts`、`src/hooks/useGraph/selectionSubtreeOperations.ts` |
 | `node.enter` | 进入节点 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `node.move` | 跨房间移动节点 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/graph/GraphPage/model/useNodeMoveToRoom.ts` |
-| `node.style_update` | 更新节点样式 | intent | per-interaction | 1 | 已接入 | 4（多入口需核对） | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
+| `node.style_update` | 更新节点样式 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
 | `container.create` | 创建容器 | intent | per-interaction | 1 | 已接入 | 4（多入口需核对） | 2 处：`src/features/documents/services/documentTypeRegistry.ts`、`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `edge.create` | 创建连线 | intent | per-interaction | 1 | 已接入 | 7（多入口需核对） | 5 处：`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts`、`src/features/ai-agent/patch/normalizeAgentPatch.ts` … |
 | `edge.delete` | 删除连线 | intent | per-interaction | 1 | 已接入 | 8（多入口需核对） | 5 处：`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts`、`src/features/ai-agent/patch/normalizeAgentPatch.ts` … |

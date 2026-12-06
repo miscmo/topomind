@@ -340,9 +340,11 @@ pin / 收起按钮、设置页的「自动 / 常驻 / 隐藏」三态、笔记�
 
 - **唯一容器**：`GraphCanvas.tsx` 里只有**一个** `Panel position="top-center"`，
   内部一列 `pointer-events-none flex flex-col items-center gap-2`，按
-  `CanvasReadOnlyBanner → RoomBreadcrumb → SelectionMirrorMenu` 纵向排列。
-  三个子内容都只是内容组件，**绝不再各自包一层 Panel**（同位置 Panel 会互相遮挡），
+  `CanvasReadOnlyBanner → RoomBreadcrumb` 纵向排列。
+  两个子内容都只是内容组件，**绝不再各自包一层 Panel**（同位置 Panel 会互相遮挡），
   也绝不在 `GraphPage` 挂第二套 `absolute top-3` 浮层。
+  「已选 N 个节点 / 选中子树 / 水平镜像翻转」胶囊已整体下线：水平镜像翻转只在
+  **多选右键菜单**，选中子树本就在**单节点右键菜单**，不留第二个功能入口。
 - **缩放条下线**：`CanvasZoomSlider` / `CanvasStatusSection` / `LodControl` /
   `canvasStatusPreferences` / `RoomHistory` / `useRoomHistory` 全部删除。
   日常缩放只剩滚轮，回到 100% 只剩只读提示条的恢复按钮；画布上不存在任何
