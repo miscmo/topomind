@@ -82,7 +82,6 @@ export function DocumentEditorHost({
         isDirty={false}
         onChange={() => {}}
         onSave={() => {}}
-        attachmentCardPath={attachmentCardPath}
         documentType="detail"
         detailSidebarCollapsed={detailSidebarCollapsed}
         detailSidebarFloating={detailSidebarFloating}
@@ -179,7 +178,6 @@ export function DocumentEditorHost({
       isDirty={isDirty}
       onChange={onChange}
       onSave={onSave}
-      attachmentCardPath={attachmentCardPath}
       documentType="detail"
       detailSidebarCollapsed={detailSidebarCollapsed}
       detailSidebarFloating={detailSidebarFloating}

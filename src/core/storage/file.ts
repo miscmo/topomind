@@ -494,8 +494,8 @@ export function createFileStorageBackend(getRootDir: () => string | null): Stora
       return FSB.showAttachmentInFolder(requireRootDir(), cardPath, attachmentRef)
     },
 
-    getAttachmentAbsoluteUrl: async (cardPath: string, attachmentRef: string) => {
-      return FSB.getAttachmentAbsoluteUrl(requireRootDir(), cardPath, attachmentRef)
+    getAttachmentAbsoluteUrl: async (cardPath: string, attachmentRef: string, canonical?: boolean) => {
+      return FSB.getAttachmentAbsoluteUrl(requireRootDir(), cardPath, attachmentRef, canonical)
     },
 
     writeAttachmentBase64: async (cardPath: string, fileName: string, mimeType: string, base64: string) => {

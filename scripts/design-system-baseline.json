@@ -50,7 +50,6 @@
     "src/features/documents/components/DocumentNode.tsx",
     "src/features/documents/components/DocumentStylePanel.tsx",
     "src/features/documents/components/DocumentTrashItem.tsx",
-    "src/features/documents/components/Layout/AttachmentsTab.tsx",
     "src/features/documents/components/Layout/DocumentStatusBar.tsx",
     "src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx",
     "src/features/documents/services/documentEditorRegistry.tsx",

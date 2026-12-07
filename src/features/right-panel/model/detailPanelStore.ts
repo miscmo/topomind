@@ -87,8 +87,8 @@ export const useDetailPanelStore = create<DetailPanelStore>()(
       name: 'topomind-detail-panel-storage',
       storage: createJSONStorage(() => localStorage),
       version: 1,
-      // 旧版本把节点侧栏标签持久化为 'toc'（目录）。该 tab 已被移除，
-      // 升级时把残留的 'toc' 归一成 'documents'，避免打开侧栏显示异常。
+      // 旧版本把节点侧栏标签持久化为 'toc'（目录）或 'attachments'（附件列表）。
+      // 这两个 tab 都已移除，升级时统一归一成 'documents'，避免侧栏显示空白。
       migrate: (persisted: unknown) => {
         type PersistedShape = {
           state: {
@@ -105,7 +105,7 @@ export const useDetailPanelStore = create<DetailPanelStore>()(
         if (tabs && typeof tabs === 'object') {
           const nextTabs: Record<string, string> = { ...tabs }
           for (const key of Object.keys(nextTabs)) {
-            if (nextTabs[key] === 'toc') nextTabs[key] = 'documents'
+            if (nextTabs[key] === 'toc' || nextTabs[key] === 'attachments') nextTabs[key] = 'documents'
           }
           data.state = { ...data.state, detailSidebarTabsByNodeId: nextTabs }
         }

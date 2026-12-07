@@ -1,7 +1,6 @@
 import { memo, useState, useCallback, useRef, useEffect, type PointerEvent as ReactPointerEvent } from 'react'
-import { FileText, Link2, ListTree, Paperclip, Pin, PinOff } from 'lucide-react'
+import { FileText, Link2, ListTree, Pin, PinOff } from 'lucide-react'
 import type { DetailSidebarTab, DocumentSaveStatus, DocumentWorkspaceLayoutProps, TocItem } from '../../types/workspaceTypes'
-import { AttachmentsTab } from './AttachmentsTab'
 import { useResizePanel } from '../../../../hooks/useResizePanel'
 import { logAction } from '../../../../core/log-backend'
 import { recordStep } from '../../../../core/traceBuffer'
@@ -48,12 +47,10 @@ const RAIL_BUTTON_ACTIVE = '!bg-[var(--color-accent-soft)] !text-[var(--color-ac
 export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
   isDirty,
   onSave,
-  attachmentCardPath,
   documentType,
   detailHeader,
   documentsTabContent,
   backlinksTabContent,
-  activeDetailDocumentPath,
   detailSidebarTab: controlledDetailSidebarTab,
   onDetailSidebarTabChange,
   detailSidebarCollapsed: controlledDetailSidebarCollapsed,
@@ -386,7 +383,6 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
   )
   const tocBaseLevel = Number.isFinite(minTocLevel) ? minTocLevel : 1
 
-  const currentDetailDocumentPath = activeDetailDocumentPath ?? ''
   const detailSidebarCollapsed = controlledDetailSidebarCollapsed ?? internalDetailSidebarCollapsed
   const detailSidebarTab = controlledDetailSidebarTab ?? internalDetailSidebarTab
   const effectiveFloating = detailSidebarFloating
@@ -453,7 +449,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
       setSaveError(err instanceof Error ? err.message : String(err))
       logAction('document.save_failed', 'DocumentWorkspaceLayout', { error: err instanceof Error ? err.message : String(err), documentType })
     }
-  }, [isDirty, isSaving, onSave, documentType, currentDetailDocumentPath])
+  }, [isDirty, isSaving, onSave, documentType])
 
   const saveTimeoutRef = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -551,16 +547,6 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
             </button>
             <button
               type="button"
-              className={`${RAIL_BUTTON} ${!detailSidebarCollapsed && detailSidebarTab === 'attachments' ? RAIL_BUTTON_ACTIVE : ''}`}
-              onClick={() => handleRailTabClick('attachments')}
-              disabled={!attachmentCardPath}
-              title={!attachmentCardPath ? '当前环境暂不支持附件' : '附件'}
-              aria-label="附件"
-            >
-              <Paperclip className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
               className={`${RAIL_BUTTON} ${!detailSidebarCollapsed && detailSidebarTab === 'backlinks' ? RAIL_BUTTON_ACTIVE : ''}`}
               onClick={() => handleRailTabClick('backlinks')}
               title="引用关系：谁引用了本页 / 本页引用了谁"
@@ -590,14 +576,6 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
               <>
                 <div className={`flex-1 min-h-0 flex flex-col ${detailSidebarTab === 'documents' ? '' : 'hidden'}`}>
                   {documentsTabContent}
-                </div>
-                <div className={`flex-1 min-h-0 flex flex-col ${detailSidebarTab === 'attachments' ? '' : 'hidden'}`} style={{ padding: 0 }}>
-                  {attachmentCardPath && (
-                    <AttachmentsTab
-                      attachmentCardPath={attachmentCardPath}
-                      insertTargetKey={currentDetailDocumentPath}
-                    />
-                  )}
                 </div>
                 <div className={`flex-1 min-h-0 flex flex-col ${detailSidebarTab === 'backlinks' ? '' : 'hidden'}`}>
                   {backlinksTabContent}

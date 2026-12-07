@@ -29,6 +29,8 @@ import { createCardService } from './services/card-service.js';
 import { createGraphMetaService, GRAPH_SHARD_COUNT } from './services/graph-meta-service.js';
 import { createRoomSummaryService } from './services/room-summary-service.js';
 import { createAttachmentService } from './services/attachment-service.js';
+import { configureStorageRuntime, getStorageFacade } from './services/storage/storage-runtime.js';
+import { cardAssetStorageKey } from './services/storage/storage-key.js';
 import { createDocumentService } from './services/document-service.js';
 import { createTrashService } from './services/trash-service.js';
 import {
@@ -470,17 +472,6 @@ function _fs_uniqueFilePath(dir, desiredName) {
   return nodePath.join(dir, candidate);
 }
 
-function _fs_writeAttachmentBuffer(rootDir, cardPath, fileName, buffer) {
-  rootDir = _fs_requireValidWorkDir(rootDir);
-  _fs_requireAttachmentSize(buffer.length);
-  var cardDir = cardPath === '__ROOT__' ? rootDir : _fs_resolveKbsPath(rootDir, cardPath);
-  var attachDir = nodePath.join(cardDir, '_attach');
-  _fs_ensureDir(attachDir);
-  var target = _fs_uniqueFilePath(attachDir, fileName);
-  nodeFs.writeFileSync(target, buffer);
-  return '_attach/' + nodePath.basename(target);
-}
-
 export function _fs_attachmentRefToPath(rootDir, cardPath, attachmentRef) {
   rootDir = _fs_requireValidWorkDir(rootDir);
   var rawRef = String(attachmentRef || '').trim();
@@ -502,69 +493,27 @@ export function _fs_attachmentRefToPath(rootDir, cardPath, attachmentRef) {
   return target;
 }
 
-function _fs_importAttachment(rootDir, cardPath, sourceFilePath, targetFileName) {
-  rootDir = _fs_requireValidWorkDir(rootDir);
-  var sourcePath = _fs_validateAbsolutePath(sourceFilePath);
-  if (!nodeFs.existsSync(sourcePath)) {
-    throw new Error('源文件不存在: ' + sourcePath);
-  }
-  if (nodeFs.lstatSync(sourcePath).isSymbolicLink()) {
-    throw new Error('不能导入符号链接文件');
-  }
-  var stat = nodeFs.statSync(sourcePath);
-  if (!stat.isFile()) {
-    throw new Error('只能导入文件');
-  }
-  _fs_requireAttachmentSize(stat.size);
-  
-  var fileName = targetFileName || nodePath.basename(sourcePath);
-  var cardDir = cardPath === '__ROOT__' ? rootDir : _fs_resolveKbsPath(rootDir, cardPath);
-  var attachDir = nodePath.join(cardDir, '_attach');
-  _fs_ensureDir(attachDir);
-  var target = _fs_uniqueFilePath(attachDir, fileName);
-  
-  nodeFs.copyFileSync(sourcePath, target);
-  return '_attach/' + nodePath.basename(target);
-}
-
-function _fs_deleteAttachment(rootDir, cardPath, attachmentName) {
-  var filePath = _fs_attachmentRefToPath(rootDir, cardPath, attachmentName);
-  _fs_moveToTrash(_fs_requireValidWorkDir(rootDir), filePath, 'attachments');
-}
-
 function _fs_attachmentDir(rootDir, cardPath) {
   rootDir = _fs_requireValidWorkDir(rootDir);
   var cardDir = cardPath === '__ROOT__' ? rootDir : _fs_resolveKbsPath(rootDir, cardPath);
   return nodePath.join(cardDir, '_attach');
 }
 
-// ===== CardSpec 容器媒体资源（<cardId>/_docs/assets/） =====
+// ===== CardSpec 容器媒体资源（<cardId>/_docs/assets/ → 统一存储 key） =====
 // 路径规则放在无 electron 依赖的纯模块，主进程与门禁脚本共用同一份校验。
-function _fs_cardAssetsDir(rootDir, cardPath) {
-  return nodePath.join(_fs_topoDocumentsDir(rootDir, cardPath), CARD_ASSET_DIR);
-}
 
-/** 解析并校验资源路径，文件存在返回绝对路径，否则返回 null；任何越界尝试一律 null。 */
-function _fs_resolveCardAsset(rootDir, cardPath, relPath) {
-  var rel = normalizeCardAssetRelPath(relPath);
-  var assetsDir = _fs_cardAssetsDir(rootDir, cardPath);
-  var target = nodePath.normalize(nodePath.join(assetsDir, rel.slice(CARD_ASSET_DIR.length + 1)));
-  var normalizedAssets = nodePath.normalize(assetsDir);
-  if (target !== normalizedAssets && target.indexOf(normalizedAssets + nodePath.sep) !== 0) return null;
+/** 校验资源相对引用并转成平台无关的存储 key；任何越界尝试一律 null。 */
+function _fs_cardAssetStorageKey(rootDir, cardPath, relPath) {
   try {
-    var realAssets = nodeFs.realpathSync(assetsDir);
-    var realTarget = nodeFs.realpathSync(target);
-    // realpath 双重校验：防符号链接逃逸出 assets 目录。
-    if (realTarget !== realAssets && realTarget.indexOf(realAssets + nodePath.sep) !== 0) return null;
-    if (!nodeFs.statSync(realTarget).isFile()) return null;
-    return realTarget;
+    _fs_requireValidWorkDir(rootDir);
+    return cardAssetStorageKey(cardPath, normalizeCardAssetRelPath(relPath));
   } catch {
     return null;
   }
 }
 
-/** 把外部文件导入节点 assets 目录：类型/大小校验 + 重名自动加后缀，返回相对引用。 */
-function _fs_importCardAsset(rootDir, cardPath, sourceAbsPath) {
+/** 把外部文件导入统一存储：类型/大小校验 + 重名自动加后缀，返回相对引用。 */
+async function _fs_importCardAsset(rootDir, cardPath, sourceAbsPath) {
   rootDir = _fs_requireValidWorkDir(rootDir);
   var source = String(sourceAbsPath || '');
   if (!source || !nodeFs.existsSync(source)) throw new Error('源文件不存在');
@@ -575,18 +524,18 @@ function _fs_importCardAsset(rootDir, cardPath, sourceAbsPath) {
   if (!category) throw new Error('不支持的资源类型（仅允许图片/音频/视频）');
   var rule = CARD_ASSET_RULES[category];
   if (stat.size > rule.maxBytes) throw new Error('文件超出大小限制（' + rule.label + '）');
-  var assetsDir = _fs_cardAssetsDir(rootDir, cardPath);
-  _fs_ensureDir(assetsDir);
+  var storage = await getStorageFacade(rootDir);
   var dot = base.lastIndexOf('.');
   var stem = dot > 0 ? base.slice(0, dot) : base;
   var ext = dot > 0 ? base.slice(dot) : '';
   var candidate = base;
   var counter = 2;
-  while (nodeFs.existsSync(nodePath.join(assetsDir, candidate))) {
+  while (await storage.exists(cardAssetStorageKey(cardPath, CARD_ASSET_DIR + '/' + candidate))) {
     candidate = stem + '-' + counter + ext;
     counter += 1;
   }
-  nodeFs.copyFileSync(source, nodePath.join(assetsDir, candidate));
+  await storage.upload(cardAssetStorageKey(cardPath, CARD_ASSET_DIR + '/' + candidate),
+    nodeFs.readFileSync(source));
   return CARD_ASSET_DIR + '/' + candidate;
 }
 
@@ -1417,27 +1366,20 @@ function _fs_rewriteAttachmentRefsInContent(content, refMap) {
 
 // 将一篇文档的附件从源节点复制到目标节点，返回 { 旧ref: 新ref } 映射。
 // 源附件缺失时跳过改写（避免图裂），复制/导入失败也跳过（不阻断移动主流程）。
-function _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, targetCardPath, content) {
+async function _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, targetCardPath, content) {
   var refMap = {};
   var refs = _fs_extractAttachmentRefs(content);
-  refs.forEach(function(ref) {
-    if (refMap[ref]) return;
-    var sourcePath;
-    try {
-      sourcePath = _fs_attachmentRefToPath(rootDir, sourceCardPath, ref);
-    } catch {
-      return;
-    }
-    if (!nodeFs.existsSync(sourcePath)) return;
-    var fileName = nodePath.basename(sourcePath);
+  for (var i = 0; i < refs.length; i++) {
+    var ref = refs[i];
+    if (refMap[ref]) continue;
     var newRef;
     try {
-      newRef = _fs_importAttachment(rootDir, targetCardPath, sourcePath, fileName);
+      newRef = await attachmentService.copyAttachmentToCard(rootDir, sourceCardPath, ref, targetCardPath);
     } catch {
-      return;
+      continue;
     }
     if (newRef) refMap[ref] = newRef;
-  });
+  }
   return refMap;
 }
 
@@ -1446,7 +1388,7 @@ function _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, targetCardPa
 // 策略：先把整棵子树（含附件）写入目标节点，再删除源（进回收站）。
 // 写入失败不影响源数据；删除失败也不影响已写入的目标。
 // 删除源后，再清理源节点中「被移动文档引用、且其他活动文档不再引用」的孤儿附件（进附件回收站，可撤销）。
-function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, targetCardPath) {
+async function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, targetCardPath) {
   rootDir = _fs_requireValidWorkDir(rootDir);
   if (!targetCardPath || !String(targetCardPath).trim()) {
     throw new Error('目标节点不能为空');
@@ -1488,10 +1430,10 @@ function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, targetC
   var attachmentCount = 0;
   var movedAttachmentRefs = {};
 
-  subtreeIds.forEach(function(oldId) {
+  for (const oldId of subtreeIds) {
     var item = sourceManifest.documents[oldId];
     var content = _fs_readTopoDocument(rootDir, sourceCardPath, oldId);
-    var refMap = _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, targetCardPath, content);
+    var refMap = await _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, targetCardPath, content);
     attachmentCount += Object.keys(refMap).length;
     Object.keys(refMap).forEach(function(r) { movedAttachmentRefs[r] = true; });
     if (Object.keys(refMap).length) {
@@ -1522,14 +1464,15 @@ function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, targetC
     if (typeof item.color === 'string' && item.color) newItem.color = item.color;
     targetManifest.documents[newId] = newItem;
     movedItems.push(newItem);
-  });
+  }
 
   // 先提交目标清单，再删除源子树（进回收站，便于撤销/恢复）。
   _fs_writeTopoDocumentManifest(rootDir, targetCardPath, targetManifest);
   _fs_deleteTopoDocument(rootDir, sourceCardPath, documentId);
 
-  // 清理源节点孤儿附件：被移动文档引用、且源节点其他活动文档不再引用的附件，
-  // 移入附件回收站（与文档回收站一致，可撤销）。被共用的附件保留不动。
+  // 清理源节点孤儿附件：被移动文档引用、且源节点其他活动文档不再引用的附件。
+  // 统一抽象下本地驱动走回收站（可撤销），云端驱动是真删；只在源子树删除成功后执行。
+  // 被共用的附件保留不动。
   var attachmentCleaned = 0;
   if (movedAttachmentRefs && Object.keys(movedAttachmentRefs).length) {
     var stillReferenced = {};
@@ -1542,13 +1485,13 @@ function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, targetC
         } catch { /* 忽略：单项读取失败时跳过 */ }
       });
     } catch { /* 忽略：单项读取失败时跳过 */ }
-    Object.keys(movedAttachmentRefs).forEach(function(ref) {
-      if (stillReferenced[ref]) return; // 仍被源节点其他文档引用，保留
+    for (var ref of Object.keys(movedAttachmentRefs)) {
+      if (stillReferenced[ref]) continue; // 仍被源节点其他文档引用，保留
       try {
-        _fs_deleteAttachment(rootDir, sourceCardPath, ref);
+        await attachmentService.deleteAttachment(rootDir, sourceCardPath, ref);
         attachmentCleaned += 1;
       } catch { /* 忽略：此处失败按兜底路径继续 */ }
-    });
+    }
   }
 
   // 只在真的发生冲突改名时改写引用：节点 linkedDocuments 与正文 docLink 都按 docId
@@ -1864,6 +1807,27 @@ const cardService = createCardService({
   requireValidWorkDir: _fs_requireValidWorkDir,
 });
 
+// 可插拔存储装配：配置来自 <workDir>/_config.json 的 storage 段，
+// 启动时按 driver 自动加载适配器；工作区/配置变化时自动热切换。
+configureStorageRuntime({
+  readAppConfig: function(workDir) {
+    try {
+      return _fs_readJsonFile(_fs_appConfigPath(workDir));
+    } catch {
+      return null;
+    }
+  },
+  adapterExtras: function(workDir) {
+    return {
+      trash: {
+        moveToTrash: function(target, metadata) {
+          return trashService.moveToTrash(workDir, target, 'attachments', metadata || {});
+        },
+      },
+    };
+  },
+});
+
 const attachmentService = createAttachmentService({
   attachmentDir: _fs_attachmentDir,
   attachmentDownloadTimeoutMs: ATTACHMENT_DOWNLOAD_TIMEOUT_MS,
@@ -1871,6 +1835,7 @@ const attachmentService = createAttachmentService({
   deleteTrashItem: trashService.deleteTrashItem,
   ensureDir: _fs_ensureDir,
   extFromMime: _fs_extFromMime,
+  getStorage: getStorageFacade,
   listTrashItems: trashService.listTrashItems,
   moveToTrash: trashService.moveToTrash,
   readJsonFile: _fs_readJsonFile,
@@ -1884,7 +1849,6 @@ const attachmentService = createAttachmentService({
   trashPathWithinDir: isPathWithinDirCompat,
   uniqueFilePath: _fs_uniqueFilePath,
   validateAbsolutePath: _fs_validateAbsolutePath,
-  writeAttachmentBuffer: _fs_writeAttachmentBuffer,
 });
 
 const documentService = createDocumentService({
@@ -2197,13 +2161,12 @@ const fileService = {
       return documentService.restoreTrashTopoDocument(rootDir, cardPath, trashName);
     },
 
-    /** CardSpec 媒体资源：校验并返回绝对路径（不存在/越界返回 null），由 main.js 转 file:// URL。 */
-    resolveCardAsset: function(rootDir, cardPath, relPath) {
-      try { return _fs_resolveCardAsset(rootDir, cardPath, relPath) }
-      catch { return null }
+    /** CardSpec 媒体资源：校验并返回统一存储 key（越界返回 null）。 */
+    cardAssetStorageKey: function(rootDir, cardPath, relPath) {
+      return _fs_cardAssetStorageKey(rootDir, cardPath, relPath);
     },
 
-    /** CardSpec 媒体资源：导入外部文件进节点 _docs/assets/，返回相对引用（assets/<name>）。 */
+    /** CardSpec 媒体资源：导入外部文件进统一存储，返回相对引用（assets/<name>）。 */
     importCardAsset: function(rootDir, cardPath, sourceAbsPath) {
       return _fs_importCardAsset(rootDir, cardPath, sourceAbsPath);
     },

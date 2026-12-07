@@ -1122,7 +1122,7 @@ async function main() {
     // ===== 阶段 AC：右侧列表统一视觉语言（标题条 / 紧凑双行 / 语义图标 / 纯色不透明） =====
     const ac = await page.evaluate(() => {
       const rail = [...document.querySelectorAll('button[aria-label]')]
-        .filter((b) => ['文档', '附件', '引用关系'].includes(b.getAttribute('aria-label') || ''))
+        .filter((b) => ['文档', '引用关系'].includes(b.getAttribute('aria-label') || ''))
         .map((b) => ({
           label: b.getAttribute('aria-label'),
           text: (b.textContent || '').trim(),
@@ -1183,8 +1183,9 @@ async function main() {
         rowInfo, bg, legacyGradients, footer: !!footer,
       }
     })
-    check('【阶段 AC】rail 三个页签改为语义图标且保留原 aria-label',
-      ['文档', '附件', '引用关系'].every((label) => ac.rail.some((r) => r.label === label))
+    check('【阶段 AC】rail 两个页签改为语义图标且保留原 aria-label（附件页签已下线）',
+      ['文档', '引用关系'].every((label) => ac.rail.some((r) => r.label === label))
+      && !ac.rail.some((r) => r.label === '附件')
       && ac.rail.every((r) => r.svg > 0 && r.text === ''),
       JSON.stringify(ac.rail))
     check('【阶段 AC】列表有细边框标题条（40px / 计数 / 添加按钮）',

@@ -228,7 +228,7 @@ export interface FSB {
   clearTrashAttachments: (rootDir: string, cardPath: string) => Promise<void>
   openAttachment: (rootDir: string, cardPath: string, attachmentRef: string) => Promise<boolean>
   showAttachmentInFolder: (rootDir: string, cardPath: string, attachmentRef: string) => Promise<boolean>
-  getAttachmentAbsoluteUrl: (rootDir: string, cardPath: string, attachmentRef: string) => Promise<string | null>
+  getAttachmentAbsoluteUrl: (rootDir: string, cardPath: string, attachmentRef: string, canonical?: boolean) => Promise<string | null>
   writeAttachmentBase64: (rootDir: string, cardPath: string, fileName: string, mimeType: string, base64: string) => Promise<string>
   downloadAttachment: (rootDir: string, cardPath: string, url: string, targetFileName?: string) => Promise<string>
   readAttachmentDataUrl: (rootDir: string, cardPath: string, attachmentRef: string) => Promise<string>
@@ -335,8 +335,8 @@ const FSBImpl: FSB = {
     _call('fs:openAttachment', rootDir, cardPath, attachmentRef) as Promise<boolean>,
   showAttachmentInFolder: (rootDir, cardPath, attachmentRef) =>
     _call('fs:showAttachmentInFolder', rootDir, cardPath, attachmentRef) as Promise<boolean>,
-  getAttachmentAbsoluteUrl: (rootDir, cardPath, attachmentRef) =>
-    _call('fs:getAttachmentAbsoluteUrl', rootDir, cardPath, attachmentRef) as Promise<string | null>,
+  getAttachmentAbsoluteUrl: (rootDir, cardPath, attachmentRef, canonical) =>
+    _call('fs:getAttachmentAbsoluteUrl', rootDir, cardPath, attachmentRef, Boolean(canonical)) as Promise<string | null>,
   writeAttachmentBase64: (rootDir, cardPath, fileName, mimeType, base64) =>
     _call('fs:writeAttachmentBase64', rootDir, cardPath, fileName, mimeType, base64) as Promise<string>,
   downloadAttachment: (rootDir, cardPath, url, targetFileName) =>

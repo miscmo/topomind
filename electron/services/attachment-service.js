@@ -1,5 +1,7 @@
 import nodeFs from 'fs';
 import nodePath from 'path';
+import { normalizeStorageKey, storageKeyFromAttachmentRef } from './storage/storage-key.js';
+import { isStorageError, StorageErrorCode, storageError } from './storage/storage-error.js';
 
 const REMOTE_IMAGE_ACCEPT = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
 
@@ -19,48 +21,94 @@ export function createAttachmentService(deps) {
     attachmentDir,
     attachmentRefToPath,
     deleteTrashItem,
-    ensureDir,
     extFromMime,
     listTrashItems,
-    moveToTrash,
     readJsonFile,
     requireAttachmentSize,
     requirePublicHttpUrl,
     requireSafeOpenAttachment,
     requireValidWorkDir,
-    resolveKbsPath,
     safeFileName,
     shell,
-    uniqueFilePath,
-    writeAttachmentBuffer,
     validateAbsolutePath,
     trashPathWithinDir,
+    // 统一存储门面提供者：(rootDir) => Promise<StorageFacade>。
+    // 业务层只通过它调统一能力，不接触任何云 SDK 或底层路径拼接。
+    getStorage,
   } = deps;
 
+  function requireStorage(rootDir) {
+    if (typeof getStorage !== 'function') {
+      throw new Error('未装配可插拔存储门面');
+    }
+    return getStorage(rootDir);
+  }
+
+  /** 业务引用 `_attach/<name>` + 节点作用域 → 平台无关 key；唯一拼装入口。 */
+  function keyFor(cardPath, attachmentRef) {
+    return storageKeyFromAttachmentRef(cardPath, attachmentRef);
+  }
+
+  function attachmentPrefix(cardPath) {
+    return keyFor(cardPath, '_attach');
+  }
+
+  /** 冲突时按 `_fs_uniqueFilePath` 相同的 base-1.ext 规则生成唯一引用。 */
+  async function uploadUnique(storage, cardPath, fileName, buffer) {
+    var safeName = safeFileName(fileName);
+    var dot = safeName.lastIndexOf('.');
+    var base = dot > 0 ? safeName.slice(0, dot) : safeName;
+    var ext = dot > 0 ? safeName.slice(dot) : '';
+    var candidate = safeName;
+    var index = 1;
+    while (await storage.exists(keyFor(cardPath, '_attach/' + candidate))) {
+      candidate = base + '-' + index + ext;
+      index += 1;
+    }
+    await storage.upload(keyFor(cardPath, '_attach/' + candidate), buffer);
+    return '_attach/' + candidate;
+  }
+
   return {
-    listAttachments(rootDir, cardPath) {
+    /** 跨节点移动文档时复制附件：只经统一抽象，返回目标节点的相对引用；源不存在返回空串。 */
+    async copyAttachmentToCard(rootDir, sourceCardPath, attachmentRef, targetCardPath) {
       rootDir = requireValidWorkDir(rootDir);
-      var cardDir = cardPath === '__ROOT__' ? rootDir : resolveKbsPath(rootDir, cardPath);
-      var attachDir = nodePath.join(cardDir, '_attach');
-      if (!nodeFs.existsSync(attachDir)) return [];
-      return nodeFs.readdirSync(attachDir, { withFileTypes: true })
-        .filter(function(entry) { return entry.isFile(); })
-        .map(function(entry) {
-          var ext = nodePath.extname(entry.name).slice(1).toLowerCase();
-          var isImage = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
-          var stat = nodeFs.statSync(nodePath.join(attachDir, entry.name));
+      var storage = await requireStorage(rootDir);
+      var buffer;
+      try {
+        buffer = await storage.download(keyFor(sourceCardPath, attachmentRef));
+      } catch (error) {
+        if (isStorageError(error) && error.code === StorageErrorCode.NOT_FOUND) return '';
+        throw error;
+      }
+      return uploadUnique(storage, targetCardPath,
+        nodePath.basename(normalizeStorageKey(attachmentRef)), buffer);
+    },
+
+    async listAttachments(rootDir, cardPath) {
+      rootDir = requireValidWorkDir(rootDir);
+      var storage = await requireStorage(rootDir);
+      var prefix = attachmentPrefix(cardPath);
+      var items = await storage.list(prefix);
+      return items
+        .filter(function(item) { return item.key.startsWith(prefix + '/'); })
+        .map(function(item) {
+          var name = item.key.slice(prefix.length + 1);
+          if (!name || name.indexOf('/') >= 0) return null;
+          var ext = nodePath.extname(name).slice(1).toLowerCase();
           return {
-            name: entry.name,
-            path: '_attach/' + entry.name,
-            isImage: isImage,
-            size: stat.size,
-            mtime: stat.mtimeMs
+            name: name,
+            path: '_attach/' + name,
+            isImage: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'].includes(ext),
+            size: item.size,
+            mtime: item.lastModified
           };
         })
+        .filter(Boolean)
         .sort(function(a, b) { return b.mtime - a.mtime; });
     },
 
-    importAttachment(rootDir, cardPath, sourceFilePath, targetFileName) {
+    async importAttachment(rootDir, cardPath, sourceFilePath, targetFileName) {
       rootDir = requireValidWorkDir(rootDir);
       var sourcePath = validateAbsolutePath(sourceFilePath);
       if (!nodeFs.existsSync(sourcePath)) {
@@ -75,17 +123,22 @@ export function createAttachmentService(deps) {
       }
       requireAttachmentSize(stat.size);
       var fileName = targetFileName || nodePath.basename(sourcePath);
-      var cardDir = cardPath === '__ROOT__' ? rootDir : resolveKbsPath(rootDir, cardPath);
-      var attachDir = nodePath.join(cardDir, '_attach');
-      ensureDir(attachDir);
-      var target = uniqueFilePath(attachDir, fileName);
-      nodeFs.copyFileSync(sourcePath, target);
-      return '_attach/' + nodePath.basename(target);
+      var storage = await requireStorage(rootDir);
+      return uploadUnique(storage, cardPath, fileName, nodeFs.readFileSync(sourcePath));
     },
 
-    deleteAttachment(rootDir, cardPath, attachmentName) {
-      var filePath = attachmentRefToPath(rootDir, cardPath, attachmentName);
-      moveToTrash(requireValidWorkDir(rootDir), filePath, 'attachments', { cardPath: cardPath || '' });
+    async deleteAttachment(rootDir, cardPath, attachmentName) {
+      rootDir = requireValidWorkDir(rootDir);
+      var storage = await requireStorage(rootDir);
+      var key = keyFor(cardPath, attachmentName);
+      try {
+        await storage.callExtension('trash', 'moveToTrash', key, { cardPath: cardPath || '' });
+      } catch (error) {
+        if (!isStorageError(error) || error.code !== StorageErrorCode.UNSUPPORTED) throw error;
+        // 云端驱动没有本地回收站，退化为统一删除能力。
+        await storage.remove(key);
+      }
+      storage.invalidate(key);
     },
 
     listTrashAttachments(rootDir, cardPath) {
@@ -97,7 +150,7 @@ export function createAttachmentService(deps) {
       });
     },
 
-    restoreTrashAttachment(rootDir, cardPath, trashName) {
+    async restoreTrashAttachment(rootDir, cardPath, trashName) {
       rootDir = requireValidWorkDir(rootDir);
       var safeTrashName = nodePath.basename(String(trashName || '').trim());
       var trashDir = nodePath.join(rootDir, '.trash', 'attachments');
@@ -129,14 +182,13 @@ export function createAttachmentService(deps) {
       }
 
       var fileName = safeFileName(meta.originalName || safeTrashName);
-      ensureDir(attachDir);
-      var target = uniqueFilePath(attachDir, fileName);
-      nodeFs.copyFileSync(source, target);
+      var storage = await requireStorage(rootDir);
+      var restored = await uploadUnique(storage, cardPath, fileName, nodeFs.readFileSync(source));
       try {
         if (nodeFs.existsSync(source)) nodeFs.rmSync(source, { force: true });
         if (nodeFs.existsSync(source + '.trash.json')) nodeFs.rmSync(source + '.trash.json', { force: true });
       } catch { /* 忽略：清理失败不影响主流程 */ }
-      return '_attach/' + nodePath.basename(target);
+      return restored;
     },
 
     clearTrashAttachments(rootDir, cardPath) {
@@ -153,6 +205,11 @@ export function createAttachmentService(deps) {
     },
 
     async openAttachment(rootDir, cardPath, attachmentRef) {
+      var storage = await requireStorage(rootDir);
+      var info = await storage.describeKey(keyFor(cardPath, attachmentRef));
+      if (info.driver !== 'local') {
+        throw storageError(StorageErrorCode.UNSUPPORTED, '云端附件不支持用系统程序直接打开');
+      }
       var filePath = attachmentRefToPath(rootDir, cardPath, attachmentRef);
       if (!nodeFs.existsSync(filePath)) return false;
       requireSafeOpenAttachment(filePath);
@@ -161,19 +218,25 @@ export function createAttachmentService(deps) {
     },
 
     async showAttachmentInFolder(rootDir, cardPath, attachmentRef) {
+      var storage = await requireStorage(rootDir);
+      var info = await storage.describeKey(keyFor(cardPath, attachmentRef));
+      if (info.driver !== 'local') {
+        throw storageError(StorageErrorCode.UNSUPPORTED, '云端附件没有本地文件夹');
+      }
       var filePath = attachmentRefToPath(rootDir, cardPath, attachmentRef);
       if (!nodeFs.existsSync(filePath)) return false;
       shell.showItemInFolder(filePath);
       return true;
     },
 
-    writeAttachmentBase64(rootDir, cardPath, fileName, mimeType, base64) {
+    async writeAttachmentBase64(rootDir, cardPath, fileName, mimeType, base64) {
       var ext = extFromMime(mimeType);
       var safeName = safeFileName(fileName || ('image.' + ext));
       if (safeName.indexOf('.') < 0) safeName += '.' + ext;
       var buffer = Buffer.from(String(base64 || ''), 'base64');
       requireAttachmentSize(buffer.length);
-      return writeAttachmentBuffer(rootDir, cardPath, safeName, buffer);
+      var storage = await requireStorage(rootDir);
+      return uploadUnique(storage, cardPath, safeName, buffer);
     },
 
     async downloadAttachment(rootDir, cardPath, url, targetFileName) {
@@ -220,17 +283,24 @@ export function createAttachmentService(deps) {
           requireAttachmentSize(buffer.length);
         }
         
-        return writeAttachmentBuffer(rootDir, cardPath, fileName, buffer);
+        var storage = await requireStorage(rootDir);
+        return await uploadUnique(storage, cardPath, fileName, buffer);
       } finally {
         clearTimeout(timeout);
       }
     },
 
-    readAttachmentDataUrl(rootDir, cardPath, attachmentRef) {
-      var filePath = attachmentRefToPath(rootDir, cardPath, attachmentRef);
-      if (!nodeFs.existsSync(filePath)) return '';
-      requireAttachmentSize(nodeFs.statSync(filePath).size);
-      var ext = nodePath.extname(filePath).slice(1).toLowerCase();
+    async readAttachmentDataUrl(rootDir, cardPath, attachmentRef) {
+      var storage = await requireStorage(rootDir);
+      var buffer;
+      try {
+        buffer = await storage.download(keyFor(cardPath, attachmentRef));
+      } catch (error) {
+        if (isStorageError(error) && error.code === StorageErrorCode.NOT_FOUND) return '';
+        throw error;
+      }
+      requireAttachmentSize(buffer.length);
+      var ext = nodePath.extname(normalizeStorageKey(attachmentRef)).slice(1).toLowerCase();
       var mimeMap = {
         jpg: 'image/jpeg',
         jpeg: 'image/jpeg',
@@ -241,7 +311,7 @@ export function createAttachmentService(deps) {
         bmp: 'image/bmp',
       };
       var mimeType = mimeMap[ext] || 'application/octet-stream';
-      return 'data:' + mimeType + ';base64,' + nodeFs.readFileSync(filePath).toString('base64');
+      return 'data:' + mimeType + ';base64,' + buffer.toString('base64');
     },
   };
 }

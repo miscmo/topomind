@@ -16,6 +16,26 @@ const SmartDocumentEditor = lazy(() => import('../SmartDocumentEditor/SmartDocum
 const MindMapDocumentEditor = lazy(() => import('../MindMapDocumentEditor/MindMapDocumentEditor').then(m => ({ default: m.MindMapDocumentEditor })))
 const ExcalidrawDocumentEditor = lazy(() => import('../ExcalidrawDocument/ExcalidrawDocumentEditor').then(m => ({ default: m.ExcalidrawDocumentEditor })))
 
+// 对象存储返回的签名 URL 会过期，本地缓存默认给的是稳定的 local-file:// 地址。
+// 对 http(s) 地址设软 TTL 并低频巡检，过期的缓存项删掉后会自动走 missingAttachmentRefs 重解析。
+const SIGNED_URL_REFRESH_MS = 5 * 60 * 1000
+const URL_REFRESH_CHECK_MS = 60 * 1000
+
+function pruneExpiredAttachmentUrls(cache: Map<string, string>, cachedAt: Map<string, number>): boolean {
+  const now = Date.now()
+  let pruned = false
+  for (const [ref, url] of cache) {
+    if (!/^https?:\/\//i.test(url)) continue
+    const at = cachedAt.get(ref)
+    if (at === undefined || now - at >= SIGNED_URL_REFRESH_MS) {
+      cache.delete(ref)
+      cachedAt.delete(ref)
+      pruned = true
+    }
+  }
+  return pruned
+}
+
 function parseJsonValue(value: unknown) {
   if (value && typeof value === 'object') return value
   if (!value) return null
@@ -229,6 +249,7 @@ function SmartDocumentAdapter({
   const editorInstanceKey = `${documentInstanceKey}#r${externalRevision}`
   const resolvedDocId = documentId || externalDocId
   const attachmentUrlCacheRef = React.useRef<Map<string, string>>(new Map())
+  const attachmentUrlCachedAtRef = React.useRef<Map<string, number>>(new Map())
   const knownAttachmentNamesRef = React.useRef<Set<string>>(new Set())
   const [attachmentRuntimeVersion, setAttachmentRuntimeVersion] = React.useState(0)
 
@@ -256,6 +277,7 @@ function SmartDocumentAdapter({
 
   React.useEffect(() => {
     attachmentUrlCacheRef.current = new Map()
+    attachmentUrlCachedAtRef.current = new Map()
     knownAttachmentNamesRef.current = new Set()
     setAttachmentRuntimeVersion((version) => version + 1)
 
@@ -274,6 +296,21 @@ function SmartDocumentAdapter({
       cancelled = true
     }
   }, [attachmentCardPath, store])
+
+  const expireStaleUrls = React.useCallback(() => {
+    if (pruneExpiredAttachmentUrls(attachmentUrlCacheRef.current, attachmentUrlCachedAtRef.current)) {
+      setAttachmentRuntimeVersion((version) => version + 1)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    const timer = window.setInterval(expireStaleUrls, URL_REFRESH_CHECK_MS)
+    return () => window.clearInterval(timer)
+  }, [expireStaleUrls])
+
+  React.useEffect(() => {
+    expireStaleUrls()
+  }, [attachmentRuntimeVersion, persistedValue, expireStaleUrls])
 
   const { runtimeValue, missingAttachmentRefs } = React.useMemo(() => {
     return buildSmartDocumentRuntimeValue(
@@ -297,6 +334,7 @@ function SmartDocumentAdapter({
         const url = await store.getAttachmentAbsoluteUrl(attachmentCardPath, attachmentRef)
         if (!url || cancelled) return false
         attachmentUrlCacheRef.current.set(attachmentRef, url)
+        attachmentUrlCachedAtRef.current.set(attachmentRef, Date.now())
         knownAttachmentNamesRef.current.add(getAttachmentFileNameFromRef(attachmentRef))
         return true
       })
@@ -333,6 +371,7 @@ function SmartDocumentAdapter({
     if (!url) throw new Error('附件写入成功，但无法生成访问地址')
     const name = getAttachmentFileNameFromRef(attachmentRef)
     attachmentUrlCacheRef.current.set(attachmentRef, url)
+    attachmentUrlCachedAtRef.current.set(attachmentRef, Date.now())
     knownAttachmentNamesRef.current.add(name)
     setAttachmentRuntimeVersion((version) => version + 1)
     return {
@@ -386,6 +425,7 @@ function SmartDocumentAdapter({
     if (!canDeriveAttachmentRefFromUrl(url) && !/^_attach[\\/]/i.test(url)) return url
 
     const attachmentRef = normalizeAttachmentRef(url)
+    pruneExpiredAttachmentUrls(attachmentUrlCacheRef.current, attachmentUrlCachedAtRef.current)
     const cachedUrl = attachmentUrlCacheRef.current.get(attachmentRef)
     if (cachedUrl) return cachedUrl
 
@@ -393,6 +433,7 @@ function SmartDocumentAdapter({
     if (!resolvedUrl) return url
 
     attachmentUrlCacheRef.current.set(attachmentRef, resolvedUrl)
+    attachmentUrlCachedAtRef.current.set(attachmentRef, Date.now())
     knownAttachmentNamesRef.current.add(getAttachmentFileNameFromRef(attachmentRef))
     return resolvedUrl
   }, [attachmentCardPath, store])

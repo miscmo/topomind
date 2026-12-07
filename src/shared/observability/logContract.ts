@@ -251,7 +251,6 @@ export const LEGACY_MODULE_MAP: Readonly<Record<string, LogModuleId>> = Object.f
   useEdgeActions: 'graph', useNodeMoveToRoom: 'graph', useGraphRoomLoader: 'graph',
   DetailPanel: 'document', DocumentWorkspaceLayout: 'document',
   SaveCoordinator: 'document', Document: 'document',
-  AttachmentsTab: 'attachment',
   Store: 'store', FSB: 'store', Storage: 'store',
   Performance: 'performance',
   TabBar: 'ui', Breadcrumb: 'ui', RoomHistory: 'ui', Sidebar: 'ui',

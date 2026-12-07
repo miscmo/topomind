@@ -44,7 +44,7 @@ import type { FSBDocumentCandidate } from '../../../core/fs-backend'
 import { getEditorTopInset } from './smartDocumentUtils'
 import { buildHeadingNumberStyles, isSameHeadingNumbering } from './headingNumbering'
 import { buildEditorLayoutVars, normalizeEditorLayout } from './editorLayout'
-import { getAttachmentFileNameFromRef, getAttachmentRefFromBlockProps } from './attachmentPath'
+import { getAttachmentRefFromBlockProps } from './attachmentPath'
 
 import 'katex/dist/katex.min.css'
 import '@blocknote/mantine/style.css'
@@ -67,13 +67,14 @@ type ImagePreviewState = {
 }
 
 /**
- * 附件文件名 tooltip：hover 图片/附件块停稳后锚定显示，纯信息、不可交互，
- * portal 到 body 不进 ProseMirror DOM。附件默认都在当前节点目录内，引用里的
- * 目录段对用户没有意义，因此只保留文件名。
+ * 附件地址 tooltip：hover 图片/附件块停稳后锚定显示，纯信息、不可交互，
+ * portal 到 body 不进 ProseMirror DOM。展示的是云端对象的规范 https 地址
+ * （已去掉签名参数，避免把 q-ak 等密钥标识显示在界面上）；拿不到时降级为
+ * 文档里持久化的相对引用。
  */
 type AttachmentPathMenuState = {
   blockId: string
-  fileName: string
+  url: string
   top: number
   left: number
 }
@@ -267,11 +268,13 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   const [linkMenu, setLinkMenu] = useState<{ href: string; top: number; left: number } | null>(null)
   const linkMenuRef = useRef<HTMLDivElement>(null)
   const lastLinkMenuOpenRef = useRef<{ t: number; href: string } | null>(null)
-  // 附件文件名 tooltip：hover 图片/附件块停稳后弹出。ref 与 state 同步，供 DOM
+  // 附件地址 tooltip：hover 图片/附件块停稳后弹出。ref 与 state 同步，供 DOM
   // 事件回调读取当前归属（事件监听只注册一次，不能依赖闭包里的 state）。
   const [attachmentPathMenu, setAttachmentPathMenu] = useState<AttachmentPathMenuState | null>(null)
   const attachmentPathMenuRef = useRef<AttachmentPathMenuState | null>(null)
   attachmentPathMenuRef.current = attachmentPathMenu
+  // 地址是异步取的：鼠标移开 / 切到别的块时递增，挂起的请求据此自行作废。
+  const attachmentUrlRequestRef = useRef(0)
   // hover-intent：鼠标停在图片/附件块上一小会儿才弹提示，划过不弹。
   const attachmentPathOpenTimerRef = useRef<number | null>(null)
   const pendingAttachmentBlockRef = useRef<string | null>(null)
@@ -421,6 +424,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   // 也不需要浮层内 mousedown 白名单——pointer-events:none 让鼠标事件直接穿透。
   const closeAttachmentPathMenu = useCallback(() => {
     cancelAttachmentPathOpen()
+    attachmentUrlRequestRef.current += 1
     setAttachmentPathMenu(null)
   }, [cancelAttachmentPathOpen])
 
@@ -447,24 +451,32 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     const name = typeof props.name === 'string' ? props.name : null
     const attachmentRef = getAttachmentRefFromBlockProps(props, name ? new Set([name]) : new Set<string>())
     if (!attachmentRef) return
-    // 附件默认都在当前节点目录内，目录段是冗余信息：只展示文件名。
-    const fileName = getAttachmentFileNameFromRef(attachmentRef)
+    // 规范 https 地址在主进程侧由 COS 适配器生成（不含签名参数）；取不到时
+    // 降级为文档里持久化的相对引用，保证 tooltip 不会空白。
+    const requestId = ++attachmentUrlRequestRef.current
+    void (async () => {
+      let url = attachmentRef
+      if (attachmentCardPath) {
+        const canonical = await storage.getAttachmentAbsoluteUrl(attachmentCardPath, attachmentRef, true)
+        if (canonical) url = canonical
+      }
+      if (requestId !== attachmentUrlRequestRef.current) return
 
-    // tooltip 固定在图片块正下方居中：块上方是媒体块选中后的对齐工具条区域，
-    // 放上面会与之重叠。下方空间不足时把提示夹在视口内（仍贴着图片下沿），
-    // 不再翻回上方。水平用 translate(-50%) 居中，按最大半宽做视口夹取，
-    // 不依赖固定的 340×168 估算（旧操作面板尺寸会让小提示飘得很远）。
-    const rect = container.getBoundingClientRect()
-    const maxHalfWidth = 140  // 与 .tm-attachment-tooltip 的 max-w-[280px] 对应
-    const margin = 8
-    const tipHeight = 28
-    const minLeft = margin + maxHalfWidth
-    const maxLeft = Math.max(minLeft, window.innerWidth - margin - maxHalfWidth)
-    const left = Math.max(minLeft, Math.min(rect.left + rect.width / 2, maxLeft))
-    const maxTop = Math.max(margin, window.innerHeight - tipHeight - margin)
-    const top = Math.max(margin, Math.min(rect.bottom + 6, maxTop))
-    setAttachmentPathMenu({ blockId, fileName, top, left })
-  }, [editor, cancelAttachmentPathOpen])
+      // tooltip 固定在图片块正下方居中：块上方是媒体块选中后的对齐工具条区域，
+      // 放上面会与之重叠。下方空间不足时把提示夹在视口内（仍贴着图片下沿），
+      // 不再翻回上方。水平用 translate(-50%) 居中，按最大半宽做视口夹取。
+      const rect = container.getBoundingClientRect()
+      const maxHalfWidth = 230  // 与 tooltip 的 max-w-[460px] 对应
+      const margin = 8
+      const tipHeight = 64      // 长 URL 允许折行后的估算高度
+      const minLeft = margin + maxHalfWidth
+      const maxLeft = Math.max(minLeft, window.innerWidth - margin - maxHalfWidth)
+      const left = Math.max(minLeft, Math.min(rect.left + rect.width / 2, maxLeft))
+      const maxTop = Math.max(margin, window.innerHeight - tipHeight - margin)
+      const top = Math.max(margin, Math.min(rect.bottom + 6, maxTop))
+      setAttachmentPathMenu({ blockId, url, top, left })
+    })()
+  }, [editor, cancelAttachmentPathOpen, attachmentCardPath, storage])
   // 供 hover-intent 定时器回调取用（定义顺序在上，随渲染同步为最新闭包）。
   openAttachmentPathMenuRef.current = openAttachmentPathMenu
 
@@ -1488,7 +1500,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       ) : null}
       {attachmentPathMenu && typeof document !== 'undefined' ? createPortal(
         <div
-          className="tm-attachment-tooltip tm-fade-enter pointer-events-none fixed z-[1400] flex max-w-[280px] items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5 shadow-[var(--shadow-lg)]"
+          className="tm-attachment-tooltip tm-fade-enter pointer-events-none fixed z-[1400] flex max-w-[460px] items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5 shadow-[var(--shadow-lg)]"
           style={{
             top: attachmentPathMenu.top,
             left: attachmentPathMenu.left,
@@ -1497,8 +1509,8 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
           role="tooltip"
         >
           <Paperclip className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />
-          <span className="min-w-0 truncate text-[11.5px] font-medium leading-[1.4] text-[var(--color-text-primary)]">
-            {attachmentPathMenu.fileName}
+          <span className="min-w-0 whitespace-normal break-all text-[11.5px] font-medium leading-[1.4] text-[var(--color-text-primary)]">
+            {attachmentPathMenu.url}
           </span>
         </div>,
         document.body,

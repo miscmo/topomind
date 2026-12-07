@@ -272,8 +272,8 @@ export function createStore(backend: StorageBackend) {
     async openAttachment(cardPath: string, attachmentRef: string) {
       try { return await backend.openAttachment(cardPath, attachmentRef) } catch (e) { logger.catch('Store.openAttachment', `打开附件失败: ${cardPath}/${attachmentRef}`, e); throw e }
     },
-    async getAttachmentAbsoluteUrl(cardPath: string, attachmentRef: string) {
-      try { return await backend.getAttachmentAbsoluteUrl(cardPath, attachmentRef) } catch (e) { logger.catch('Store.getAttachmentAbsoluteUrl', `获取附件URL失败: ${cardPath}/${attachmentRef}`, e); return null }
+    async getAttachmentAbsoluteUrl(cardPath: string, attachmentRef: string, canonical?: boolean) {
+      try { return await backend.getAttachmentAbsoluteUrl(cardPath, attachmentRef, canonical) } catch (e) { logger.catch('Store.getAttachmentAbsoluteUrl', `获取附件URL失败: ${cardPath}/${attachmentRef}`, e); return null }
     },
     async writeAttachmentBase64(cardPath: string, fileName: string, mimeType: string, base64: string) {
       try { return await backend.writeAttachmentBase64(cardPath, fileName, mimeType, base64) } catch (e) { logger.catch('Store.writeAttachmentBase64', `写入附件失败: ${cardPath}/${fileName}`, e); throw e }

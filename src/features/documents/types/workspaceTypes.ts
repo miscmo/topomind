@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 export type DocumentType = 'detail' | 'card' | 'canvas'
-export type DetailSidebarTab = 'documents' | 'attachments' | 'backlinks'
+export type DetailSidebarTab = 'documents' | 'backlinks'
 export type DocumentSaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
 
 export interface TocItem {
@@ -31,7 +31,6 @@ export interface DocumentWorkspaceLayoutProps {
   onChange: (value: unknown) => void
   onSave: () => Promise<void> | void
   onCancel?: () => void
-  attachmentCardPath: string | null
   documentType: DocumentType
   detailSidebarCollapsed?: boolean
   detailSidebarFloating?: boolean

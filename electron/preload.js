@@ -35,6 +35,9 @@ const ALLOWED_CHANNELS = new Set([
   'log:clearBuffer', 'log:getAvailableDates', 'log:getLogDir', 'log:export',
   // P3：一键诊断包（主进程二次脱敏 + 双目录汇总后返回 JSON 字符串）
   'log:exportBundle',
+  // 可插拔存储：非敏感配置 / 主进程凭证库；密钥只单向写入主进程
+  'storage:config:get', 'storage:config:save', 'storage:credentials:unlock',
+  'storage:credentials:clear', 'storage:test',
   // AI（P0）：配置 / 密钥；密钥只在主进程解密
   'ai:config:get', 'ai:config:save',
   // AI（S1）：智能体定义读 / 写，独立 agents.json，不含任何连接配置

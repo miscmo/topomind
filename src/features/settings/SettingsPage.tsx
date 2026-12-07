@@ -28,6 +28,7 @@ import { useLayoutStore } from '@/stores/layoutStore'
 import { useThemeStore, LIGHT_THEME, DARK_THEME } from '@/stores/themeStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
+import StorageSettingsSection from './StorageSettingsSection'
 import { HOST_VIEW_IDS } from '@/features/layout/NavRail/navModel'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
@@ -145,6 +146,8 @@ export default memo(function SettingsPage() {
             </button>
           </div>
         </div>
+
+        <StorageSettingsSection />
 
         {/* AI 相关配置已整体迁出全局设置页：入口在画布页左栏 AI Agent 页顶部齿轮按钮。
             与「画布设置」同口径，这里只提供可发现性 + 一键跳回，不渲染第二份控件。 */}

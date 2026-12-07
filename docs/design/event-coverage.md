@@ -16,10 +16,10 @@
 | 指标 | 数值 |
 | ---- | ---- |
 | 事件总数 | 106 |
-| 已接入（静态引用） | 102 |
-| 保留未启用（有书面理由） | 4 |
+| 已接入（静态引用） | 99 |
+| 保留未启用（有书面理由） | 7 |
 | 仅登记待核对（缺口） | 0 |
-| 多产生点事件（需核对） | 51 |
+| 多产生点事件（需核对） | 49 |
 
 ## error
 
@@ -84,7 +84,7 @@
 | `perf.detail_read` | 性能 · 详情文档读取 | metric | per-event | 1 | 已接入 | 2 | 1 处：`src/features/right-panel/model/useDetailDocumentSession.ts` |
 | `perf.detail_save` | 性能 · 详情文档保存 | metric | per-event | 0.2 | 已接入 | 2 | 1 处：`src/features/right-panel/model/useDetailDocumentSession.ts` |
 | `perf.document_export` | 性能 · 导出文档 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/features/right-panel/model/useDetailDocuments.ts` |
-| `perf.attachment_upload` | 性能 · 上传附件 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/features/documents/components/Layout/AttachmentsTab.tsx` |
+| `perf.attachment_upload` | 性能 · 上传附件 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/core/performance-log.ts` |
 | `perf.kb_import` | 性能 · 导入知识库 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/features/kb/model/useHomeImportKB.ts` |
 | `perf.document_search` | 性能 · 文档检索 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/documents/unifiedTree/useUnifiedTreeSearch.ts` |
 | `perf.document_relations` | 性能 · 引用关系查询 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDocumentRelations.ts` |
@@ -136,9 +136,9 @@
 | `document.move` | 移动文档 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/right-panel/model/useDetailDocuments.ts` |
 | `document.style_update` | 修改文档样式 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDetailDocuments.ts` |
 | `document.export` | 导出文档 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDetailDocuments.ts` |
-| `attachment.upload` | 上传附件 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/documents/components/Layout/AttachmentsTab.tsx` |
-| `attachment.delete` | 删除附件 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/documents/components/Layout/AttachmentsTab.tsx` |
-| `attachment.open` | 打开附件 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 1 处：`src/features/documents/components/Layout/AttachmentsTab.tsx` |
+| `attachment.upload` | 上传附件 | intent | per-interaction | 1 | 保留未启用 | 0 | 2026-12-07 右侧「附件列表」面板整体下线，唯一产生点 `AttachmentsTab` 已删除；编辑器内拖入 / 粘贴图片走文档写入链路，不再单独上报该意图事件。事件 id 保留仅为归一化历史日志 |
+| `attachment.delete` | 删除附件 | intent | per-interaction | 1 | 保留未启用 | 0 | 2026-12-07 右侧「附件列表」面板整体下线，删除入口随之移除；云端附件目前不再提供 UI 删除。事件 id 保留仅为归一化历史日志 |
+| `attachment.open` | 打开附件 | intent | per-interaction | 1 | 保留未启用 | 0 | 2026-12-07 右侧「附件列表」面板整体下线，「用系统程序打开 / 在文件夹中显示」入口随之移除（COS 驱动下本就返回 UNSUPPORTED）。事件 id 保留仅为归一化历史日志 |
 | `user.command` | 执行命令 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/application/commands/commandRegistry.ts` |
 | `user.document_open` | 打开文档 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 1 处：`src/features/right-panel/components/DetailTab/DetailPanel.tsx` |
 | `user.node_click` | 点击节点 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/graphEventHandlers.ts` |
@@ -149,7 +149,7 @@
 
 ## 结论
 
-- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：106 个事件中 102 个有产生点、4 个书面保留、0 个待核对。
+- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：106 个事件中 99 个有产生点、7 个书面保留、0 个待核对。
 - 当前没有「仅登记待核对」项；目录中的每个事件要么有产生点，要么有明文的保留理由。
 - 运行时是否真的每条事件都会产生，仍需 P2 的拦截行为用例（C10）与人工按上表逐项走查共同证明；本表不冒充运行时覆盖率。
 - 新增事件只需登记到 `LOG_ACTIONS` / `PERFORMANCE_METRIC_SPECS`，重新运行 `npm run gen:events && npm run gen:coverage` 即可同步类型、分类产物与本表。

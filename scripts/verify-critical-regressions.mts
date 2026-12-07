@@ -8372,13 +8372,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 {
   const read37 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
   const [
-    panelList37, sidebar37, linked37, attachments37, relations37,
+    panelList37, sidebar37, linked37, relations37,
     node37, inlineEdit37, layout37, detailPanel37, tokens37,
   ] = await Promise.all([
     read37('../src/shared/ui/panelList.tsx'),
     read37('../src/features/documents/DocumentSidebar.tsx'),
     read37('../src/features/right-panel/components/DetailTab/LinkedDocumentList.tsx'),
-    read37('../src/features/documents/components/Layout/AttachmentsTab.tsx'),
     read37('../src/features/right-panel/components/DetailTab/DocumentRelationPanel.tsx'),
     read37('../src/features/documents/components/DocumentNode.tsx'),
     read37('../src/features/documents/components/DocumentInlineEdit.tsx'),
@@ -8394,7 +8393,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && ['header', 'body', 'row', 'rowMeta', 'badge', 'footer', 'addButton', 'icon'].every((key) => has37(panelList37, `  ${key}:`)),
   '【P0】面板列表视觉语言必须有唯一常量源')
   for (const [name, source] of [
-    ['文档侧栏', sidebar37], ['关联文档列表', linked37], ['附件列表', attachments37],
+    ['文档侧栏', sidebar37], ['关联文档列表', linked37],
     ['引用关系列表', relations37], ['文档树节点', node37], ['行内编辑', inlineEdit37],
   ] as const) {
     assert.ok(has37(source, 'PANEL_LIST'), `【P0】${name}必须复用 PANEL_LIST，禁止自带一套样式`)
@@ -8405,7 +8404,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(usedVars37.length >= 8, '【P0】视觉常量应覆盖标题/行/徽章等色板')
   assert.deepEqual(usedVars37.filter((v) => !has37(tokens37, `--${v}:`)), [],
     '【P0】视觉常量只能用 tokens.css 里真实定义过的颜色变量')
-  const styled37 = [panelList37, sidebar37, linked37, attachments37, relations37, node37, layout37, detailPanel37]
+  const styled37 = [panelList37, sidebar37, linked37, relations37, node37, layout37, detailPanel37]
   assert.ok(styled37.every((s) => !has37(s, '--color-background-primary')),
     '【P0】禁回灌未定义的 --color-background-primary（背景会变透明）')
   assert.ok(has37(layout37, 'bg-[var(--color-surface)]')
@@ -8414,14 +8413,15 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【P0】侧栏 / 详情面板必须是纯 surface 背景，去掉旧渐变')
 
   // 3) rail 由汉字按钮换成语义图标，但原有稳定选择器与诊断属性必须保留。
+  // 附件列表页签已下线，rail 只剩「文档 / 引用关系」两个语义图标。
   assert.ok(has37(layout37, '<FileText className="h-4 w-4" />')
-    && has37(layout37, '<Paperclip className="h-4 w-4" />')
     && has37(layout37, '<Link2 className="h-4 w-4" />')
+    && !has37(layout37, '<Paperclip className="h-4 w-4" />')
     && has37(layout37, 'data-tm-backlinks-rail=""')
     && !/>\s*文\s*<\/button>/.test(layout37)
     && !/>\s*附\s*<\/button>/.test(layout37)
     && !/>\s*引\s*<\/button>/.test(layout37),
-  '【P0】rail 三个页签用语义图标而非「文/附/引」汉字，且保留 data-tm-backlinks-rail')
+  '【P0】rail 两个页签用语义图标而非「文/引」汉字，且保留 data-tm-backlinks-rail')
   assert.ok(!has37(sidebar37, '📄') && has37(sidebar37, 'title="还没有文档"'),
     '【P0】文档空态去掉 emoji，改用统一 EmptyState')
 
@@ -8429,9 +8429,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(has37(linked37, '来源：') && has37(linked37, 'PANEL_LIST.rowMeta')
     && has37(linked37, 'PANEL_LIST.badge') && has37(linked37, '回收站') && has37(linked37, '已删除'),
   '【P0】关联文档行必须有第二行来源与状态徽章')
-  assert.ok(has37(attachments37, 'PANEL_LIST.rowMeta') && has37(attachments37, 'KB · ')
-    && has37(attachments37, 'PANEL_LIST.footer'),
-  '【P0】附件行必须显示大小/类型元信息与底部说明')
   assert.ok(has37(relations37, 'PANEL_LIST.badge') && has37(relations37, '处'),
   '【P0】引用关系行的引用次数徽章只在第二行')
 
@@ -8439,9 +8436,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(has37(linked37, 'title="关联已有文档"') && has37(linked37, 'title="移除关联"')
     && has37(linked37, 'title="在所属节点打开"') && has37(linked37, 'title="从回收站恢复"'),
   '【P0】关联文档列表的添加/移除/打开/恢复按钮 title 必须保留')
-  assert.ok(has37(attachments37, 'title="上传附件"') && has37(attachments37, 'title="插入到文档"')
-    && has37(attachments37, 'title="删除附件"'),
-  '【P0】附件列表的上传/插入/删除按钮 title 必须保留')
   assert.ok(has37(relations37, 'data-tm-backlinks-panel') && has37(relations37, 'data-tm-backlink-item')
     && has37(relations37, 'data-tm-outgoing-item'),
   '【P0】引用关系面板的 data-tm-* 诊断契约必须保留')
@@ -8479,7 +8473,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     nodeCrud: '../src/hooks/useGraph/nodeCrudOperations.ts',
     edgeOps: '../src/hooks/useGraph/edgeOperations.ts',
     detailDocs: '../src/features/right-panel/model/useDetailDocuments.ts',
-    attachments: '../src/features/documents/components/Layout/AttachmentsTab.tsx',
     search: '../src/features/documents/unifiedTree/useUnifiedTreeSearch.ts',
     relations: '../src/features/right-panel/model/useDocumentRelations.ts',
   } as const
@@ -8541,15 +8534,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['nodeCrud', 'PERFORMANCE_METRICS.nodeDelete'],
     ['edgeOps', 'PERFORMANCE_METRICS.edgeCreate'],
     ['detailDocs', 'PERFORMANCE_METRICS.documentExport'],
-    ['attachments', 'PERFORMANCE_METRICS.attachmentUpload'],
     ['search', 'PERFORMANCE_METRICS.documentSearch'],
     ['relations', 'PERFORMANCE_METRICS.documentRelations'],
   ]
   for (const [key, needle] of instrumentation38) {
     assert.ok(has38(key, needle), `【P0】${key} 必须接入 ${needle}`)
   }
-  assert.equal(new Set(instrumentation38.map(([, n]) => n)).size, 13,
-    '【P0】13 条业务链路埋点不得重复占坑')
+  assert.equal(new Set(instrumentation38.map(([, n]) => n)).size, 12,
+    '【P0】12 条业务链路埋点不得重复占坑')
 
   // 4) 页面分层与渲染契约：拆分为数据 / 工具条 / 概览 / 表格 / 图表 / 明细。
   const viewContracts38: Array<[keyof typeof files38, string]> = [
@@ -10540,10 +10532,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【斜杠菜单】滚动容器须用 callback ref 写入 state，保证边界元素稳定可用')
 }
 
-// --- 第 56 组：附件文件名 hover tooltip ---
-// 图片/附件块 hover 停稳后只展示附件文件名：附件默认都在当前节点目录内，
-// 相对引用与绝对本地路径都是冗余信息，操作按钮也由「附件」Tab 承载。
-// 文件名提取仍走 attachmentPath.ts 单一真源；tooltip portal 到 body、
+// --- 第 56 组：附件地址 hover tooltip ---
+// 图片/附件块 hover 停稳后展示云端对象的规范 https 地址（不含签名参数）；
+// 取不到时降级为文档里持久化的相对引用。
+// 相对引用只是降级兜底，操作按钮已随「附件」Tab 一起下线。
+// 引用提取仍走 attachmentPath.ts 单一真源；tooltip portal 到 body、
 // pointer-events:none，绝不进 ProseMirror DOM（历史踩坑：块内 widget 破坏布局），
 // 也不抢鼠标/点击事件。
 {
@@ -10576,12 +10569,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && editor56.includes('window.clearTimeout(attachmentPathOpenTimerRef.current)'),
   '【附件路径】浮层须 hover 停留 400ms 才打开，块内移动不重置，离开撤销待打开（划过不弹）')
   assert.ok(editor56.includes('getAttachmentRefFromBlockProps(props,')
-    && editor56.includes('getAttachmentFileNameFromRef(attachmentRef)')
-    && !editor56.includes('getAttachmentAbsoluteUrl(attachmentCardPath')
+    && editor56.includes('storage.getAttachmentAbsoluteUrl(attachmentCardPath, attachmentRef, true)')
+    && editor56.includes('attachmentUrlRequestRef')
+    && editor56.includes('let url = attachmentRef')
+    && !editor56.includes('getAttachmentFileNameFromRef')
     && !editor56.includes('showAttachmentInFolder(attachmentCardPath')
     && !editor56.includes('复制引用路径')
     && !editor56.includes('在文件夹中显示'),
-  '【附件文件名】只展示文件名：引用仍走 attachmentPath.ts 单一真源，不再异步补绝对路径、不再放操作按钮')
+  '【附件地址】hover 展示经主进程 canonical 模式生成的云端规范 https 地址（不含签名参数），取不到降级相对引用，异步请求离开即作废')
   // props 解构已改成逐行书写，按成员检查而不是整串匹配；下面仍锁住
   // attachmentCardPath 参与 memo 比较、registry 传节点路径这两条实际契约。
   assert.ok(editor56.includes('attachmentInsertTargetKey,')
@@ -10592,11 +10587,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【附件路径】解析/定位附件须用节点路径 attachmentCardPath，不得误用文档路径 attachmentInsertTargetKey')
   assert.ok(editor56.includes('tm-attachment-tooltip tm-fade-enter pointer-events-none')
     && editor56.includes('role="tooltip"')
-    && editor56.includes('max-w-[280px]')
-    && editor56.includes('{attachmentPathMenu.fileName}')
+    && editor56.includes('max-w-[460px]')
+    && editor56.includes('break-all')
+    && editor56.includes('{attachmentPathMenu.url}')
     && !editor56.includes('onMouseEnter={cancelAttachmentPathClose}')
     && !editor56.includes('onMouseLeave={scheduleAttachmentPathClose}'),
-  '【附件文件名】提示须是 portal 到 body 的纯展示 tooltip：单行小尺寸、只显示文件名、不可交互、不做移入保活')
+  '【附件地址】提示须是 portal 到 body 的纯展示 tooltip：可折行显示完整 https 地址、不可交互、不做移入保活')
   assert.ok(editor56.includes("if (event.key === 'Escape') closeAttachmentPathMenu()")
     && editor56.includes('const handleScroll = () => closeAttachmentPathMenu()')
     && !editor56.includes('}, 180)')
@@ -11214,7 +11210,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     'src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx',
     'src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx',
     'src/features/graph/GraphCanvas/edges/QuickEdgeStylePopover.tsx',
-    'src/features/documents/components/Layout/AttachmentsTab.tsx',
   ]
   const missing66 = []
   for (const file66 of popoverFiles66) {
@@ -11299,7 +11294,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     'src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx',
     'src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx',
     'src/features/graph/GraphCanvas/edges/QuickEdgeStylePopover.tsx',
-    'src/features/documents/components/Layout/AttachmentsTab.tsx',
     'src/shared/ui/Toaster/Toaster.tsx',
     'src/features/layout/CustomTitleBar/CustomTitleBar.tsx',
     'src/features/layout/TabBar/TabBar.tsx',
@@ -11377,8 +11371,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【P5】store 层必须透传媒体资源调用')
   assert.ok(typesP5.includes('resolveCardAssetUrl:') && typesP5.includes('importCardAsset:'),
     '【P5】StorageBackend 契约必须声明媒体资源方法')
-  assert.ok(fsP5.includes('realpathSync') && fsP5.includes("from './services/card-asset-path.js'"),
-    '【P5】资源解析必须共用纯路径规则并做 realpath 防符号链接逃逸')
+  assert.ok(fsP5.includes('cardAssetStorageKey') && fsP5.includes('normalizeCardAssetRelPath')
+    && fsP5.includes("from './services/card-asset-path.js'"),
+    '【P5】资源解析必须共用纯路径规则并转成平台无关存储 key')
+  assert.ok(!fsP5.includes('_fs_resolveCardAsset('),
+    '【P5】容器媒体不应再解析本地绝对路径（统一走存储门面）')
   assert.ok(registryP5.includes('CARDSPEC_CONTAINER_TYPE') && registryP5.includes('CardSpecPreview')
     && registryP5.includes('CardSpecEditor') && registryP5.includes('./cardSpecContainerType'),
   '【P5】卡容器必须同时注册领域 spec、只读预览与 lazy 编辑器')
@@ -11924,9 +11921,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && main70.includes("extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']"),
   '【图片容器】主进程必须弹图片专用对话框，不能复用含音视频的通用过滤器')
   assert.ok(main70.includes('fileService.importImageAsset('), '【图片容器】主进程必须走图片专用导入校验')
-  assert.ok(main70.includes('buildLocalFileUrl(absolute)')
-    && !main70.includes('return absolute ? pathToFileURL(absolute).href : null'),
-  '【图片容器】资源 URL 必须走 local-file: 自定义协议：CSP img-src 不放行 file://，否则 <img> 静默加载失败')
+  assert.ok(main70.includes('storage.getAccessUrl(key)') && !main70.includes('buildLocalFileUrl(absolute)'),
+  '【图片容器】资源 URL 必须由统一存储门面生成（回源缓存的 local-file:// 或签名 URL），CSP 不放行 file://')
   assert.ok(main70.includes("parts[docsIndex + 1] === 'assets'")
     && main70.includes('docsIndex + 2 === parts.length - 1'),
   '【图片容器】local-file 白名单必须按最小范围放行 _docs/assets/<file>，不得放开整棵 _docs')

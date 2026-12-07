@@ -10,11 +10,16 @@
  *   - file-service.js   — 文件系统操作
  *   - log-service.js     — 日志服务
  */
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen, protocol, net, crashReporter } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen, protocol, net, crashReporter, safeStorage } from 'electron';
 import nodePath from 'path';
 import nodeFs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { fileService, _fs_attachmentRefToPath, _fs_requireValidWorkDir } from './file-service.js';
+import { fileService, _fs_requireValidWorkDir } from './file-service.js';
+import { configureStorageCredentials, getStorageFacade } from './services/storage/storage-runtime.js';
+import { createStorageCredentialStore } from './services/storage/storage-credential-store.js';
+import { REQUIRED_STORAGE_DRIVER, resolveStorageConfig } from './services/storage/storage-config.js';
+import { testCosConnection } from './services/storage/storage-connectivity.js';
+import { storageKeyFromAttachmentRef } from './services/storage/storage-key.js';
 import { dialogService } from './dialog-service.js';
 import LogService from './log-service.js';
 import { mainLog, mainLifecycle } from './main-log.js';
@@ -106,10 +111,6 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (reason) => {
   mainLog.error('app', '主进程未处理的 Promise 拒绝', {}, reason, 'app.error');
 });
-
-function buildLocalFileUrl(absPath) {
-  return pathToFileURL(absPath).href.replace(/^file:\/\//i, 'local-file://');
-}
 
 function sanitizeOpenFileDialogOptions(options) {
   var input = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
@@ -452,12 +453,14 @@ function registerIPC() {
   });
   // CardSpec 容器媒体资源：路径在主进程校验（拒绝 .. / 绝对路径 / 符号链接逃逸），
   // 渲染层只拿 file:// URL，永不直接接触绝对路径。
-  ipcMain.handle('fs:resolveCardAssetUrl', function(e, rootDir, cardPath, relPath) {
-    var absolute = fileService.resolveCardAsset(requireActiveWorkDir(rootDir), cardPath, relPath);
-    // CSP 的 img-src 只放行 local-file:（vite.config.js DEV/PROD_CSP）。
-    // 直接返回 file:// 会被拦成 <img complete=true 但 naturalWidth=0>，
-    // 图片容器与 CardSpec 媒体组件共用这条链路，必须走已注册的自定义协议。
-    return absolute ? buildLocalFileUrl(absolute) : null;
+  ipcMain.handle('fs:resolveCardAssetUrl', async function(e, rootDir, cardPath, relPath) {
+    const workDir = requireActiveWorkDir(rootDir);
+    const key = fileService.cardAssetStorageKey(workDir, cardPath, relPath);
+    if (!key) return null;
+    const storage = await getStorageFacade(workDir);
+    if (!await storage.exists(key)) return null;
+    // 云端走回源缓存的 local-file://（缓存关闭时是签名 URL），由门面统一生成。
+    return storage.getAccessUrl(key);
   });
   ipcMain.handle('fs:importCardAsset', async function(e, rootDir, cardPath) {
     var workDir = requireActiveWorkDir(rootDir);
@@ -543,10 +546,19 @@ function registerIPC() {
   ipcMain.handle('fs:clearTrashAttachments', function(e, rootDir, cardPath) {
     return fileService.clearTrashAttachments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:getAttachmentAbsoluteUrl', function(e, rootDir, cardPath, attachmentRef) {
+  ipcMain.handle('fs:getAttachmentAbsoluteUrl', async function(e, rootDir, cardPath, attachmentRef, canonical) {
     try {
-      const absPath = _fs_attachmentRefToPath(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
-      return buildLocalFileUrl(absPath);
+      const storage = await getStorageFacade(requireActiveWorkDir(rootDir));
+      const key = storageKeyFromAttachmentRef(cardPath, attachmentRef);
+      // canonical=true 只取不含签名的对象规范地址，供 UI 纯展示；不暴露 q-ak 等密钥标识。
+      if (canonical) {
+        try {
+          return await storage.callExtension('objectUrl', 'getCanonicalUrl', key);
+        } catch {
+          return null;
+        }
+      }
+      return await storage.getAccessUrl(key);
     } catch {
       return null;
     }
@@ -806,6 +818,180 @@ function registerIPC() {
   ipcMain.handle('log:export', function(e, date) { return LogService.exportJsonl(date); });
   // P3：一键诊断包（主进程已完成二次脱敏与双目录汇总，返回 JSON 字符串）。
   ipcMain.handle('log:exportBundle', function() { return LogService.exportDiagnosticBundle(); });
+
+  // ----- 可插拔存储 handlers -----
+  // 明文密钥只在主进程出现：safeStorage 本机加密 / 口令加密的随工作区凭证包，
+  // `_config.json` 只保存可同步的非敏感配置，明文凭证绝不写入、绝不回渲染层。
+  const storageCipher = {
+    encryptString(text) {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error('当前系统不支持安全存储，无法保存存储密钥');
+      }
+      return safeStorage.encryptString(String(text)).toString('base64');
+    },
+    decryptString(value) {
+      if (typeof value !== 'string' || !value) return null;
+      try { return safeStorage.decryptString(Buffer.from(value, 'base64')); } catch { return null; }
+    },
+  };
+  const storageCredentialStore = createStorageCredentialStore({
+    getWorkDir: currentAiWorkDir,
+    getUserDataDir: () => app.getPath('userData'),
+    cipher: storageCipher,
+  });
+  configureStorageCredentials(() => ({
+    credentials: storageCredentialStore.resolveCredentials(),
+    fingerprint: storageCredentialStore.status().fingerprint,
+  }));
+
+  /** 首页也能打开设置页：没有工作目录时只读地展示默认状态，写入一律拒绝。 */
+  function storageWorkDir() {
+    try { return currentAiWorkDir(); } catch { return null; }
+  }
+
+  function readStorageSection() {
+    const workDir = storageWorkDir();
+    if (!workDir) return {};
+    const config = fileService.readAppConfig(workDir) || {};
+    const section = config.storage;
+    return section && typeof section === 'object' && !Array.isArray(section) ? section : {};
+  }
+
+  function writeStorageSection(section) {
+    const workDir = storageWorkDir();
+    if (!workDir) throw new Error('请先进入工作目录');
+    const config = fileService.readAppConfig(workDir) || {};
+    fileService.writeAppConfig(workDir, { ...config, storage: section });
+  }
+
+  function envReference(value) {
+    return /^(?:\$\{ENV:[A-Za-z_][A-Za-z0-9_]*\}|env:[A-Za-z_][A-Za-z0-9_]*)$/
+      .test(String(value || '').trim());
+  }
+
+  function publicStorageConfig() {
+    const section = readStorageSection();
+    const common = section.common && typeof section.common === 'object' ? section.common : {};
+    const privateConfig = section.private && typeof section.private === 'object' ? section.private : {};
+    const cos = privateConfig.cos && typeof privateConfig.cos === 'object' ? privateConfig.cos : {};
+    const credentials = storageCredentialStore.status();
+    // 生产策略强制云驱动，老配置里的 driver=local 只在界面上按未就绪处理。
+    const driver = REQUIRED_STORAGE_DRIVER;
+    const envCredentials = envReference(cos.secretId) && envReference(cos.secretKey);
+    return {
+      driver,
+      bucket: String(cos.bucket || '').trim(),
+      region: String(cos.region || '').trim(),
+      keyPrefix: String(common.keyPrefix || '').trim(),
+      cacheEnabled: common.cache?.enabled !== false,
+      legacyEnabled: false,
+      stsUrl: String(cos.stsUrl || '').trim(),
+      credentials,
+      // 环境变量引用是兼容老配置的兜底，不回显值。
+      ready: credentials.hasCredentials || envCredentials || Boolean(cos.stsUrl),
+      activeDriver: driver,
+    };
+  }
+
+  function text(value, max = 300) {
+    return String(value ?? '').trim().slice(0, max);
+  }
+
+  ipcMain.handle('storage:config:get', function() { return publicStorageConfig(); });
+
+  ipcMain.handle('storage:config:save', function(e, patch) {
+    if (!storageWorkDir()) throw new Error('请先进入工作目录');
+    const input = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
+    const section = { ...readStorageSection() };
+    const common = { ...(section.common && typeof section.common === 'object' ? section.common : {}) };
+    const privateConfig = { ...(section.private && typeof section.private === 'object' ? section.private : {}) };
+    const cos = { ...(privateConfig.cos && typeof privateConfig.cos === 'object' ? privateConfig.cos : {}) };
+    const legacy = { ...(section.legacy && typeof section.legacy === 'object' ? section.legacy : {}) };
+    // 无论历史配置里残留了什么，都从这里清掉明文凭证。
+    delete cos.secretId;
+    delete cos.secretKey;
+    delete cos.token;
+    for (const field of ['bucket', 'region', 'stsUrl', 'domain', 'protocol']) {
+      if (field in input) {
+        const value = text(input[field]);
+        if (value) cos[field] = value;
+        else delete cos[field];
+      }
+    }
+    if ('keyPrefix' in input) common.keyPrefix = text(input.keyPrefix, 120);
+    if ('cacheEnabled' in input) {
+      const cache = { ...(common.cache && typeof common.cache === 'object' ? common.cache : {}) };
+      cache.enabled = input.cacheEnabled !== false;
+      common.cache = cache;
+    }
+    // 全量上云后不再有「历史附件继续本地」的旁路。
+    legacy.enabled = false;
+    const driver = REQUIRED_STORAGE_DRIVER;
+
+    // 有提交新密钥就写凭证库；只改保存位置时把已有凭证重新加密迁移过去。
+    let status = storageCredentialStore.status();
+    const requestedMode = input.credentialMode === 'portable' ? 'portable' : 'device';
+    const submitted = Boolean(text(input.secretId) || text(input.secretKey));
+    const existing = status.hasCredentials ? storageCredentialStore.resolveCredentials() : null;
+    if (submitted || (existing && requestedMode !== status.mode)) {
+      status = storageCredentialStore.saveCredentials({
+        mode: requestedMode,
+        ...(submitted ? { secretId: text(input.secretId), secretKey: text(input.secretKey) } : existing),
+        passphrase: text(input.passphrase, 200),
+      });
+    }
+    // 硬门槛：没有可用密钥就不允许把驱动切到 COS，配置也不落盘。
+    const envCredentials = envReference(cos.secretId) && envReference(cos.secretKey);
+    if (driver === 'cos' && !(status.hasCredentials || envCredentials || cos.stsUrl)) {
+      throw new Error('必须配置 COS 密钥才能启用 COS 存储');
+    }
+    section.driver = driver;
+    section.common = common;
+    section.legacy = { ...legacy, enabled: false };
+    privateConfig.cos = cos;
+    section.private = privateConfig;
+    // 落盘前用同一套归一化 + 凭证注入做一次完整校验，避免写出装不上的配置。
+    const injected = status.hasCredentials
+      ? { ...section, private: { ...privateConfig, cos: { ...cos, ...storageCredentialStore.resolveCredentials() } } }
+      : section;
+    resolveStorageConfig(injected, { env: process.env, requiredDriver: REQUIRED_STORAGE_DRIVER });
+    writeStorageSection(section);
+    mainLog.info('app', '附件存储配置已保存', { driver, credentialMode: status.mode }, 'storage.config_save');
+    return publicStorageConfig();
+  });
+
+  ipcMain.handle('storage:credentials:unlock', function(e, passphrase) {
+    const status = storageCredentialStore.unlock(passphrase);
+    mainLog.info('app', '存储凭证包已解锁', { mode: status.mode }, 'storage.credential_unlock');
+    return publicStorageConfig();
+  });
+
+  ipcMain.handle('storage:credentials:clear', function() {
+    storageCredentialStore.clearCredentials();
+    // 强制云策略下不回退本地：清掉密钥只是让存储处于未就绪状态，上传一律被拒绝。
+    const section = { ...readStorageSection() };
+    section.driver = REQUIRED_STORAGE_DRIVER;
+    if (storageWorkDir()) writeStorageSection(section);
+    mainLog.info('app', '存储凭证已清除', {}, 'storage.credential_clear');
+    return publicStorageConfig();
+  });
+
+  ipcMain.handle('storage:test', async function(e, draft) {
+    const input = draft && typeof draft === 'object' && !Array.isArray(draft) ? draft : {};
+    const current = publicStorageConfig();
+    const stored = storageCredentialStore.resolveCredentials() || {};
+    const result = await testCosConnection({
+      bucket: text(input.bucket) || current.bucket,
+      region: text(input.region) || current.region,
+      keyPrefix: 'keyPrefix' in input ? text(input.keyPrefix, 120) : current.keyPrefix,
+      secretId: text(input.secretId) || stored.secretId,
+      secretKey: text(input.secretKey) || stored.secretKey,
+      stsUrl: text(input.stsUrl) || current.stsUrl,
+      workDir: storageWorkDir(),
+    });
+    mainLog.info('app', 'COS 连通性测试通过', { bucket: result.bucket, checks: result.checks.length }, 'storage.test');
+    return result;
+  });
 
   // ----- AI handlers（阶段 2B：唯一引擎 = pi-coding-agent）-----
   // 生产 CSP connect-src 'self' + renderer sandbox:true，模型请求只能在主进程发起；
