@@ -1828,23 +1828,20 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '拖到终点外侧时弯曲位置必须钳到上界',
   )
 
-  // 12) 批次 B：删除连线必须先过全局模态确认框，取消时不得删除
+  // 12) 批次 B：删除连线直接执行，不再弹二次确认（误删可用 Ctrl+Z 撤销）
   const edgeSource = await readFile(
     fileURLToPath(new URL('../src/features/graph/GraphCanvas/edges/FloatingEdge.tsx', import.meta.url)),
     'utf8',
   )
-  assert.ok(edgeSource.includes("import { useConfirmStore } from '../../../../shared/ui/ConfirmModal/confirmStore'"),
-    '删除确认必须走 shared/ui 的全局统一模态（ConfirmModal 已在 App.tsx 挂载）')
-  assert.ok(edgeSource.includes('onDelete={handleDelete}'), '工具栏删除按钮必须接到带确认的处理函数')
+  assert.ok(edgeSource.includes('onDelete={handleDelete}'), '工具栏删除按钮必须接到删除处理函数')
   const deleteBody = edgeSource.slice(
     edgeSource.indexOf('const handleDelete = useCallback('),
     edgeSource.indexOf('const handleCurveCommit = useCallback('),
   )
   assert.ok(deleteBody.length > 0, '必须能定位到 handleDelete 函数体')
-  assert.ok(deleteBody.includes('await confirm({') && deleteBody.includes('if (!confirmed) return'),
-    'handleDelete 必须等待确认结果，取消时不得删除')
-  assert.ok(deleteBody.includes('await deleteEdge(id)'), '确认后才真正删除连线')
-  assert.ok(!deleteBody.includes('void deleteEdge(id)'), '不允许未确认就直接删除')
+  assert.ok(!deleteBody.includes('confirm(') && !deleteBody.includes('confirmed'),
+    '删除连线不得弹二次确认')
+  assert.ok(deleteBody.includes('await deleteEdge(id)'), '删除按钮必须直接删除连线')
 
   // 13) 浮窗快捷样式面板发出的四类 patch 必须真的写内存 + 落盘（不能重蹈白名单漏字段）
   const beforeQuick = { setEdges: setEdgesCalls, saveLater: saveLaterCalls }

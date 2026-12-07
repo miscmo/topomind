@@ -1923,10 +1923,12 @@
 
 /* 画布左下角的瞬时缩放比例：只在镜头变化时淡入，停止缩放后自动隐藏。
    常驻 DOM + pointer-events-none，绝不拦画布手势；可见性由语义属性驱动，
-   让 GUI 回归能直读状态，不必靠 opacity 反推。 */
+   让 GUI 回归能直读状态，不必靠 opacity 反推。
+   左边界只跟随全局导航栏（--tm-rail-width），不跟随左侧面板宽度：
+   与状态抽屉用 --tm-workspace-left-boundary 让位的规则刻意分开。 */
 .tm-zoom-indicator {
   position: absolute;
-  left: var(--space-md);
+  left: calc(var(--tm-rail-width, 0px) + var(--space-md));
   bottom: var(--space-md);
   z-index: var(--z-popover);
   display: inline-flex;

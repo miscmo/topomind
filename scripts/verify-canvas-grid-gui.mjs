@@ -215,6 +215,23 @@ async function readZoomIndicator(page) {
   })
 }
 
+/** 左下角比例的几何：只应跟随导航栏宽度，不跟随左侧面板。 */
+async function readZoomIndicatorGeometry(page) {
+  return page.evaluate(() => {
+    const el = document.querySelector('[data-tm-canvas-zoom-indicator]')
+    const rail = document.querySelector('[data-tm-nav-rail-root]')
+    const panel = document.querySelector('[data-tm-node-tree-panel]')
+    const rect = el?.getBoundingClientRect()
+    return {
+      left: rect ? Math.round(rect.left) : null,
+      railVisible: rail?.getAttribute('data-tm-nav-rail-visible') === 'true',
+      railWidth: rail ? Math.round(rail.getBoundingClientRect().width) : 0,
+      panelLeft: panel ? Math.round(panel.getBoundingClientRect().left) : null,
+      panelWidth: panel ? Math.round(panel.getBoundingClientRect().width) : 0,
+    }
+  })
+}
+
 /** 打开左栏画布设置页，等「当前画布节点」分区真正挂载。 */
 async function openCanvasNodeStyleSettings(page) {
   await page.evaluate(() => {
@@ -626,6 +643,44 @@ async function main() {
     const afterIdle = await readZoomIndicator(page)
     check('停止缩放后左下角比例自动隐藏',
       !!afterIdle && afterIdle.visible === false && afterIdle.opacity === 0, JSON.stringify(afterIdle))
+
+    // ---- 2026-12-07：左下角比例贴导航栏开合，但不受左侧面板开合影响 ----
+    const geomRailOn = await readZoomIndicatorGeometry(page)
+    check('导航栏展开时左下角比例不被覆盖',
+      !!geomRailOn && geomRailOn.railVisible && geomRailOn.left >= geomRailOn.railWidth,
+      JSON.stringify(geomRailOn))
+    await page.evaluate(() => document.querySelector('button[aria-label="收起全局导航栏"]')?.click())
+    const railHidden = await waitFor(page, () =>
+      document.querySelector('[data-tm-nav-rail-root]')?.getAttribute('data-tm-nav-rail-visible') === 'false', 4000)
+    const geomRailOff = await readZoomIndicatorGeometry(page)
+    check('收起导航栏时比例跟着左移一个导航栏宽度',
+      railHidden && geomRailOn.left - geomRailOff.left === geomRailOn.railWidth,
+      JSON.stringify({ geomRailOn, geomRailOff }))
+    await page.evaluate(() => document.querySelector('button[aria-label="展开全局导航栏"]')?.click())
+    const railBack = await waitFor(page, () =>
+      document.querySelector('[data-tm-nav-rail-root]')?.getAttribute('data-tm-nav-rail-visible') === 'true', 4000)
+    const geomRailBack = await readZoomIndicatorGeometry(page)
+    check('重新展开导航栏时比例回到原位置',
+      railBack && geomRailBack.left === geomRailOn.left, JSON.stringify(geomRailBack))
+
+    // 前面的画布设置用例可能已把左栏打开，先确保从折叠态起测。
+    if (await page.$('[data-tm-node-tree-panel]')) {
+      await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
+      await waitFor(page, () => !document.querySelector('[data-tm-node-tree-panel]'), 4000)
+    }
+    const geomPanelOff = await readZoomIndicatorGeometry(page)
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click())
+    const panelOpened = await waitFor(page, () => !!document.querySelector('[data-tm-node-tree-panel]'), 4000)
+    const geomPanelOn = await readZoomIndicatorGeometry(page)
+    check('展开左侧面板不改变比例位置',
+      panelOpened && geomPanelOff.left === geomRailOn.left
+      && geomPanelOn.left === geomRailOn.left && geomPanelOn.panelWidth > 0,
+      JSON.stringify({ geomPanelOff, geomPanelOn }))
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
+    const panelClosed = await waitFor(page, () => !document.querySelector('[data-tm-node-tree-panel]'), 4000)
+    const geomPanelBack = await readZoomIndicatorGeometry(page)
+    check('收起左侧面板不改变比例位置',
+      panelClosed && geomPanelBack.left === geomRailOn.left, JSON.stringify(geomPanelBack))
 
     // ---- 2026-12-06：相邻节点接缝（同列边界对齐 + hover 反馈不被遮挡） ----
     // 远景字形补偿已下线：视觉壳不再缩放，节点边框 1:1 落在格线上；

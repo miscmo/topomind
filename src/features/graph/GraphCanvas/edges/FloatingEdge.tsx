@@ -121,17 +121,10 @@ function FloatingEdge({
     }
   }, [updateEdgeRelation, id, confirm])
 
-  // 删除是不可逆的破坏性操作，且按钮就在工具栏最右、hover 变红，误触成本高：
-  // 走全局统一模态确认框（App.tsx 已挂载），取消则什么都不做。
+  // 删除连线直接执行，不再弹二次确认；误删可用 Ctrl+Z 撤销。
   const handleDelete = useCallback(async () => {
-    const confirmed = await confirm({
-      title: '删除连线',
-      message: '确定删除这条连线吗？删除后可用 Ctrl+Z 撤销。',
-      confirmText: '删除连线',
-    })
-    if (!confirmed) return
     await deleteEdge(id)
-  }, [confirm, deleteEdge, id])
+  }, [deleteEdge, id])
 
   const handleCurveCommit = useCallback((control: CurveControl) => {
     void updateEdgeStyle(id, { curveControl: control })
