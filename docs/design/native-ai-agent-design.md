@@ -1414,13 +1414,24 @@ outline-offset: 2px !important;
 
 原注释假设「`:focus-visible` 鼠标点击不会触发」——**这个假设对按钮成立，对文本输入控件不成立**。Chromium 里可编辑文本控件即使用鼠标点击也匹配 `:focus-visible`（规范要求文本输入始终展示焦点指示）。结果：每次点输入框，就在控件自身边框之外 2px 处再画一圈 2px 实线方框；`!important` 让组件里的 `outline-none` 完全压不住它。AI 聊天框的 textarea 嵌在 `.tm-composer` 卡片里，方框落在卡片内部，最扎眼。叠加上 `.tm-input:focus` 与 `.tm-composer:focus-within` 各自的外扩 `box-shadow` 光晕，观感就是「三层框」。
 
-修复口径（一次收敛，不改组件）：
+首次收敛口径（不改组件）：
 
 1. 全局 2px / offset 2px 的 `outline` 兜底**只留给按钮类控件**（button / role=button / a[href] / [tabindex]）；
 2. 文本输入控件：有 `.tm-*` 契约的（`.tm-input` / `.tm-select` / `.tm-composer-input`）`outline: none !important`，焦点由 controls.css 的 `border-color` 变化指示；其余裸输入框保留键盘可见性，但改成 `outline: 1px solid` + `outline-offset: 0`（紧贴控件，等同边框变色，不再是分离的第二层方框）；
-3. `.tm-input:focus` 与 `.tm-composer:focus-within` 去掉外扩 `box-shadow`，只换边框色。最终**所有输入框点击后只有边框变色**。
+3. `.tm-input:focus` 与 `.tm-composer:focus-within` 去掉外扩 `box-shadow`，只换边框色。
 
-契约脚本用正则锁住「全局 2px outline 规则的选择器列表不得再出现 input/textarea/select」，防止后人把文本控件加回去导致回归。
+### 26.3 彻底收口（2026-12-07）
+
+首次收敛只豁免了 `.tm-*` 契约控件，全项目 93 个输入控件里仍有 61 个裸输入框在画那圈 1px accent 描边：画布节点搜索、节点结构搜索、节点双击重命名、各类对话框搜索、脑图标题、内联公式、编辑器工具栏数值框等。这些控件 `border:0`、背景透明、宽度 `flex-1`，描边沿 input 的 border box 画，观感就是「用主题色矩形定位输入框」。自带边框且写了 `focus:border-*` 的裸输入更会出现两层主题色。
+
+彻底口径：**焦点反馈的唯一真源是边框色**，输入控件永不画 outline。
+
+1. `base.css` 删掉 1px accent 兜底与 `.tm-*` 豁免白名单，统一 `input/textarea/select:focus-visible { outline: none !important }`；
+2. 2px 键盘焦点环在选择器自身里排除 `input/textarea/select`（它带多个 `:not()`、特异性更高），防止将来给裸输入加 `tabIndex` 让旧问题回归；
+3. 契约控件由 `controls.css` 的 `.tm-input:focus` / `.tm-select:focus` / `.tm-composer:focus-within` / `.tm-color-input:focus` 换边框色；自带边框的裸输入由组件自己的 `focus:border-*` 换色；无边框嵌入型输入只剩光标，需要容器反馈时用容器的 `:focus-within` 而不是给 input 描边；
+4. `CardSpecEditor` 两处 `<select className="tm-input">` 归位为 `tm-select`。
+
+契约脚本锁住三件事：全局 2px 规则不得再包含文本控件、必须显式排除输入控件、文本输入专项规则必须是 `outline:none`。`verify-ai-composer-gui` 真机断言点击 textarea 后 `outlineStyle === 'none'` 且卡片边框变为强调色。
 
 ## 27. P4-L：三边栏顶部瘦身与左右折叠入口（2026-11-26）
 

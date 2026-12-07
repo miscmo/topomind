@@ -1961,7 +1961,11 @@
   border-radius: var(--control-radius);
   background: var(--color-surface);
   cursor: pointer;
+  outline: none;
+  transition: border-color var(--control-transition);
 }
+/* 与其余输入控件一致：聚焦只换边框色（base.css 已统一屏蔽 input 的 accent outline）。 */
+.tm-color-input:focus { border-color: var(--color-accent); }
 
 /* ===== 对话框契约（2026-12-07）=====
    11 个自绘对话框此前各自手写面板尺寸 / 圆角 / 阴影 / 内边距，实际漂移成三套：

@@ -13,7 +13,9 @@
  *       默认只展示只读正文（无标题栏 /「节点正文」文字 / 编辑按钮）→ 选中后的
  *       浮动工具条切换标题显隐并落盘 → 右栏保存后镜像刷新 → reload 后恢复 →
  *       节点尺寸按格子整数倍落盘、重开知识库尺寸保持（auto 自适应已下线）→
- *       普通节点与文档节点正文区都能按住直接拖动、位置落盘且重开保持。
+ *       普通节点与文档节点正文区都能按住直接拖动、位置落盘且重开保持 →
+ *       右键「移除节点正文」清指针但不删文档、卡片回退为只有 header 的普通节点，
+ *       刷新不回弹，再次添加复用同一篇文档且原正文不丢。
  *       夹具会先用画布空白处的左键平移把节点挪出左栏遮挡范围，避免把
  *       「鼠标落在左栏上」误判成「节点拖不动」。
  */
@@ -118,10 +120,10 @@ async function findRendererPage(browser, timeoutMs = 20000) {
   throw new Error('找不到 renderer 页面' + (lastError ? ': ' + lastError.message : ''))
 }
 
-async function waitFor(page, fn, timeout = 10000) {
+async function waitFor(page, fn, timeout = 10000, ...args) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
-    if (await page.evaluate(fn)) return true
+    if (await page.evaluate(fn, ...args)) return true
     await sleep(250)
   }
   return false
@@ -605,6 +607,81 @@ async function main() {
     check('缩到 80% 后正文随镜头等比缩小（不再做屏幕像素反向补偿）',
       zoomedRatio !== null && Math.abs(zoomedRatio - 0.8) < 0.06,
       JSON.stringify({ zoomedRatio }))
+
+    // ---- 移除节点正文：清指针、留文档，卡片回退为只显示标题的普通节点 ----
+    await page.evaluate(() =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.())
+    await sleep(400)
+    await openNodeMenu(page)
+    const bodyMenuLabels = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-tm-context-menu-label]')]
+        .map((e) => e.getAttribute('data-tm-context-menu-label')))
+    check('带正文的节点菜单给出「移除节点正文」且入口变成「编辑节点正文」',
+      bodyMenuLabels.includes('移除节点正文')
+        && bodyMenuLabels.includes('编辑节点正文')
+        && !bodyMenuLabels.includes('添加节点正文并编辑'),
+      JSON.stringify(bodyMenuLabels))
+    const removed = await page.evaluate(() => {
+      const btn = document.querySelector('[data-tm-context-menu-label="移除节点正文"]')
+      if (!btn) return false
+      btn.click()
+      return true
+    })
+    const bodyGone = await waitFor(page, () => !document.querySelector('[data-tm-node-body]'), 8000)
+    const titleBack = await waitFor(page, () =>
+      !!document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'), 8000)
+    const pointerCleared = await waitForGraph(() =>
+      !readGraph().children[NODE_ID]?.primaryDocumentId)
+    const docKept = fs.existsSync(path.join(DOCS_DIR, `${docId}.tdoc.json`))
+      && !!JSON.parse(fs.readFileSync(TREE_FILE, 'utf8')).documents?.[docId]
+    const plainCard = await page.evaluate(() => ({
+      titleVisible: document.querySelector('[data-tm-card-anchor]')?.getAttribute('data-tm-node-title-visible'),
+      docIcon: !!document.querySelector('[data-tm-doc-icon="body-node"]'),
+      badge: document.querySelectorAll('[data-tm-document-node-body-badge]').length,
+    }))
+    check('移除后卡片回退为只有 header 的普通节点，指针落盘清除',
+      removed && bodyGone && titleBack && pointerCleared
+        && plainCard.titleVisible === 'true',
+      JSON.stringify({ removed, bodyGone, titleBack, pointerCleared, plainCard }))
+    check('移除不删文档：_docs 与树节点都在，右栏去掉「节点正文」标记',
+      docKept && plainCard.docIcon && plainCard.badge === 0,
+      JSON.stringify({ docKept, plainCard }))
+
+    await enterWorkspace(page)
+    await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="body-node"]'), 10000)
+    const afterRemoveReload = await page.evaluate(() => ({
+      hasBody: !!document.querySelector('[data-tm-node-body]'),
+      hasTitle: !!document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'),
+    }))
+    check('刷新后仍是只显示 header 的普通节点（不回弹正文）',
+      !afterRemoveReload.hasBody && afterRemoveReload.hasTitle
+        && !readGraph().children[NODE_ID]?.primaryDocumentId,
+      JSON.stringify(afterRemoveReload))
+
+    // 再次添加必须复用同一篇文档：内容不丢，是最容易在「移除」实现里踩坏的往返。
+    await waitFor(page, () => document.querySelectorAll('[data-context-menu-item]').length === 0, 6000)
+    await openNodeMenu(page)
+    const plainMenuLabels = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-tm-context-menu-label]')]
+        .map((e) => e.getAttribute('data-tm-context-menu-label')))
+    check('普通节点菜单不显示「移除节点正文」，仍可重新添加',
+      plainMenuLabels.includes('添加节点正文并编辑') && !plainMenuLabels.includes('移除节点正文'),
+      JSON.stringify(plainMenuLabels))
+    await page.evaluate(() =>
+      document.querySelector('[data-tm-context-menu-label="添加节点正文并编辑"]')?.click())
+    const reAdded = await waitFor(page, (expectedId) => {
+      const el = document.querySelector('[data-tm-node-body-document-id]')
+      return el?.getAttribute('data-tm-node-body-document-id') === expectedId
+    }, 12000, docId)
+    const rePointer = await waitForGraph(() =>
+      readGraph().children[NODE_ID]?.primaryDocumentId === docId)
+    await sleep(1200)
+    const rePreview = await page.evaluate(() =>
+      document.querySelector('[data-tm-node-body]')?.textContent || '')
+    check('再次添加复用同一篇文档且原正文不丢',
+      reAdded && rePointer && rePreview.includes(MARKER)
+        && !rePreview.includes('正在加载节点正文'),
+      JSON.stringify({ reAdded, rePointer, rePreview: rePreview.slice(0, 140) }))
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

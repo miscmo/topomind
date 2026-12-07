@@ -1938,16 +1938,29 @@ check('P4-C 对话排版：用户右对齐 / AI 左对齐 / 去掉角色标签',
   assert.ok(designDoc.includes('26.1 气泡排版'))
 })
 
-check('P4-C 焦点框：文本输入控件不再套全局 2px 外描边，输入框聚焦只换边框色', () => {
+check('P4-C 焦点框：输入控件不画任何 accent outline，聚焦唯一的反馈是边框变色', () => {
   // 锁住全局兜底规则的选择器列表：一旦有人把 input/textarea/select 加回去，
   // Chromium 下鼠标点击又会多出一个方框。
   const globalRule = baseCssSource.match(/button:focus-visible,[\s\S]*?\{\s*outline: 2px solid[^}]*\}/)
   assert.ok(globalRule, '未找到全局键盘焦点环规则')
   assert.ok(!/input:focus-visible|textarea:focus-visible|select:focus-visible/.test(globalRule[0]),
     '全局 2px outline 规则不得再包含文本输入控件')
-  assert.ok(baseCssSource.includes('input.tm-input:focus-visible'))
-  assert.ok(baseCssSource.includes('textarea.tm-composer-input:focus-visible'))
-  assert.ok(baseCssSource.includes('outline-offset: 0 !important'))
+  // 2px 环带多个 :not() 且同为 !important，特异性高于文本输入专项规则；
+  // 必须在选择器自身里排除输入控件，否则给裸输入加 tabIndex 就会让旧问题回归。
+  assert.match(globalRule[0], /:not\(input\):not\(textarea\):not\(select\)/,
+    '全局 2px outline 规则需显式排除 input/textarea/select')
+  // 2026-12-07 彻底收口：不再有 1px accent 兜底，也不再靠 .tm-* 白名单逐个豁免，
+  // 所有 input/textarea/select 统一不画 outline。
+  const textInputRule = baseCssSource.match(/input:focus-visible,[\s\S]*?\{[^}]*\}/)
+  assert.ok(textInputRule, '未找到文本输入控件的 outline 专项规则')
+  assert.match(textInputRule[0], /outline: none !important/,
+    '文本输入控件必须统一 outline:none，焦点由边框色指示')
+  assert.ok(!baseCssSource.includes('outline: 1px solid var(--color-accent) !important'),
+    '不得再给输入控件加 1px accent 兜底描边')
+  assert.ok(!baseCssSource.includes('outline-offset: 0 !important'),
+    '不得再留 outline-offset:0 的兜底描边')
+  assert.ok(controlsCssSource.includes('.tm-input:focus,\n.tm-select:focus { border-color: var(--color-accent); }'))
+  assert.ok(controlsCssSource.includes('.tm-composer:focus-within { border-color: var(--color-accent); }'))
   assert.ok(!controlsCssSource.includes('.tm-input:focus,\n.tm-select:focus { border-color: var(--color-accent); box-shadow:'))
   assert.ok(!controlsCssSource.includes('.tm-composer:focus-within {\n  border-color: var(--color-accent);\n  box-shadow:'))
   assert.ok(designDoc.includes('focus-visible'))

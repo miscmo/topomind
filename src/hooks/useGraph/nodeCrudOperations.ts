@@ -493,6 +493,29 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     if (currentRoomPath) await saveLater(currentRoomPath)
   }
 
+  /**
+   * 移除「节点正文」：只清 primaryDocumentId 指针，不删 _docs 里的文档。
+   *
+   * 指针是画布预览 / 右栏置顶的唯一关联，文档本身是普通 smart 文档，保留它才能让
+   * 「打开节点文档」照常访问、再次添加正文时复用同一篇（内容不丢）。
+   * hasDetail 由 _docs 是否有文档推导，文档还在，所以不动它。
+   * 同样必须显式 saveLater：磁盘是全量重写，undefined 字段随后被 JSON 序列化丢掉，
+   * 只改 store 会出现「画面已回退、刷新后正文又回来」。
+   */
+  const clearNodeBodyDocumentId = async (nodeId: string): Promise<void> => {
+    const store = storeApi.getState()
+    const currentNode = store.nodesMap.get(nodeId)
+    if (!currentNode?.data.primaryDocumentId) return
+    store.updateNode(nodeId, (node) => {
+      const data = { ...node.data }
+      delete data.primaryDocumentId
+      return { ...node, data }
+    })
+    const graphSession = getActiveGraphSession()
+    const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
+    if (currentRoomPath) await saveLater(currentRoomPath)
+  }
+
   return {
     createChildNode,
     deleteChildNode,
@@ -503,5 +526,6 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     clearNodesStyle,
     updateNodeEmojis,
     setNodeBodyDocumentId,
+    clearNodeBodyDocumentId,
   }
 }

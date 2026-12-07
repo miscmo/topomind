@@ -43,6 +43,7 @@
     "verify:container:gui": "node scripts/verify-container-gui.mjs",
     "verify:excalidraw:block:gui": "node scripts/verify-excalidraw-block-gui.mjs",
     "verify:image:container:gui": "node scripts/verify-image-container-gui.mjs",
+    "verify:input:focus:gui": "node scripts/verify-input-focus-gui.mjs",
     "verify:cardspec:gui": "node scripts/verify-cardspec-container-gui.mjs",
     "verify:ai:markdown": "node scripts/verify-ai-markdown.mjs",
     "verify:markdown:table:paste": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-markdown-table-paste.mts",

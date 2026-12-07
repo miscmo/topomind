@@ -106,44 +106,41 @@ body{display:flex;flex-direction:column}
    2) 排除 [contenteditable] —— 富文本编辑器自身有光标与「当前块高亮」作为焦点反馈，
       给整块文档描一圈边框反而干扰阅读。工具栏/侧栏按钮不属于 contenteditable，
       仍会拿到焦点环。
-      排除必须写在 `[tabindex]` 那条规则**自身的选择器里**（`:not([contenteditable])`），
+      排除必须写在 `[tabindex]` 那条规则**自身的选择器里**（`:not([contenteditable])` 等），
       不能只靠下面那条 `[contenteditable]:focus-visible { outline:none }` 去覆盖：
       ProseMirror/BlockNote 的编辑器根同时带 `contenteditable="true"` 和 `tabindex="0"`，
       而 `[tabindex]:not([tabindex='-1']):focus-visible` 的特异性是 (0,3,0)
       （:not() 内部的选择器要计入权重），高于 `[contenteditable]:focus-visible` 的 (0,2,0)。
+      同理显式排除 input/textarea/select，见下方文本输入专项规则。
       二者都是 !important，特异性高的那条胜出 → 点击编辑器会被描一圈 2px 蓝框，
       用户看到的就是「内容两边两条竖线」。2026-11-02 修复。 */
 button:focus-visible,
 [role='button']:focus-visible,
 a[href]:focus-visible,
-[tabindex]:not([tabindex='-1']):not([contenteditable]):focus-visible {
+[tabindex]:not([tabindex='-1']):not([contenteditable]):not(input):not(textarea):not(select):focus-visible {
   outline: 2px solid var(--color-accent) !important;
   outline-offset: 2px !important;
 }
 
-/* ===== 文本输入控件的焦点指示（2026-11-26 修复「点击输入框多一个方框」） =====
+/* ===== 文本输入控件：一律不画 outline（2026-12-07 彻底收口） =====
    Chromium 对 input / textarea / select 的 :focus-visible 判定与按钮不同：可编辑文本
-   控件**即使用鼠标点击也会匹配** :focus-visible（规范要求文本输入始终展示焦点指示）。
-   因此上面那条全局 outline 会在控件自身边框之外，用 outline-offset:2px 再画一圈
-   2px 实线 —— 这就是所有输入框一点上去就「额外出现一个方框」的原因，且
-   !important 让组件里的 outline-none 完全压不住它。AI 聊天框因为 textarea 嵌在
-   .tm-composer 卡片里，这个内方框尤其扎眼。
+   控件**即使用鼠标点击也会匹配** :focus-visible（规范要求文本输入始终展示焦点指示），
+   所以任何写在这一层的 accent outline 都会变成「点一下输入框就多一个主题色矩形框」，
+   且 !important 让组件里的 outline-none 完全压不住。2026-11-26 曾把 2px/offset 2px
+   收敛成 1px/offset 0 并只豁免 .tm-* 契约控件，但没走契约的裸输入框（画布节点搜索、
+   节点结构搜索、双击重命名、各类对话框搜索等）仍画着那圈框，看起来像在定位输入框。
 
-   收敛口径：
-   1) 有 .tm-* 契约的输入框（.tm-input / .tm-select / .tm-composer-input）完全不要
-      外描边，焦点由 controls.css 自身的 border-color 变化指示；
-   2) 其余无边框的裸输入框保留键盘可见性，但改成紧贴控件的 1px 实线
-      （outline-offset:0），观感等同「边框变色」，不再是分离的第二层方框。 */
+   收敛口径：**焦点反馈的唯一真源是边框色**。
+   1) 契约控件由 controls.css 的 .tm-input:focus / .tm-select:focus /
+      .tm-composer:focus-within 换 border-color；
+   2) 自带边框的裸输入由组件自己的 focus:border-* 换色；
+   3) 无边框嵌入型输入只剩光标，不额外描边（父容器需要反馈就用 :focus-within
+      换容器边框色，别在 input 上画框）。
+   上面那条 2px 键盘焦点环也显式排除输入控件：它带多个 :not() 且都是 !important，
+   特异性高于这里的规则；若将来谁给裸输入加个 tabIndex 而不排除，旧问题会立刻回归。 */
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 1px solid var(--color-accent) !important;
-  outline-offset: 0 !important;
-}
-input.tm-input:focus-visible,
-textarea.tm-input:focus-visible,
-textarea.tm-composer-input:focus-visible,
-select.tm-select:focus-visible {
   outline: none !important;
 }
 

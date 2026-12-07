@@ -147,6 +147,14 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     }).catch(() => { /* 创建失败时右栏保持原状 */ })
   }, [graph, graphStoreApi, openNodeDocument, storage])
 
+  /**
+   * 右键「移除节点正文」：只清主文档指针并落盘，卡片随即回退成常驻标题的普通节点。
+   * 文档本身不删，仍是 _docs 里的普通 smart 文档：右栏照常可编辑、列表不再置顶，
+   * 之后再次「添加节点正文并编辑」会复用同一篇，原正文不会丢。
+   */
+  const removeNodeBody = useCallback((nodeId: string) =>
+    graph.clearNodeBodyDocumentId(nodeId), [graph])
+
   const closeContextMenu = useCallback(() => {
     setContextMenu((current) => {
       if (!current.visible) return current
@@ -344,6 +352,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       onClearSelection: () => graph.deselectNode(),
       onOpenNodeDocument: openNodeDocument,
       onEditNodeBody: editNodeBody,
+      onRemoveNodeBody: removeNodeBody,
       onLinkDocument: openLinkDocument,
       onFlipSelection: flipSelection,
       onPasteImport: openPasteImport,

@@ -188,6 +188,7 @@ export function useGraph(tabId: string) {
     updateRoomGridSize: edit(ops.updateRoomGridSize, noAsync),
     updateNodeEmojis: edit(ops.updateNodeEmojis, noAsync),
     setNodeBodyDocumentId: edit(ops.setNodeBodyDocumentId, noAsync),
+    clearNodeBodyDocumentId: edit(ops.clearNodeBodyDocumentId, noAsync),
     selectNode: ops.selectNode,
     deselectNode: ops.deselectNode,
     // 选中子树只改运行时 selected 字段：与 selectNode 一样放行，只读远景下也能查看。

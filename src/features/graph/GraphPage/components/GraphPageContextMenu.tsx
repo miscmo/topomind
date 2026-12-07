@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste } from 'lucide-react'
+import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste, FileMinus2 } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
@@ -59,6 +59,8 @@ interface GraphPageContextMenuProps {
   onOpenNodeDocument: (nodeId: string) => void
   /** 节点正文的常驻入口：无主文档时懒创建，已有则直接按 docId 打开右栏 */
   onEditNodeBody: (nodeId: string) => void
+  /** 移除节点正文：只清主文档指针，文档保留，节点回退为只显示标题的普通节点 */
+  onRemoveNodeBody: (nodeId: string) => void | Promise<void>
   onLinkDocument: (nodeId: string) => void
   /** 多选水平镜像：唯一入口是右键菜单（顶部浮动菜单已整体下线） */
   onFlipSelection: () => Promise<void>
@@ -91,6 +93,7 @@ export default memo(function GraphPageContextMenu({
   onClearSelection,
   onOpenNodeDocument,
   onEditNodeBody,
+  onRemoveNodeBody,
   onLinkDocument,
   onFlipSelection,
   onClose,
@@ -153,9 +156,8 @@ export default memo(function GraphPageContextMenu({
   // 卡片正文区只在主文档指针存在时渲染，且默认不展示卡片标题与编辑按钮；
   // 首次创建与再次编辑都只能靠右键这个常驻入口。
   const primaryDocumentId = nodesMap.get(targetId ?? '')?.data?.primaryDocumentId
-  const editNodeBodyLabel = typeof primaryDocumentId === 'string' && primaryDocumentId.length > 0
-    ? '编辑节点正文'
-    : '添加节点正文并编辑'
+  const hasNodeBody = typeof primaryDocumentId === 'string' && primaryDocumentId.length > 0
+  const editNodeBodyLabel = hasNodeBody ? '编辑节点正文' : '添加节点正文并编辑'
 
   // 框选后右键画布空白处也能发起批量移动，不必再逐个右键选中节点。
   const paneItems: MenuEntry[] = [
@@ -320,6 +322,18 @@ export default memo(function GraphPageContextMenu({
         onClose()
       },
     },
+    // 只在已有主文档指针时出现：清指针后卡片自然回退成常驻标题的普通节点，
+    // 文档本身留在 _docs 里，再次添加正文时复用同一篇。
+    ...(hasNodeBody ? [{
+      label: '移除节点正文',
+      icon: <FileMinus2 className="w-4 h-4" />,
+      disabled: canvasReadOnly,
+      action: async () => {
+        // 先关菜单再 await：落盘期间菜单挂着会吞掉下一次右键。
+        onClose()
+        if (targetId) await onRemoveNodeBody(targetId)
+      },
+    }] : []),
     {
       label: '让 AI 修改此节点',
       icon: <Sparkles className="w-4 h-4" />,

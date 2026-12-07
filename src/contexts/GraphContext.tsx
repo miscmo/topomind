@@ -51,6 +51,8 @@ export interface GraphContextValue {
   updateNodeEmojis: (nodeId: string, emojis: string[] | undefined) => Promise<void>
   /** 写回节点正文主文档指针；走 saveLater 把 primaryDocumentId 合并进 _graph.json */
   setNodeBodyDocumentId: (nodeId: string, documentId: string) => Promise<void>
+  /** 移除节点正文：只清指针，文档保留为 _docs 里的普通文档；同样走 saveLater */
+  clearNodeBodyDocumentId: (nodeId: string) => Promise<void>
   selectNode: (nodeId: string, multiSelect?: boolean) => void
   deselectNode: () => void
   createEdge: (source: string, target: string) => Promise<string | null>
@@ -109,6 +111,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     updateRoomGridSize: graph.updateRoomGridSize,
     updateNodeEmojis: graph.updateNodeEmojis,
     setNodeBodyDocumentId: graph.setNodeBodyDocumentId,
+    clearNodeBodyDocumentId: graph.clearNodeBodyDocumentId,
     selectNode: graph.selectNode,
     deselectNode: graph.deselectNode,
     createEdge: graph.createEdge,

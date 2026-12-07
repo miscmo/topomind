@@ -200,7 +200,7 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
     }
   }
 
-  const inputClass = 'tm-input'
+  const selectClass = 'tm-select'
   const buttonClass = 'tm-btn'
 
   return (
@@ -210,7 +210,7 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
         <div className="text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">组件</div>
         <div className="flex gap-1">
           <select
-            className={`${inputClass} min-w-0 flex-1`}
+            className={`${selectClass} min-w-0 flex-1`}
             value={addType}
             onChange={(e) => setAddType(e.target.value)}
           >
@@ -249,7 +249,7 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
         <label className="flex flex-col gap-1">
           <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">布局</span>
           <select
-            className={inputClass}
+            className={selectClass}
             value={draft.layout}
             onChange={(e) => commit({ ...draft, layout: e.target.value === 'grid' ? 'grid' : 'stack' })}
           >
