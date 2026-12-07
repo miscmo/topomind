@@ -42,6 +42,7 @@ const {
   rescaleNodesToGrid,
   dimensionsToGridCells,
   gridCellsToDimensions,
+  resolveExpandedSizeBucket,
 } = grid
 
 // 缺省只是「没有 grid 记录的旧房间」的回落值，运行时一律读房间配置。
@@ -144,6 +145,43 @@ assert.equal(dualAfter.data.expandedWidth, 240, '展开宽度 6 格 → 6×40')
 assert.equal(dualAfter.data.expandedHeight, 128, '展开高度 4 格 → 4×32')
 assert.deepEqual(dualAfter.data.nodeStyle, { borderRadius: 4 }, '非尺寸字段原样保留')
 
+// KBNode（_graph.json 的 nodes 项）把双尺寸放在顶层而不是 data 下。房间打开时
+// 惰性对齐传的是 KBNode，顶层那份漏换算就会「width 贴格线、expandedWidth 仍是
+// 旧像素」——展开态节点读回时按 expandedWidth 渲染，同列竖边错开 1~2px。
+const kbNodes = [{
+  id: 'e', position: { x: 60, y: 48 }, width: 61, height: 49,
+  expandedWidth: 61, expandedHeight: 49,
+  collapsedWidth: 61, collapsedHeight: 49,
+  expanded: true,
+}]
+const kbAligned = rescaleNodesToGrid(kbNodes, DEFAULT_CANVAS_GRID_SIZE, DEFAULT_CANVAS_GRID_SIZE)[0]
+assert.deepEqual(kbAligned, {
+  id: 'e', position: { x: 60, y: 48 }, width: 60, height: 48,
+  expandedWidth: 60, expandedHeight: 48,
+  collapsedWidth: 60, collapsedHeight: 48,
+  expanded: true,
+}, 'KBNode 顶层双尺寸必须随 width/height 一起对齐到整格，否则展开态边框偏离格线')
+
+// 展开 / 折叠归属必须跟随双尺寸记账，不能依赖绝对像素阈值：同一个格数在
+// 8px 与 200px 格子下分别是几十和几百像素，旧的 160×96 阈值两头都会误判。
+const bucketData = {
+  expandedWidth: 180, expandedHeight: 96,
+  collapsedWidth: 120, collapsedHeight: 48,
+}
+assert.equal(resolveExpandedSizeBucket({ width: 180, height: 96 }, bucketData), true, '等于展开记录 → 展开')
+assert.equal(resolveExpandedSizeBucket({ width: 120, height: 48 }, bucketData), false, '等于折叠记录 → 折叠')
+assert.equal(resolveExpandedSizeBucket({ width: 181, height: 95 }, bucketData), true, '接近展开记录 → 展开')
+assert.equal(resolveExpandedSizeBucket({ width: 48, height: 32 }, {
+  expandedWidth: 48, expandedHeight: 32, collapsedWidth: 16, collapsedHeight: 8,
+}), true, '8px 格子的 48×32 也判为展开（旧阈值会误判成折叠）')
+assert.equal(resolveExpandedSizeBucket({ width: 800, height: 600 }, {
+  expandedWidth: 800, expandedHeight: 600, collapsedWidth: 400, collapsedHeight: 200,
+}), true, '200px 格子的 800×600 判为展开')
+assert.equal(resolveExpandedSizeBucket({ width: 180, height: 96 }, {
+  expandedWidth: 180, expandedHeight: 96,
+}), true, '只有展开记录时仍判为展开（折叠记账尚未建立）')
+assert.equal(resolveExpandedSizeBucket({ width: 60, height: 48 }, {}), false, '两份记账都没有时按折叠处理')
+
 // 源码接线：格线 / 吸附 / 房间配置 / 惰性迁移 / 设置 UI 必须是同一条链。
 const canvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
 const modelSrc = await readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
@@ -157,6 +195,7 @@ const cardModelSrc = await readSrc('src/features/graph/GraphCanvas/nodes/Knowled
 const cardSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
 const containerSrc = await readSrc('src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx')
 const crudSrc = await readSrc('src/hooks/useGraph/nodeCrudOperations.ts')
+const nodeChangeSrc = await readSrc('src/hooks/useGraph/nodeChangeOperations.ts')
 const builderSrc = await readSrc('src/hooks/useGraph/graphBuilder.ts')
 const storageSrc = await readSrc('src/core/storage/file.ts')
 const mapperSrc = await readSrc('src/domain/graph/graphMapper.ts')
@@ -185,6 +224,8 @@ assert.match(storageSrc, /grid:/, '房间 meta 的 grid 字段透传到磁盘')
 assert.match(mapperSrc, /grid:/, 'GraphMeta ↔ RoomGraph 双向透传 grid')
 assert.doesNotMatch(builderSrc, />= 160/, '展开态判定不能再用 160×96 像素阈值（格子可调后会误判）')
 assert.match(builderSrc, /node\.data\.expandedWidth/, '展开态由记录过的展开尺寸判定')
+assert.doesNotMatch(nodeChangeSrc, />= 160|>= 96/, 'resize 尺寸归属判定也不能再用 160×96 像素阈值')
+assert.match(nodeChangeSrc, /resolveExpandedSizeBucket\(/, 'resize 尺寸归属走双尺寸记账判定，与读盘同源')
 assert.match(builderSrc, /gridCellsToDimensions\(\s*STYLE_CONFIG_DEFAULTS\.defaultNodeSize/, '缺省折叠尺寸按格数换算')
 
 assert.match(settingsPanelSrc, /<CanvasGridSettings \/>/, '左栏画布设置已挂格子分区')
@@ -226,6 +267,12 @@ const controlsSrc = await readSrc('src/styles/controls.css')
 const contractSrc = await readSrc('src/shared/ui/controlStyles.ts')
 assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*opacity: 0/, '默认不可见')
 assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*pointer-events: none/, '绝不拦画布手势')
+assert.match(controlsSrc,
+  /\.tm-zoom-indicator\s*\{[^}]*left:\s*calc\(var\(--tm-rail-width,\s*0px\)\s*\+\s*var\(--space-md\)\)/,
+  '左下角比例只跟随导航栏宽度')
+assert.doesNotMatch(controlsSrc,
+  /\.tm-zoom-indicator\s*\{[^}]*--tm-workspace-left-boundary/,
+  '左下角比例不受左侧面板宽度影响')
 assert.match(contractSrc, /zoomIndicator: 'tm-zoom-indicator'/, '新增类已在控件契约登记')
 
 const nodeStyleSrc = await readSrc('src/features/graph/GraphPage/components/CanvasNodeStyleSettings.tsx')
@@ -257,11 +304,16 @@ assert.match(settingsPanelSrc, /storage\.writeConfig\(\{ nodeConnectHandlesEnabl
 assert.match(canvasSrc, /nodesConnectable=\{!canvasReadOnly && connectHandlesEnabled\}/, '关闭后画布整体禁连')
 assert.match(canvasSrc, /onConnect=\{connectHandlesEnabled \? graph\.onConnect : undefined\}/,
   '关闭后连 onConnect 入口都不挂，程序化拉线也不成立')
-assert.match(cardSrc, /isConnectable=\{isMultiSelected \? false : undefined\}/, '多选节点不能从手柄拉线')
-assert.match(cardSrc, /showConnectHandle = connectHandlesEnabled && !isMultiSelected/,
+assert.match(cardSrc, /handleConnectable = connectHandlesEnabled && !canvasReadOnly && !isMultiSelected/,
+  '隐藏手柄必须在语义层关闭可连接性，多选 / 只读 / 开关关闭都禁拉线')
+assert.match(cardSrc, /isConnectable=\{handleConnectable\}[\s\S]*?isConnectableStart=\{handleConnectable\}[\s\S]*?isConnectableEnd=\{handleConnectable\}/,
+  '三个可连接开关必须一起下发，不能留下透明十字靶区')
+assert.match(cardSrc, /showConnectHandle = handleConnectable && showSelectionControls/,
   '多选 / 开关关闭时可见「+」手柄一并收起')
-assert.match(containerSrc, /isConnectable=\{isMultiSelected \? false : \(connectHandlesEnabled \? undefined : false\)\}/,
-  '容器节点同样遵守多选与开关')
+assert.match(containerSrc, /handleConnectable = connectHandlesEnabled && !canvasReadOnly && !isMultiSelected/,
+  '容器节点同样遵守多选 / 只读 / 开关')
+assert.match(containerSrc, /isConnectable=\{handleConnectable\}[\s\S]*?isConnectableStart=\{handleConnectable\}[\s\S]*?isConnectableEnd=\{handleConnectable\}/,
+  '容器节点三个可连接开关同样一起下发')
 
 assert.doesNotMatch(canvasSrc, /<SelectionMirrorMenu/, '画布顶部选中操作浮动菜单已整体下线')
 assert.match(ctxMenuSrc, /MIRROR_MIN_SELECTED_NODES/, '镜像仍要求 >=2 个节点')

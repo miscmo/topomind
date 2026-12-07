@@ -8,6 +8,7 @@ import {
 } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
 import { computeIncrementalNodes } from '../../domain/graph/incrementalNodes'
+import { resolveExpandedSizeBucket } from '../../domain/graph/canvasGrid'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import {
   PERFORMANCE_METRICS,
@@ -216,8 +217,22 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
         shouldSave = true
       }
 
-      const isExpanded = nextWidth >= 160 && nextHeight >= 96
-      const wasExpanded = (node.width ?? 0) >= 160 && (node.height ?? 0) >= 96
+      // 展开 / 折叠归属按「离哪份双尺寸记账更近」判定，与 graphBuilder 同一口径。
+      // 旧的 160×96 绝对像素阈值在房间格子可调（8~200px）后必然误判：
+      // 小格子的展开节点被当成折叠、大格子的折叠节点被当成展开，刷新后占格数就变了。
+      const bucketData = {
+        expandedWidth: node.data.expandedWidth,
+        expandedHeight: node.data.expandedHeight,
+        collapsedWidth: node.data.collapsedWidth,
+        collapsedHeight: node.data.collapsedHeight,
+      }
+      const isExpanded = resolveExpandedSizeBucket(
+        { width: nextWidth, height: nextHeight }, bucketData,
+      )
+      // 旧尺寸缺失时回落到新尺寸：首次 resize 没有「另一份」可存，不该触发切换。
+      const wasExpanded = resolveExpandedSizeBucket(
+        { width: node.width ?? nextWidth, height: node.height ?? nextHeight }, bucketData,
+      )
 
       const expandedDimensions: Record<string, number> = {}
       if (isExpanded) {

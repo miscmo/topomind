@@ -125,6 +125,16 @@ export interface GridLayoutNode {
   height?: number | null
   initialWidth?: number | null
   initialHeight?: number | null
+  /**
+   * KBNode（_graph.json 的 nodes 项）把双尺寸放在**顶层**，而运行时 KnowledgeNode
+   * 放在 data 下。惰性对齐传进来的是前者，顶层这组必须一起换算，否则 width 被
+   * 钉到格线、expandedWidth 仍是旧像素：展开态节点读回时按 expandedWidth 渲染，
+   * 边框就比格线偏 1~2px，同列叠起来就成了「歪歪扭扭」的竖边。
+   */
+  expandedWidth?: number | null
+  expandedHeight?: number | null
+  collapsedWidth?: number | null
+  collapsedHeight?: number | null
   /** 运行时业务数据：只换算尺寸类字段，其余原样保留。用 unknown 兼容具体 data 类型。 */
   data?: unknown
 }
@@ -138,7 +148,8 @@ function rescaleOptionalDimension(value: unknown, fromCell: number, toCell: numb
 /**
  * 按「格数不变」把一批节点从 from 格换算到 to 格。
  * from === to 时就是幂等的整格对齐（惰性迁移用这一种）。
- * 只改 position / width / height，其它字段原样保留（返回值是新对象）。
+ * 换算 position / width / height 及两套双尺寸记账（顶层 KBNode 与运行时
+ * node.data 两种形状都覆盖），其它字段原样保留（返回值是新对象）。
  */
 export function rescaleNodesToGrid<T extends GridLayoutNode>(
   nodes: T[],
@@ -164,6 +175,20 @@ export function rescaleNodesToGrid<T extends GridLayoutNode>(
     if (initialWidth !== undefined) patch.initialWidth = initialWidth
     const initialHeight = rescaleOptionalDimension(node.initialHeight, from.height, to.height)
     if (initialHeight !== undefined) patch.initialHeight = initialHeight
+
+    // KBNode 的展开 / 折叠双尺寸在顶层（运行时节点则在 data 下，见下面）。
+    // 房间打开时的惰性对齐走的就是 KBNode：漏掉这里会让 width 对齐了、
+    // expandedWidth 没对齐，展开态节点读回后边框偏离格线。
+    for (const [key, fromCell, toCell] of [
+      ['collapsedWidth', from.width, to.width],
+      ['expandedWidth', from.width, to.width],
+      ['collapsedHeight', from.height, to.height],
+      ['expandedHeight', from.height, to.height],
+    ] as Array<[string, number, number]>) {
+      const next = rescaleOptionalDimension(node[key as keyof GridLayoutNode], fromCell, toCell)
+      if (next !== undefined) patch[key] = next
+    }
+
     if (node.data && typeof node.data === 'object') {
       const data = node.data as Record<string, unknown>
       const dataPatch: Record<string, unknown> = {}
@@ -216,4 +241,32 @@ export function gridCellsToDimensions(
     width: Math.max(1, Math.round(columns)) * grid.width,
     height: Math.max(1, Math.round(rows)) * grid.height,
   }
+}
+
+/**
+ * 一组当前尺寸属于「展开」还是「折叠」记账。
+ *
+ * 旧实现拿 `width >= 160 && height >= 96` 这类绝对像素阈值判定展开态。格子是
+ * 房间级可调的（8~200px）：同一个 6×4 格节点在 8px 格子下只有 48×32，会被误判
+ * 成折叠态；200px 格子下 4×3 就有 800×600，又一律算展开——刷新后占格数就变了。
+ * 两份记账本身都按格数换算，所以改为「离哪份更近就归哪份」，与 graphBuilder 的
+ * 展开态口径同源。两份都没有时归折叠（当前尺寸即折叠尺寸）。
+ */
+export function resolveExpandedSizeBucket(
+  size: { width: number; height: number },
+  data: {
+    expandedWidth?: number | null
+    expandedHeight?: number | null
+    collapsedWidth?: number | null
+    collapsedHeight?: number | null
+  },
+): boolean {
+  const distanceTo = (width: number | null | undefined, height: number | null | undefined) => {
+    if (typeof width !== 'number' || !Number.isFinite(width)
+      || typeof height !== 'number' || !Number.isFinite(height)) return Infinity
+    return Math.abs(size.width - width) + Math.abs(size.height - height)
+  }
+  const expanded = distanceTo(data.expandedWidth, data.expandedHeight)
+  const collapsed = distanceTo(data.collapsedWidth, data.collapsedHeight)
+  return Number.isFinite(expanded) && expanded <= collapsed
 }
