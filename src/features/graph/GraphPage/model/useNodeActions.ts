@@ -27,6 +27,11 @@ import {
   isImageAssetSrc,
 } from '../../../documents/ImageDocument/imageDocumentTypes'
 import { useActiveContainerStore } from '../../GraphCanvas/containers/activeContainerStore'
+import { useActiveRoomGrid } from '../../../../hooks/useActiveRoomGrid'
+import {
+  DEFAULT_CONTAINER_NODE_CELLS,
+  gridCellsToDimensions,
+} from '../../../../domain/graph/canvasGrid'
 
 /** 容器创建参数：新增一种容器只加一个变体，创建链路不变。 */
 type ContainerVariant = 'excalidraw' | 'cardspec' | 'image'
@@ -47,6 +52,7 @@ export function useNodeActions(options: UseNodeActionsOptions) {
   const { onAction, graph } = options
   const confirm = useConfirmStore((s) => s.open)
   const storage = useStorage()
+  const grid = useActiveRoomGrid()
   const { handleEdgeDelete, handleEdgeStyle } = useEdgeActions({ graph, onAction })
 
   // Use nodesMapRef/edgesMapRef (Map) for O(1) lookup instead of nodesRef/edgesRef arrays.
@@ -120,17 +126,18 @@ export function useNodeActions(options: UseNodeActionsOptions) {
       })
       const documentId = String(doc?.id || '')
       if (!documentId) throw new Error('载荷文档未返回 id')
+      // 容器缺省尺寸按房间格子换算（12 列 × 10 行），不能写死 360×240 像素：
+      // 格子尺寸是房间级可调的，写死像素会让容器落在两条格线之间。
+      const containerSize = gridCellsToDimensions(DEFAULT_CONTAINER_NODE_CELLS, grid)
       storeApi.getState().updateNode(cardId, (node) => ({
         ...node,
         type: 'containerCard',
-        width: 360,
-        height: 240,
+        width: containerSize.width,
+        height: containerSize.height,
         data: {
           ...node.data,
           kind: 'container',
           container: { type: config.containerType, documentId },
-          collapsedWidth: 360,
-          collapsedHeight: 240,
         },
       }))
       await graph.flushCurrentRoomSave()
@@ -145,7 +152,7 @@ export function useNodeActions(options: UseNodeActionsOptions) {
       })
     }
     onAction?.()
-  }, [graph, onAction, pickImageForContainer, storage, storeApi])
+  }, [graph, grid, onAction, pickImageForContainer, storage, storeApi])
 
   const handleNewContainerChild = useCallback(async (position?: { x: number; y: number }) => {
     await createContainerChild(position, 'excalidraw')

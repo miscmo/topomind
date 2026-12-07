@@ -207,7 +207,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   } = useMemo(() => getKnowledgeCardStyles(nodeStyle, nodeBadgeSize), [nodeStyle, nodeBadgeSize])
 
   // 边框色优先级：节点显式自定义 > 域色(domainColor) > 默认样式。
-  // 颜色统一走 --tm-card-border 这一个变量：描边层（outline）只读它，
+  // 颜色统一走 --tm-card-border 这一个变量：描边层（居中 box-shadow）只读它，
   // 于是 hover / 选中 / 连接目标态改的只是描边颜色，中心线永远不变，
   // 看起来就是「格子系统那几条线局部变了色」。
   // 「锚点壳」保持 React Flow 认定的节点盒：尺寸绝不随镜头变化，
@@ -238,9 +238,17 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   // 「视觉壳」与锚点壳严格 1:1：不做任何 transform。
   // 远景字形补偿 scale(--tm-glyph-comp) 曾让这一层按节点自身宽度放大，
   // 描边中心线随之离开格线 → 同一格列的边界互相错开，已整体下线。
-  // 描边走 buildCenteredNodeStroke：outline 的中心线落在盒边界（=格线）上；
-  // 圆角恒 0 保证四角也贴着直线格线。契约详见 utils/styles.ts。
-  const glyphLayerStyle = useMemo<CSSProperties>(() => ({
+  // 视觉壳只负责不透明底色与内容，描边交给它最后一个子节点（strokeLayerStyle）。
+  const glyphLayerStyle = useMemo<CSSProperties>(() => ({ borderRadius: 0 }), [])
+
+  // 描边层：视觉壳的**最后一个子节点**，绝对定位铺满，盖在所有内容之上。
+  // 【为什么不能挂在视觉壳自己身上】box-shadow 的 inset 那一半画在「背景之上、
+  // 内容之下」，而视觉壳里的内容层（标题栏默认 #f8fafc 不透明、无正文时还 h-full
+  // 铺满整张卡；正文预览 / 容器预览同理）会整块盖掉它 —— 结果只剩外扩的 0.5px
+  // 可见；接缝处这半边又被邻居的不透明底色盖掉，于是「右边有邻居」的竖边比
+  // 「右边留空」的整整偏 1px（真机实测：自由边落在边界右侧 1px、接缝边落在左侧
+  // 1px，zoom 100/125/172% 全都如此）。描边必须画在内容之上，内外两半才都在。
+  const strokeLayerStyle = useMemo<CSSProperties>(() => ({
     ...buildCenteredNodeStroke(isConnectTarget ? 2 : (nodeStyle.borderWidth ?? 1)),
     borderRadius: 0,
   }), [isConnectTarget, nodeStyle.borderWidth])
@@ -368,18 +376,19 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         )}
       </Handle>
 
-      {/* 视觉壳与锚点壳严格 1:1，不做任何 transform：节点边框（outline）的
-          中心线因此恒落在盒边界（=格线）上，缩放镜头也不会离开格线。
+      {/* 视觉壳与锚点壳严格 1:1，不做任何 transform；它只提供不透明底色与内容，
+          描边在它最后一个子节点上（见 strokeLayerStyle），中心线因此恒落在盒边界
+          （=格线）上，缩放镜头也不会离开格线。
           锚点壳承载 Handle / NodeResizer / 拖拽命中 / measured 尺寸 / 落盘宽高。 */}
       <div
         data-tm-glyph-layer="true"
         className={cn(
           "relative flex items-stretch justify-stretch overflow-visible bg-[var(--color-surface)] w-full h-full box-border",
           // 常驻 shadow-sm 与 active 外扩环会向左右溢出中心线，在相邻接缝叠加压暗，
-          // 已整体下线；选中 / 连线目标这类临时态外扩环按配置保留。
+          // 已整体下线。选中 / 连线目标态也只换 --tm-card-border 的颜色、不再叠
+          // 任何外扩环：描边是这一层唯一的 box-shadow，多一层就会破坏重合契约。
           !isLowDetail && "transition-opacity duration-75",
-          selected && "shadow-[0_0_0_1px_var(--color-accent)] z-10",
-          isConnectTarget && "shadow-[0_0_0_1px_var(--color-success)] z-10",
+          (visuallySelected || isConnectTarget) && "z-10",
           dragging && "opacity-90"
         )}
         style={glyphLayerStyle}
@@ -556,6 +565,15 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         )}
       </div>
         <LodCollapseBadge nodeId={id} />
+        {/* 描边层必须是视觉壳的最后一个子节点：它要盖在标题栏 / 正文之上，
+            否则内容层会吃掉 inset 那一半，只剩外扩 0.5px，接缝处就偏 1px。
+            pointer-events-none 保证不拦拖拽 / resize / 手柄命中。 */}
+        <div
+          data-tm-node-stroke="true"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={strokeLayerStyle}
+        />
       </div>
 
       {emojiPickerPosition && !canvasReadOnly && typeof document !== 'undefined' && (

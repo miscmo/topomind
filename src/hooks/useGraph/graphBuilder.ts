@@ -79,18 +79,7 @@ export function buildMetaFromNodesEdges(
   for (const node of nodes) {
     const currentWidth = node.width ?? node.initialWidth ?? node.measured?.width ?? fallbackSize.width
     const currentHeight = node.height ?? node.initialHeight ?? node.measured?.height ?? fallbackSize.height
-    // 展开态由「当前尺寸 == 记录过的展开尺寸」判定，不再用 160×96 像素阈值：
-    // 格子尺寸房间级可调，同一个 6×4 格节点换成 8px 格子只有 48×32，
-    // 像素阈值会把它误判成折叠态，刷新后占格数就变了。
-    const expandedWidth = node.data.expandedWidth
-    const expandedHeight = node.data.expandedHeight
-    const isExpanded = typeof expandedWidth === 'number' && Number.isFinite(expandedWidth)
-      && typeof expandedHeight === 'number' && Number.isFinite(expandedHeight)
-      && Math.abs(currentWidth - expandedWidth) < 1
-      && Math.abs(currentHeight - expandedHeight) < 1
-    // 缺省折叠尺寸也按格数给，不能留 120×36 这种非整格的旧像素常量。
-    const collapsedWidth = node.data.collapsedWidth ?? (isExpanded ? fallbackSize.width : currentWidth)
-    const collapsedHeight = node.data.collapsedHeight ?? (isExpanded ? fallbackSize.height : currentHeight)
+    // 节点只有一份尺寸：没有展开 / 折叠两套状态，落盘写的就是当前尺寸。
     roomNodes[node.id] = {
       id: node.id,
       cardRef: node.id,
@@ -101,8 +90,8 @@ export function buildMetaFromNodesEdges(
       container: normalizeContainerRef(node.data.container),
       position: node.position,
       size: {
-        width: collapsedWidth,
-        height: collapsedHeight,
+        width: currentWidth,
+        height: currentHeight,
       },
       // 手动尺寸模式必须随节点写回 _graph.json。NodeResizer 结束拖拽时
       // applyNodeDimensionChanges 会把 widthMode/heightMode 切成 manual 放进 node.data，
@@ -110,11 +99,8 @@ export function buildMetaFromNodesEdges(
       // 'auto' 用文本测量尺寸渲染，auto-size effect 还会把落盘的自定义宽高覆盖掉。
       widthMode: node.data.widthMode,
       heightMode: node.data.heightMode,
-      expanded: isExpanded,
       color: node.data.domainColor,
       style: node.data.nodeStyle,
-      expandedWidth: node.data.expandedWidth,
-      expandedHeight: node.data.expandedHeight,
       emojis: node.data.emojis,
       // 关联文档必须随节点一起写回 _graph.json；只放在 node.data 里会在刷新后丢失。
       linkedDocuments: normalizeLinkedDocuments(node.data.linkedDocuments),
@@ -239,7 +225,6 @@ export function buildNodes(
     const summary = summaries[childPath] ?? { childCount: 0, hasDetail: false }
     const { childCount, hasDetail } = summary
     const saved = summary.position
-    const isExpanded = roomNode.expanded === true
     const position = roomNode.position ?? saved ?? {
       x: 50 + i * spacingX,
       y: 50 + i * spacingY,
@@ -251,8 +236,8 @@ export function buildNodes(
       // 一律回落 knowledgeCard。新增容器类型不必再改这里。
       type: roomNode.kind === 'container' ? 'containerCard' : 'knowledgeCard',
       position,
-      width: isExpanded ? (roomNode.expandedWidth ?? roomNode.size?.width) : roomNode.size?.width,
-      height: isExpanded ? (roomNode.expandedHeight ?? roomNode.size?.height) : roomNode.size?.height,
+      width: roomNode.size?.width,
+      height: roomNode.size?.height,
       data: {
         label: roomNode.name || basenameRef(childPath),
         kind: roomNode.kind,
@@ -265,10 +250,6 @@ export function buildNodes(
         hasDetail,
         primaryDocumentId: roomNode.primaryDocumentId,
         nodeStyle: roomNode.style,
-        expandedWidth: roomNode.expandedWidth,
-        expandedHeight: roomNode.expandedHeight,
-        collapsedWidth: roomNode.size?.width,
-        collapsedHeight: roomNode.size?.height,
         widthMode: roomNode.widthMode,
         heightMode: roomNode.heightMode,
         emojis: roomNode.emojis,

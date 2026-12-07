@@ -112,51 +112,48 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
 
   useEffect(() => {
     if (!preferred || canvasReadOnly || isEditingThis) return
-    // 同一组件实例里同一张图只处理一次，避免 React 重渲染反复写盘。
-    if (lastFittedKeyRef.current === preferred.key) return
     const node = storeApi.getState().nodesMap.get(id)
     if (!node) return
     const currentWidth = node.width ?? node.measured?.width ?? 0
     const currentHeight = node.height ?? node.measured?.height ?? 0
-    lastFittedKeyRef.current = preferred.key
     if (currentWidth <= 0 || currentHeight <= 0) return
-    if (Math.abs(currentWidth - preferred.width) < 1 && Math.abs(currentHeight - preferred.height) < 1) return
+    if (Math.abs(currentWidth - preferred.width) < 1 && Math.abs(currentHeight - preferred.height) < 1) {
+      lastFittedKeyRef.current = preferred.key
+      return
+    }
 
-    // 重开房间 / 切 tab 会重挂节点，lastFittedKeyRef 归零；但用户手动拖大的尺寸
-    // 不能被重新拉回默认 480。用「当前比例 + 双份尺寸记账」判定，不新增落盘字段：
-    //   - 比例不符 → 换图（或初始比例就不同），必须按新图比例重新适配；
-    //   - 比例相符且 collapsed/expanded 记账已分叉 → NodeResizer 只写其中一份，
-    //     说明用户手动 resize 过（且当时已锁比例），刷新后原样保留；
-    //   - 比例相符、记账一致、尺寸又不是适配值 → 新建默认 360×240，执行首次适配。
+    // 重开房间 / 切 tab 会重挂节点，lastFittedKeyRef 归零；但用户手动拖过的尺寸
+    // 不能被重新拉回适配值。三条判据，缺一不可：
+    //
+    //  1) imageChanged —— 本实例内见过别的 key（key = src + 解码后原始像素）。
+    //     换图必须重新适配，哪怕用户之前手动调过。
+    //  2) userResized —— applyNodeDimensionChanges 在手动 resize 时把
+    //     widthMode/heightMode 切成 'manual' 并落盘，是唯一跨重挂存活的信号。
+    //  3) ratioPlausible —— 当前尺寸得「看起来是这张图适配出来的」。
+    //     不能拿当前比例去比 preferred 的比例：preferred 自己已经被吸附到整格
+    //     （480×320 → 480×312，比例 1.5 → 1.5385），两个都被吸附过的比例几乎
+    //     永远差超过 0.01，守卫会恒不成立、用户尺寸每次重开都被打回。
+    //     这里改成按格子量子给容差：宽高各允许差一格，preferred 的比例落在
+    //     [(w-cellW)/(h+cellH), (w+cellW)/(h-cellH)] 区间内即视为同一张图。
+    const imageChanged = lastFittedKeyRef.current !== '' && lastFittedKeyRef.current !== preferred.key
+    const userResized = node.data.widthMode === 'manual' || node.data.heightMode === 'manual'
     const targetRatio = preferred.width / preferred.height
-    const ratioMatches = Math.abs(currentWidth / currentHeight - targetRatio) < 0.01
-    const collapsedWidth = node.data.collapsedWidth ?? currentWidth
-    const collapsedHeight = node.data.collapsedHeight ?? currentHeight
-    const expandedWidth = node.data.expandedWidth ?? currentWidth
-    const expandedHeight = node.data.expandedHeight ?? currentHeight
-    const userResized = Math.abs(collapsedWidth - expandedWidth) >= 1
-      || Math.abs(collapsedHeight - expandedHeight) >= 1
-    if (ratioMatches && userResized) return
+    const minRatio = (currentWidth - grid.width) / (currentHeight + grid.height)
+    const maxRatio = (currentWidth + grid.width) / Math.max(1, currentHeight - grid.height)
+    const ratioPlausible = targetRatio >= minRatio - 1e-6 && targetRatio <= maxRatio + 1e-6
+    lastFittedKeyRef.current = preferred.key
+    if (userResized && !imageChanged && ratioPlausible) return
 
-    // 尺寸必须同时写 width/height/measured 与 expanded/collapsed 记账：
-    // buildMetaFromNodesEdges 落盘用的是 data.collapsedWidth，读回时又优先
-    // data.expandedWidth；漏写任一组都会导致刷新后尺寸被打回 360×240。
+    // 尺寸只有一份：buildMetaFromNodesEdges 落盘用的就是 node.width/height。
     storeApi.getState().updateNode(id, (current) => ({
       ...current,
       width: preferred.width,
       height: preferred.height,
       measured: { ...(current.measured ?? {}), width: preferred.width, height: preferred.height },
-      data: {
-        ...current.data,
-        collapsedWidth: preferred.width,
-        collapsedHeight: preferred.height,
-        expandedWidth: preferred.width,
-        expandedHeight: preferred.height,
-      },
     }))
     // effect 内不 await：节点预览不该阻塞渲染，落盘失败也不回滚界面尺寸。
     void graph.flushCurrentRoomSave()
-  }, [preferred, canvasReadOnly, isEditingThis, id, storeApi, graph])
+  }, [preferred, canvasReadOnly, isEditingThis, id, storeApi, graph, grid.width, grid.height])
 
   useEffect(() => {
     // 全屏编辑期间本节点只显示上一次的静态预览（且被覆盖层遮住），不读盘；
@@ -231,13 +228,7 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
 
       <div
         className="absolute inset-0 overflow-hidden bg-[var(--color-surface)]"
-        style={{
-          ...buildCenteredNodeStroke(1),
-          // 与 KnowledgeCard 同一套重合契约：描边中心线落在盒边界（=格线）上，
-          // 边框层恒直角；颜色也统一走 --tm-card-border，只改色不动中心线。
-          borderRadius: 0,
-          '--tm-card-border': selected ? 'var(--color-accent)' : 'var(--color-border)',
-        } as CSSProperties}
+        style={{ borderRadius: 0 } as CSSProperties}
       >
         {/* 【2026-11-23】容器节点默认不渲染 28px 标题栏，整块区域只放内容预览：
             节点名由外层 title / aria-label 与节点树承载，全屏编辑态由
@@ -265,6 +256,22 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
           )}
         </div>
       </div>
+
+      {/* 描边层：与 KnowledgeCard 同一套重合契约 —— 中心线落在盒边界（=格线）上，
+          恒直角，颜色统一走 --tm-card-border（只改色不动中心线）。
+          必须是内容层的兄弟、且排在它之后：box-shadow 的 inset 那一半画在「背景之上、
+          内容之下」，容器预览的不透明底色会整块盖掉它，只剩外扩 0.5px；接缝处这半边
+          又被邻居盖掉，同一条格线上的竖边就偏 1px。 */}
+      <div
+        data-tm-node-stroke="true"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          ...buildCenteredNodeStroke(1),
+          borderRadius: 0,
+          '--tm-card-border': selected ? 'var(--color-accent)' : 'var(--color-border)',
+        } as CSSProperties}
+      />
     </div>
   )
 }

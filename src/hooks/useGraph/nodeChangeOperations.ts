@@ -8,7 +8,6 @@ import {
 } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
 import { computeIncrementalNodes } from '../../domain/graph/incrementalNodes'
-import { resolveExpandedSizeBucket } from '../../domain/graph/canvasGrid'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import {
   PERFORMANCE_METRICS,
@@ -217,44 +216,7 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
         shouldSave = true
       }
 
-      // 展开 / 折叠归属按「离哪份双尺寸记账更近」判定，与 graphBuilder 同一口径。
-      // 旧的 160×96 绝对像素阈值在房间格子可调（8~200px）后必然误判：
-      // 小格子的展开节点被当成折叠、大格子的折叠节点被当成展开，刷新后占格数就变了。
-      const bucketData = {
-        expandedWidth: node.data.expandedWidth,
-        expandedHeight: node.data.expandedHeight,
-        collapsedWidth: node.data.collapsedWidth,
-        collapsedHeight: node.data.collapsedHeight,
-      }
-      const isExpanded = resolveExpandedSizeBucket(
-        { width: nextWidth, height: nextHeight }, bucketData,
-      )
-      // 旧尺寸缺失时回落到新尺寸：首次 resize 没有「另一份」可存，不该触发切换。
-      const wasExpanded = resolveExpandedSizeBucket(
-        { width: node.width ?? nextWidth, height: node.height ?? nextHeight }, bucketData,
-      )
-
-      const expandedDimensions: Record<string, number> = {}
-      if (isExpanded) {
-        expandedDimensions.expandedWidth = nextWidth
-        expandedDimensions.expandedHeight = nextHeight
-      } else {
-        expandedDimensions.collapsedWidth = nextWidth
-        expandedDimensions.collapsedHeight = nextHeight
-      }
-
-      // If transitioning from expanded to collapsed, save the previous expanded dimensions
-      if (!isExpanded && wasExpanded && node.width !== undefined && node.height !== undefined) {
-        expandedDimensions.expandedWidth = node.width
-        expandedDimensions.expandedHeight = node.height
-      }
-
-      // If transitioning from collapsed to expanded, save the previous collapsed dimensions
-      if (isExpanded && !wasExpanded && node.width !== undefined && node.height !== undefined) {
-        expandedDimensions.collapsedWidth = node.width
-        expandedDimensions.collapsedHeight = node.height
-      }
-
+      // 尺寸只有一份：节点没有展开 / 折叠两套状态，resize 写的就是唯一尺寸。
       const isAutoSizeChange = change.origin === 'auto-size'
       const prevWidth = node.width ?? node.initialWidth ?? node.measured?.width ?? 120
       const prevHeight = node.height ?? node.initialHeight ?? node.measured?.height ?? 52
@@ -270,7 +232,6 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
           measured: nextMeasured,
           data: {
             ...node.data,
-            ...expandedDimensions,
             ...(shouldSwitchToManual ? { widthMode: 'manual' as const, heightMode: 'manual' as const } : {}),
           },
         },

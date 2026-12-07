@@ -42,8 +42,6 @@ function alignMetaNodesToGrid(meta: GraphMeta, grid: CanvasGridSize): { meta: Gr
     if (
       next.width !== node.width
       || next.height !== node.height
-      || next.expandedWidth !== node.expandedWidth
-      || next.expandedHeight !== node.expandedHeight
       || next.position?.x !== node.position?.x
       || next.position?.y !== node.position?.y
     ) aligned = true

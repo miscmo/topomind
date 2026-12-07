@@ -51,10 +51,7 @@ export interface GraphChild {
   height?: number
   widthMode?: NodeSizingMode
   heightMode?: NodeSizingMode
-  expanded?: boolean
   style?: KnowledgeNodeStyle
-  expandedWidth?: number
-  expandedHeight?: number
   emojis?: string[]
   /** 关联到别处已有文档（docId 为主键，cardRef 为定位缓存），最多 8 条 */
   linkedDocuments?: LinkedDocumentRef[]
@@ -179,14 +176,6 @@ export interface KnowledgeNodeData {
   emojis?: string[]
   /** 关联到别处已有文档（语义层标记，不进格式刷） */
   linkedDocuments?: LinkedDocumentRef[]
-  /** 上次展开时的宽度 */
-  expandedWidth?: number
-  /** 上次展开时的高度 */
-  expandedHeight?: number
-  /** 上次收起时的宽度 */
-  collapsedWidth?: number
-  /** 上次收起时的高度 */
-  collapsedHeight?: number
   /** 当前宽度模式 */
   widthMode?: NodeSizingMode
   /** 当前高度模式 */

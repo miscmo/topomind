@@ -42,7 +42,6 @@ const {
   rescaleNodesToGrid,
   dimensionsToGridCells,
   gridCellsToDimensions,
-  resolveExpandedSizeBucket,
 } = grid
 
 // 缺省只是「没有 grid 记录的旧房间」的回落值，运行时一律读房间配置。
@@ -123,64 +122,32 @@ assert.equal(after[2].position, null, '没有 position 的磁盘节点不能被�
 assert.deepEqual({ width: after[2].width, height: after[2].height }, { width: 120, height: 128 }, '非整格尺寸先就近取整再换算')
 assert.deepEqual(rescaleNodesToGrid(after, bigGrid, bigGrid), after, 'from === to 是幂等的整格对齐（惰性迁移用）')
 
-// 折叠 / 展开是两套独立尺寸，落盘读的是 data 里的那两组值。只换 node.width/height
-// 会「画面变了、刷新又回退」，必须一起按格数换算（含 xyflow 的 initial*）。
-const withDualSize = [{
+// 节点只有一份尺寸（没有展开 / 折叠两套状态）：rescaleNodesToGrid 换算
+// width/height 与 xyflow 的 initial*，data 里的非尺寸字段一律原样保留。
+const withRuntimeSize = [{
   id: 'd', position: { x: 90, y: 96 }, width: 180, height: 96,
   initialWidth: 180, initialHeight: 96,
-  data: {
-    label: 'D', collapsedWidth: 150, collapsedHeight: 72,
-    expandedWidth: 180, expandedHeight: 96, nodeStyle: { borderRadius: 4 },
-  },
+  data: { label: 'D', nodeStyle: { borderRadius: 4 } },
 }]
-const dualAfter = rescaleNodesToGrid(withDualSize, DEFAULT_CANVAS_GRID_SIZE, bigGrid)[0]
-assert.deepEqual(dualAfter.position, { x: 120, y: 128 }, '双尺寸节点位置按格数换算')
-assert.deepEqual({ width: dualAfter.width, height: dualAfter.height },
+const runtimeAfter = rescaleNodesToGrid(withRuntimeSize, DEFAULT_CANVAS_GRID_SIZE, bigGrid)[0]
+assert.deepEqual(runtimeAfter.position, { x: 120, y: 128 }, '节点位置按格数换算')
+assert.deepEqual({ width: runtimeAfter.width, height: runtimeAfter.height },
   { width: 240, height: 128 }, '运行时尺寸按格数换算')
-assert.deepEqual({ width: dualAfter.initialWidth, height: dualAfter.initialHeight },
+assert.deepEqual({ width: runtimeAfter.initialWidth, height: runtimeAfter.initialHeight },
   { width: 240, height: 128 }, 'xyflow 初始尺寸同步换算')
-assert.equal(dualAfter.data.collapsedWidth, 200, '折叠宽度 5 格 → 5×40')
-assert.equal(dualAfter.data.collapsedHeight, 96, '折叠高度 3 格 → 3×32')
-assert.equal(dualAfter.data.expandedWidth, 240, '展开宽度 6 格 → 6×40')
-assert.equal(dualAfter.data.expandedHeight, 128, '展开高度 4 格 → 4×32')
-assert.deepEqual(dualAfter.data.nodeStyle, { borderRadius: 4 }, '非尺寸字段原样保留')
+assert.deepEqual(runtimeAfter.data, { label: 'D', nodeStyle: { borderRadius: 4 } },
+  'data 整体原样保留：不再有任何双尺寸字段需要跟着换算')
 
-// KBNode（_graph.json 的 nodes 项）把双尺寸放在顶层而不是 data 下。房间打开时
-// 惰性对齐传的是 KBNode，顶层那份漏换算就会「width 贴格线、expandedWidth 仍是
-// 旧像素」——展开态节点读回时按 expandedWidth 渲染，同列竖边错开 1~2px。
+// KBNode（_graph.json 的 nodes 项）顶层只有 width/height，房间打开时的惰性对齐
+// 把它钉到整格；旧档里残留的 expanded* 字段不再被读，也就不会带偏边框。
 const kbNodes = [{
   id: 'e', position: { x: 60, y: 48 }, width: 61, height: 49,
-  expandedWidth: 61, expandedHeight: 49,
-  collapsedWidth: 61, collapsedHeight: 49,
-  expanded: true,
+  expandedWidth: 61, expandedHeight: 49, expanded: true,
 }]
 const kbAligned = rescaleNodesToGrid(kbNodes, DEFAULT_CANVAS_GRID_SIZE, DEFAULT_CANVAS_GRID_SIZE)[0]
-assert.deepEqual(kbAligned, {
-  id: 'e', position: { x: 60, y: 48 }, width: 60, height: 48,
-  expandedWidth: 60, expandedHeight: 48,
-  collapsedWidth: 60, collapsedHeight: 48,
-  expanded: true,
-}, 'KBNode 顶层双尺寸必须随 width/height 一起对齐到整格，否则展开态边框偏离格线')
-
-// 展开 / 折叠归属必须跟随双尺寸记账，不能依赖绝对像素阈值：同一个格数在
-// 8px 与 200px 格子下分别是几十和几百像素，旧的 160×96 阈值两头都会误判。
-const bucketData = {
-  expandedWidth: 180, expandedHeight: 96,
-  collapsedWidth: 120, collapsedHeight: 48,
-}
-assert.equal(resolveExpandedSizeBucket({ width: 180, height: 96 }, bucketData), true, '等于展开记录 → 展开')
-assert.equal(resolveExpandedSizeBucket({ width: 120, height: 48 }, bucketData), false, '等于折叠记录 → 折叠')
-assert.equal(resolveExpandedSizeBucket({ width: 181, height: 95 }, bucketData), true, '接近展开记录 → 展开')
-assert.equal(resolveExpandedSizeBucket({ width: 48, height: 32 }, {
-  expandedWidth: 48, expandedHeight: 32, collapsedWidth: 16, collapsedHeight: 8,
-}), true, '8px 格子的 48×32 也判为展开（旧阈值会误判成折叠）')
-assert.equal(resolveExpandedSizeBucket({ width: 800, height: 600 }, {
-  expandedWidth: 800, expandedHeight: 600, collapsedWidth: 400, collapsedHeight: 200,
-}), true, '200px 格子的 800×600 判为展开')
-assert.equal(resolveExpandedSizeBucket({ width: 180, height: 96 }, {
-  expandedWidth: 180, expandedHeight: 96,
-}), true, '只有展开记录时仍判为展开（折叠记账尚未建立）')
-assert.equal(resolveExpandedSizeBucket({ width: 60, height: 48 }, {}), false, '两份记账都没有时按折叠处理')
+assert.deepEqual({ width: kbAligned.width, height: kbAligned.height }, { width: 60, height: 48 },
+  'KBNode 顶层尺寸对齐到整格')
+assert.equal(kbAligned.expandedWidth, 61, '旧档残留的双尺寸字段不被换算也不被读回')
 
 // 源码接线：格线 / 吸附 / 房间配置 / 惰性迁移 / 设置 UI 必须是同一条链。
 const canvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
@@ -222,11 +189,39 @@ assert.match(gridOpsSrc, /setRoomGrid\(roomPath, to\)/, '改完先更新运行�
 assert.match(gridOpsSrc, /await saveNow\(roomPath\)/, '格子设置即时落盘')
 assert.match(storageSrc, /grid:/, '房间 meta 的 grid 字段透传到磁盘')
 assert.match(mapperSrc, /grid:/, 'GraphMeta ↔ RoomGraph 双向透传 grid')
-assert.doesNotMatch(builderSrc, />= 160/, '展开态判定不能再用 160×96 像素阈值（格子可调后会误判）')
-assert.match(builderSrc, /node\.data\.expandedWidth/, '展开态由记录过的展开尺寸判定')
-assert.doesNotMatch(nodeChangeSrc, />= 160|>= 96/, 'resize 尺寸归属判定也不能再用 160×96 像素阈值')
-assert.match(nodeChangeSrc, /resolveExpandedSizeBucket\(/, 'resize 尺寸归属走双尺寸记账判定，与读盘同源')
-assert.match(builderSrc, /gridCellsToDimensions\(\s*STYLE_CONFIG_DEFAULTS\.defaultNodeSize/, '缺省折叠尺寸按格数换算')
+assert.doesNotMatch(builderSrc, />= 160/, '尺寸判定不能再用 160×96 像素阈值（格子可调后会误判）')
+assert.doesNotMatch(builderSrc, /expandedWidth|expandedHeight|collapsedWidth|collapsedHeight|expanded:/,
+  'graphBuilder 不得再读写展开 / 折叠双尺寸：节点只有一份尺寸')
+assert.doesNotMatch(nodeChangeSrc, />= 160|>= 96/, 'resize 判定也不能再用 160×96 像素阈值')
+assert.doesNotMatch(nodeChangeSrc, /resolveExpandedSizeBucket|expandedWidth|collapsedWidth/,
+  'resize 不再做展开 / 折叠归属判定：写的就是唯一尺寸')
+assert.match(builderSrc, /gridCellsToDimensions\(\s*STYLE_CONFIG_DEFAULTS\.defaultNodeSize/, '缺省节点尺寸按格数换算')
+
+// 双尺寸必须从领域层、落盘格式与容器渲染器一起消失，否则旧链路会重新长回来。
+assert.equal('resolveExpandedSizeBucket' in grid, false, '领域层不得再导出展开 / 折叠归属判定')
+const canvasGridSrc = await readSrc('src/domain/graph/canvasGrid.ts')
+assert.doesNotMatch(canvasGridSrc, /expandedWidth|expandedHeight|collapsedWidth|collapsedHeight/,
+  'canvasGrid 不得再换算双尺寸字段')
+assert.doesNotMatch(storageSrc, /expandedWidth|expandedHeight|expanded:/, '落盘格式不得再写双尺寸')
+assert.doesNotMatch(mapperSrc, /expandedWidth|expandedHeight|expanded:/, 'GraphMeta ↔ RoomGraph 不得再透传双尺寸')
+assert.doesNotMatch(containerSrc, /collapsedWidth|expandedWidth/,
+  '容器卡片不得再双写两套尺寸：手动 resize 由 widthMode/heightMode 标记')
+assert.match(containerSrc, /node\.data\.widthMode === 'manual' \|\| node\.data\.heightMode === 'manual'/,
+  '容器「用户手动 resize 过」改由手动尺寸标记判定')
+
+// 容器缺省尺寸必须按房间格子换算，不能写死 360×240 像素（只有缺省 30×24 格子下
+// 才恰好是 12×10 整格，房间格子一改就落在两条格线之间）。
+assert.deepEqual(grid.DEFAULT_CONTAINER_NODE_CELLS, { columns: 12, rows: 10 }, '容器缺省占 12 列 × 10 行')
+const nodeActionsSrc = await readSrc('src/features/graph/GraphPage/model/useNodeActions.ts')
+const workspaceApiSrc = await readSrc('src/application/workspace/workspaceApi.ts')
+assert.doesNotMatch(nodeActionsSrc, /width: 360|height: 240|collapsedWidth: 360/,
+  '右键新建容器不得写死 360×240 像素')
+assert.match(nodeActionsSrc, /gridCellsToDimensions\(DEFAULT_CONTAINER_NODE_CELLS, grid\)/,
+  '右键新建容器按房间格子换算整格尺寸')
+assert.doesNotMatch(workspaceApiSrc, /width: 360|height: 240|collapsedWidth: 360/,
+  'AgentPatch 新建容器不得写死 360×240 像素')
+assert.match(workspaceApiSrc, /gridCellsToDimensions\(DEFAULT_CONTAINER_NODE_CELLS, grid\)/,
+  'AgentPatch 新建容器按注入的房间格子换算整格尺寸')
 
 assert.match(settingsPanelSrc, /<CanvasGridSettings \/>/, '左栏画布设置已挂格子分区')
 assert.match(gridSettingsSrc, /graph\.updateRoomGridSize\(next\)/, '格子设置走唯一写入口')
@@ -334,4 +329,41 @@ assert.doesNotMatch(cardModelSrc, /showResizeLabel = resizing|if \(!resizing\) r
 assert.match(cardSrc, /data-tm-resize-columns=\{resizeCells\.columns\}/, 'tooltip 暴露格数供回归直读')
 assert.match(cardSrc, /onResizeStart=\{\(_, params\) => startResizePreview\(params\)\}/, '每次 resize 重置结束闸门')
 
-console.log('CANVAS_GRID_VERIFIED  房间级可调格子 / 格数不变重算 / 惰性对齐 / 整格新建与 resize / 无 min-max 与 auto 尺寸 / 连线手柄开关 / 右键镜像 / 格数 tooltip / 画布外观接线齐全')
+// ---- 节点边框 × 格线：居中描边单一真源（2026-12-07 由 outline 改为 box-shadow 合成）----
+// 旧实现 `outline: W solid` + `outlineOffset: -W/2` 在 CSS 几何上同样居中，但 Chromium
+// 光栅化会对 1px outline 做像素对齐：自由边（右侧留空）整条向左取整，接缝边（右侧紧邻
+// 邻居）两条线反向取整后合并中心反而正确 —— 同一格线上的竖边因此在两种节点之间跳变。
+// 换成 box-shadow 之后还要注意第二层坑：inset 那一半画在「背景之上、内容之下」，视觉壳
+// 里的标题栏（默认 #f8fafc 不透明、无正文时铺满整张卡）/ 正文预览会整块盖掉它，只剩外扩
+// 0.5px；接缝处这半边又被邻居底色盖掉，于是自由边与接缝边仍然差 1px。所以描边必须是
+// 视觉壳的最后一个子节点、盖在内容之上。
+const strokeSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/utils/styles.ts')
+const strokeMod = await loadBundled('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/utils/styles.ts')
+const stroke1 = strokeMod.buildCenteredNodeStroke(1)
+assert.equal(stroke1.boxShadow,
+  '0 0 0 0.5px var(--tm-card-border), inset 0 0 0 0.5px var(--tm-card-border)',
+  '1px 描边 = 外扩 0.5px + inset 0.5px，合成后中心线恒为盒边界（=格线坐标）')
+assert.equal(strokeMod.buildCenteredNodeStroke(2).boxShadow,
+  '0 0 0 1px var(--tm-card-border), inset 0 0 0 1px var(--tm-card-border)',
+  '线宽只由同一个 W 派生，外扩与内嵌各占一半')
+assert.equal(strokeMod.buildCenteredNodeStroke(0).boxShadow, 'none', '0 线宽不出描边')
+assert.equal(strokeMod.buildCenteredNodeStroke(Number.NaN).boxShadow, 'none', '脏线宽不出描边')
+assert.equal('outlineWidth' in stroke1, false, '描边不得再回到 outline')
+// 注释里要解释「为什么不是 outline」，所以先剥掉块注释再查实现。
+assert.doesNotMatch(strokeSrc.replace(/\/\*[\s\S]*?\*\//g, ''), /outline/,
+  '描边实现里不得残留 outline 字段')
+assert.match(cardSrc, /buildCenteredNodeStroke\(isConnectTarget \? 2 : \(nodeStyle\.borderWidth \?\? 1\)\)/,
+  '知识卡片仍走居中描边单一真源')
+assert.match(cardSrc, /data-tm-node-stroke="true"/, '描边层有独立语义宿主')
+assert.match(cardSrc, /className="pointer-events-none absolute inset-0"\s*\n\s*style=\{strokeLayerStyle\}/,
+  '描边层铺满视觉壳且不拦指针')
+assert.match(cardSrc, /const glyphLayerStyle = useMemo<CSSProperties>\(\(\) => \(\{ borderRadius: 0 \}\), \[\]\)/,
+  '视觉壳自身不再挂描边：inset 那一半会被内容层盖掉')
+assert.match(containerSrc, /data-tm-node-stroke="true"/, '容器卡片同样有独立描边层')
+assert.match(containerSrc, /buildCenteredNodeStroke\(1\)/, '容器卡片同样走居中描边单一真源')
+assert.doesNotMatch(cardSrc, /shadow-\[0_0_0_1px_var\(--color-accent\)\]|shadow-\[0_0_0_1px_var\(--color-success\)\]/,
+  '选中 / 连线目标态不得再叠外扩环：描边是这一层唯一的 box-shadow，多一层就破坏重合契约')
+assert.match(cardSrc, /\(visuallySelected \|\| isConnectTarget\) && "z-10"/, '选中 / 连线目标态仍抬层')
+assert.match(cardSrc, /'--tm-card-border': isConnectTarget/, '选中 / 连线目标态只换描边颜色，中心线不动')
+
+console.log('CANVAS_GRID_VERIFIED  房间级可调格子 / 格数不变重算 / 惰性对齐 / 整格新建与 resize / 无 min-max 与 auto 尺寸 / 连线手柄开关 / 右键镜像 / 格数 tooltip / 居中描边 box-shadow 合成（盖在内容之上） / 画布外观接线齐全')

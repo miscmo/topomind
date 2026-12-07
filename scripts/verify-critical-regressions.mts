@@ -2792,9 +2792,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   for (let i = 0; i < 40; i += 1) {
     meta.children[`n${i}`] = {
       name: `节点${i}`, kind: i % 2 ? 'shape' : 'knowledge', x: i, y: i * 2,
-      width: 120, height: 52, widthMode: 'manual', expanded: i === 0,
-      style: { borderColor: '#123456', borderRadius: 8 }, expandedWidth: 240,
-      expandedHeight: 120, emojis: ['📌'],
+      width: 120, height: 52, widthMode: 'manual',
+      style: { borderColor: '#123456', borderRadius: 8 },
+      emojis: ['📌'],
     }
   }
 
@@ -2959,7 +2959,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     data: {
       label: '手动尺寸', kind: 'knowledge',
       widthMode: 'manual', heightMode: 'manual',
-      expandedWidth: 340, expandedHeight: 210,
     },
   }]
   const sizedMeta = builder.buildMetaFromNodesEdges(sizedInput, [], { zoom: 1, pan: { x: 0, y: 0 } })
@@ -12044,18 +12043,25 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && card71.includes('onIntrinsicSize={handleIntrinsicSize}'),
   '【容器尺寸】预览必须能把解码后的原始像素上报给节点')
 
-  // 3) 尺寸写回必须覆盖落盘/读回两条链路，漏写会在刷新后打回 360×240。
+  // 3) 尺寸写回必须走落盘链路，漏写会在刷新后打回缺省尺寸。
   assert.ok(card71.includes('width: preferred.width') && card71.includes('height: preferred.height')
-    && card71.includes('measured:') && card71.includes('collapsedWidth: preferred.width')
-    && card71.includes('expandedWidth: preferred.width')
+    && card71.includes('measured:')
     && card71.includes('graph.flushCurrentRoomSave()'),
-  '【容器尺寸】自适应必须同时写 width/height/measured 与 collapsed/expanded 记账并落盘')
-  assert.ok(card71.includes('lastFittedKeyRef.current === preferred.key')
+  '【容器尺寸】自适应必须写 width/height/measured 并落盘')
+  assert.ok(card71.includes('lastFittedKeyRef.current = preferred.key')
     && card71.includes('canvasReadOnly'),
-  '【容器尺寸】同一张图只适配一次且只读画布不写，用户手动 resize 后不得被强行拉回')
-  assert.ok(card71.includes('ratioMatches') && card71.includes('userResized')
-    && card71.includes('node.data.collapsedWidth') && card71.includes('node.data.expandedWidth'),
-  '【容器尺寸】重开房间后必须靠比例 + collapsed/expanded 记账识别用户尺寸，禁止把手动调过的节点拉回 480')
+  '【容器尺寸】适配判定键必须每次记下，只读画布不写，用户手动 resize 后不得被强行拉回')
+  // 重开房间后 lastFittedKeyRef 归零，只能靠落盘的 widthMode/heightMode 识别用户尺寸；
+  // 比例容差必须按格子量子算 —— preferred 自己已被吸附到整格（480×320 → 480×312），
+  // 拿两个都被吸附过的比例做 0.01 绝对比较会恒不成立，用户尺寸每次重开都被打回。
+  assert.ok(card71.includes('userResized') && card71.includes("node.data.widthMode === 'manual'")
+    && card71.includes('imageChanged') && card71.includes('ratioPlausible')
+    && card71.includes('(currentWidth - grid.width) / (currentHeight + grid.height)')
+    && card71.includes('(currentWidth + grid.width) / Math.max(1, currentHeight - grid.height)')
+    && !card71.includes('ratioMatches'),
+  '【容器尺寸】重开房间后必须靠「手动尺寸标记 + 换图判定 + 格子量子比例容差」识别用户尺寸，禁止把手动调过的节点拉回适配值')
+  assert.ok(!card71.includes('collapsedWidth') && !card71.includes('expandedWidth'),
+  '【容器尺寸】容器卡片不得再双写展开 / 折叠两套尺寸：节点只有一份尺寸')
   assert.ok(gui71.includes('重开房间后节点尺寸保持用户调整值'),
   '【容器尺寸】GUI 必须实测重开房间后尺寸不被自适应覆盖')
   assert.ok(preview71.includes("objectFit: 'fill'") && preview71.includes('onLoad={handleLoad}')
@@ -12570,9 +12576,14 @@ assert.ok(hoverContractModel.includes(
   'const showSelectionControls = !isConnecting && (visuallySelected || isConnectTarget || isConnectSource)'),
   '【点击才出现】控件显隐必须只由选中 / 连线态驱动')
 assert.ok(hoverContractCard.includes('isVisible={showSelectionControls && !canvasReadOnly}')
-  && hoverContractCard.includes('selected && "shadow-[0_0_0_1px_var(--color-accent)] z-10"')
+  && hoverContractCard.includes('(visuallySelected || isConnectTarget) && "z-10"')
   && hoverContractCard.includes('showQuickToolbar && !dragging'),
   '【点击才出现】高亮框 / 快捷工具条 / resize 控件仍由选中态呈现')
+// 高亮只能靠换 --tm-card-border 的颜色：描边是视觉壳上唯一的 box-shadow（居中合成），
+// 再叠一层外扩环就会把中心线推出格线，接缝处与自由边落点不一致。
+assert.ok(!hoverContractCard.includes('shadow-[0_0_0_1px_var(--color-accent)]')
+  && !hoverContractCard.includes('shadow-[0_0_0_1px_var(--color-success)]'),
+  '【描边唯一】选中 / 连线目标态不得再叠外扩环')
 assert.ok(hoverContractContainer.includes('!canvasReadOnly && !isEditingThis && !!selected'),
   '【点击才出现】容器卡片四角控件同样只随选中态')
 

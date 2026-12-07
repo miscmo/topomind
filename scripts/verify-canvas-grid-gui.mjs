@@ -44,6 +44,36 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  → ' + detail : ''}`)
 }
 
+/**
+ * 居中描边契约（2026-12-07 起由 outline 改为 box-shadow 合成）：
+ * 必须正好两层 —— 一层外扩、一层 inset，四元组全是 0 偏移 0 模糊，
+ * 两层 spread 相等且 > 0（合起来就是以盒边界为对称中心的 W 宽描边）。
+ * inset 关键字在 inline 序列化里排在四元组之前、在 computed 里排在之后，两边都要认；
+ * 颜色在 computed 里会解析成 rgb()（含逗号），所以不能按逗号切层，只能扫四元组。
+ */
+function parseCenteredStroke(value) {
+  const re = /(inset\s+)?(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?(\s+inset)?/g
+  const layers = []
+  for (const m of String(value ?? '').matchAll(re)) {
+    layers.push({
+      x: Number(m[2]), y: Number(m[3]), blur: Number(m[4]), spread: Number(m[5]), inset: !!(m[1] || m[6]),
+    })
+  }
+  return layers
+}
+
+function isCenteredStroke(value, expectedSpread) {
+  const layers = parseCenteredStroke(value)
+  if (layers.length !== 2) return false
+  const [outer, inner] = layers
+  const flat = (l) => l.x === 0 && l.y === 0 && l.blur === 0
+  if (!flat(outer) || !flat(inner)) return false
+  if (outer.inset || !inner.inset) return false
+  if (!(outer.spread > 0) || Math.abs(outer.spread - inner.spread) > 0.001) return false
+  if (expectedSpread !== undefined && Math.abs(outer.spread - expectedSpread) > 0.001) return false
+  return true
+}
+
 function setupWorkDir() {
   if (!ROOT.includes('tm-gui-canvas-grid')) throw new Error('拒绝重建非测试目录: ' + ROOT)
   if (fs.existsSync(ROOT)) fs.rmSync(ROOT, { recursive: true, force: true })
@@ -348,14 +378,24 @@ async function main() {
       !!bg && bg.strokeWidth === 0.6 && bg.stroke !== '',
       JSON.stringify({ strokeWidth: bg?.strokeWidth, stroke: bg?.stroke }))
 
-    // ---- 节点边框 × 格线：重合契约的真机证据（2026-12-06）----
+    // ---- 节点边框 × 格线：重合契约的真机证据（2026-12-06 立，2026-12-07 两次改实现）----
     // 契约：格线中心落在格点上；节点边框的描边中心线也落在同一条格线上。
     // 前者看 patternTransform 与 tile 中心偏移是否抵消为 0（xyflow 默认
-    // offset=0 会留下 -1px 残留），后者看 outlineOffset === -outlineWidth/2
-    // 且没有内侧 CSS border。两者成立 → 相邻节点的边框描在同一段上、完全重叠。
+    // offset=0 会留下 -1px 残留）；后者看描边层是不是「外扩 W/2 + inset W/2」两层
+    // box-shadow 合成、且没有 outline、没有内侧 CSS border。
+    // 【为什么不是 outline】1px outline + outlineOffset:-0.5px 在 CSS 几何上同样居中，
+    // 但 Chromium 光栅化会对它做像素对齐：自由边整条向左取整、接缝边两条线反向
+    // 取整后合并中心反而正确，于是同一格线上的竖边在「右边有邻居 / 没邻居」的
+    // 节点之间跳变，整列看起来歪歪扭扭。
+    // 【为什么描边不能挂在视觉壳上】box-shadow 的 inset 那一半画在「背景之上、内容
+    // 之下」，标题栏（默认 #f8fafc 不透明、无正文时铺满整张卡）/ 正文预览会整块盖掉
+    // 它，只剩外扩 0.5px；接缝处这半边又被邻居底色盖掉 —— 真机实测自由边落在边界
+    // 右侧 1px、接缝边落在左侧 1px。所以描边必须是视觉壳的最后一个子节点。
     const seam = await page.evaluate(() => {
       const layer = document.querySelector('[data-tm-glyph-layer="true"]')
-      const cs = layer ? getComputedStyle(layer) : null
+      const stroke = layer?.querySelector('[data-tm-node-stroke="true"]') ?? null
+      const cs = stroke ? getComputedStyle(stroke) : null
+      const layerCs = layer ? getComputedStyle(layer) : null
       const pattern = document.querySelector('.react-flow__background pattern')
       const line = pattern?.querySelector('path')
       const pt = pattern?.getAttribute('patternTransform') ?? ''
@@ -367,43 +407,41 @@ async function main() {
         ty: tr ? Number(tr[2]) : null,
         localX: dm ? Number(dm[1]) : null,
         localY: dm ? Number(dm[2]) : null,
-        // inline 是描边契约的真源；computed 会被设备像素比量化（实测 1px → 0.8px），
-        // 所以验证 -W/2 关系必须读 inline，computed 只用来确认描边真的生效。
-        inlineWidth: layer?.style.outlineWidth ?? null,
-        inlineOffset: layer?.style.outlineOffset ?? null,
+        // inline 是描边契约的真源；computed 只用来确认描边真的生效。
+        inlineBoxShadow: stroke?.style.boxShadow ?? null,
+        computedBoxShadow: cs?.boxShadow ?? null,
+        strokeBorderRadius: cs?.borderRadius ?? null,
+        strokeOutlineStyle: cs?.outlineStyle ?? null,
+        strokeBorderTopWidth: cs?.borderTopWidth ?? null,
+        strokePointerEvents: cs?.pointerEvents ?? null,
+        isLastChild: !!layer && !!stroke && layer.lastElementChild === stroke,
+        glyphBoxShadow: layerCs?.boxShadow ?? null,
+        glyphBorderRadius: layerCs?.borderRadius ?? null,
+        glyphOutlineStyle: layerCs?.outlineStyle ?? null,
         dpr: window.devicePixelRatio,
         rootZoom: getComputedStyle(document.documentElement).zoom,
-        outlineStyle: cs?.outlineStyle ?? null,
-        outlineWidth: cs?.outlineWidth ?? null,
-        outlineOffset: cs?.outlineOffset ?? null,
-        outlineColor: cs?.outlineColor ?? null,
-        borderTopWidth: cs?.borderTopWidth ?? null,
-        borderRadius: cs?.borderRadius ?? null,
-        boxShadow: cs?.boxShadow ?? null,
       }
     })
     check('格线中心钉在格点上（patternTransform 与 tile 中心偏移完全抵消）',
       seam.tx !== null && seam.localX !== null && Math.abs(seam.tx + seam.localX) < 0.02
       && seam.ty !== null && seam.localY !== null && Math.abs(seam.ty + seam.localY) < 0.02,
       JSON.stringify({ tx: seam.tx, localX: seam.localX, ty: seam.ty, localY: seam.localY }))
-    const seamW = Number.parseFloat(seam.inlineWidth ?? '')
-    const seamOff = Number.parseFloat(seam.inlineOffset ?? '')
-    const computedW = Number.parseFloat(seam.outlineWidth ?? '')
-    const computedOff = Number.parseFloat(seam.outlineOffset ?? '')
-    check('节点边框描边中心线落在盒边界（=格线）上，无内侧 CSS border',
-      seam.outlineStyle === 'solid' && Number.isFinite(seamW) && seamW > 0
-      && Number.isFinite(seamOff) && Math.abs(seamOff + seamW / 2) < 0.02
-      && Number.isFinite(computedW) && computedW > 0 && Number.isFinite(computedOff) && computedOff < 0
-      && seam.borderTopWidth === '0px' && !!seam.outlineColor,
-      JSON.stringify({ inlineWidth: seam.inlineWidth, inlineOffset: seam.inlineOffset,
-        computedWidth: seam.outlineWidth, computedOffset: seam.outlineOffset,
-        dpr: seam.dpr, rootZoom: seam.rootZoom,
-        borderTopWidth: seam.borderTopWidth, outlineColor: seam.outlineColor }))
-    check('边框层恒直角，且常驻外扩阴影已下线',
-      seam.borderRadius === '0px'
-      && (seam.boxShadow === 'none' || seam.boxShadow === ''
-        || seam.boxShadow.includes('0px 0px 0px 1px')),
-      JSON.stringify({ borderRadius: seam.borderRadius, boxShadow: seam.boxShadow }))
+    check('节点边框描边中心线落在盒边界（=格线）上：内外各 W/2 的 box-shadow 合成，无 outline / 无内侧 border',
+      isCenteredStroke(seam.inlineBoxShadow)
+      && String(seam.inlineBoxShadow).includes('var(--tm-card-border)')
+      && parseCenteredStroke(seam.computedBoxShadow).length === 2
+      && seam.strokeOutlineStyle === 'none' && seam.strokeBorderTopWidth === '0px'
+      && seam.strokeBorderRadius === '0px',
+      JSON.stringify({ inlineBoxShadow: seam.inlineBoxShadow, computedBoxShadow: seam.computedBoxShadow,
+        strokeOutlineStyle: seam.strokeOutlineStyle, strokeBorderTopWidth: seam.strokeBorderTopWidth,
+        strokeBorderRadius: seam.strokeBorderRadius, dpr: seam.dpr, rootZoom: seam.rootZoom }))
+    check('描边层盖在内容之上（视觉壳最后一个子节点、不拦指针），视觉壳自身不带任何描边',
+      seam.isLastChild && seam.strokePointerEvents === 'none'
+      && seam.glyphBoxShadow === 'none' && seam.glyphOutlineStyle === 'none'
+      && seam.glyphBorderRadius === '0px',
+      JSON.stringify({ isLastChild: seam.isLastChild, strokePointerEvents: seam.strokePointerEvents,
+        glyphBoxShadow: seam.glyphBoxShadow, glyphOutlineStyle: seam.glyphOutlineStyle,
+        glyphBorderRadius: seam.glyphBorderRadius }))
 
     const loaded = await readNodePos(page, NODE_ID)
     // 旧档惰性对齐：格数 = round(像素 / 房间格子)，13,17 → 0,24，且要落盘一次。
@@ -554,7 +592,6 @@ async function main() {
     // ---- 房间级格子尺寸：改坐标尺后，全部节点按「占几格不变」重新适配 ----
     // 这是本次需求的主体验证：格子宽高 30×24 → 40×32，节点所在的列/行与
     // 占的列数/行数必须完全不变，只有像素坐标与尺寸按新格子换算并即时落盘。
-    const diskBeforeGrid = readGraph().children?.[NODE_ID]
     const gridBefore = {
       pos: await readNodePos(page, NODE_ID),
       size: await readNodeSize(page, NODE_ID),
@@ -610,21 +647,19 @@ async function main() {
         && Math.abs(sizeAfterGrid.w - expected.w) < 0.6 && Math.abs(sizeAfterGrid.h - expected.h) < 0.6,
         JSON.stringify({ expected, posAfterGrid, sizeAfterGrid }))
 
-      // 磁盘同时存「折叠」(width/height) 与「展开」(expandedWidth/Height) 两套尺寸，
-      // 只换其中一套会「画面变了、刷新又回退」。
+      // 节点只有一份尺寸：改格子后落盘的 width/height 必须就是按格数换算后的值。
       const diskNode = readGraph().children?.[NODE_ID]
-      const collapsedExpected = diskBeforeGrid ? {
-        w: Math.round(Number(diskBeforeGrid.width) / CELL_W) * NEW_W,
-        h: Math.round(Number(diskBeforeGrid.height) / CELL_H) * NEW_H,
-      } : null
-      check('重算后的位置与折叠/展开两套尺寸一起落盘',
-        !!expected && !!diskNode && !!collapsedExpected
+      check('重算后的位置与唯一尺寸一起落盘',
+        !!expected && !!diskNode
         && Number(diskNode.x) === expected.x && Number(diskNode.y) === expected.y
-        && Number(diskNode.width) === collapsedExpected.w
-        && Number(diskNode.height) === collapsedExpected.h
-        && Number(diskNode.expandedWidth) === expected.w
-        && Number(diskNode.expandedHeight) === expected.h,
-        JSON.stringify({ diskNode, expected, collapsedExpected }))
+        && Number(diskNode.width) === expected.w
+        && Number(diskNode.height) === expected.h,
+        JSON.stringify({ diskNode, expected }))
+      check('落盘不再带展开 / 折叠双尺寸字段',
+        !!diskNode && !('expandedWidth' in diskNode) && !('expandedHeight' in diskNode)
+        && !('collapsedWidth' in diskNode) && !('collapsedHeight' in diskNode)
+        && !('expanded' in diskNode),
+        JSON.stringify(diskNode))
     }
 
     // ---- 左下角瞬时缩放比例：静止隐藏 → 缩放显示 → 停止后自动隐藏 ----
@@ -689,7 +724,6 @@ async function main() {
     await sleep(1800) // 等自动保存落完，避免改盘被回写覆盖
     const seamNode = (name, x, y, width, height) => ({
       name, kind: 'knowledge', x, y, width, height,
-      expanded: true, expandedWidth: width, expandedHeight: height,
     })
     fs.writeFileSync(GRAPH_FILE, JSON.stringify({
       children: {
@@ -720,13 +754,15 @@ async function main() {
       const read = (id) => {
         const wrapper = document.querySelector(`.react-flow__node[data-id="${id}"]`)
         const layer = wrapper?.querySelector('[data-tm-glyph-layer]')
-        if (!wrapper || !layer) return null
+        const stroke = wrapper?.querySelector('[data-tm-node-stroke]')
+        if (!wrapper || !layer || !stroke) return null
         const r = layer.getBoundingClientRect()
+        const sr = stroke.getBoundingClientRect()
         return {
           left: +r.left.toFixed(2), width: +r.width.toFixed(2),
           transform: getComputedStyle(layer).transform,
-          outlineWidth: layer.style.outlineWidth,
-          outlineOffset: layer.style.outlineOffset,
+          boxShadow: stroke.style.boxShadow,
+          strokeRectMatchesLayer: Math.abs(sr.left - r.left) < 0.01 && Math.abs(sr.width - r.width) < 0.01,
           z: wrapper.style.zIndex || '',
         }
       }
@@ -745,7 +781,7 @@ async function main() {
       JSON.stringify({ mode: at100.mode, farButton: at100.farButton, glyphComp: at100.glyphComp }))
     check('节点视觉壳无任何 transform（描边 1:1 落在格线上）',
       [at100.a, at100.b, at100.c, at100.d].every((n) => !!n && n.transform === 'none'
-        && n.outlineWidth === '1px' && n.outlineOffset === '-0.5px'),
+        && n.strokeRectMatchesLayer && isCenteredStroke(n.boxShadow, 0.5)),
       JSON.stringify({ a: at100.a, c: at100.c }))
     check('同一格列、宽度不同的两个节点左边界完全对齐',
       !!at100.a && !!at100.c && Math.abs(at100.a.left - at100.c.left) < 0.5

@@ -19,6 +19,8 @@ import { recordUser } from '../../core/observe'
 import { useStorage } from '../../core/storage'
 import { isDocumentDirty, publishDocumentExternalWrite } from '../../features/documents/services/documentExternalWriteBus'
 import { useActiveContainerStore } from '../../features/graph/GraphCanvas/containers/activeContainerStore'
+import { useGraphUiStore } from '../../stores/graphUiStore'
+import { DEFAULT_CANVAS_GRID_SIZE } from '../../domain/graph/canvasGrid'
 import type { KnowledgeEdge, KnowledgeNode } from '../../types/graph'
 import type { SnapshotDocument } from '../../features/ai-agent/patch/agentPatchTypes'
 import {
@@ -75,6 +77,7 @@ export function useWorkspaceApi(options: UseWorkspaceApiOptions): WorkspaceApi {
   // 订阅式读取：房间切换时 roomPath 变化会触发 api 重建，snapshot / flush 目标同步更新。
   const session = useGraphSession(tabId)
   const roomPath = session?.roomPath ?? ''
+  const grid = useGraphUiStore((s) => s.roomGrids[roomPath]) ?? DEFAULT_CANVAS_GRID_SIZE
 
   return useMemo(() => {
     const adapter: WorkspaceGraphStoreLike = {
@@ -115,6 +118,7 @@ export function useWorkspaceApi(options: UseWorkspaceApiOptions): WorkspaceApi {
       storeApi: adapter,
       roomPath,
       roomRev: roomRev ?? 0,
+      grid,
       documents,
       history,
       storage: graphStorage,
@@ -133,5 +137,5 @@ export function useWorkspaceApi(options: UseWorkspaceApiOptions): WorkspaceApi {
         })
       },
     })
-  }, [storeApi, tabId, roomPath, roomRev, documents, storage, graphStorage, dirPath, buildMeta])
+  }, [storeApi, tabId, roomPath, roomRev, grid, documents, storage, graphStorage, dirPath, buildMeta])
 }

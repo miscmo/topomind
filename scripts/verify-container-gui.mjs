@@ -576,10 +576,10 @@ async function main() {
     let diskChild = null
     for (let i = 0; i < 25; i += 1) {
       diskChild = readGraph().children?.[nodeId] ?? null
-      if (Math.max(diskChild?.expandedWidth ?? 0, diskChild?.width ?? 0) > 420) break
+      if (Number(diskChild?.width ?? 0) > 420) break
       await sleep(300)
     }
-    const diskWidth = Math.max(diskChild?.expandedWidth ?? 0, diskChild?.width ?? 0)
+    const diskWidth = Number(diskChild?.width ?? 0)
     check('真实鼠标拖拽容器边框可调整节点大小并落盘',
       dragDone && afterResize.holderW > beforeResize.holderW + 55
       && afterResize.holderH > beforeResize.holderH + 35
@@ -587,7 +587,7 @@ async function main() {
       JSON.stringify({ dragDone, resizeHandle,
         before: { w: beforeResize.holderW, h: beforeResize.holderH },
         after: { w: afterResize.holderW, h: afterResize.holderH },
-        disk: { width: diskChild?.width, expandedWidth: diskChild?.expandedWidth, expanded: diskChild?.expanded } }))
+        disk: { width: diskChild?.width, height: diskChild?.height } }))
     check('预览 SVG 随节点尺寸等比适配（撑满内容区 + viewBox meet + 不裁切）',
       afterResize.fit === 'node' && afterResize.cardOverflow === 'visible'
       && afterResize.aspect === 'xMidYMid meet' && !!afterResize.viewBox
@@ -617,7 +617,7 @@ async function main() {
       Math.abs(afterReloadBox.holderW - afterResize.holderW) <= 12
       && Math.abs(afterReloadBox.svgW - afterReloadBox.holderW) <= 2
       && afterReloadBox.fit === 'node'
-      && Math.max(reloadedChild?.expandedWidth ?? 0, reloadedChild?.width ?? 0) > 420,
+      && Number(reloadedChild?.width ?? 0) > 420,
       JSON.stringify({ afterResize: { w: afterResize.holderW, h: afterResize.holderH },
         afterReloadBox, reloadedChild }))
     check('重开后仍无渲染进程异常', pageErrors.length === 0 && selfHostedFailures.length === 0,

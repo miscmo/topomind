@@ -37,9 +37,32 @@ const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
 const ASSET_NAME = 'probe.png'
 const PNG_WIDTH = 12
 const PNG_HEIGHT = 8
-/** 图片节点自适应后的逻辑尺寸：长边 480，比例严格等于 PNG_WIDTH/PNG_HEIGHT。 */
+/** 图片节点自适应的逻辑尺寸：长边 480，比例严格等于 PNG_WIDTH/PNG_HEIGHT。 */
 const FIT_WIDTH = 480
 const FIT_HEIGHT = 320
+/**
+ * 房间格子（_graph.json 没写 grid 时的缺省 30×24）。
+ *
+ * 【2026-12-07】节点边界必须落在格线上，这是「格子是唯一对齐机制」的硬契约，
+ * 优先级高于「节点比例严格等于图片比例」：480×320 在 30×24 格子下没有整格解，
+ * 宽高各自就近吸附成 480×312（16 列 × 13 行），图片由 objectFit:fill 吸收那
+ * 2.6% 的形变。旧断言直接要求落盘 480×320，等于要求节点落在两条格线之间。
+ */
+const GRID_W = 30
+const GRID_H = 24
+const snapCells = (value, cell) => Math.max(1, Math.round(value / cell)) * cell
+const FIT_GRID_WIDTH = snapCells(FIT_WIDTH, GRID_W)
+const FIT_GRID_HEIGHT = snapCells(FIT_HEIGHT, GRID_H)
+/**
+ * 宽高各允许差一格时的比例区间：落在区间内即视为「仍然是按这张图适配出来的」。
+ * 手动 resize 走 keepAspectRatio + 整格吸附，比例必然在一个格子量级内漂移，
+ * 用绝对 0.01 / 0.02 比较会把合法的用户尺寸误判成换图。
+ */
+function ratioWithinOneCell(width, height, target) {
+  const min = (width - GRID_W) / (height + GRID_H)
+  const max = (width + GRID_W) / Math.max(1, height - GRID_H)
+  return target >= min - 1e-6 && target <= max + 1e-6
+}
 /** 容器节点放宽后的 resize 上限；普通知识节点仍是 640×480。 */
 const IMAGE_NODE_MAX_WIDTH = 1600
 const IMAGE_NODE_MAX_HEIGHT = 1200
@@ -286,16 +309,16 @@ function readPreview() {
 }
 
 /**
- * _graph.json 的 child 是「展平」结构：顶层 width/height 来自
- * data.collapsedWidth/collapsedHeight，expandedWidth/expandedHeight 单列。
- * buildMetaFromNodesEdges 里的 size:{width,height} 会在适配器序列化时被展平，
- * 磁盘上并不存在 child.size；读错字段会把成功的落盘误判成失败。
+ * _graph.json 的 child 是「展平」结构：顶层 width/height 就是节点唯一尺寸
+ * （节点没有展开 / 折叠两套状态）。buildMetaFromNodesEdges 里的 size:{width,height}
+ * 会在适配器序列化时被展平，磁盘上并不存在 child.size；读错字段会把成功的落盘
+ * 误判成失败。
  */
 function persistedSize(child) {
   if (!child) return { width: 0, height: 0 }
   return {
-    width: Math.max(child.expandedWidth ?? 0, child.width ?? 0),
-    height: Math.max(child.expandedHeight ?? 0, child.height ?? 0),
+    width: Number(child.width ?? 0),
+    height: Number(child.height ?? 0),
   }
 }
 
@@ -470,7 +493,7 @@ async function main() {
       return !!img && img.complete && img.naturalWidth > 0
     }, 12000)
     // 尺寸自适应是 img.onLoad → store update → 落盘的一条异步链路，等它收口。
-    const fitted = await waitForNodeSize(FIT_WIDTH, FIT_HEIGHT, 12000)
+    const fitted = await waitForNodeSize(FIT_GRID_WIDTH, FIT_GRID_HEIGHT, 12000)
     const preview = await page.evaluate(readPreview)
     const filled = !!preview.img
       && Math.abs(preview.img.width - preview.img.holderWidth) < 1
@@ -481,18 +504,20 @@ async function main() {
       JSON.stringify({ closed, previewReady, ...preview }))
 
     // ---- 5b. 节点尺寸自适应图片比例，并写回 _graph.json ----
-    const ratioOk = fitted.value.height > 0
-      && Math.abs(fitted.value.width / fitted.value.height - PNG_WIDTH / PNG_HEIGHT) < 0.01
-    check('节点尺寸自适应图片宽高比：长边 480 等比缩放并落盘 _graph.json',
-      fitted.ok && fitted.value.width === FIT_WIDTH && fitted.value.height === FIT_HEIGHT
+    const ratioOk = ratioWithinOneCell(fitted.value.width, fitted.value.height, PNG_WIDTH / PNG_HEIGHT)
+    check('节点尺寸自适应图片宽高比：长边 480 等比缩放、按格子吸附到整格并落盘 _graph.json',
+      fitted.ok && fitted.value.width === FIT_GRID_WIDTH && fitted.value.height === FIT_GRID_HEIGHT
+      && fitted.value.width % GRID_W === 0 && fitted.value.height % GRID_H === 0
       && ratioOk && fitted.value.width <= IMAGE_NODE_MAX_WIDTH && fitted.value.height <= IMAGE_NODE_MAX_HEIGHT,
-      JSON.stringify({ fitted, IMAGE_NODE_MAX_WIDTH, IMAGE_NODE_MAX_HEIGHT }))
+      JSON.stringify({ fitted, FIT_GRID_WIDTH, FIT_GRID_HEIGHT, IMAGE_NODE_MAX_WIDTH, IMAGE_NODE_MAX_HEIGHT }))
 
     // ---- 5c. 拖边框后宽高比保持，图片与节点恒贴合 ----
     // 必须同时断言「尺寸真的变大」，否则没抓到手柄时原有 1.5 比例也会让断言恒真。
     const aspect = await resizeAndMeasure(page)
-    check('拖动 resize 手柄后节点变大且仍锁定图片宽高比，预览始终零空隙',
-      aspect.ok && aspect.grown && Math.abs(aspect.ratio - PNG_WIDTH / PNG_HEIGHT) < 0.02
+    check('拖动 resize 手柄后节点变大且仍锁定图片宽高比（一个格子量级内），预览始终零空隙',
+      aspect.ok && aspect.grown
+      && ratioWithinOneCell(aspect.after.width, aspect.after.height, PNG_WIDTH / PNG_HEIGHT)
+      && aspect.after.width % GRID_W === 0 && aspect.after.height % GRID_H === 0
       && aspect.filled && aspect.after.width <= IMAGE_NODE_MAX_WIDTH
       && aspect.after.height <= IMAGE_NODE_MAX_HEIGHT,
       JSON.stringify(aspect))
@@ -509,7 +534,7 @@ async function main() {
     check('重开房间后节点尺寸保持用户调整值，图片仍零空隙贴合',
       reopened && Math.abs(reopenedSize.width - aspect.after.width) < 2
       && Math.abs(reopenedSize.height - aspect.after.height) < 2
-      && Math.abs(reopenedSize.width / reopenedSize.height - PNG_WIDTH / PNG_HEIGHT) < 0.02
+      && ratioWithinOneCell(reopenedSize.width, reopenedSize.height, PNG_WIDTH / PNG_HEIGHT)
       && Boolean(reopenedBox)
       && Math.abs(reopenedBox.imgW - reopenedBox.holderW) < 1
       && Math.abs(reopenedBox.imgH - reopenedBox.holderH) < 1

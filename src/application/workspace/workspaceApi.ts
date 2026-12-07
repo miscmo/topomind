@@ -22,6 +22,12 @@ import type {
 import type { GraphDeltaState } from '../../features/ai-agent/patch/dryRunAgentPatch'
 import { computeSnapshotDigest } from '../../features/ai-agent/patch/dryRunAgentPatch'
 import { readDocumentBlockIds, stableContentDigest } from '../../features/ai-agent/patch/documentWrite'
+import {
+  DEFAULT_CANVAS_GRID_SIZE,
+  DEFAULT_CONTAINER_NODE_CELLS,
+  gridCellsToDimensions,
+  type CanvasGridSize,
+} from '../../domain/graph/canvasGrid'
 
 export interface GraphNodeLike {
   id: string
@@ -97,6 +103,8 @@ export interface WorkspaceApiDeps {
   storeApi: WorkspaceGraphStoreLike
   roomPath: string
   roomRev?: number
+  /** 目标房间的格子尺寸；缺省 30×24。新建容器节点的尺寸必须按格子换算成整格。 */
+  grid?: CanvasGridSize
   documents?: SnapshotDocument[]
   /** 注入真实的 captureGraphHistorySnapshot / commitGraphHistorySnapshot；缺省用内建同口径实现。 */
   history?: WorkspaceHistory
@@ -193,7 +201,7 @@ function mergeNode(original: GraphNodeLike, target: SnapshotNode): GraphNodeLike
   return { ...original, position, data }
 }
 
-function createNode(target: SnapshotNode): GraphNodeLike {
+function createNode(target: SnapshotNode, grid: CanvasGridSize): GraphNodeLike {
   const data: Record<string, unknown> = { label: target.label }
   if (target.parentId) data.parent = target.parentId
   if (target.treeOrder !== undefined) data.treeOrder = target.treeOrder
@@ -206,14 +214,14 @@ function createNode(target: SnapshotNode): GraphNodeLike {
       type: target.containerType,
       documentId: target.linkedDocumentIds?.[0] ?? '',
     }
-    data.collapsedWidth = 360
-    data.collapsedHeight = 240
   }
+  // 容器缺省尺寸按房间格子换算（12 列 × 10 行），不写死像素。
+  const containerSize = gridCellsToDimensions(DEFAULT_CONTAINER_NODE_CELLS, grid)
   return {
     id: target.id,
     type: target.containerType ? 'containerCard' : 'knowledgeCard',
     position: { ...target.position },
-    ...(target.containerType ? { width: 360, height: 240 } : {}),
+    ...(target.containerType ? { width: containerSize.width, height: containerSize.height } : {}),
     data,
   }
 }
@@ -286,7 +294,7 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
       const originalEdges = new Map(state.edges.map((edge) => [edge.id, edge]))
       const nextNodes: GraphNodeLike[] = delta.nodes.map((target) => {
         const original = originalNodes.get(target.id)
-        return original ? mergeNode(original, target) : createNode(target)
+        return original ? mergeNode(original, target) : createNode(target, deps.grid ?? DEFAULT_CANVAS_GRID_SIZE)
       })
       const nextEdges: GraphEdgeLike[] = delta.edges.map((target) => {
         const original = originalEdges.get(target.id)

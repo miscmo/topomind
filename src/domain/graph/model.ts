@@ -32,11 +32,8 @@ export interface RoomGraphNode {
   size?: GraphSize
   widthMode?: NodeSizingMode
   heightMode?: NodeSizingMode
-  expanded?: boolean
   color?: string
   style?: KnowledgeNodeStyle
-  expandedWidth?: number
-  expandedHeight?: number
   emojis?: string[]
   /** 关联到别处已有文档；不参与布局，不进格式刷 */
   linkedDocuments?: LinkedDocumentRef[]
@@ -90,11 +87,8 @@ export interface KBNode {
   widthMode?: NodeSizingMode
   heightMode?: NodeSizingMode
   position?: GraphPoint
-  expanded?: boolean
   color?: string
   style?: KnowledgeNodeStyle
-  expandedWidth?: number
-  expandedHeight?: number
   emojis?: string[]
   /** 关联到别处已有文档；随 GraphMeta 全链路往返 */
   linkedDocuments?: LinkedDocumentRef[]

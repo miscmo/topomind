@@ -24,10 +24,7 @@ interface FSBGraphChild {
   height?: number
   widthMode?: 'auto' | 'manual'
   heightMode?: 'auto' | 'manual'
-  expanded?: boolean
   style?: KnowledgeNodeStyle
-  expandedWidth?: number
-  expandedHeight?: number
   emojis?: string[]
   /** 关联到别处已有文档；docId 为全库主键 */
   linkedDocuments?: LinkedDocumentRef[]
@@ -128,10 +125,7 @@ export function convertFSBToGraph(raw: FSBGraphLike, _roomRef = ''): GraphMeta {
       position: Number.isFinite(child.x) && Number.isFinite(child.y)
         ? { x: child.x as number, y: child.y as number }
         : undefined,
-      expanded: typeof child.expanded === 'boolean' ? child.expanded : undefined,
       style: child.style,
-      expandedWidth: Number.isFinite(child.expandedWidth) ? child.expandedWidth as number : undefined,
-      expandedHeight: Number.isFinite(child.expandedHeight) ? child.expandedHeight as number : undefined,
       emojis: Array.isArray(child.emojis) ? child.emojis.filter((emoji): emoji is string => typeof emoji === 'string') : undefined,
       linkedDocuments: normalizeLinkedDocuments(child.linkedDocuments),
       treeOrder: normalizeTreeOrder(child.treeOrder),
@@ -211,10 +205,7 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
       height: node.height,
       widthMode: node.widthMode,
       heightMode: node.heightMode,
-      expanded: node.expanded,
       style: node.style,
-      expandedWidth: node.expandedWidth,
-      expandedHeight: node.expandedHeight,
       emojis: node.emojis,
       // 必须写在 map 本体里：历史上只在返回类型加字段，画面生效但从未落盘。
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
