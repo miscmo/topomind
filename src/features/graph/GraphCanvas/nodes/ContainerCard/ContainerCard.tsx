@@ -59,10 +59,12 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   // 只读闸门只影响「布局写操作」（拖节点 / 拉连线 / resize），不碰容器内容编辑：
   // 全屏宿主独立读写，缩小画布或大房间 LOD 隐藏节点时仍可双击进编辑器。
   const canvasReadOnly = useActiveCanvasReadOnly()
-  // 多选 + 连线手柄开关：两者都让容器不再参与拉线（容器手柄本身不可见，
-  // 但 React Flow 仍会用 source handle 建立连接，所以必须走 isConnectable）。
+  // 多选 + 连线手柄开关 + 只读：三者都让容器不再参与拉线。容器手柄本身不可见，
+  // 但 React Flow 仍会用它建立连接，所以必须在 Handle 语义层彻底声明不可连接；
+  // 只改可见性会被 xyflow 的 connectionindicator 规则留下幽灵命中区（同 KnowledgeCard）。
   const connectHandlesEnabled = useGraphUiStore((state) => state.nodeConnectHandlesEnabled !== false)
   const isMultiSelected = useGraphStore((state) => state.selectedNodeCount > 1)
+  const handleConnectable = connectHandlesEnabled && !canvasReadOnly && !isMultiSelected
   const grid = useActiveRoomGrid()
   const containerFitLimits = useMemo(() => ({
     minWidth: grid.width,
@@ -70,7 +72,6 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
     maxWidth: CONTAINER_FIT_MAX_WIDTH,
     maxHeight: CONTAINER_FIT_MAX_HEIGHT,
   }), [grid.width, grid.height])
-  const [hovered, setHovered] = useState(false)
   const [loaded, setLoaded] = useState<{ key: string; value: unknown } | null>(null)
 
   // 这些派生值必须早于下面的尺寸自适应 useMemo/effect：依赖数组在渲染期求值，
@@ -173,17 +174,15 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   }, [docKey, cardPath, containerRef?.documentId, spec, storage, title, revision, isEditingThis])
 
   const Preview = renderer?.Preview
-  // 与 KnowledgeCard 一致：只读期不挂手柄，避免出现「拖了却不动」；
-  // 全屏会话中节点被覆盖层挡住，也没必要保留手柄。
-  const showResizeHandles = !canvasReadOnly && !isEditingThis && (hovered || !!selected)
+  // 与 KnowledgeCard 同一套交互契约：hover 不产生任何反馈，只有点击选中后
+  // 才出现四角 resize 控件。只读期 / 全屏会话中同样不挂手柄。
+  const showResizeHandles = !canvasReadOnly && !isEditingThis && !!selected
 
   return (
     <div
       data-tm-container-card={id}
       data-tm-container-active={isEditingThis ? 'true' : 'false'}
       data-tm-container-resizable={showResizeHandles ? 'true' : 'false'}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
       onPointerDownCapture={() => graph.selectNode(id)}
       onDoubleClick={(event) => {
         // 拖完边框松手时的双击余波落在手柄上，不能误开全屏编辑器。
@@ -208,8 +207,11 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
         type="source"
         position={Position.Right}
         className="w-0 h-0 border-none opacity-0"
-        // 不传则继承 nodesConnectable（只读 / 开关关闭整体禁连）；多选显式禁掉。
-        isConnectable={isMultiSelected ? false : (connectHandlesEnabled ? undefined : false)}
+        // 与 KnowledgeCard 同一套三开关：nodesConnectable 不会传导到自定义节点里
+        // 显式渲染的 Handle，只关可见性会残留 connectionindicator 的十字命中区。
+        isConnectable={handleConnectable}
+        isConnectableStart={handleConnectable}
+        isConnectableEnd={handleConnectable}
       />
 
       {showResizeHandles && (

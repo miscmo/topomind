@@ -11,7 +11,6 @@ import { cn } from '@/lib/utils'
 import { EmojiGlyph } from '@/shared/ui/emoji/EmojiGlyph'
 import { EmojiPickerPanel } from '@/shared/ui/emoji/EmojiPickerPanel'
 import { useKnowledgeCardModel } from './model/useKnowledgeCardModel'
-import { getTitleClampStyle } from './model/cardSizeLimits'
 import { buildCenteredNodeStroke, getKnowledgeCardStyles } from './utils/styles'
 import QuickNodeToolbar from './QuickNodeToolbar'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
@@ -35,12 +34,10 @@ type KnowledgeCardProps = NodeProps<KnowledgeNode>
 type AddEmojiEvent = CustomEvent<{ nodeId: string; position?: { x: number; y: number } }>
 type AddEmojiListener = (event: AddEmojiEvent) => void
 
-// 标题截断样式是纯常量，提到模块级，避免每个节点每次渲染都新建样式对象。
-const TITLE_CLAMP_STYLE = getTitleClampStyle()
-
-// hover 临时反馈层（高亮描边 + 四角 resize 方块）需要脱离同层 DOM 顺序；
-// 与 xyflow elevateNodesOnSelect 的选中态层级保持一致。
-const HOVER_FEEDBACK_Z_INDEX = '1000'
+// 【交互契约】hover 不产生任何视觉反馈：节点在鼠标悬停时保持完全静止，
+// 只有点击选中（xyflow 的 selected + elevateNodesOnSelect 抬层）才出现
+// 高亮描边 / 快捷工具条 / 四角 resize 控件。旧版 hover 瞬间的 z-index 抬层、
+// 描边换色、控件挂载会让卡片看起来「动一下」，已整体下线。
 
 const addEmojiListeners = new Map<string, AddEmojiListener>()
 
@@ -117,12 +114,11 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   const zoomDetailLevel = 2
   const {
     titleEditing,
-    showHoverControls,
+    showSelectionControls,
     showResizeLabel,
     resizeLabel,
     resizeCells,
     visuallySelected,
-    visuallyHovered,
     isConnectTarget,
     isConnectSource,
     contentInteractionsEnabled,
@@ -149,7 +145,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   const isLowDetail = detailLevel < 2
 
   const {
-    setIsHovered,
     startResizePreview,
     updateResizePreview,
     hideResizePreviewSoon,
@@ -182,35 +177,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   const [editingEmojiIndex, setEditingEmojiIndex] = useState<number | null>(null)
   const [emojiPickerPosition, setEmojiPickerPosition] = useState<{ x: number, y: number } | null>(null)
   const cardRootRef = useRef<HTMLDivElement>(null)
-
-  // 【hover 临时反馈层】高亮描边与 NodeResizer 的四角方块都有一半跨在节点盒外。
-  // 同 z-index 的定位兄弟元素按 DOM 顺序绘制，右/下邻居后画的不透明背景会把
-  // 这半条线吞掉（表现为高亮框只剩 L 形残角）。选中态由 xyflow 的
-  // elevateNodesOnSelect 抬到 1000 才没暴露，hover 态没有这层保护。
-  // 这里只在 hover 期间把 xyflow 的 wrapper 临时抬层，离开/卸载时精确还原原值；
-  // 节点本体仍是同层平铺，不引入第二套层叠关系。
-  const hoverWrapperRef = useRef<HTMLElement | null>(null)
-  const hoverZIndexRef = useRef<string | null>(null)
-  const setHoverElevated = useCallback((elevated: boolean) => {
-    if (elevated) {
-      const wrapper = cardRootRef.current?.closest<HTMLElement>('.react-flow__node')
-      if (!wrapper) return
-      hoverWrapperRef.current = wrapper
-      hoverZIndexRef.current = wrapper.style.zIndex
-      wrapper.style.zIndex = HOVER_FEEDBACK_Z_INDEX
-    } else if (hoverZIndexRef.current !== null) {
-      hoverWrapperRef.current?.style.setProperty('z-index', hoverZIndexRef.current)
-      hoverZIndexRef.current = null
-      hoverWrapperRef.current = null
-    }
-  }, [])
-  useEffect(() => () => {
-    if (hoverZIndexRef.current !== null && hoverWrapperRef.current) {
-      hoverWrapperRef.current.style.setProperty('z-index', hoverZIndexRef.current)
-      hoverZIndexRef.current = null
-      hoverWrapperRef.current = null
-    }
-  }, [])
 
   const { titleInputRef, titleDraftRef } = refs
 
@@ -253,9 +219,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         ? 'var(--color-success)'
         : visuallySelected
           ? 'var(--color-accent)'
-          : visuallyHovered
-            ? 'var(--color-border-strong)'
-            : (data.nodeStyle?.borderColor ?? data.domainColor ?? nodeStyle.borderColor),
+          : (data.nodeStyle?.borderColor ?? data.domainColor ?? nodeStyle.borderColor),
       width: nodeWidth,
       height: nodeHeight,
     }
@@ -268,7 +232,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     nodeHeight,
     nodeStyle,
     nodeWidth,
-    visuallyHovered,
     visuallySelected,
   ])
 
@@ -302,17 +265,22 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   }, [id, canvasReadOnly])
 
   const hasChildBadge = childCount > 0
+  // Handle 元素恒保留：React Flow 靠恒在的 `.source` / `.target` class 测量端点、
+  // 画已有连线，与「能不能拉新线」无关，所以不能条件卸载。
+  // 但「关闭开关」必须在 Handle 组件自己的语义层生效，只改 className 不够：
+  // xyflow 会给 isConnectable !== false 的 handle 挂 connectionindicator，其 CSS
+  // `.react-flow__handle.connectionindicator { pointer-events: all; cursor: crosshair }`
+  // 特异性 (0,2,0) 压过 Tailwind `.pointer-events-none` (0,1,0)，于是留下 20×20
+  // 透明命中区 + 十字光标；onPointerDown 只看 isConnectableStart，仍会启动拉线。
+  const handleConnectable = connectHandlesEnabled && !canvasReadOnly && !isMultiSelected
   // 多选时拉线手柄无意义（选区里的节点不该被单独拖出一条线）：整组收起。
-  // 开关关闭 / 画布只读同理；Handle 元素本身仍保留，React Flow 要用它测量连线端点。
-  const showConnectHandle = connectHandlesEnabled && !isMultiSelected
-    && !canvasReadOnly && showHoverControls
+  // 开关关闭 / 画布只读 / 未选中同理；这里只管可见控件，不改可连接性。
+  const showConnectHandle = handleConnectable && showSelectionControls
 
   return (
     <div
       ref={cardRootRef}
-      onPointerEnter={() => { setIsHovered(true); setHoverElevated(true) }}
       onPointerDownCapture={selectNode}
-      onPointerLeave={() => { setIsHovered(false); setHoverElevated(false) }}
       data-tm-card-anchor="true"
       data-tm-node-title-visible={showNodeTitle ? 'true' : 'false'}
       className="relative w-full h-full overflow-visible box-border"
@@ -342,10 +310,11 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
       {/* 多选时整组缩放手柄都不渲染：
           ① 多选本来就不支持单个节点 resize，手柄纯属干扰；
           ② NodeResizer 是 8 个句柄 + 4 条线，框选时每多选中一个节点就要挂载一整组，
-             选中几十上百个节点时这笔 DOM / reconciliation 开销相当可观。 */}
+             选中几十上百个节点时这笔 DOM / reconciliation 开销相当可观。
+          显隐只跟随选中 / 连线态：hover 不挂载任何控件，节点悬停时保持静止。 */}
       {!isLowDetail && !isMultiSelected && !canvasReadOnly && (
       <NodeResizer
-        isVisible={showHoverControls && !canvasReadOnly}
+        isVisible={showSelectionControls && !canvasReadOnly}
         // 唯一的尺寸下限是几何下限「1 格 × 1 格」，不设上限；
         // 松手后由 applyCanvasGridSnap 把宽高吸附到整数格。
         minWidth={grid.width}
@@ -370,15 +339,20 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
       )}
 
       <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
-      <Handle 
-        type="source" 
+      <Handle
+        type="source"
         position={Position.Right}
-        // 传 undefined 时继承 ReactFlow 的 nodesConnectable（只读 / 开关关闭会整体禁连）；
-        // 多选则显式禁掉这个手柄，避免选中集合里还能拉出单条线。
-        isConnectable={isMultiSelected ? false : undefined}
+        // 三个开关一起下发：isConnectable 决定 connectable / connectionindicator class，
+        // isConnectableStart 决定 onPointerDown 是否启动拉线，isConnectableEnd 决定
+        // 能否作为终点。只传 isConnectable 会漏掉后两者；指望 ReactFlow 的
+        // nodesConnectable 更不行 —— 自定义节点里显式渲染的 Handle 收不到它。
+        isConnectable={handleConnectable}
+        isConnectableStart={handleConnectable}
+        isConnectableEnd={handleConnectable}
         className={cn(
-          "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[0_2px_4px_var(--color-accent-soft)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75 cursor-crosshair",
-          showConnectHandle ? "opacity-100" : "opacity-0 pointer-events-none",
+          "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[0_2px_4px_var(--color-accent-soft)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75",
+          // crosshair 只在手柄真正可见 / 可连接时挂，隐藏时不再留下十字光标。
+          showConnectHandle ? "opacity-100 cursor-crosshair" : "opacity-0 pointer-events-none",
           isConnectSource
             ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
             : "bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent)]"
@@ -496,11 +470,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
                     ))}
                   </div>
                 )}
-                {/* 最多 4 行 + 省略号，行数上限由 cardSizeLimits.MAX_TITLE_LINES
-                    单点定义；节点尺寸不再随标题变化，被省略的内容可通过 title 查看。 */}
+                {/* 标题不设行数上限：文字按卡片实际高度自然折行，节点越高显示越多；
+                    节点尺寸仍不随标题变化，超出可视区域的部分由卡片盒裁切，tooltip 可看全文。 */}
                 <span
-                  className="min-w-0 flex-1 text-center leading-[inherit] tracking-[-0.005em]"
-                  style={TITLE_CLAMP_STYLE}
+                  className="min-w-0 flex-1 break-words whitespace-pre-wrap text-center leading-[inherit] tracking-[-0.005em]"
                   title={data.label}
                 >{data.label}</span>
               </div>

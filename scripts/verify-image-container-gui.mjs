@@ -339,7 +339,7 @@ async function resizeAndMeasure(page, settleMs = 1600) {
     return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null
   }, nodeId)
   if (!rect) return { ok: false, reason: 'node rect missing' }
-  // 先 hover 再单击选中：拖到边框外时 hover 会消失，selected 不会，手柄才稳定。
+  // hover 不产生任何反馈，必须单击选中后四角手柄才挂载；选中态也不随鼠标离开消失。
   await page.mouse.move(rect.x, rect.y)
   await sleep(250)
   await page.mouse.click(rect.x, rect.y)

@@ -63,7 +63,6 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const isLargeRoom = useGraphStore((state) => state.nodes.length > 120)
   const zoomDegradedDuringZoom = isViewportZooming && isLargeRoom
   
-  const [isHovered, setIsHovered] = useState<boolean>(false)
   const [titleEditing, setTitleEditing] = useState(false)
   const [resizePreviewSize, setResizePreviewSize] = useState<{ width: number; height: number } | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
@@ -103,10 +102,11 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const resizeLabel = `${resizeCells.columns} × ${resizeCells.rows} 格`
   
   const visuallySelected = selected
-  // 悬停纯本地：由组件内 isHovered 驱动。data.hovered 历史上预留给"外部高亮"，
-  // 但全代码库没有任何写入者（已核实），属死字段，已从 KnowledgeNodeData 移除。
-  const visuallyHovered = isHovered
-  const showHoverControls = !isConnecting && (visuallyHovered || visuallySelected || isConnectTarget || isConnectSource)
+  // 【交互契约】hover 完全不参与节点外观：鼠标悬停时描边、控件、层级一律不变，
+  // 只有点击选中（selected）/ 连线态才显示高亮框 + 快捷工具条 + 四角 resize。
+  // 旧版 hover 一瞬间的抬层 / 换色 / 控件挂载会让卡片看起来「动一下」，已整体下线。
+  // data.hovered 历史上预留给「外部高亮」，全代码库无写入者，已移除。
+  const showSelectionControls = !isConnecting && (visuallySelected || isConnectTarget || isConnectSource)
   // 双击标题的入口：只读时置 false，已打开的 input 也会被下方 effect 立刻收起。
   const contentInteractionsEnabled = selected && !canvasReadOnly
   const nodeStyle = useMemo(
@@ -369,14 +369,12 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
 
   return {
     state: {
-      isHovered,
       titleEditing,
-      showHoverControls,
+      showSelectionControls,
       showResizeLabel,
       resizeLabel,
       resizeCells,
       visuallySelected,
-      visuallyHovered,
       isConnectTarget,
       isConnectSource,
       contentInteractionsEnabled,
@@ -395,7 +393,6 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       isFormatPainterActive,
     },
     actions: {
-      setIsHovered,
       startResizePreview,
       updateResizePreview,
       hideResizePreviewSoon,

@@ -177,10 +177,12 @@ assert.ok(modelSrc.includes("rebaseViewportForMode('normal', storedViewport)")
 assert.ok(lodHookSrc.includes('lodModeForZoomMode(zoomMode, prefs.mode)'), 'LOD 必须经单一模式闸门（恒 off）')
 assert.ok(bridgeSrc.includes("fromDisplayPercentForMode('normal', percent)"), 'GUI 桥必须支持 >100%')
 
-// hover 临时反馈（高亮描边 + 四角 resize 方块）必须脱离同层 DOM 顺序，否则被右/下邻居吞掉。
-assert.ok(cardSrc.includes('HOVER_FEEDBACK_Z_INDEX')
-  && cardSrc.includes('setHoverElevated(true)') && cardSrc.includes('setHoverElevated(false)'),
-  'hover 期间必须临时抬层、离开时还原')
+// hover 临时反馈（抬层 / 换色 / 控件挂载）已整体下线：鼠标悬停时节点必须完全静止，
+// 只有点击选中才出现高亮框 + 工具条 + 四角 resize（选中态由 xyflow elevateNodesOnSelect 抬层）。
+assert.ok(!cardSrc.includes('HOVER_FEEDBACK_Z_INDEX')
+  && !cardSrc.includes('setHoverElevated')
+  && !cardSrc.includes('onPointerEnter') && !cardSrc.includes('onPointerLeave'),
+  'hover 不得再产生抬层 / 进出事件，节点悬停时保持静止')
 // 容器 / 连线不再按远景阈值降级细节。
 assert.ok(!containerSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
   && !edgeSrc.includes('ARROW_MIN_ZOOM'), '远景细节降级必须下线')

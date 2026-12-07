@@ -541,7 +541,7 @@ async function main() {
       const cy = nodeRect.y + nodeRect.h / 2
       await page.mouse.move(cx, cy)
       await sleep(250)
-      // 选中节点让手柄稳定挂载：拖到边框外时 hover 会消失，selected 不会。
+      // 先点击选中：hover 不产生任何反馈，四角控件只随选中态挂载，selected 也不会随鼠标离开消失。
       await page.mouse.click(cx, cy)
       await sleep(400)
     }

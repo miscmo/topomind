@@ -477,12 +477,17 @@ async function main() {
     })
     const sourceHandleClass = () => page.evaluate(() =>
       String(document.querySelector('.react-flow__node[data-id="grid-node"] .react-flow__handle-right')?.className ?? ''))
-    if (nodeCenter) await page.mouse.move(nodeCenter.x, nodeCenter.y)
+    if (nodeCenter) {
+      // 交互契约：连线手柄只随选中态出现（hover 零反馈），先单击选中再验证开关。
+      await page.mouse.click(nodeCenter.x, nodeCenter.y)
+      await sleep(250)
+      await page.mouse.move(nodeCenter.x, nodeCenter.y)
+    }
     await sleep(250)
     const handleClsOn = await sourceHandleClass()
     const switchOn = connectPanel && await page.evaluate(() =>
       document.querySelector('[data-tm-canvas-connect-handles]')?.getAttribute('data-tm-canvas-connect-handles-state') === 'on')
-    check('画布设置提供连线手柄开关，默认开启且 hover 可见「+」手柄',
+    check('画布设置提供连线手柄开关，默认开启且选中节点可见「+」手柄',
       !!switchOn && !!handleClsOn && !handleClsOn.includes('opacity-0'),
       JSON.stringify({ connectPanel, handleClsOn }))
 
@@ -496,8 +501,29 @@ async function main() {
       if (nodeCenter) await page.mouse.move(nodeCenter.x, nodeCenter.y)
       await sleep(250)
       const handleClsOff = await sourceHandleClass()
-      check('关闭后 hover 节点也不再显示连线手柄',
+      check('关闭后选中节点也不再显示连线手柄',
         !!handleClsOff && handleClsOff.includes('opacity-0'), JSON.stringify({ handleClsOff }))
+      // 反向契约：隐藏不等于关闭。xyflow 的 .connectionindicator 会把
+      // pointer-events 覆盖回 all 并给 crosshair，必须确认隐形靶区真的没了。
+      const offHandleHit = await page.evaluate(() => {
+        const h = document.querySelector('.react-flow__node[data-id="grid-node"] .react-flow__handle-right')
+        if (!h) return null
+        const r = h.getBoundingClientRect()
+        const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        const cs = getComputedStyle(h)
+        return {
+          pointerEvents: cs.pointerEvents,
+          cursor: cs.cursor,
+          connectionindicator: h.classList.contains('connectionindicator'),
+          hitIsHandle: !!(el && (h.contains(el) || el.closest('.react-flow__handle'))),
+          hitCursor: el ? getComputedStyle(el).cursor : '',
+        }
+      })
+      check('关闭后隐形手柄不命中鼠标、不残留十字光标',
+        !!offHandleHit && !offHandleHit.connectionindicator
+        && offHandleHit.pointerEvents === 'none' && offHandleHit.cursor !== 'crosshair'
+        && !offHandleHit.hitIsHandle,
+        JSON.stringify(offHandleHit))
 
       await page.evaluate(() => document.querySelector('[data-tm-canvas-connect-handles-on]')?.click())
       const onAgain = await waitForGraph(() => readConfig().nodeConnectHandlesEnabled === true, 15000)
@@ -682,7 +708,8 @@ async function main() {
       && [at60.a, at60.b, at60.c, at60.d].every((n) => !!n && n.transform === 'none'),
       JSON.stringify({ aLeft: at60.a?.left, cLeft: at60.c?.left, transform: at60.a?.transform }))
 
-    // hover 临时反馈：resize 手柄一半跨在盒外，必须全部归自己。
+    // 【交互契约】hover 零反馈：只有点击选中才出现高亮 / 四角控件 / 抬层。
+    // 这段夹具刚 reload 过，节点都未选中，hover 前后应完全一致。
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await page.mouse.move(8, 8)
     await sleep(350)
@@ -692,9 +719,27 @@ async function main() {
       const r = el.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
     })
+    const readHoverState = () => page.evaluate(() => {
+      const wrapper = document.querySelector('.react-flow__node[data-id="seam-a"]')
+      const anchor = wrapper?.querySelector('[data-tm-card-anchor]')
+      const sourceHandle = wrapper?.querySelector('.react-flow__handle-right')
+      return {
+        handles: wrapper?.querySelectorAll('.react-flow__resize-control.handle').length ?? 0,
+        border: anchor?.style.getPropertyValue('--tm-card-border') ?? '',
+        handleOpacity: sourceHandle ? getComputedStyle(sourceHandle).opacity : '',
+        z: wrapper?.style.zIndex ?? '',
+      }
+    })
+    const beforeHover = await readHoverState()
     if (center) await page.mouse.move(center.x, center.y)
     await sleep(450)
-    const hover = await page.evaluate(() => {
+    const afterHover = await readHoverState()
+    check('hover 时节点完全静止（控件 / 描边 / 手柄 / 层级全部不变）',
+      JSON.stringify(beforeHover) === JSON.stringify(afterHover),
+      JSON.stringify({ beforeHover, afterHover }))
+    if (center) await page.mouse.click(center.x, center.y)
+    await sleep(450)
+    const selected = await page.evaluate(() => {
       const wrapper = document.querySelector('.react-flow__node[data-id="seam-a"]')
       const handles = [...(wrapper?.querySelectorAll('.react-flow__resize-control.handle') ?? [])]
       const owners = handles.map((h) => {
@@ -702,12 +747,17 @@ async function main() {
         const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
         return el?.closest('.react-flow__node')?.getAttribute('data-id') ?? ''
       })
-      return { count: handles.length, owners, z: wrapper?.style.zIndex ?? '' }
+      const anchor = wrapper?.querySelector('[data-tm-card-anchor]')
+      return {
+        count: handles.length, owners,
+        border: anchor?.style.getPropertyValue('--tm-card-border') ?? '',
+        z: wrapper?.style.zIndex ?? '',
+      }
     })
-    check('hover 时四角 resize 方块全部归自己（临时反馈脱离同层绘制顺序）',
-      hover.count >= 4 && hover.owners.length >= 4 && hover.owners.every((o) => o === 'seam-a')
-      && Number(hover.z) >= 1000,
-      JSON.stringify(hover))
+    check('点击选中后才出现高亮框与四角 resize 方块，且全部归自己（xyflow 抬层）',
+      selected.count >= 4 && selected.owners.length >= 4 && selected.owners.every((o) => o === 'seam-a')
+      && selected.border.includes('--color-accent') && Number(selected.z) >= 1000,
+      JSON.stringify(selected))
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

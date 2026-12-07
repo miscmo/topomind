@@ -4419,20 +4419,20 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '右槽位宽度必须跟随 nodeBadgeSize',
   )
 
-  // 标题截断：DOM 侧仍由 cardSizeLimits 单点定义，与尺寸测量彻底解耦。
-  assert.equal(limitsMod.MAX_TITLE_LINES, 4, '标题最多渲染 4 行')
-  const clampStyle = limitsMod.getTitleClampStyle()
-  assert.equal(clampStyle.display, '-webkit-box')
-  assert.equal(clampStyle.WebkitLineClamp, 4)
-  assert.equal(clampStyle.overflow, 'hidden')
+  // 标题行数：不再有 -webkit-line-clamp 硬上限，文字随卡片高度自然排布。
+  assert.equal(limitsMod.MAX_TITLE_LINES, undefined, '标题不得再导出行数上限常量')
+  assert.equal(limitsMod.getTitleClampStyle, undefined, '标题不得再生成 line-clamp 样式')
+  assert.equal(limitsMod.NODE_TITLE_HEADER_HEIGHT, 28, '标题栏固定高度仍保留')
+  assert.equal(limitsMod.NODE_BODY_MIN_HEIGHT, 36, '正文区最小高度仍保留')
 
   // 接线保障：auto 自算尺寸与 min/max 宽高不得回灌。
   const cardSource = await readFile(new URL('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx', import.meta.url), 'utf-8')
   const modelSource = await readFile(new URL(`${modelPath}useKnowledgeCardModel.ts`, import.meta.url), 'utf-8')
   const decorationsSource = await readFile(new URL(`${modelPath}titleDecorations.ts`, import.meta.url), 'utf-8')
   assert.ok(cardSource.includes('state.decorations'), '节点渲染必须消费同一份 decorations')
-  assert.ok(cardSource.includes('style={TITLE_CLAMP_STYLE}'), '标题截断样式必须真的应用')
-  assert.ok(cardSource.includes('getTitleClampStyle'), '截断样式从共享常量模块取')
+  assert.ok(!cardSource.includes('TITLE_CLAMP_STYLE'), '标题不得再套行数截断样式')
+  assert.ok(!cardSource.includes('getTitleClampStyle'), '标题渲染不得再依赖行数截断模块')
+  assert.ok(!cardSource.includes('WebkitLineClamp'), '标题不得再出现 line-clamp 内联样式')
   assert.ok(!cardSource.includes('nodeSizeLimits'), '节点上不得再有 min/max 宽高配置')
   assert.ok(modelSource.includes('describeKnowledgeCardTitle'), '模型仍消费装饰单一真源')
   assert.ok(modelSource.includes('gridCellsToDimensions'), '缺省尺寸按格数换算')
@@ -6292,7 +6292,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【只读】双击重命名 / 快捷工具栏 / 草稿提交都必须关掉')
   const cardSource18 = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
   assert.ok(cardSource18.includes('!isMultiSelected && !canvasReadOnly')
-    && cardSource18.includes('showHoverControls && !canvasReadOnly'),
+    && cardSource18.includes('showSelectionControls && !canvasReadOnly'),
     '【只读】手动 resize 与连线加号手柄必须卸载')
   const edgeSource18 = await readSrc('src/features/graph/GraphCanvas/edges/FloatingEdge.tsx')
   assert.ok(edgeSource18.includes('&& !canvasReadOnly')
@@ -12550,5 +12550,56 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     }
   }
 }
+
+// ===== 末组：节点交互契约 —— hover 零反馈，只有点击选中才出现高亮 / 菜单 / 缩放 =====
+// 用户明确要求：鼠标悬停时节点（含文字）保持完全静止。旧版 hover 一瞬间的
+// z-index 抬层、描边换色、8 个 resize 控件挂载、连线手柄淡入，正是「节点动一下」
+// 的全部来源，现整体下线；三件套只由 selected / 连线态驱动，容器卡片同步。
+const hoverContractCard = await readFile(
+  new URL('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx', import.meta.url), 'utf-8')
+const hoverContractModel = await readFile(
+  new URL('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts', import.meta.url), 'utf-8')
+const hoverContractContainer = await readFile(
+  new URL('../src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx', import.meta.url), 'utf-8')
+assert.ok(!hoverContractCard.includes('onPointerEnter') && !hoverContractCard.includes('onPointerLeave')
+  && !hoverContractCard.includes('setHoverElevated') && !hoverContractCard.includes('HOVER_FEEDBACK_Z_INDEX'),
+  '【hover 零反馈】KnowledgeCard 不得再绑定 hover 进出事件或手动抬层')
+assert.ok(!hoverContractContainer.includes('onPointerEnter') && !hoverContractContainer.includes('onPointerLeave')
+  && !hoverContractContainer.includes('setHovered'),
+  '【hover 零反馈】ContainerCard 不得再维护 hovered 状态')
+assert.ok(!hoverContractModel.includes('isHovered') && !hoverContractModel.includes('visuallyHovered'),
+  '【hover 零反馈】卡片模型不得残留 hover 状态')
+assert.ok(hoverContractModel.includes(
+  'const showSelectionControls = !isConnecting && (visuallySelected || isConnectTarget || isConnectSource)'),
+  '【点击才出现】控件显隐必须只由选中 / 连线态驱动')
+assert.ok(hoverContractCard.includes('isVisible={showSelectionControls && !canvasReadOnly}')
+  && hoverContractCard.includes('selected && "shadow-[0_0_0_1px_var(--color-accent)] z-10"')
+  && hoverContractCard.includes('showQuickToolbar && !dragging'),
+  '【点击才出现】高亮框 / 快捷工具条 / resize 控件仍由选中态呈现')
+assert.ok(hoverContractContainer.includes('!canvasReadOnly && !isEditingThis && !!selected'),
+  '【点击才出现】容器卡片四角控件同样只随选中态')
+
+// ===== 末组续：连线手柄开关必须「彻底」关闭 =====
+// 旧实现只给 Handle 加 opacity-0 / pointer-events-none，但 xyflow 的
+// `.react-flow__handle.connectionindicator { pointer-events: all; cursor: crosshair }`
+// 特异性 (0,2,0) 压过 Tailwind utility (0,1,0)，且 Handle 的 onPointerDown 只看
+// isConnectableStart。于是关闭开关后仍有 20×20 透明命中区、十字光标、拉线手势。
+// 修法：把 isConnectable / Start / End 三个 prop 一起由开关驱动，DOM 保留供端点测量。
+assert.ok(hoverContractCard.includes(
+  'const handleConnectable = connectHandlesEnabled && !canvasReadOnly && !isMultiSelected')
+  && hoverContractCard.includes('isConnectable={handleConnectable}')
+  && hoverContractCard.includes('isConnectableStart={handleConnectable}')
+  && hoverContractCard.includes('isConnectableEnd={handleConnectable}'),
+  '【彻底关闭连线手柄】KnowledgeCard 必须把三个可连接性开关一起下发到 Handle')
+assert.ok(!hoverContractCard.includes('? false : undefined')
+  && !hoverContractContainer.includes('? undefined : false'),
+  '【彻底关闭连线手柄】不得再把 isConnectable 交给 undefined 继承默认值 true')
+assert.ok(hoverContractCard.includes('showConnectHandle ? "opacity-100 cursor-crosshair"')
+  && !hoverContractCard.includes('duration-75 cursor-crosshair'),
+  '【彻底关闭连线手柄】crosshair 只能随可见 / 可连接状态出现，不得常驻')
+assert.ok(hoverContractContainer.includes('isConnectable={handleConnectable}')
+  && hoverContractContainer.includes('isConnectableStart={handleConnectable}')
+  && hoverContractContainer.includes('isConnectableEnd={handleConnectable}'),
+  '【彻底关闭连线手柄】容器卡片的隐形 source handle 同步遵守同一契约')
 
 console.log('Critical regression checks verified')
