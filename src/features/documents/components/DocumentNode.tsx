@@ -227,7 +227,7 @@ function DocumentNodeView({
               draggable={false}
               aria-label={`更换「${node.title}」的图标`}
               aria-disabled={isBusy || undefined}
-              className={`w-4 h-4 flex items-center justify-center rounded text-[12px] leading-none ${isBusy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-[var(--color-hover-bg)]'}`}
+              className={`w-4 h-4 flex items-center justify-center rounded text-[length:var(--font-size-base)] leading-none ${isBusy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-[var(--color-hover-bg)]'}`}
               onPointerDown={(e) => {
                 e.stopPropagation()
               }}
@@ -266,7 +266,7 @@ function DocumentNodeView({
           </span>
           <span
             data-document-title
-            className={`block min-w-0 flex-1 truncate text-[12px] leading-[1.4] text-[var(--color-text-primary)] ${isActive ? `${PANEL_LIST.rowTitleActive} font-medium` : ''}`}
+            className={`block min-w-0 flex-1 truncate text-[length:var(--font-size-base)] leading-[1.4] text-[var(--color-text-primary)] ${isActive ? `${PANEL_LIST.rowTitleActive} font-medium` : ''}`}
             style={{
               color: node.color || undefined,
               fontSize: node.fontSize || undefined,
@@ -376,7 +376,7 @@ function DocumentNodeView({
       {renderChildren && isExpanded && hiddenChildCount > 0 && (
         <button
           type="button"
-          className="mb-[2px] rounded-md py-1 pr-2.5 text-left text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] transition-colors"
+          className="mb-[2px] rounded-md py-1 pr-2.5 text-left text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] transition-colors"
           style={{ paddingLeft: `${(level + 1) * 16 + 4}px` }}
           onClick={() => onShowMoreChildren?.(node.id)}
         >

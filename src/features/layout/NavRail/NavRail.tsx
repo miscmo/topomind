@@ -66,12 +66,12 @@ function NavButton({ item, active, onClick }: NavButtonProps) {
         {isLearning ? (
           <LearningDialIcon />
         ) : item.id === 'profile' ? (
-          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[11px] font-medium text-[var(--color-accent)]">本</span>
+          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[length:var(--font-size-sm)] font-medium text-[var(--color-accent)]">本</span>
         ) : (
           <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
         )}
       </button>
-      <span className="pointer-events-none absolute left-[46px] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[11px] text-[var(--color-text-primary)] opacity-0 shadow-[var(--shadow-popover)] transition-opacity duration-150 group-hover:opacity-100">
+      <span className="pointer-events-none absolute left-[46px] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[length:var(--font-size-sm)] text-[var(--color-text-primary)] opacity-0 shadow-[var(--shadow-popover)] transition-opacity duration-150 group-hover:opacity-100">
         {isLearning ? <LearningDialTooltip /> : item.title}
       </span>
     </div>

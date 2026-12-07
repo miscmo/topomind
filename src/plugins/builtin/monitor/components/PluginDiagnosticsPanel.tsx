@@ -131,8 +131,8 @@ export function PluginDiagnosticsPanel() {
     <div className="flex-1 min-h-0 flex overflow-hidden bg-[var(--color-bg-app)]">
       <div className="w-[340px] min-w-[340px] border-r border-[var(--color-border-subtle)] flex flex-col bg-[var(--color-surface)]">
         <div className="px-4 py-3 border-b border-[var(--color-border-subtle)]">
-          <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">插件诊断</div>
-          <div className="mt-2 flex gap-2 text-[11px] text-[var(--color-text-secondary)] flex-wrap">
+          <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">插件诊断</div>
+          <div className="mt-2 flex gap-2 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] flex-wrap">
             <span>总数 {summary.total}</span>
             <span>运行 {summary.running}</span>
             <span>失败 {summary.failed}</span>
@@ -141,7 +141,7 @@ export function PluginDiagnosticsPanel() {
         </div>
         <div className="flex-1 overflow-y-auto px-2 py-2 space-y-2">
           {sortedDiagnostics.length === 0 ? (
-            <div className="px-3 py-10 text-center text-[13px] text-[var(--color-text-muted)]">
+            <div className="px-3 py-10 text-center text-[length:var(--font-size-md)] text-[var(--color-text-muted)]">
               当前没有可展示的插件诊断数据
             </div>
           ) : (
@@ -158,20 +158,20 @@ export function PluginDiagnosticsPanel() {
               >
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-semibold text-[var(--color-text-primary)]">
+                    <div className="truncate text-[length:var(--font-size-md)] font-semibold text-[var(--color-text-primary)]">
                       {item.manifest.displayName}
                     </div>
-                    <div className="truncate text-[11px] text-[var(--color-text-muted)]">{item.pluginId}</div>
+                    <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{item.pluginId}</div>
                   </div>
-                  <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${stateTone(item.state)}`}>
+                  <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--font-size-xs)] font-medium ${stateTone(item.state)}`}>
                     {item.state}
                   </span>
                 </div>
-                <div className="mt-2 text-[11px] text-[var(--color-text-secondary)]">
+                <div className="mt-2 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]">
                   运行时绑定 {item.runtimeRecords.length}
                 </div>
                 {item.lastErrorMessage && (
-                  <div className="mt-1 line-clamp-2 text-[11px] text-[var(--color-danger)]">
+                  <div className="mt-1 line-clamp-2 text-[length:var(--font-size-sm)] text-[var(--color-danger)]">
                     {item.lastErrorMessage}
                   </div>
                 )}
@@ -183,23 +183,23 @@ export function PluginDiagnosticsPanel() {
 
       <div className="flex-1 min-w-0 overflow-y-auto bg-[var(--color-bg-app)]">
         {!selectedPlugin ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-[var(--color-text-muted)]">
+          <div className="h-full flex items-center justify-center text-[length:var(--font-size-md)] text-[var(--color-text-muted)]">
             选择一个插件查看诊断详情
           </div>
         ) : (
           <div className="max-w-[960px] p-5 space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <div className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                <div className="text-[length:var(--font-size-2xl)] font-semibold text-[var(--color-text-primary)]">
                   {selectedPlugin.manifest.displayName}
                 </div>
-                <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">{selectedPlugin.pluginId}</div>
+                <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">{selectedPlugin.pluginId}</div>
               </div>
               <div className="flex items-center gap-2">
                 {selectedPlugin.lastActivationReason && selectedPlugin.state !== 'running' && selectedPlugin.state !== 'disabled' && (
                   <button
                     type="button"
-                    className="h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[12px] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-50"
+                    className="h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-50"
                     onClick={() => {
                       void retryActivation()
                     }}
@@ -210,7 +210,7 @@ export function PluginDiagnosticsPanel() {
                 )}
                 <button
                   type="button"
-                  className="h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[12px] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
+                  className="h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
                   onClick={() => {
                     void copySnapshot()
                   }}
@@ -221,47 +221,47 @@ export function PluginDiagnosticsPanel() {
             </div>
 
             {actionMessage && (
-              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-4 py-3 text-[12px] text-[var(--color-text-secondary)]">
+              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-4 py-3 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
                 {actionMessage}
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-                <div className="text-[11px] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">状态</div>
-                <div className="mt-2 text-[14px] font-semibold text-[var(--color-text-primary)]">
+                <div className="text-[length:var(--font-size-sm)] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">状态</div>
+                <div className="mt-2 text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">
                   {selectedPlugin.state}
                 </div>
               </div>
               <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-                <div className="text-[11px] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">最近激活原因</div>
-                <div className="mt-2 text-[14px] font-semibold text-[var(--color-text-primary)]">
+                <div className="text-[length:var(--font-size-sm)] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">最近激活原因</div>
+                <div className="mt-2 text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">
                   {formatActivationReason(selectedPlugin.lastActivationReason)}
                 </div>
               </div>
               <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-                <div className="text-[11px] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">最近失败时间</div>
-                <div className="mt-2 text-[14px] font-semibold text-[var(--color-text-primary)]">
+                <div className="text-[length:var(--font-size-sm)] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">最近失败时间</div>
+                <div className="mt-2 text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">
                   {formatTime(selectedPlugin.lastFailedAt)}
                 </div>
               </div>
               <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-                <div className="text-[11px] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">运行时绑定数</div>
-                <div className="mt-2 text-[14px] font-semibold text-[var(--color-text-primary)]">
+                <div className="text-[length:var(--font-size-sm)] uppercase tracking-[0.5px] text-[var(--color-text-muted)]">运行时绑定数</div>
+                <div className="mt-2 text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">
                   {selectedPlugin.runtimeRecords.length}
                 </div>
               </div>
             </div>
 
             <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-              <div className="text-[13px] font-semibold text-[var(--color-text-primary)]">最近错误</div>
-              <div className="mt-2 text-[12px] text-[var(--color-text-secondary)] break-all">
+              <div className="text-[length:var(--font-size-md)] font-semibold text-[var(--color-text-primary)]">最近错误</div>
+              <div className="mt-2 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)] break-all">
                 {selectedPlugin.lastErrorMessage ?? '—'}
               </div>
             </div>
 
             <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-              <div className="text-[13px] font-semibold text-[var(--color-text-primary)]">运行时绑定</div>
+              <div className="text-[length:var(--font-size-md)] font-semibold text-[var(--color-text-primary)]">运行时绑定</div>
               <div className="mt-3 space-y-2">
                 {selectedPlugin.runtimeRecords.length === 0 ? (
                   <EmptyState size="sm" className="py-4" title="当前没有运行时绑定记录" />
@@ -272,13 +272,13 @@ export function PluginDiagnosticsPanel() {
                       className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] px-3 py-2"
                     >
                       <div className="flex items-center justify-between gap-3">
-                        <div className="text-[12px] font-medium text-[var(--color-text-primary)]">
+                        <div className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-primary)]">
                           {formatRuntimeRecord(record)}
                         </div>
-                        <div className="text-[11px] text-[var(--color-text-secondary)]">{record.status}</div>
+                        <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]">{record.status}</div>
                       </div>
                       {record.errorMessage && (
-                        <div className="mt-1 text-[11px] text-[var(--color-danger)]">{record.errorMessage}</div>
+                        <div className="mt-1 text-[length:var(--font-size-sm)] text-[var(--color-danger)]">{record.errorMessage}</div>
                       )}
                     </div>
                   ))
@@ -287,8 +287,8 @@ export function PluginDiagnosticsPanel() {
             </div>
 
             <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-4">
-              <div className="text-[13px] font-semibold text-[var(--color-text-primary)]">Manifest 摘要</div>
-              <pre className="mt-3 overflow-x-auto rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] p-3 text-[11px] text-[var(--color-text-secondary)]">
+              <div className="text-[length:var(--font-size-md)] font-semibold text-[var(--color-text-primary)]">Manifest 摘要</div>
+              <pre className="mt-3 overflow-x-auto rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] p-3 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]">
                 {JSON.stringify(
                   {
                     id: selectedPlugin.manifest.id,

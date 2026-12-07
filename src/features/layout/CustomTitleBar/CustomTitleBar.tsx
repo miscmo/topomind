@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeCommand } from '../../../application/commands'
 import { useThemeStore, DARK_THEME, LIGHT_THEME } from '../../../stores/themeStore'
 import { useLayoutStore } from '../../../stores/layoutStore'
+import { useRightPanelStore } from '../../../stores/rightPanelStore'
 import { useTabStore } from '../../../stores/tabs/tabStore'
 import { useShortcut } from '../../../hooks/useShortcut'
 import { Home, Menu, PanelLeft, PanelLeftClose } from 'lucide-react'
@@ -56,6 +57,9 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
   const [windowState, setWindowState] = useState<WindowControlsState>({ isMaximized: false, isFocused: true })
   const theme = useThemeStore((s) => s.theme)
   const debugEnabled = useDebugHudStore((s) => s.enabled)
+  // 右栏显隐仍由业务动作（点文档图标 / 新建文档）与失焦自动管理，这里只是给
+  // 「视图」菜单补一个可发现入口 + 勾选态，不新增第二套显隐语义。
+  const rightPanelVisible = useRightPanelStore((s) => !s.rightPanelCollapsed)
   const railVisible = useLayoutStore((s) => s.railVisible)
   const toggleRailVisible = useLayoutStore((s) => s.toggleRailVisible)
   // 仅用于 Π 形连体换底色，不参与任何画布布局计算。
@@ -154,12 +158,21 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
       },
       { label: '系统日志', action: () => runCommand('monitor.open') },
       { label: '学习统计', action: () => runCommand('learning.open') },
+      // 【2026-12-07】右栏此前没有任何可见入口：只能靠点节点文档图标 / 新建文档展开、
+      // 点画布空白收起，新用户没有主动控制手段。命令 rightPanel.toggle 早已存在，
+      // 这里只是把它暴露出来（Ctrl+Tab 一直可用，但界面无标注）。
+      {
+        label: '右侧面板',
+        shortcut: 'Ctrl+Tab',
+        checked: rightPanelVisible,
+        action: () => runCommand('rightPanel.toggle'),
+      },
       { label: '设置', action: () => runCommand('nav.openSettings') },
       { label: '命令中心', shortcut: 'Ctrl+Shift+P', disabled: true },
       { label: '重置布局', action: () => runCommand('layout.reset') },
     ],
     help: [
-      { label: '快捷键', action: () => runCommand('nav.openSettings') },
+      { label: '快捷键', action: () => runCommand('help.shortcuts') },
       { label: '开发者工具', shortcut: 'F12', action: () => runCommand('window.toggleDevTools') },
       {
         label: 'Debug 模式',
@@ -169,7 +182,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
       },
       { label: '关于 TopoMind', action: () => runCommand('nav.openSettings') },
     ],
-  }), [runCommand, theme, debugEnabled])
+  }), [runCommand, theme, debugEnabled, rightPanelVisible])
 
   const renderMenuItem = (item: MenuItem) => (
     <button
@@ -299,12 +312,12 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
       {/* 右段只剩窗口控制：右栏显隐改由业务动作与失焦自动管理。 */}
       <div className="shrink-0 flex items-center justify-end h-full">
         <div className="h-full inline-flex items-stretch">
-          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[13px] leading-none cursor-default hover:bg-[var(--titlebar-hover)] hover:text-[var(--titlebar-text)]" onClick={() => runCommand('window.minimize')} aria-label="最小化窗口" style={{ WebkitAppRegion: 'no-drag' }}>
+          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[length:var(--font-size-md)] leading-none cursor-default hover:bg-[var(--titlebar-hover)] hover:text-[var(--titlebar-text)]" onClick={() => runCommand('window.minimize')} aria-label="最小化窗口" style={{ WebkitAppRegion: 'no-drag' }}>
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M0 5H10" stroke="currentColor" strokeWidth="1"/>
             </svg>
           </button>
-          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[13px] leading-none cursor-default hover:bg-[var(--titlebar-hover)] hover:text-[var(--titlebar-text)]" onClick={() => runCommand('window.toggleMaximize')} aria-label={windowState.isMaximized ? '还原窗口' : '最大化窗口'} style={{ WebkitAppRegion: 'no-drag' }}>
+          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[length:var(--font-size-md)] leading-none cursor-default hover:bg-[var(--titlebar-hover)] hover:text-[var(--titlebar-text)]" onClick={() => runCommand('window.toggleMaximize')} aria-label={windowState.isMaximized ? '还原窗口' : '最大化窗口'} style={{ WebkitAppRegion: 'no-drag' }}>
             {windowState.isMaximized ? (
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <rect x="2.5" y="0.5" width="7" height="7" stroke="currentColor" strokeWidth="1"/>
@@ -316,7 +329,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
               </svg>
             )}
           </button>
-          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[13px] leading-none cursor-default hover:!bg-[var(--color-danger)] hover:!text-[var(--color-text-inverse)] transition-colors" onClick={() => runCommand('window.close')} aria-label="关闭窗口" style={{ WebkitAppRegion: 'no-drag' }}>
+          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[length:var(--font-size-md)] leading-none cursor-default hover:!bg-[var(--color-danger)] hover:!text-[var(--color-text-inverse)] transition-colors" onClick={() => runCommand('window.close')} aria-label="关闭窗口" style={{ WebkitAppRegion: 'no-drag' }}>
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M1 1L9 9M9 1L1 9" stroke="currentColor" strokeWidth="1"/>
             </svg>

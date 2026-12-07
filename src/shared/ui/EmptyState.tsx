@@ -20,22 +20,22 @@ const sizeStyles = {
   sm: {
     root: 'gap-2 px-4 py-5',
     badge: 'h-9 w-9 mb-0.5',
-    title: 'text-[13px] font-medium',
-    description: 'text-[12px]',
+    title: 'text-[length:var(--font-size-md)] font-medium',
+    description: 'text-[length:var(--font-size-base)]',
     gapAfterDesc: 'gap-3',
   },
   md: {
     root: 'gap-2.5 px-5 py-10',
     badge: 'h-12 w-12 mb-1',
-    title: 'text-[14px] font-semibold',
-    description: 'text-[12px]',
+    title: 'text-[length:var(--font-size-lg)] font-semibold',
+    description: 'text-[length:var(--font-size-base)]',
     gapAfterDesc: 'gap-3',
   },
   lg: {
     root: 'gap-3 px-6 py-14',
     badge: 'h-20 w-20 mb-2',
-    title: 'text-[18px] font-semibold',
-    description: 'text-[14px]',
+    title: 'text-[length:var(--font-size-2xl)] font-semibold',
+    description: 'text-[length:var(--font-size-lg)]',
     gapAfterDesc: 'gap-6',
   },
 } as const

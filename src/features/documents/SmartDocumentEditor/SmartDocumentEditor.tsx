@@ -1456,7 +1456,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
           aria-label="链接操作"
         >
           <div
-            className="text-[12px] leading-[1.4] text-[var(--color-text-secondary)] break-all max-h-[3em] overflow-hidden"
+            className="text-[length:var(--font-size-base)] leading-[1.4] text-[var(--color-text-secondary)] break-all max-h-[3em] overflow-hidden"
             title={linkMenu.href}
           >
             {linkMenu.href}
@@ -1464,7 +1464,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
           <div className="flex gap-2">
             <button
               type="button"
-              className="flex-1 h-8 rounded-md bg-[var(--color-primary)] text-[var(--color-text-inverse)] text-[12px] font-medium cursor-pointer border-none transition-colors hover:opacity-90"
+              className="flex-1 h-8 rounded-md bg-[var(--color-primary)] text-[var(--color-text-inverse)] text-[length:var(--font-size-base)] font-medium cursor-pointer border-none transition-colors hover:opacity-90"
               onClick={() => {
                 openExternalLink(linkMenu.href)
                 setLinkMenu(null)
@@ -1474,7 +1474,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
             </button>
             <button
               type="button"
-              className="flex-1 h-8 rounded-md border border-[var(--color-border)] bg-transparent text-[var(--color-text-primary)] text-[12px] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)]"
+              className="flex-1 h-8 rounded-md border border-[var(--color-border)] bg-transparent text-[var(--color-text-primary)] text-[length:var(--font-size-base)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)]"
               onClick={() => {
                 void navigator.clipboard.writeText(linkMenu.href)
                 setLinkMenu(null)

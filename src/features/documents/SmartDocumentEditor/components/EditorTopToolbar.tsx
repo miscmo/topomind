@@ -115,7 +115,7 @@ export function EditorTopToolbar({
       aria-label="编辑器顶部设置"
       data-tm-editor-top-toolbar=""
       data-collapsed={collapsed ? 'true' : 'false'}
-      className="tm-editor-top-toolbar relative flex shrink-0 items-center gap-2 border-b border-[var(--color-border-light)] bg-[var(--color-surface)] px-3 text-[12px] text-[var(--color-text-secondary)] box-border"
+      className="tm-editor-top-toolbar relative flex shrink-0 items-center gap-2 border-b border-[var(--color-border-light)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)] box-border"
       style={{ height: collapsed ? 0 : 36, overflow: collapsed ? 'visible' : 'hidden' }}
     >
       <div
@@ -140,7 +140,7 @@ export function EditorTopToolbar({
         title="编辑器样式设置"
         onClick={toggleStylePopover}
         disabled={disabled}
-        className="tm-editor-top-toolbar__style-trigger flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md border-none bg-transparent px-1.5 text-[11px] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)]"
+        className="tm-editor-top-toolbar__style-trigger flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md border-none bg-transparent px-1.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)]"
         style={collapsed ? { display: 'none' } : undefined}
       >
         <Palette size={13} aria-hidden="true" />

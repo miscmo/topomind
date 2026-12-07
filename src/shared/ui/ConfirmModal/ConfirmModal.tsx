@@ -60,10 +60,10 @@ export const ConfirmModal = memo(function ConfirmModal() {
   if (!visible) return null
 
   return (
-    <div className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[99999]`} onClick={cancel} onKeyDown={handleKeyDown}>
+    <div className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[var(--z-dialog-confirm)]`} onClick={cancel} onKeyDown={handleKeyDown}>
       <div
         ref={dialogRef}
-        className={`flex w-full max-w-[480px] flex-col gap-4 rounded-xl border bg-surface p-6 shadow-popover ${modalPanelEnterClassName}`}
+        className={`tm-dialog w-full max-w-[480px] ${modalPanelEnterClassName}`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

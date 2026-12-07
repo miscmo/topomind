@@ -46,16 +46,16 @@ export function KBSettingsDialog(props: KBSettingsDialogProps) {
   if (!visible || !currentKb) return null
 
   return (
-    <div className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[10000]`} onKeyDown={(e) => { if (e.key === 'Escape' && !loading) onClose() }} onClick={(e) => { if (!loading && e.target === e.currentTarget) onClose() }}>
-      <div ref={dialogRef} className={`w-[440px] max-w-[90%] overflow-hidden rounded-2xl border border-[var(--color-border)] bg-surface shadow-[var(--shadow-lg)] ${modalPanelEnterClassName}`} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="kb-settings-title" aria-describedby={error ? 'kb-settings-error' : undefined}>
-        <div className="p-[18px_24px] bg-[var(--color-bg)] border-b border-[var(--color-border-light)] flex justify-between items-center [&>h3]:text-[var(--color-primary)] [&>h3]:text-[16px] [&>h3]:m-0 [&>h3]:font-bold">
+    <div className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[var(--z-dialog)]`} onKeyDown={(e) => { if (e.key === 'Escape' && !loading) onClose() }} onClick={(e) => { if (!loading && e.target === e.currentTarget) onClose() }}>
+      <div ref={dialogRef} className={`tm-dialog tm-dialog--scroll tm-dialog--flush w-[440px] max-w-[90%] ${modalPanelEnterClassName}`} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="kb-settings-title" aria-describedby={error ? 'kb-settings-error' : undefined}>
+        <div className="p-[18px_24px] bg-[var(--color-bg)] border-b border-[var(--color-border-light)] flex justify-between items-center [&>h3]:text-[var(--color-primary)] [&>h3]:text-[length:var(--font-size-xl)] [&>h3]:m-0 [&>h3]:font-bold">
           <h3 id="kb-settings-title">知识库设置 - {currentKb.name}</h3>
-          <button type="button" aria-label="关闭知识库设置弹窗" className="w-7 h-7 rounded-md border-none bg-[var(--color-hover-bg)] text-[var(--color-text-muted)] cursor-pointer text-[14px] transition-all duration-75 hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50 disabled:cursor-not-allowed" onClick={onClose} disabled={loading}>×</button>
+          <button type="button" aria-label="关闭知识库设置弹窗" className="w-7 h-7 rounded-md border-none bg-[var(--color-hover-bg)] text-[var(--color-text-muted)] cursor-pointer text-[length:var(--font-size-lg)] transition-all duration-75 hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50 disabled:cursor-not-allowed" onClick={onClose} disabled={loading}>×</button>
         </div>
         <div className="p-[20px_24px]">
-          {error && <div id="kb-settings-error" className="text-[var(--color-danger)] text-[13px] mb-3" role="alert">{error}</div>}
+          {error && <div id="kb-settings-error" className="text-[var(--color-danger)] text-[length:var(--font-size-md)] mb-3" role="alert">{error}</div>}
 
-          <div className="mb-4 [&>label]:block [&>label]:text-[var(--color-text-secondary)] [&>label]:text-[13px] [&>label]:mb-1.5 [&>label]:font-medium [&>input]:w-full [&>input]:p-[10px_14px] [&>input]:border [&>input]:border-[var(--color-border)] [&>input]:rounded-lg [&>input]:bg-[var(--color-surface)] [&>input]:text-[var(--color-text-primary)] [&>input]:text-[13px] [&>input]:transition-all [&>input]:duration-75 [&>input]:box-border focus:[&>input]:outline-none focus:[&>input]:border-[var(--color-accent)] focus:[&>input]:shadow-[var(--shadow-focus-ring)] [&>input::placeholder]:text-[var(--color-text-muted)]">
+          <div className="mb-4 [&>label]:block [&>label]:text-[var(--color-text-secondary)] [&>label]:text-[length:var(--font-size-md)] [&>label]:mb-1.5 [&>label]:font-medium [&>input]:w-full [&>input]:p-[10px_14px] [&>input]:border [&>input]:border-[var(--color-border)] [&>input]:rounded-lg [&>input]:bg-[var(--color-surface)] [&>input]:text-[var(--color-text-primary)] [&>input]:text-[length:var(--font-size-md)] [&>input]:transition-all [&>input]:duration-75 [&>input]:box-border focus:[&>input]:outline-none focus:[&>input]:border-[var(--color-accent)] focus:[&>input]:shadow-[var(--shadow-focus-ring)] [&>input::placeholder]:text-[var(--color-text-muted)]">
             <label htmlFor="kb-settings-name">知识库名称</label>
             <input
               id="kb-settings-name"
@@ -68,7 +68,7 @@ export function KBSettingsDialog(props: KBSettingsDialogProps) {
           </div>
 
           <div className="mb-4">
-            <label className="block text-[var(--color-text-secondary)] text-[13px] mb-1.5 font-medium">封面设置</label>
+            <label className="block text-[var(--color-text-secondary)] text-[length:var(--font-size-md)] mb-1.5 font-medium">封面设置</label>
             <div className="flex gap-6 items-start">
               {/* Preview Box - matches 1:1 aspect ratio of grid */}
               <div 
@@ -141,22 +141,22 @@ export function KBSettingsDialog(props: KBSettingsDialogProps) {
             </div>
           </div>
 
-          <div className="mb-4 [&>label]:block [&>label]:text-[var(--color-text-secondary)] [&>label]:text-[13px] [&>label]:mb-1.5 [&>label]:font-medium [&>input]:w-full [&>input]:p-[10px_14px] [&>input]:border [&>input]:border-[var(--color-border)] [&>input]:rounded-lg [&>input]:bg-[var(--color-surface)] [&>input]:text-[var(--color-text-primary)] [&>input]:text-[13px] [&>input]:transition-all [&>input]:duration-75 [&>input]:box-border focus:[&>input]:outline-none focus:[&>input]:border-[var(--color-accent)] focus:[&>input]:shadow-[var(--shadow-focus-ring)] [&>input::placeholder]:text-[var(--color-text-muted)]">
+          <div className="mb-4 [&>label]:block [&>label]:text-[var(--color-text-secondary)] [&>label]:text-[length:var(--font-size-md)] [&>label]:mb-1.5 [&>label]:font-medium [&>input]:w-full [&>input]:p-[10px_14px] [&>input]:border [&>input]:border-[var(--color-border)] [&>input]:rounded-lg [&>input]:bg-[var(--color-surface)] [&>input]:text-[var(--color-text-primary)] [&>input]:text-[length:var(--font-size-md)] [&>input]:transition-all [&>input]:duration-75 [&>input]:box-border focus:[&>input]:outline-none focus:[&>input]:border-[var(--color-accent)] focus:[&>input]:shadow-[var(--shadow-focus-ring)] [&>input::placeholder]:text-[var(--color-text-muted)]">
             <label>基础信息</label>
-            <div className="text-[var(--color-text-secondary)] text-[13px] py-2.5 px-3.5 bg-[var(--color-bg-muted)] rounded-lg border border-[var(--color-border-subtle)]">
+            <div className="text-[var(--color-text-secondary)] text-[length:var(--font-size-md)] py-2.5 px-3.5 bg-[var(--color-bg-muted)] rounded-lg border border-[var(--color-border-subtle)]">
               节点数量：<span className="font-semibold text-[var(--color-text-primary)]">{currentKb.nodeCount ?? '未知'}</span>
             </div>
           </div>
 
           <div className="mt-6 pt-5 border-t border-[var(--color-border-light)] flex justify-between items-center">
-            <button type="button" className="bg-transparent text-[var(--color-danger)] border border-[var(--color-danger)] p-[8px_16px] rounded-lg text-[13px] font-medium cursor-pointer transition-all duration-75 hover:bg-[var(--color-danger-soft)] hover:border-[var(--color-danger)] disabled:opacity-50 disabled:cursor-not-allowed" onClick={handleDelete} disabled={loading}>
+            <button type="button" className="bg-transparent text-[var(--color-danger)] border border-[var(--color-danger)] p-[8px_16px] rounded-lg text-[length:var(--font-size-md)] font-medium cursor-pointer transition-all duration-75 hover:bg-[var(--color-danger-soft)] hover:border-[var(--color-danger)] disabled:opacity-50 disabled:cursor-not-allowed" onClick={handleDelete} disabled={loading}>
               删除知识库
             </button>
             <div className="flex gap-3">
-              <button type="button" className="bg-[var(--color-hover-bg)] text-[var(--color-text-secondary)] border-none p-[8px_20px] rounded-lg text-[14px] font-medium cursor-pointer transition-all duration-75 hover:bg-[var(--color-bg-muted)] disabled:opacity-50 disabled:cursor-not-allowed" onClick={onClose} disabled={loading}>
+              <button type="button" className="bg-[var(--color-hover-bg)] text-[var(--color-text-secondary)] border-none p-[8px_20px] rounded-lg text-[length:var(--font-size-lg)] font-medium cursor-pointer transition-all duration-75 hover:bg-[var(--color-bg-muted)] disabled:opacity-50 disabled:cursor-not-allowed" onClick={onClose} disabled={loading}>
                 取消
               </button>
-              <button type="button" className="bg-[var(--color-accent)] text-[var(--color-text-inverse)] border-none p-[8px_24px] rounded-lg text-[14px] font-semibold cursor-pointer transition-all duration-75 hover:bg-[var(--color-accent-hover)] disabled:opacity-60 disabled:cursor-not-allowed" onClick={handleSave} disabled={loading || !name.trim() || (name.trim() === currentKb.name && !coverRef && coverOffset === initialCoverOffset)}>
+              <button type="button" className="bg-[var(--color-accent)] text-[var(--color-text-inverse)] border-none p-[8px_24px] rounded-lg text-[length:var(--font-size-lg)] font-semibold cursor-pointer transition-all duration-75 hover:bg-[var(--color-accent-hover)] disabled:opacity-60 disabled:cursor-not-allowed" onClick={handleSave} disabled={loading || !name.trim() || (name.trim() === currentKb.name && !coverRef && coverOffset === initialCoverOffset)}>
                 保存设置
               </button>
             </div>

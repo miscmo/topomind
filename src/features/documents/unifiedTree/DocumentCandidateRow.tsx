@@ -59,13 +59,13 @@ export const DocumentCandidateRow = memo(function DocumentCandidateRow({
         <FileText className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12px] text-[var(--color-text-primary)]">{candidate.title}</span>
-        <span className="block truncate text-[11px] text-[var(--color-text-muted)]">
+        <span className="block truncate text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">{candidate.title}</span>
+        <span className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
           {isSelf ? '本节点 · ' : ''}{candidate.breadcrumb}
         </span>
         {candidate.documentPathLabel ? (
           <span
-            className="block truncate text-[11px] text-[var(--color-text-secondary)]"
+            className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]"
             title={`节点内文档路径：${candidate.documentPathLabel}`}
             {...{ [pathLabelAttribute]: '' }}
           >

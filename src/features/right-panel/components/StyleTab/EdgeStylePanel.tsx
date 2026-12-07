@@ -69,7 +69,7 @@ export function EdgeStylePanel({
           <div className="grid grid-cols-2 gap-y-3 gap-x-4">
             <PresetButtonGrid presets={EDGE_STYLE_PRESETS} onApply={onApplyEdgePreset} />
             <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">线型</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">线型</label>
               <SegmentedControl
                 options={[
                   { label: '弯折', value: 'smoothstep' },
@@ -92,7 +92,7 @@ export function EdgeStylePanel({
               />
             )}
             <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">线条</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">线条</label>
               <SegmentedControl
                 options={[
                   { label: '实线', value: 'solid' },
@@ -113,7 +113,7 @@ export function EdgeStylePanel({
               onChange={(v) => onUpdateDefaultStyle({ lineWidth: Number(v) })}
             />
             <div className="flex flex-row items-center justify-between gap-[6px] mb-0 col-span-full">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">显示箭头</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">显示箭头</label>
               <ToggleGroup
                 options={[
                   { label: '有', value: true },
@@ -124,7 +124,7 @@ export function EdgeStylePanel({
               />
             </div>
             <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">连线颜色</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">连线颜色</label>
               <ColorField
                 value={defaultEdgeStyle.color || ''}
                 onChange={(v) => onUpdateDefaultStyle({ color: v })}
@@ -134,7 +134,7 @@ export function EdgeStylePanel({
             {defaultEdgeStyle.arrow !== false && (
               <>
                 <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                  <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">箭头样式</label>
+                  <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">箭头样式</label>
                   <SegmentedControl
                     options={[
                       { label: '实心', value: 'solid' },
@@ -145,7 +145,7 @@ export function EdgeStylePanel({
                   />
                 </div>
                 <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                  <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">箭头位置</label>
+                  <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">箭头位置</label>
                   <SegmentedControl
                     options={[
                       { label: '终点', value: 'end' },
@@ -180,10 +180,10 @@ export function EdgeStylePanel({
         >
           {selectedEdge ? (
             <>
-              <div className="text-[12px] text-[var(--color-text-muted)] m-0 mb-4 leading-[1.4] bg-[var(--color-bg)] py-2 px-3 rounded-md border-l-[3px] border-[var(--color-accent)] break-words">{sourceLabel} → {targetLabel}</div>
+              <div className="text-[length:var(--font-size-base)] text-[var(--color-text-muted)] m-0 mb-4 leading-[1.4] bg-[var(--color-bg)] py-2 px-3 rounded-md border-l-[3px] border-[var(--color-accent)] break-words">{sourceLabel} → {targetLabel}</div>
               <div className="grid grid-cols-2 gap-y-3 gap-x-4">
                 <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                  <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">线型</label>
+                  <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">线型</label>
                   <SegmentedControl
                     options={[
                       { label: '弯折', value: 'smoothstep' },
@@ -206,7 +206,7 @@ export function EdgeStylePanel({
                   />
                 )}
                 <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                  <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">线条</label>
+                  <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">线条</label>
                   <SegmentedControl
                     options={[
                       { label: '实线', value: 'solid' },
@@ -227,7 +227,7 @@ export function EdgeStylePanel({
                   onChange={(v) => onApplyToSelectedEdge({ lineWidth: Number(v) })}
                 />
                 <div className="flex flex-row items-center justify-between gap-[6px] mb-0 col-span-full">
-                  <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">显示箭头</label>
+                  <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">显示箭头</label>
                   <ToggleGroup
                     options={[
                       { label: '有', value: true },
@@ -238,7 +238,7 @@ export function EdgeStylePanel({
                   />
                 </div>
                 <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                  <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">连线颜色</label>
+                  <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">连线颜色</label>
                   <ColorField
                     value={currentEdgeStyle.color || ''}
                     onChange={(v) => onApplyToSelectedEdge({ color: v })}
@@ -248,7 +248,7 @@ export function EdgeStylePanel({
                 {currentEdgeStyle.arrow !== false && (
                   <>
                     <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                      <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">箭头样式</label>
+                      <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">箭头样式</label>
                       <SegmentedControl
                         options={[
                           { label: '实心', value: 'solid' },
@@ -259,7 +259,7 @@ export function EdgeStylePanel({
                       />
                     </div>
                     <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                      <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">箭头位置</label>
+                      <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">箭头位置</label>
                       <SegmentedControl
                         options={[
                           { label: '终点', value: 'end' },
@@ -285,7 +285,7 @@ export function EdgeStylePanel({
               </div>
             </>
           ) : (
-            <div className="text-[13px] text-[var(--color-text-muted)] text-center py-8 px-4 bg-[var(--color-bg)] rounded-lg border border-dashed border-[var(--color-border-strong)]">选中一条连线后，可在这里编辑它的样式。</div>
+            <div className="text-[length:var(--font-size-md)] text-[var(--color-text-muted)] text-center py-8 px-4 bg-[var(--color-bg)] rounded-lg border border-dashed border-[var(--color-border-strong)]">选中一条连线后，可在这里编辑它的样式。</div>
           )}
         </CollapsibleBlock>
       </StyleCard>
@@ -317,8 +317,8 @@ function CurveSlider({
   return (
     <div className="flex flex-col gap-[6px] mb-0 col-span-full" title={hint}>
       <div className="flex items-center justify-between">
-        <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">{label}</label>
-        <span className="text-[11px] tabular-nums text-[var(--color-text-muted)]">{value.toFixed(2)}</span>
+        <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">{label}</label>
+        <span className="text-[length:var(--font-size-sm)] tabular-nums text-[var(--color-text-muted)]">{value.toFixed(2)}</span>
       </div>
       <input
         type="range"

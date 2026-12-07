@@ -43,6 +43,8 @@ interface GraphPageContextMenuProps {
   onEnterNode: (nodeId: string) => void
   onSelectSubtree: (nodeId: string) => void
   onDelete: (nodeId: string) => void
+  /** 多选菜单的批量删除：确认与整批删除都由页面层承接 */
+  onDeleteSelection: () => void | Promise<void>
   onEdgeDelete: (edgeId: string) => void
   onEdgeStyle: (edgeId: string) => void
   onAddEmoji: (nodeId: string, position: { x: number, y: number }) => void
@@ -77,6 +79,7 @@ export default memo(function GraphPageContextMenu({
   onEnterNode,
   onSelectSubtree,
   onDelete,
+  onDeleteSelection,
   onEdgeDelete,
   onEdgeStyle,
   onAddEmoji,
@@ -249,6 +252,20 @@ export default memo(function GraphPageContextMenu({
         onClose()
       },
     },
+    separatorItem,
+    {
+      // 一次确认覆盖整批；集合来自打开菜单时冻结的快照，不回读 store。
+      label: `删除选中 ${selectedCount} 个节点`,
+      icon: <Trash2 className="w-4 h-4" />,
+      disabled: selectedCount === 0 || canvasReadOnly,
+      action: async () => {
+        // 先关菜单再 await：确认弹窗与批量 IO 期间菜单不能挂着，
+        // 否则 document 的 contextmenu 兜底会吞掉下一次右键。
+        onClose()
+        await onDeleteSelection()
+      },
+      danger: true,
+    },
   ]
 
   const edgeItems: MenuEntry[] = [
@@ -342,6 +359,18 @@ export default memo(function GraphPageContextMenu({
       },
     },
     { separator: true },
+    // Shift 点选没有选区包围盒：右键落在选区内某个节点上时，同样给整批删除入口。
+    // 「删除节点」仍是只删右键那一个，两个语义靠文案区分。
+    ...(targetInSelection && selectedCount > 1 ? [{
+      label: `删除选中 ${selectedCount} 个节点`,
+      icon: <Trash2 className="w-4 h-4" />,
+      disabled: canvasReadOnly,
+      action: async () => {
+        onClose()
+        await onDeleteSelection()
+      },
+      danger: true,
+    }] : []),
     {
       label: '删除节点',
       icon: <Trash2 className="w-4 h-4" />,
@@ -520,7 +549,7 @@ export default memo(function GraphPageContextMenu({
             key={i}
             data-context-menu-item="true"
             data-tm-context-menu-label={item.label}
-            className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none disabled:opacity-40 disabled:cursor-not-allowed ${bgColor} ${textColor}`}
+            className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none disabled:opacity-40 disabled:cursor-not-allowed ${bgColor} ${textColor}`}
             onClick={async () => { await item.action() }}
             onMouseEnter={() => setFocusedIndex(currentIndex)}
             disabled={item.disabled}
@@ -532,7 +561,7 @@ export default memo(function GraphPageContextMenu({
             )}
             <span className="flex-1">{item.label}</span>
             {item.shortcut && (
-              <span className="ml-auto text-[11px] tracking-widest text-[var(--color-text-muted)] opacity-70 font-sans">
+              <span className="ml-auto text-[length:var(--font-size-sm)] tracking-widest text-[var(--color-text-muted)] opacity-70 font-sans">
                 {item.shortcut}
               </span>
             )}

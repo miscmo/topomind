@@ -60,9 +60,9 @@ export function LogList() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--color-bg-app)]">
-      <div className="flex items-center px-3 py-1.5 bg-[var(--color-bg-muted)] border-b border-[var(--color-border-subtle)] text-[11px] font-semibold text-[var(--color-text-secondary)] tracking-[0.3px] shrink-0 select-none sticky top-0 z-10">
+      <div className="flex items-center px-3 py-1.5 bg-[var(--color-bg-muted)] border-b border-[var(--color-border-subtle)] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-secondary)] tracking-[0.3px] shrink-0 select-none sticky top-0 z-10">
         <span className="w-[90px] min-w-[90px] shrink-0">时间</span>
-        <span className="w-[52px] min-w-[52px] shrink-0 text-[10px] font-bold tracking-[0.3px]">等级</span>
+        <span className="w-[52px] min-w-[52px] shrink-0 text-[length:var(--font-size-xs)] font-bold tracking-[0.3px]">等级</span>
         <span className="w-[64px] min-w-[64px] shrink-0">类别</span>
         <span className="w-[100px] min-w-[80px] shrink-0">模块</span>
         <span className="w-[140px] min-w-[100px] shrink-0">动作</span>
@@ -83,7 +83,7 @@ export function LogList() {
               title="没有匹配的日志记录"
               action={
                 <button
-                  className="px-3 py-1.5 rounded-md border border-[var(--color-border-strong)] text-[12px] text-[var(--color-text-secondary)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]"
+                  className="px-3 py-1.5 rounded-md border border-[var(--color-border-strong)] text-[length:var(--font-size-base)] text-[var(--color-text-secondary)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]"
                   onClick={() => {
                     useMonitorStore.setState({ keyword: '', selectedLevels: [], selectedCategories: [], selectedDate: null });
                   }}

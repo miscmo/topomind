@@ -74,8 +74,8 @@ export const PromptModal = memo(function PromptModal() {
   if (!visible) return null
 
   return (
-    <div className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[9999]`} onClick={handleCancel} onKeyDown={handleKeyDown}>
-      <div ref={dialogRef} className={`flex w-full max-w-[480px] flex-col gap-4 rounded-xl border bg-surface p-6 shadow-popover ${modalPanelEnterClassName}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+    <div className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[var(--z-dialog-nested)]`} onClick={handleCancel} onKeyDown={handleKeyDown}>
+      <div ref={dialogRef} className={`tm-dialog w-full max-w-[480px] ${modalPanelEnterClassName}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="prompt-title">
         <div className="text-base font-semibold text-foreground" id="prompt-title">{title}</div>
         <Input
           ref={inputRef}

@@ -96,7 +96,7 @@ function QuickEdgeToolbar({
           title="设置连线关系（在右栏「样式 → 连线关系」中新增 / 改名 / 配样式）"
           onClick={() => { setRelationMenuOpen((open) => !open); setStylePanelOpen(false) }}
           className={cn(
-            "flex h-7 max-w-[96px] items-center gap-1 rounded-xl px-1.5 text-[11px] transition-all duration-200",
+            "flex h-7 max-w-[96px] items-center gap-1 rounded-xl px-1.5 text-[length:var(--font-size-sm)] transition-all duration-200",
             relationMenuOpen
               ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)]"
               : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
@@ -131,15 +131,15 @@ function QuickEdgeToolbar({
                   style={{ backgroundColor: item.style.color }}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[12px] text-[var(--color-text-primary)]">{item.name}</span>
+                  <span className="block text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">{item.name}</span>
                   {item.description && (
-                    <span className="block truncate text-[10px] text-[var(--color-text-muted)]">{item.description}</span>
+                    <span className="block truncate text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{item.description}</span>
                   )}
                 </span>
                 {item.id === currentRelationId && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />}
               </button>
             ))}
-            <div className="mt-1 border-t border-[var(--color-border)] pt-1.5 text-[10px] leading-[1.5] text-[var(--color-text-muted)]">
+            <div className="mt-1 border-t border-[var(--color-border)] pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-text-muted)]">
               在右栏「样式 → 连线关系」中新增 / 改名 / 调整每种关系的样式
             </div>
           </div>

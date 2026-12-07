@@ -78,10 +78,10 @@ const RelationSection = memo(function RelationSection({
       data-tm-relations-outgoing={kind === 'outgoing' ? '' : undefined}
     >
       <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border-light)] px-3">
-        <span className="text-[11px] font-medium text-[var(--color-text-secondary)]" title={hint}>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]" title={hint}>
           {title}
         </span>
-        <span className="shrink-0 text-[10px] tabular-nums text-[var(--color-text-muted)]">
+        <span className="shrink-0 text-[length:var(--font-size-xs)] tabular-nums text-[var(--color-text-muted)]">
           {items.length} 篇 · {totalReferences} 处
         </span>
       </div>

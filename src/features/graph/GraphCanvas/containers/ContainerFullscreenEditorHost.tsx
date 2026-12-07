@@ -28,7 +28,7 @@ type SaveState = 'idle' | 'pending' | 'saved' | 'error'
 
 function FullscreenMessage({ text }: { text: string }) {
   return (
-    <div className="flex h-full w-full items-center justify-center px-4 text-center text-[13px] text-[var(--color-text-muted)]">
+    <div className="flex h-full w-full items-center justify-center px-4 text-center text-[length:var(--font-size-md)] text-[var(--color-text-muted)]">
       {text}
     </div>
   )
@@ -174,7 +174,7 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
       }}
       tabIndex={-1}
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 text-[12px]">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 text-[length:var(--font-size-base)]">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-semibold text-[var(--color-text-primary)]">{session.title}</span>
           <span className="shrink-0 text-[var(--color-text-muted)]">全屏编辑 · 按 Esc 返回画布</span>
@@ -188,7 +188,7 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
           <button
             type="button"
             data-tm-fullscreen-close="true"
-            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[11px] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
+            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
             onClick={requestClose}
           >
             退出编辑

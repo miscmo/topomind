@@ -105,7 +105,7 @@ export function FilterBar() {
         <div className="relative flex items-center">
           <Search className="absolute left-2 h-3.5 w-3.5 text-[var(--color-text-muted)] pointer-events-none" />
           <input
-              className="h-7 pl-[26px] pr-[28px] border border-[var(--color-border)] rounded-md text-[12px] outline-none w-[220px] bg-[var(--color-bg-muted)] transition-all duration-75 focus:border-[var(--color-accent)] focus:bg-[var(--color-surface)] focus:shadow-[var(--shadow-focus-ring)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+              className="h-7 pl-[26px] pr-[28px] border border-[var(--color-border)] rounded-md text-[length:var(--font-size-base)] outline-none w-[220px] bg-[var(--color-bg-muted)] transition-all duration-75 focus:border-[var(--color-accent)] focus:bg-[var(--color-surface)] focus:shadow-[var(--shadow-focus-ring)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
               type="text"
               placeholder="搜索关键词..."
             value={keyword}
@@ -128,7 +128,7 @@ export function FilterBar() {
 
         {/* 日期选择 */}
         <select
-          className="h-7 px-2 border border-[var(--color-border)] rounded-md text-[12px] outline-none bg-[var(--color-bg-muted)] cursor-pointer text-[var(--color-text-primary)] focus:border-[var(--color-accent)]"
+          className="h-7 px-2 border border-[var(--color-border)] rounded-md text-[length:var(--font-size-base)] outline-none bg-[var(--color-bg-muted)] cursor-pointer text-[var(--color-text-primary)] focus:border-[var(--color-accent)]"
           value={selectedDate || ''}
           onChange={(e) => {
             log.info('monitor date selected', {
@@ -172,7 +172,7 @@ export function FilterBar() {
             {LEVELS.map((l) => (
               <button
                 key={l}
-                className={`h-6 px-2 rounded font-semibold cursor-pointer border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] transition-all duration-120 tracking-[0.3px] text-[10px] hover:bg-[var(--color-hover-bg)] ${
+                className={`h-6 px-2 rounded font-semibold cursor-pointer border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] transition-all duration-120 tracking-[0.3px] text-[length:var(--font-size-xs)] hover:bg-[var(--color-hover-bg)] ${
                   selectedLevels.length === 0 || selectedLevels.includes(l)
                     ? 'bg-[color-mix(in_srgb,var(--level-color)_12%,transparent)] border-[var(--level-color)] text-[var(--level-color)]'
                     : ''
@@ -200,7 +200,7 @@ export function FilterBar() {
         <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]" onClick={handleRefresh} title="刷新（按当前筛选下推主进程查询）">
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
-        <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer text-[13px] transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)] hover:!bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger)]" onClick={handleClear} title="重置过滤">
+        <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer text-[length:var(--font-size-md)] transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)] hover:!bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger)]" onClick={handleClear} title="重置过滤">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>

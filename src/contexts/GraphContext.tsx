@@ -39,6 +39,8 @@ export interface GraphContextValue {
   /** size 是像素且须已是整格；粘贴导入用它给整批节点紧凑尺寸，避免套默认 4×3 格重叠 */
   createChildNode: (name: string, parentId?: string, position?: { x: number; y: number }, options?: { editTitle?: boolean; size?: { width: number; height: number } }) => Promise<string | null>
   deleteChildNode: (nodeId: string) => Promise<boolean>
+  /** 多选批量删除：返回真正进回收站的 id 列表（部分失败时少于入参） */
+  deleteChildNodes: (nodeIds: readonly string[]) => Promise<string[]>
   renameNode: (nodeId: string, newName: string) => Promise<boolean>
   updateNodeStyle: (nodeId: string, style: NodeStylePatch) => Promise<void>
   /** headerColor 传 null = 清除自定义字体颜色、恢复默认 */
@@ -99,6 +101,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     onNodeContextMenu: graph.onNodeContextMenu as GraphContextValue['onNodeContextMenu'],
     createChildNode: graph.createChildNode,
     deleteChildNode: graph.deleteChildNode,
+    deleteChildNodes: graph.deleteChildNodes,
     renameNode: graph.renameNode,
     updateNodeStyle: graph.updateNodeStyle,
     updateNodesStyle: graph.updateNodesStyle,

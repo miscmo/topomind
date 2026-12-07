@@ -70,7 +70,7 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
         {canvasReadOnly && showReadOnlyHint && (
           <div
             data-tm-style-panel-readonly=""
-            className="mt-2 rounded-md bg-[var(--color-accent-soft)] px-2 py-1 text-[11px] text-[var(--color-accent)]"
+            className="mt-2 rounded-md bg-[var(--color-accent-soft)] px-2 py-1 text-[length:var(--font-size-sm)] text-[var(--color-accent)]"
           >
             画布只读中 · 恢复到 100% 后可修改节点 / 连线样式
           </div>
@@ -79,7 +79,7 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
 
       <div className="flex-1 overflow-y-auto p-4 min-h-0">
         {saveError && (
-          <div className="max-w-[380px] mx-auto w-full mb-3 rounded-lg border border-[var(--color-danger-soft)] bg-[var(--color-danger-soft)] px-3 py-2 text-[12px] leading-[1.45] text-[var(--color-danger)]">
+          <div className="max-w-[380px] mx-auto w-full mb-3 rounded-lg border border-[var(--color-danger-soft)] bg-[var(--color-danger-soft)] px-3 py-2 text-[length:var(--font-size-base)] leading-[1.45] text-[var(--color-danger)]">
             保存样式设置失败：{saveError}
           </div>
         )}

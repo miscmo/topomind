@@ -41,7 +41,59 @@ const PATTERNS = {
   shadow: /shadow-\[[^\]]*(?:rgba?\(|\d+px)[^\]]*\]/g,
   // 硬编码字号：text-[10px]；应改用 --font-size-* / .tm-*。
   fontSize: /text-\[\d+px\]/g,
+  // 【2026-12-07 补盲区】Tailwind 调色板类：bg-black/40、border-black/10、text-white/70 …
+  // 原来的 color 规则只认 #hex 与 rgb()/rgba()，这类类名整条逃逸（实测 16 处，
+  // 其中 9 处是色板圆点 / 色块描边的 border-black/10）。它们同样是「不随主题变化的
+  // 硬编码颜色」，深色主题下观感与浅色不同却无法按主题调整，必须纳入同一套
+  // 「只减不增」基线管理。
+  // 匹配范围：颜色类前缀 + Tailwind 默认调色板名 + 可选色阶 + 可选不透明度。
+  // 放行：text-[var(--color-*)] 这类走 token 的任意值（不含调色板名）。
+  palette:
+    /\b(?:bg|text|border|ring|outline|fill|stroke|from|via|to|divide|placeholder|caret|accent|shadow)-(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?(?:\/\d{1,3})?\b/g,
 }
+
+/**
+ * 【2026-12-07 P0】Tailwind 3 对 `text-[var(--x)]` 的类型推断默认落在 **color**：
+ * 实测（tailwindcss 3.4，tailwindcss CLI 最小复现）——
+ *   text-[var(--font-size-xs)]      → color: var(--font-size-xs)      字号完全不生效
+ *   text-[length:var(--font-size-xs)] → font-size: var(--font-size-xs)  正确
+ *   text-[var(--color-text-muted)]  → color: var(--color-text-muted)   碰巧符合意图
+ * 项目里曾有 44 处 `text-[var(--font-size-*)]` 因此静默失效：设置的是 `color: 10px`
+ * （无效值被浏览器忽略），元素字号回落到继承值。全部集中在 CardSpec 容器渲染器 /
+ * 编辑器、ImageContainer 编辑器 / 预览、DocumentStylePanel。
+ *
+ * 这类写法**不会报错、不会视觉突兀**，只能靠门禁拦住。字号变量必须显式标注
+ * `length:` 类型提示；颜色变量同样建议标注 `color:`（当前 759 处靠推断碰巧正确，
+ * 不强制迁移，但新增代码一律要求显式）。
+ */
+const FONT_SIZE_VAR_PATTERN = /text-\[var\(--font-size-[a-z0-9-]*\)\]/g
+const COLOR_VAR_WITHOUT_HINT = /text-\[var\(--color-[a-z0-9-]*\)\]/g
+
+/**
+ * 【2026-12-07 P0】`shadow-<name>` 撞上 colors 键 → 静默无阴影。
+ *
+ * Tailwind 3 的 `shadow-*` 同时是「阴影尺寸」与「阴影颜色」两个工具族。当 `<name>`
+ * 命中 theme.colors 的键时，它被解析为**阴影颜色**而不是尺寸。项目里 `popover`
+ * 正是 colors 的键（popover / popover-foreground），于是裸写 `shadow-popover` 生成：
+ *
+ *   .shadow-popover { --tw-shadow-color: var(--color-surface);
+ *                     --tw-shadow: var(--tw-shadow-colored); }
+ *
+ * `--tw-shadow-colored` 默认是 `0 0 #0000`（透明），最终 box-shadow 完全不可见 ——
+ * ConfirmModal / PromptModal / PasteImportDialog 三个对话框因此一直没有阴影，
+ * 且不报任何错。
+ *
+ * 正确写法是 `shadow-[var(--shadow-popover)]`（项目其余 16 处都是这么写的）或
+ * `shadow-2xl`（tailwind.config.js 里 2xl 已映射到 var(--shadow-popover)）。
+ *
+ * 这类「类名撞上另一族工具的键」不限于 popover：凡是 colors 里的键都不能直接
+ * 接在 shadow- / text- / border- 后面当尺寸用。下面按 colors 的实际键集合校验。
+ *
+ * 负向后视 `(?<![\w-])` 是必需的：`var(--shadow-popover)` 与 `--shadow-popover:`
+ * 里的 `shadow-popover` 片段不是类名，不能算违规（否则 tokens.css / controls.css
+ * 的变量定义与引用会全部误报）。
+ */
+const SHADOW_COLOR_TRAP = /(?<![\w-])shadow-(?:popover|card|surface|background|foreground|primary|secondary|muted|accent|destructive|border|input|ring)(?![\w-])/g
 
 /** tokens.css 是唯一允许出现字面色值的文件（它就是色值真源）。 */
 const LITERAL_COLOR_ALLOWLIST = new Set(['src/styles/tokens.css'])
@@ -54,10 +106,22 @@ function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) walk(full, out)
-    else if (/\.(tsx|css)$/.test(entry.name)) out.push(full)
+    // 【2026-12-07 补盲区】原来只收 .tsx / .css，.ts 里的 className 字符串整条逃逸
+    // （实测 src/shared/ui/modal.ts 的 modalOverlayBaseClassName 含 bg-black/40，
+    // 而它是 11 个对话框共用的遮罩底板）。
+    else if (/\.(tsx|ts|css)$/.test(entry.name)) out.push(full)
   }
   return out
 }
+
+/**
+ * .ts 文件只查 palette：className 字符串里的 Tailwind 调色板类属于 UI 视觉值，
+ * 必须纳管；但 .ts 里同时存在大量**数据常量**里的裸色值
+ * （styleDefaults.ts 的 EDGE_COLOR_PRESETS、editorStyleOptions.ts 的纸张预设色），
+ * 它们是用户可选的预设 / 落盘默认值，不是「界面外观」，纳入 UI 门禁只会制造噪音。
+ * palette 规则只匹配 Tailwind 类名前缀，天然不会误伤这些数据。
+ */
+const TS_ONLY_KINDS = new Set(['palette'])
 
 /** 去掉注释，避免文档注释里的示例代码被误判为违规。 */
 function stripComments(text) {
@@ -75,8 +139,10 @@ const current = {}
 for (const file of files) {
   const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
   const counts = {}
+  const isTs = file.endsWith('.ts')
   for (const [kind, pattern] of Object.entries(PATTERNS)) {
     if (kind === 'color' && LITERAL_COLOR_ALLOWLIST.has(file)) continue
+    if (isTs && !TS_ONLY_KINDS.has(kind)) continue
     const n = countMatches(text, pattern)
     if (n > 0) counts[kind] = n
   }
@@ -194,6 +260,46 @@ if (!fs.existsSync(BASELINE_PATH)) {
     }
   }
   if (increased > 0) fail(`共新增 ${increased} 处视觉值违规，禁止合入`)
+}
+
+// ---- 5) Tailwind 任意值类型提示：绝对禁止，不设存量基线 ----
+// 这一类不是「风格不统一」，而是**代码静默失效**（见 FONT_SIZE_VAR_PATTERN 注释），
+// 因此不按「只减不增」管理：出现一处即失败，历史上 44 处已全部修复。
+for (const file of files) {
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = text.match(FONT_SIZE_VAR_PATTERN)
+  if (bad) {
+    fail(`【P0】${file} 有 ${bad.length} 处 text-[var(--font-size-*)]：Tailwind 3 会把它推断成 color，`
+      + `字号完全不生效（设置的是 color: <长度>，被浏览器忽略）。`
+      + `必须写成 text-[length:var(--font-size-*)]。命中：${[...new Set(bad)].slice(0, 3).join(' / ')}`)
+  }
+}
+
+// ---- 6) shadow-<colors 键> 陷阱：绝对禁止，不设存量基线 ----
+// 同上，属于静默失效（生成的是阴影颜色而非阴影尺寸，最终 box-shadow 透明）。
+for (const file of files) {
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = text.match(SHADOW_COLOR_TRAP)
+  if (bad) {
+    fail(`【P0】${file} 有 ${bad.length} 处 shadow-<colors 键>：Tailwind 3 会把它解析成「阴影颜色」`
+      + `而非「阴影尺寸」，最终 box-shadow 完全不可见。`
+      + `必须写成 shadow-[var(--shadow-*)] 或 tailwind.config.js 里已映射的命名阴影。`
+      + `命中：${[...new Set(bad)].slice(0, 3).join(' / ')}`)
+  }
+}
+
+// 颜色变量靠推断碰巧正确（759 处），不强制迁移存量；但这是隐式契约，
+// 提示一次让后续改动者知道写法有讲究。真正该改的是新增代码。
+{
+  let untyped = 0
+  for (const file of files) {
+    const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+    untyped += countMatches(text, COLOR_VAR_WITHOUT_HINT)
+  }
+  if (untyped > 0) {
+    console.log(`[design] 提示：${untyped} 处 text-[var(--color-*)] 依赖 Tailwind 的隐式 color 推断`
+      + `（当前恰好正确）。新增代码建议写 text-[color:var(--color-*)] 显式标注类型。`)
+  }
 }
 
 if (problems.length > 0) {

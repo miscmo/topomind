@@ -94,13 +94,13 @@ function countTreeNodes(node: NodeTreeNode): number {
 
 function originBadge(node: NodeTreeNode): ReactNode {
   if (node.origin === 'room-root') {
-    return <span className="shrink-0 rounded border border-[var(--color-border-light)] px-1 text-[10px] text-[var(--color-text-secondary)]">当前房间</span>
+    return <span className="shrink-0 rounded border border-[var(--color-border-light)] px-1 text-[length:var(--font-size-xs)] text-[var(--color-text-secondary)]">当前房间</span>
   }
   if (node.origin === 'room-child') {
-    return <span className="shrink-0 rounded border border-[var(--color-border-light)] px-1 text-[10px] text-[var(--color-accent)]">房间</span>
+    return <span className="shrink-0 rounded border border-[var(--color-border-light)] px-1 text-[length:var(--font-size-xs)] text-[var(--color-accent)]">房间</span>
   }
   if (node.origin === 'free') {
-    return <span className="shrink-0 rounded border border-[var(--color-border-light)] px-1 text-[10px] text-[var(--color-text-muted)]">游离</span>
+    return <span className="shrink-0 rounded border border-[var(--color-border-light)] px-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">游离</span>
   }
   return null
 }
@@ -281,7 +281,7 @@ function NodeTreePanelBody({ tabId, geometry }: { tabId: string; geometry: Works
           onClick={() => focusNode(node.id, node.roomPath)}
           style={{ paddingLeft: 8 + depth * 14 }}
           className={[
-            'group flex min-h-[26px] cursor-pointer items-center gap-1 rounded-md pr-1.5 py-1 text-[12px]',
+            'group flex min-h-[26px] cursor-pointer items-center gap-1 rounded-md pr-1.5 py-1 text-[length:var(--font-size-base)]',
             'hover:bg-[var(--color-hover-bg)]',
             draggingKey === node.key ? 'opacity-50' : '',
             node.origin === 'room-root' ? 'font-medium' : '',
@@ -349,7 +349,7 @@ function NodeTreePanelBody({ tabId, geometry }: { tabId: string; geometry: Works
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="搜索节点"
-          className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
+          className="min-w-0 flex-1 bg-transparent text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
         />
         {query && (
           <button type="button" title="清空搜索" onClick={() => setQuery('')} className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[var(--color-hover-bg)]">
@@ -389,19 +389,19 @@ function NodeTreePanelBody({ tabId, geometry }: { tabId: string; geometry: Works
                 onClick={() => searchHits(hit)}
                 className="flex w-full flex-col items-start gap-0.5 px-3 py-1.5 text-left hover:bg-[var(--color-hover-bg)]"
               >
-                <span className="w-full truncate text-[12px] text-[var(--color-text-primary)]">{hit.label}</span>
-                <span className="w-full truncate text-[10px] text-[var(--color-text-muted)]">
+                <span className="w-full truncate text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">{hit.label}</span>
+                <span className="w-full truncate text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">
                   {hit.path.join(' / ') || fullTree.label}
                 </span>
               </button>
             ))
-            : <div className="px-3 py-4 text-[11px] text-[var(--color-text-muted)]">没有匹配的节点</div>
+            : <div className="px-3 py-4 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">没有匹配的节点</div>
         ) : (
           renderLevel([visibleTree], 0)
         )}
       </div>
 
-      <div className="flex h-7 shrink-0 items-center gap-1 border-t border-[var(--color-border-light)] px-3 text-[10px] text-[var(--color-text-muted)]">
+      <div className="flex h-7 shrink-0 items-center gap-1 border-t border-[var(--color-border-light)] px-3 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">
         默认折叠 · 逐层展开 · 拖动调整同级顺序
       </div>
         </>

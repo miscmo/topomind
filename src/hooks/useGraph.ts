@@ -156,6 +156,7 @@ export function useGraph(tabId: string) {
     const noAsync = (): Promise<void> => Promise.resolve()
     const noId = (): Promise<string | null> => Promise.resolve(null)
     const noResult = (): Promise<boolean> => Promise.resolve(false)
+    const noIds = (): Promise<string[]> => Promise.resolve([])
     return {
     loadRoom,
     refreshCurrentRoom,
@@ -179,6 +180,7 @@ export function useGraph(tabId: string) {
     onNodeContextMenu: graphEvents.onNodeContextMenu,
     createChildNode: edit(ops.createChildNode, noId),
     deleteChildNode: edit(ops.deleteChildNode, noResult),
+    deleteChildNodes: edit(ops.deleteChildNodes, noIds),
     renameNode: edit(ops.renameNode, noResult),
     updateNodeStyle: edit(ops.updateNodeStyle, noAsync),
     updateNodesStyle: edit(ops.updateNodesStyle, noAsync),
@@ -225,6 +227,7 @@ export function useGraph(tabId: string) {
     graphEvents.onNodeContextMenu,
     ops.createChildNode,
     ops.deleteChildNode,
+    ops.deleteChildNodes,
     ops.renameNode,
     ops.updateNodeStyle,
     ops.updateNodesStyle,

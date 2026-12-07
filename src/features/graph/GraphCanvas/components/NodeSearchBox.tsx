@@ -89,7 +89,7 @@ export const NodeSearchBox = memo(function NodeSearchBox({
           onChange={e => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="搜索画布中的节点..."
-          className="flex-1 bg-transparent border-none outline-none px-2 text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] min-w-0"
+          className="flex-1 bg-transparent border-none outline-none px-2 text-[length:var(--font-size-md)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] min-w-0"
         />
         <button
           onClick={onClose}
@@ -107,7 +107,7 @@ export const NodeSearchBox = memo(function NodeSearchBox({
                 <div
                   key={node.id}
                   onClick={() => onSelectNode(node)}
-                  className={`px-3 py-2 text-[13px] cursor-pointer truncate ${
+                  className={`px-3 py-2 text-[length:var(--font-size-md)] cursor-pointer truncate ${
                     index === selectedIndex
                       ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                       : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)]'
@@ -117,7 +117,7 @@ export const NodeSearchBox = memo(function NodeSearchBox({
                 </div>
               ))}
               {hasMore && (
-                <div className="px-3 py-2 text-center text-[12px] text-[var(--color-text-muted)]">
+                <div className="px-3 py-2 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
                   仅显示前 {MAX_RESULTS} 条，共匹配 {filteredNodes.length} 个节点
                 </div>
               )}

@@ -209,7 +209,7 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-[22px] font-semibold leading-tight">学习统计</h1>
-            <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">
+            <p className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
               {hasContextFilter ? `已筛选 ${contextFilterLabel} · ` : ''}日目标 {formatDurationCompact(dailyGoal)}
             </p>
           </div>
@@ -221,7 +221,7 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
                   key={option.key}
                   type="button"
                   onClick={() => setSelectedRange(option.key)}
-                  className={`h-8 px-3.5 rounded-md text-[12px] transition-colors ${
+                  className={`h-8 px-3.5 rounded-md text-[length:var(--font-size-base)] transition-colors ${
                     selectedRange === option.key
                       ? 'bg-[var(--color-bg-muted)] text-[var(--color-accent)]'
                       : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
@@ -234,7 +234,7 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
             <button
               type="button"
               onClick={() => setRefreshKey((key) => key + 1)}
-              className="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[12px] hover:bg-[var(--color-hover-bg)]"
+              className="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] hover:bg-[var(--color-hover-bg)]"
               title="刷新学习统计数据"
             >
               刷新
@@ -244,7 +244,7 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
               onClick={() => {
                 void onBackHome()
               }}
-              className="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[12px] hover:bg-[var(--color-hover-bg)]"
+              className="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] hover:bg-[var(--color-hover-bg)]"
             >
               返回首页
             </button>
@@ -255,8 +255,8 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
           className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5"
           data-tm-learning-filter=""
         >
-          <span className="text-[12px] text-[var(--color-text-muted)]">筛选</span>
-          <label className="flex items-center gap-2 text-[12px] text-[var(--color-text-muted)]">
+          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">筛选</span>
+          <label className="flex items-center gap-2 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
             页面
             <select
               value={contextFilter.pageType}
@@ -264,7 +264,7 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
                 ...filter,
                 pageType: event.target.value as LearningPageType | 'all',
               }))}
-              className="h-8 min-w-[128px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-muted)] px-2.5 text-[12px] text-[var(--color-text-primary)] outline-none"
+              className="h-8 min-w-[128px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-muted)] px-2.5 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none"
             >
               <option value="all">全部页面</option>
               {pageTypeOptions.map(([pageType, label]) => (
@@ -272,12 +272,12 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-2 text-[12px] text-[var(--color-text-muted)]">
+          <label className="flex items-center gap-2 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
             知识库
             <select
               value={contextFilter.kbPath}
               onChange={(event) => setContextFilter((filter) => ({ ...filter, kbPath: event.target.value }))}
-              className="h-8 min-w-[180px] max-w-[280px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-muted)] px-2.5 text-[12px] text-[var(--color-text-primary)] outline-none"
+              className="h-8 min-w-[180px] max-w-[280px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-muted)] px-2.5 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none"
             >
               <option value="all">全部知识库</option>
               {kbOptions.map((kbPath) => (
@@ -289,18 +289,18 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
             <button
               type="button"
               onClick={() => setContextFilter(DEFAULT_CONTEXT_FILTER)}
-              className="h-8 px-2.5 rounded-lg text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-hover-bg)]"
+              className="h-8 px-2.5 rounded-lg text-[length:var(--font-size-base)] text-[var(--color-accent)] hover:bg-[var(--color-hover-bg)]"
             >
               清除
             </button>
           ) : null}
-          <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">
+          <span className="ml-auto text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
             点击热力图查看当日明细
           </span>
         </div>
 
         {loading ? (
-          <div className={`mt-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-16 text-center text-[13px] text-[var(--color-text-muted)]`}>
+          <div className={`mt-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-16 text-center text-[length:var(--font-size-md)] text-[var(--color-text-muted)]`}>
             正在载入学习统计...
           </div>
         ) : (

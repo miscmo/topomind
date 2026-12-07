@@ -78,27 +78,27 @@ export function EdgeRelationPanel() {
   return (
     <div className="flex flex-col gap-4 max-w-[520px] mx-auto w-full mb-4" data-tm-edge-relations-panel="">
       {saveError && (
-        <div className="rounded-lg border border-[var(--color-danger-soft)] bg-[var(--color-danger-soft)] px-3 py-2 text-[12px] text-[var(--color-danger)]">
+        <div className="rounded-lg border border-[var(--color-danger-soft)] bg-[var(--color-danger-soft)] px-3 py-2 text-[length:var(--font-size-base)] text-[var(--color-danger)]">
           保存连线关系失败：{saveError}
         </div>
       )}
 
       <StyleCard>
-        <div className="text-[13px] font-medium text-[var(--color-text-primary)]">连线关系</div>
-        <p className="mt-1 text-[11px] leading-[1.5] text-[var(--color-text-muted)]">
+        <div className="text-[length:var(--font-size-md)] font-medium text-[var(--color-text-primary)]">连线关系</div>
+        <p className="mt-1 text-[length:var(--font-size-sm)] leading-[1.5] text-[var(--color-text-muted)]">
           关系定义保存在工作区配置里，所有知识库共用，共两种：「关联」是弱关系、不参与层级树；
           「从属」是强关系，方向固定为父 → 子，且强校验唯一父、无环、深度 1~100。
           每次新建连线都必须选择关系；选中连线后切换关系会套用该关系的样式，之后仍可单独调整。
         </p>
         <p
-          className="mt-2 text-[10px] leading-[1.5] text-[var(--color-text-muted)]"
+          className="mt-2 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-text-muted)]"
           data-tm-edge-relation-semantic-note=""
         >
           关联连线始终显示关系名（未写时显示「关联」），不受下方开关影响；从属连线的颜色 / 线型 / 粗细 / 箭头
           完全由下方配置决定，也可用单条边的格式刷自由调整，没有额外的固定视觉标记。
         </p>
         <div className="mt-3 flex items-center justify-between gap-2">
-          <span className="text-[12px] text-[var(--color-text-secondary)]">在连线上显示关系名</span>
+          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">在连线上显示关系名</span>
           <div className="w-[150px]">
             <ToggleGroup
               options={[{ label: '显示', value: true }, { label: '隐藏', value: false }]}
@@ -120,7 +120,7 @@ export function EdgeRelationPanel() {
                   data-tm-edge-relation-item={item.id}
                   aria-pressed={current?.id === item.id}
                   onClick={() => { setSelectedId(item.id); setNameDraft(null) }}
-                  className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors ${
+                  className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[length:var(--font-size-base)] transition-colors ${
                     current?.id === item.id
                       ? 'bg-[var(--color-selected-bg)] text-[var(--color-accent)]'
                       : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]'
@@ -131,7 +131,7 @@ export function EdgeRelationPanel() {
                     style={{ backgroundColor: item.style.color }}
                   />
                   <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                  <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">内置</span>
+                  <span className="shrink-0 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">内置</span>
                 </button>
               ))}
             </div>
@@ -150,15 +150,15 @@ export function EdgeRelationPanel() {
                     onChange={(event) => setNameDraft(event.target.value)}
                     onBlur={commitName}
                     onKeyDown={(event) => { if (event.key === 'Enter') commitName() }}
-                    className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[12px] text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
+                    className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
-                <p className="text-[10px] leading-[1.5] text-[var(--color-text-muted)]">
+                <p className="text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-text-muted)]">
                   稳定标识 {current.id} · 改名不会让已有连线失效{current.description ? ` · ${current.description}` : ''}
                 </p>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">颜色</span>
+                  <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">颜色</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {EDGE_COLOR_PRESETS.map((preset) => (
                       <button
@@ -181,7 +181,7 @@ export function EdgeRelationPanel() {
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">线型</span>
+                  <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线型</span>
                   <SegmentedControl
                     size="sm"
                     ariaLabel="关系线型"
@@ -196,7 +196,7 @@ export function EdgeRelationPanel() {
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">线条 / 箭头</span>
+                  <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线条 / 箭头</span>
                   <SegmentedControl
                     size="sm"
                     ariaLabel="关系线条"

@@ -76,10 +76,10 @@ interface FieldProps {
 }
 
 function Field({ label, value, onChange, multiline, placeholder }: FieldProps) {
-  const className = 'tm-input w-full min-h-8 py-1 text-[var(--font-size-sm)] focus:border-[var(--color-accent)]'
+  const className = 'tm-input w-full min-h-8 py-1 text-[length:var(--font-size-sm)] focus:border-[var(--color-accent)]'
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-[var(--font-size-xs)] text-[var(--color-text-muted)]">{label}</span>
+      <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{label}</span>
       {multiline ? (
         <textarea className={`${className} min-h-16 resize-y`} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
       ) : (
@@ -99,9 +99,9 @@ interface SelectFieldProps {
 function SelectField({ label, value, options, onChange }: SelectFieldProps) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-[var(--font-size-xs)] text-[var(--color-text-muted)]">{label}</span>
+      <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{label}</span>
       <select
-        className="tm-select w-full text-[var(--font-size-sm)]"
+        className="tm-select w-full text-[length:var(--font-size-sm)]"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >
@@ -207,7 +207,7 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
     <div className="flex h-full min-h-0 w-full" data-tm-cardspec-editor="true">
       {/* 左：组件列表 */}
       <div className="flex w-56 shrink-0 flex-col gap-2 border-r border-[var(--color-border)] p-3">
-        <div className="text-[var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">组件</div>
+        <div className="text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">组件</div>
         <div className="flex gap-1">
           <select
             className={`${inputClass} min-w-0 flex-1`}
@@ -222,7 +222,7 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto">
           {draft.components.length === 0 && (
-            <div className="px-1 text-[var(--font-size-xs)] leading-5 text-[var(--color-text-muted)]">暂无组件，先添加一个吧</div>
+            <div className="px-1 text-[length:var(--font-size-xs)] leading-5 text-[var(--color-text-muted)]">暂无组件，先添加一个吧</div>
           )}
           {draft.components.map((component, index) => (
             <div
@@ -235,19 +235,19 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
                 onClick={() => setSelectedId(component.id)}
                 title={`${TYPE_LABELS[component.type] ?? component.type} · ${componentSummary(component)}`}
               >
-                <div className="truncate text-[var(--font-size-sm)] text-[var(--color-text-primary)]">
+                <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]">
                   {index + 1}. {TYPE_LABELS[component.type] ?? component.type}
                 </div>
-                <div className="truncate text-[var(--font-size-xs)] text-[var(--color-text-muted)]">{componentSummary(component)}</div>
+                <div className="truncate text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{componentSummary(component)}</div>
               </button>
-              <button type="button" className="px-1 text-[var(--font-size-xs)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" title="上移" onClick={() => moveComponent(component.id, -1)}>↑</button>
-              <button type="button" className="px-1 text-[var(--font-size-xs)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" title="下移" onClick={() => moveComponent(component.id, 1)}>↓</button>
-              <button type="button" className="px-1 text-[var(--font-size-xs)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" title="删除" onClick={() => removeComponent(component.id)}>×</button>
+              <button type="button" className="px-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" title="上移" onClick={() => moveComponent(component.id, -1)}>↑</button>
+              <button type="button" className="px-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" title="下移" onClick={() => moveComponent(component.id, 1)}>↓</button>
+              <button type="button" className="px-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" title="删除" onClick={() => removeComponent(component.id)}>×</button>
             </div>
           ))}
         </div>
         <label className="flex flex-col gap-1">
-          <span className="text-[var(--font-size-xs)] text-[var(--color-text-muted)]">布局</span>
+          <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">布局</span>
           <select
             className={inputClass}
             value={draft.layout}
@@ -264,14 +264,14 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
 
       {/* 中：属性表单 */}
       <div className="flex w-64 shrink-0 flex-col gap-2 overflow-auto border-r border-[var(--color-border)] p-3">
-        <div className="text-[var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">属性</div>
-        {error && <div className="rounded border border-[var(--color-border)] px-2 py-1 text-[var(--font-size-xs)] text-[var(--color-text-primary)]">{error}</div>}
+        <div className="text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">属性</div>
+        {error && <div className="rounded border border-[var(--color-border)] px-2 py-1 text-[length:var(--font-size-xs)] text-[var(--color-text-primary)]">{error}</div>}
         {!selected ? (
-          <div className="text-[var(--font-size-xs)] leading-5 text-[var(--color-text-muted)]">选中左侧组件后在此编辑属性</div>
+          <div className="text-[length:var(--font-size-xs)] leading-5 text-[var(--color-text-muted)]">选中左侧组件后在此编辑属性</div>
         ) : selected.degraded === 'unknown-type' ? (
           <div className="flex flex-col gap-2">
-            <div className="text-[var(--font-size-xs)] leading-5 text-[var(--color-text-muted)]">未知组件类型「{selected.type}」，数据已保留，不提供属性编辑。</div>
-            <pre className="max-h-60 overflow-auto rounded border border-[var(--color-border)] p-2 text-[var(--font-size-xs)]">{JSON.stringify(selected.props, null, 2)}</pre>
+            <div className="text-[length:var(--font-size-xs)] leading-5 text-[var(--color-text-muted)]">未知组件类型「{selected.type}」，数据已保留，不提供属性编辑。</div>
+            <pre className="max-h-60 overflow-auto rounded border border-[var(--color-border)] p-2 text-[length:var(--font-size-xs)]">{JSON.stringify(selected.props, null, 2)}</pre>
           </div>
         ) : (
           <div className="flex flex-col gap-2">
@@ -289,8 +289,8 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
             )}
             {(selected.type === 'image' || selected.type === 'audio' || selected.type === 'video') && (
               <div className="flex flex-col gap-1">
-                <span className="text-[var(--font-size-xs)] text-[var(--color-text-muted)]">媒体文件（_docs/assets/）</span>
-                <div className="truncate rounded border border-[var(--color-border)] px-2 py-1 text-[var(--font-size-xs)] text-[var(--color-text-primary)]" title={str(selected.props.src)}>
+                <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">媒体文件（_docs/assets/）</span>
+                <div className="truncate rounded border border-[var(--color-border)] px-2 py-1 text-[length:var(--font-size-xs)] text-[var(--color-text-primary)]" title={str(selected.props.src)}>
                   {str(selected.props.src) || '未选择'}
                 </div>
                 <button type="button" className={buttonClass} onClick={() => void chooseAsset('src', '导入媒体失败')}>选择文件…</button>
@@ -307,8 +307,8 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
             )}
             {selected.type === 'video' && (
               <div className="flex flex-col gap-1">
-                <span className="text-[var(--font-size-xs)] text-[var(--color-text-muted)]">封面（可选）</span>
-                <div className="truncate rounded border border-[var(--color-border)] px-2 py-1 text-[var(--font-size-xs)] text-[var(--color-text-primary)]">
+                <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">封面（可选）</span>
+                <div className="truncate rounded border border-[var(--color-border)] px-2 py-1 text-[length:var(--font-size-xs)] text-[var(--color-text-primary)]">
                   {str(selected.props.poster) || '未选择'}
                 </div>
                 <button type="button" className={buttonClass} onClick={() => void chooseAsset('poster', '导入封面失败')}>选择图片…</button>
@@ -332,7 +332,7 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
             )}
             {selected.type === 'html' && (
               <>
-                <div className="text-[var(--font-size-xs)] leading-4 text-[var(--color-text-muted)]">v1 占位：内容可保存，但卡片中永不渲染（沙箱渲染待阶段 8 评估）。</div>
+                <div className="text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-muted)]">v1 占位：内容可保存，但卡片中永不渲染（沙箱渲染待阶段 8 评估）。</div>
                 <Field label="HTML（仅保存）" multiline value={str(selected.props.html)} onChange={(value) => patchProps({ html: value })} />
               </>
             )}
@@ -348,20 +348,20 @@ export function CardSpecEditor({ cardPath, content, title, onChange }: Container
 
       {/* 右：实时预览 / JSON */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-8 shrink-0 items-center border-b border-[var(--color-border)] px-3 text-[var(--font-size-xs)] text-[var(--color-text-muted)]">
+        <div className="flex h-8 shrink-0 items-center border-b border-[var(--color-border)] px-3 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">
           {showJson ? 'CardSpec JSON（只读）' : '实时预览（与节点内一致）'}
         </div>
         <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--color-hover-bg)]">
           {showJson ? (
-            <pre className="h-full overflow-auto p-3 text-[var(--font-size-xs)] leading-4 text-[var(--color-text-primary)]">{serializeCardSpecContent(draft)}</pre>
+            <pre className="h-full overflow-auto p-3 text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-primary)]">{serializeCardSpecContent(draft)}</pre>
           ) : (
             <div className="mx-auto my-4 flex h-[240px] w-[360px] flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
-              <div className="flex h-7 shrink-0 items-center border-b border-[var(--color-border)] px-2 text-[var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">
+              <div className="flex h-7 shrink-0 items-center border-b border-[var(--color-border)] px-2 text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-primary)]">
                 <span className="truncate">{title}</span>
               </div>
               <div className="relative min-h-0 flex-1">
                 {draft.components.length === 0 ? (
-                  <div className="flex h-full items-center justify-center text-[var(--font-size-sm)] text-[var(--color-text-muted)]">空白卡片 · 添加组件后预览</div>
+                  <div className="flex h-full items-center justify-center text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">空白卡片 · 添加组件后预览</div>
                 ) : (
                   <CardSpecComponentList content={draft} cardPath={cardPath} cardTitle={title} visible />
                 )}

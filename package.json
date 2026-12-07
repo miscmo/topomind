@@ -22,6 +22,8 @@
     "verify:critical": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-critical-regressions.mts",
     "verify:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-ai-agent-contracts.mts",
     "verify:design": "node scripts/verify-design-system.mjs",
+    "verify:batch:delete": "node scripts/verify-batch-delete.mjs",
+    "verify:batch:delete:gui": "node scripts/verify-batch-delete-gui.mjs",
     "verify:canvas:grid": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-grid.mts",
     "verify:canvas:grid:gui": "node scripts/verify-canvas-grid-gui.mjs",
     "verify:paste:import": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-paste-import.mts",

@@ -11,6 +11,7 @@ import type { RightPanelTab } from '@/types/uiStoreTypes'
 import { observeOperation } from '@/core/observe.ts'
 import { LOG_ACTIONS } from '@/shared/observability/logContract.ts'
 import { useDebugHudStore } from '../../features/debug/debugStore'
+import { useShortcutsDialogStore } from '../../features/settings/shortcutsDialogStore'
 
 type CommandSource = 'host' | 'plugin'
 
@@ -179,6 +180,13 @@ function createDefaultHostCommands(): HostCommandDefinition[] {
       id: 'agent.toggle',
       title: '切换 AI Agent 面板',
       execute: () => { useNodeTreePanelStore.getState().setActivePanel('agent') },
+    },
+    {
+      // 应用菜单「快捷键」此前跳设置页（与「关于 TopoMind」指向同一目的地），
+      // 用户点它期望看到快捷键列表却落到设置。改为打开只读参考面板。
+      id: 'help.shortcuts',
+      title: '快捷键参考',
+      execute: () => { useShortcutsDialogStore.getState().open() },
     },
   ]
 }

@@ -42,7 +42,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       >
         <button
           type="button"
-          className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none text-[var(--color-text-primary)] ${activeSubmenu === 'create' ? 'bg-[var(--color-hover-bg)]' : 'bg-transparent'}`}
+          className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none text-[var(--color-text-primary)] ${activeSubmenu === 'create' ? 'bg-[var(--color-hover-bg)]' : 'bg-transparent'}`}
         >
           <span className="flex items-center justify-center text-[var(--color-text-muted)]">
             <FilePlus className="w-4 h-4" />
@@ -60,7 +60,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
                 <button
                   key={type}
                   type="button"
-                  className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
                   onClick={() => onAction(`create:${type}`)}
                   disabled={isBusy}
                 >
@@ -76,7 +76,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       {contextMenu.targetId && (
         <button
           type="button"
-          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
           onClick={() => onAction('export')}
           disabled={isBusy}
         >
@@ -87,7 +87,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       {contextMenu.targetId && (
         <button
           type="button"
-          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
           onClick={() => onAction('rename')}
           disabled={isBusy}
         >
@@ -98,7 +98,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       {contextMenu.targetId && (
         <button
           type="button"
-          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
           onClick={() => onAction('change-icon')}
           disabled={isBusy}
         >
@@ -109,7 +109,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       {contextMenu.targetId && (
         <button
           type="button"
-          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
           onClick={() => onAction('change-color')}
           disabled={isBusy}
         >
@@ -120,7 +120,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       {contextMenu.targetId && (
         <button
           type="button"
-          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
           onClick={() => onAction('move-to-node')}
           disabled={isBusy}
         >
@@ -131,7 +131,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       {contextMenu.targetId && (
         <button
           type="button"
-          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-danger-soft)] text-[var(--color-danger)] hover:text-[var(--color-danger-hover)] disabled:opacity-40 disabled:cursor-not-allowed group"
+          className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-danger-soft)] text-[var(--color-danger)] hover:text-[var(--color-danger-hover)] disabled:opacity-40 disabled:cursor-not-allowed group"
           onClick={() => onAction('delete')}
           disabled={isBusy}
         >

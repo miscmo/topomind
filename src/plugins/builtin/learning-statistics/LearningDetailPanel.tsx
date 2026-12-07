@@ -69,7 +69,7 @@ export const LearningDetailPanel = memo(function LearningDetailPanel({
       <SectionCard
         title="学习分布"
         testId="distribution"
-        aside={<span className={`text-[11px] ${MUTED_CLASS}`}>按当前范围 · Top 3</span>}
+        aside={<span className={`text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>按当前范围 · Top 3</span>}
       >
         <div className="mt-4">
           <DistributionRow analytics={contextAnalytics} emptySuffix="范围" />
@@ -90,7 +90,7 @@ export const LearningDetailPanel = memo(function LearningDetailPanel({
         <button
           type="button"
           onClick={onBackToSummary}
-          className="h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-muted)] text-[12px] hover:bg-[var(--color-hover-bg)]"
+          className="h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-muted)] text-[length:var(--font-size-base)] hover:bg-[var(--color-hover-bg)]"
         >
           返回范围视图
         </button>
@@ -118,7 +118,7 @@ export const LearningDetailPanel = memo(function LearningDetailPanel({
       </div>
 
       <div className="mt-5">
-        <div className="text-[13px] font-medium">当天分布</div>
+        <div className="text-[length:var(--font-size-md)] font-medium">当天分布</div>
         <div className="mt-3">
           <DistributionRow analytics={selectedDayContextAnalytics} emptySuffix="当天" />
         </div>

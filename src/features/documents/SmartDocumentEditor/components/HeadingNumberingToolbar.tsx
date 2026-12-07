@@ -20,7 +20,7 @@ export function HeadingNumberingToolbar({
   onChange,
   disabled = false,
 }: HeadingNumberingToolbarProps) {
-  const selectClassName = 'h-6 min-w-0 max-w-[190px] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 text-[12px] text-[var(--color-text-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed'
+  const selectClassName = 'h-6 min-w-0 max-w-[190px] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed'
   const settingsDisabled = disabled || !config.enabled
 
   return (

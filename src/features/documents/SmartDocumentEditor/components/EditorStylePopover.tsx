@@ -24,7 +24,7 @@ interface EditorStylePopoverProps {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mb-2.5 last:mb-0">
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)]">{title}</div>
+      <div className="mb-1 text-[length:var(--font-size-sm)] font-semibold tracking-wide text-[var(--color-text-muted)]">{title}</div>
       <div className="flex flex-col gap-[3px]">{children}</div>
     </section>
   )
@@ -74,8 +74,8 @@ function NumberRow({
   }
 
   return (
-    <label data-tm-editor-style-field={field} className="flex items-center justify-between gap-2 text-[12px] text-[var(--color-text-secondary)]">
-      <span className="shrink-0">{label}{unit && <span className="ml-1 text-[10px] text-[var(--color-text-muted)]">{unit}</span>}</span>
+    <label data-tm-editor-style-field={field} className="flex items-center justify-between gap-2 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
+      <span className="shrink-0">{label}{unit && <span className="ml-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{unit}</span>}</span>
       <input
         type="number"
         aria-label={label}
@@ -86,7 +86,7 @@ function NumberRow({
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={handleKeyDown}
-        className="h-6 w-[88px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 text-right text-[12px] tabular-nums text-[var(--color-text-primary)] box-border focus:border-[var(--color-accent)] focus:outline-none"
+        className="h-6 w-[88px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 text-right text-[length:var(--font-size-base)] tabular-nums text-[var(--color-text-primary)] box-border focus:border-[var(--color-accent)] focus:outline-none"
       />
     </label>
   )
@@ -124,7 +124,7 @@ function ColorRow({
 
   return (
     <div data-tm-editor-style-field={field} className="flex flex-col gap-1.5 py-0.5">
-      <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--color-text-secondary)]">
+      <div className="flex items-center justify-between gap-2 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
         <span>{label}</span>
         <div className="flex items-center gap-1.5">
           <input
@@ -144,7 +144,7 @@ function ColorRow({
               if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
               if (event.key === 'Escape') { setDraft(value || ''); event.currentTarget.blur() }
             }}
-            className="h-6 w-[86px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 font-mono text-[11px] uppercase text-[var(--color-text-primary)] box-border focus:border-[var(--color-accent)] focus:outline-none"
+            className="h-6 w-[86px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 font-mono text-[length:var(--font-size-sm)] uppercase text-[var(--color-text-primary)] box-border focus:border-[var(--color-accent)] focus:outline-none"
           />
         </div>
       </div>
@@ -223,12 +223,12 @@ export const EditorStylePopover = memo(function EditorStylePopover({
       data-tm-editor-style-popover=""
       role="dialog"
       aria-label="编辑器样式设置"
-      className="tm-editor-style-popover tm-popover-enter fixed z-[10000] flex w-[320px] flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--titlebar-menu-bg)] shadow-[var(--shadow-popover)] backdrop-blur-xl"
+      className="tm-editor-style-popover tm-popover-enter fixed z-[var(--z-editor-popover)] flex w-[320px] flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--titlebar-menu-bg)] shadow-[var(--shadow-popover)] backdrop-blur-xl"
       style={{ top: position.top, left: position.left, maxHeight: POPOVER_MAX_HEIGHT }}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border-light)] px-3 py-2">
-        <span className="text-[12px] font-semibold text-[var(--color-text-primary)]">编辑器样式</span>
-        <span className="text-[10px] text-[var(--color-text-muted)]">全局生效</span>
+        <span className="text-[length:var(--font-size-base)] font-semibold text-[var(--color-text-primary)]">编辑器样式</span>
+        <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">全局生效</span>
       </div>
       <div className="tm-editor-style-popover__body min-h-0 flex-1 overflow-y-auto px-3 py-2.5">
         <Group title="风格预设">
@@ -240,7 +240,7 @@ export const EditorStylePopover = memo(function EditorStylePopover({
                 data-tm-editor-style-preset={preset.label}
                 title="一键套用整套样式（含版面宽度）"
                 onClick={() => onChange(preset.style)}
-                className="h-7 cursor-pointer rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[12px] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)]"
+                className="h-7 cursor-pointer rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)]"
               >
                 {preset.label}
               </button>
@@ -250,13 +250,13 @@ export const EditorStylePopover = memo(function EditorStylePopover({
 
         <Group title="文字">
           <NumberRow field="fontSize" label="字体大小" unit="px" value={editorStyle.fontSize} onChange={onChange} />
-          <label data-tm-editor-style-field="fontFamily" className="flex items-center justify-between gap-2 text-[12px] text-[var(--color-text-secondary)]">
+          <label data-tm-editor-style-field="fontFamily" className="flex items-center justify-between gap-2 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
             <span className="shrink-0">字体</span>
             <select
               aria-label="字体"
               value={fontValue}
               onChange={(event) => onChange({ fontFamily: event.target.value })}
-              className="h-6 w-[132px] cursor-pointer rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 text-[12px] text-[var(--color-text-primary)] focus:border-[var(--color-accent)] focus:outline-none"
+              className="h-6 w-[132px] cursor-pointer rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] focus:border-[var(--color-accent)] focus:outline-none"
             >
               {!fontKnown && <option value={fontValue}>自定义</option>}
               {EDITOR_FONT_OPTIONS.map((option) => (
@@ -293,14 +293,14 @@ export const EditorStylePopover = memo(function EditorStylePopover({
                   className={`flex cursor-pointer flex-col items-center gap-1 rounded-md border p-1 ${active ? 'border-[var(--color-accent)] bg-[var(--color-selected-bg)]' : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] hover:bg-[var(--color-hover-bg)]'}`}
                 >
                   <span className={`tm-paper-thumb tm-paper-thumb--${option.value} block h-5 w-full`} />
-                  <span className={`text-[11px] ${active ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'}`}>{option.label}</span>
+                  <span className={`text-[length:var(--font-size-sm)] ${active ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'}`}>{option.label}</span>
                 </button>
               )
             })}
           </div>
         </Group>
       </div>
-      <div className="shrink-0 border-t border-[var(--color-border-light)] px-3 py-1.5 text-[10px] leading-[1.4] text-[var(--color-text-muted)]">
+      <div className="shrink-0 border-t border-[var(--color-border-light)] px-3 py-1.5 text-[length:var(--font-size-xs)] leading-[1.4] text-[var(--color-text-muted)]">
         内容最大宽度与左右留白在工具栏的「版面」里调整；设置写入工作区配置，对所有文档生效。
       </div>
     </div>,

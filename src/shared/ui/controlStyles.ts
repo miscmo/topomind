@@ -18,6 +18,10 @@
 export const TM_UI = {
   surface: 'tm-surface',
   popover: 'tm-popover',
+  dialog: 'tm-dialog',
+  dialogScroll: 'tm-dialog tm-dialog--scroll',
+  dialogFlush: 'tm-dialog tm-dialog--scroll tm-dialog--flush',
+  dialogBody: 'tm-dialog-body',
   menu: 'tm-menu',
   menuItem: 'tm-menu-item',
   button: 'tm-btn',

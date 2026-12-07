@@ -28,7 +28,7 @@ export const DocumentInlineEdit: React.FC<DocumentInlineEditProps> = ({
     >
       <input
         ref={inlineInputRef}
-        className="min-w-0 w-full flex-1 rounded border border-transparent bg-transparent px-1.5 py-1 text-[12px] !text-[var(--color-text-primary)] font-inherit leading-[1.35] outline-none box-border transition-colors duration-75 focus:border-[var(--color-accent)] focus:shadow-[var(--shadow-focus-ring)] disabled:bg-[var(--color-bg-muted)] disabled:!text-[var(--color-text-muted)] disabled:cursor-not-allowed placeholder:!text-[var(--color-text-muted)]"
+        className="min-w-0 w-full flex-1 rounded border border-transparent bg-transparent px-1.5 py-1 text-[length:var(--font-size-base)] !text-[var(--color-text-primary)] font-inherit leading-[1.35] outline-none box-border transition-colors duration-75 focus:border-[var(--color-accent)] focus:shadow-[var(--shadow-focus-ring)] disabled:bg-[var(--color-bg-muted)] disabled:!text-[var(--color-text-muted)] disabled:cursor-not-allowed placeholder:!text-[var(--color-text-muted)]"
         value={inlineEdit.value}
         placeholder="输入文档名称"
         onChange={(e) => onChange(e.target.value)}

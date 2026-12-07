@@ -27,8 +27,8 @@ const containerStyles = {
 } as const
 
 const itemStyles = {
-  sm: 'px-2.5 text-[11px]',
-  md: 'px-3 text-[12px]',
+  sm: 'px-2.5 text-[length:var(--font-size-sm)]',
+  md: 'px-3 text-[length:var(--font-size-base)]',
 } as const
 
 /**

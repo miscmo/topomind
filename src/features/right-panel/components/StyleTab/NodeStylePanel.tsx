@@ -100,14 +100,14 @@ export function NodeStylePanel({
         >
           <div className="grid grid-cols-2 gap-y-3 gap-x-4">
             <div className="col-span-full flex justify-end">
-              <button type="button" className="h-7 px-2.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={onResetDefaultNodeAppearance}>重置默认</button>
+              <button type="button" className="h-7 px-2.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={onResetDefaultNodeAppearance}>重置默认</button>
             </div>
             <PresetButtonGrid presets={NODE_STYLE_PRESETS} onApply={onApplyNodePreset} />
             <NumberField label="默认列数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={defaultNodeSize.width} onChange={(value) => onUpdateDefaultNodeSize({ width: Number(value) })} />
             <NumberField label="默认行数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={defaultNodeSize.height} onChange={(value) => onUpdateDefaultNodeSize({ height: Number(value) })} />
             
             <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">排版样式</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">排版样式</label>
               <div className="flex gap-2 w-full">
                 <ToggleButton active={defaultNodeStyle.headerFontWeight === 'bold'} label="B" onClick={() => onUpdateDefaultNodeStyle({ headerFontWeight: defaultNodeStyle.headerFontWeight === 'bold' ? 'normal' : 'bold' })} />
                 <ToggleButton active={defaultNodeStyle.headerFontStyle === 'italic'} label="I" onClick={() => onUpdateDefaultNodeStyle({ headerFontStyle: defaultNodeStyle.headerFontStyle === 'italic' ? 'normal' : 'italic' })} />
@@ -117,14 +117,14 @@ export function NodeStylePanel({
             <NumberField label="Header字体" unit="px" min={NODE_STYLE_NUMBER_LIMITS.headerFontSize.min} max={NODE_STYLE_NUMBER_LIMITS.headerFontSize.max} value={defaultNodeStyle.headerFontSize} onChange={(value) => onApplyNumberToDefaultNode('headerFontSize', value)} />
             <NumberField label="Body字体" unit="px" min={NODE_STYLE_NUMBER_LIMITS.bodyFontSize.min} max={NODE_STYLE_NUMBER_LIMITS.bodyFontSize.max} value={defaultNodeStyle.bodyFontSize} onChange={(value) => onApplyNumberToDefaultNode('bodyFontSize', value)} />
             <div className="flex flex-col gap-[6px] mb-0">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">文字颜色</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">文字颜色</label>
               <ColorField
                 value={defaultNodeStyle.headerColor || ''}
                 onChange={(v) => onUpdateDefaultNodeStyle({ headerColor: v })}
               />
             </div>
             <div className="flex flex-col gap-[6px] mb-0">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">背景颜色</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">背景颜色</label>
               <ColorField
                 value={defaultNodeStyle.headerBackgroundColor || ''}
                 onChange={(v) => onUpdateDefaultNodeStyle({ headerBackgroundColor: v })}
@@ -133,7 +133,7 @@ export function NodeStylePanel({
             <NumberField label="边框粗细" unit="px" min={NODE_STYLE_NUMBER_LIMITS.borderWidth.min} max={NODE_STYLE_NUMBER_LIMITS.borderWidth.max} value={defaultNodeStyle.borderWidth} onChange={(value) => onApplyNumberToDefaultNode('borderWidth', value)} />
             <NumberField label="卡片圆角" unit="px" min={NODE_STYLE_NUMBER_LIMITS.borderRadius.min} max={NODE_STYLE_NUMBER_LIMITS.borderRadius.max} value={defaultNodeStyle.borderRadius} onChange={(value) => onApplyNumberToDefaultNode('borderRadius', value)} />
             <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-              <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">边框颜色</label>
+              <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">边框颜色</label>
               <ColorField
                 value={defaultNodeStyle.borderColor || ''}
                 onChange={(v) => onUpdateDefaultNodeStyle({ borderColor: v })}
@@ -153,13 +153,13 @@ export function NodeStylePanel({
           >
             <div className="grid grid-cols-2 gap-y-3 gap-x-4">
               <div className="col-span-full flex justify-end">
-                <button type="button" className="h-7 px-2.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={onClearSelectedNodesStyle}>清除自有样式</button>
+                <button type="button" className="h-7 px-2.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={onClearSelectedNodesStyle}>清除自有样式</button>
               </div>
               <NumberField label="列数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={selectedNodeWidthValue} onChange={(value) => onApplySizeToSelectedNode('width', value)} placeholder={isMultiSelection ? "多值" : ""} />
               <NumberField label="行数" min={CELLS_MIN} max={CELLS_MAX} step={1} value={selectedNodeHeightValue} onChange={(value) => onApplySizeToSelectedNode('height', value)} placeholder={isMultiSelection ? "多值" : ""} />
               
               <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">排版样式</label>
+                <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">排版样式</label>
                 <div className="flex gap-2 w-full">
                   <ToggleButton active={currentNodeStyle.headerFontWeight === 'bold'} label="B" onClick={() => onApplyToSelectedNode({ headerFontWeight: currentNodeStyle.headerFontWeight === 'bold' ? 'normal' : 'bold' })} />
                   <ToggleButton active={currentNodeStyle.headerFontStyle === 'italic'} label="I" onClick={() => onApplyToSelectedNode({ headerFontStyle: currentNodeStyle.headerFontStyle === 'italic' ? 'normal' : 'italic' })} />
@@ -169,14 +169,14 @@ export function NodeStylePanel({
               <NumberField label="Header字体" unit="px" min={NODE_STYLE_NUMBER_LIMITS.headerFontSize.min} max={NODE_STYLE_NUMBER_LIMITS.headerFontSize.max} step={1} value={selectedNodeNumberStyleValue('headerFontSize')} onChange={(value) => onApplyNumberToSelectedNode('headerFontSize', value)} placeholder={isMultiSelection ? "多值" : ""} />
               <NumberField label="Body字体" unit="px" min={NODE_STYLE_NUMBER_LIMITS.bodyFontSize.min} max={NODE_STYLE_NUMBER_LIMITS.bodyFontSize.max} step={1} value={selectedNodeNumberStyleValue('bodyFontSize')} onChange={(value) => onApplyNumberToSelectedNode('bodyFontSize', value)} placeholder={isMultiSelection ? "多值" : ""} />
               <div className="flex flex-col gap-[6px] mb-0">
-                <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">文字颜色</label>
+                <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">文字颜色</label>
                 <ColorField
                   value={selectedNodeColorStyleValue('headerColor')}
                   onChange={(v) => onApplyToSelectedNode({ headerColor: v })}
                 />
               </div>
               <div className="flex flex-col gap-[6px] mb-0">
-                <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">背景颜色</label>
+                <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">背景颜色</label>
                 <ColorField
                   value={selectedNodeColorStyleValue('headerBackgroundColor')}
                   onChange={(v) => onApplyToSelectedNode({ headerBackgroundColor: v })}
@@ -185,7 +185,7 @@ export function NodeStylePanel({
               <NumberField label="边框粗细" unit="px" min={NODE_STYLE_NUMBER_LIMITS.borderWidth.min} max={NODE_STYLE_NUMBER_LIMITS.borderWidth.max} step={1} value={selectedNodeNumberStyleValue('borderWidth')} onChange={(value) => onApplyNumberToSelectedNode('borderWidth', value)} placeholder={isMultiSelection ? "多值" : ""} />
               <NumberField label="卡片圆角" unit="px" min={NODE_STYLE_NUMBER_LIMITS.borderRadius.min} max={NODE_STYLE_NUMBER_LIMITS.borderRadius.max} step={1} value={selectedNodeNumberStyleValue('borderRadius')} onChange={(value) => onApplyNumberToSelectedNode('borderRadius', value)} placeholder={isMultiSelection ? "多值" : ""} />
               <div className="flex flex-col gap-[6px] mb-0 col-span-full">
-                <label className="text-[12px] font-medium text-[var(--color-text-secondary)]">边框颜色</label>
+                <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">边框颜色</label>
                 <ColorField
                   value={selectedNodeColorStyleValue('borderColor')}
                   onChange={(v) => onApplyToSelectedNode({ borderColor: v })}

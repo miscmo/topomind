@@ -135,10 +135,10 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
           </div>
           
           <div className="flex flex-col p-2.5">
-            <h3 className="truncate text-[13px] font-medium text-card-foreground" title={kb.name}>
+            <h3 className="truncate text-[length:var(--font-size-md)] font-medium text-card-foreground" title={kb.name}>
               {kb.name}
             </h3>
-            <div className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground/80">
+            <div className="mt-1 flex items-center gap-1 text-[length:var(--font-size-sm)] text-muted-foreground/80">
               <FileText className="h-3 w-3" />
               <span>{kb.nodeCount !== null ? `${kb.nodeCount} 个节点` : '··· 个节点'}</span>
             </div>

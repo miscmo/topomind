@@ -293,7 +293,7 @@ export const AttachmentsTab = memo(function AttachmentsTab({ attachmentCardPath,
         </button>
       </div>
       {error && (
-        <div className="mx-2 mt-1.5 rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">{error}</div>
+        <div className="mx-2 mt-1.5 rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[length:var(--font-size-sm)] leading-snug text-[var(--color-danger)]">{error}</div>
       )}
 
       {attachments.length === 0 ? (

@@ -72,8 +72,8 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
   return (
     <div data-tm-learning-half-hour="">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-[13px] font-medium">学习记录</div>
-        <span className={`text-[12px] ${MUTED_CLASS}`} data-tm-learning-half-hour-aside="">
+        <div className="text-[length:var(--font-size-md)] font-medium">学习记录</div>
+        <span className={`text-[length:var(--font-size-base)] ${MUTED_CLASS}`} data-tm-learning-half-hour-aside="">
           {asideText}
         </span>
       </div>
@@ -81,14 +81,14 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
       <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
         <div className="pt-5 pr-1 flex flex-col" style={{ gap: 4 }}>
           {[':00', ':30'].map((label) => (
-            <div key={label} className="text-[10px] leading-[13px]" style={{ height: HEAT_CELL_SIZE }}>
+            <div key={label} className="text-[length:var(--font-size-xs)] leading-[13px]" style={{ height: HEAT_CELL_SIZE }}>
               {label}
             </div>
           ))}
         </div>
         <div className="min-w-0">
           <div
-            className="mb-1 grid gap-1 text-[10px] text-[var(--color-text-muted)]"
+            className="mb-1 grid gap-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]"
             style={{ gridTemplateColumns: `repeat(24, ${HEAT_CELL_SIZE}px)` }}
           >
             {HOURS.map((hour) => (
@@ -110,7 +110,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+      <div className="mt-4 flex items-center gap-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
         <span>少</span>
         {LEGEND_RATIOS.map((ratio) => (
           <span
@@ -128,7 +128,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
           className="mt-4 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] px-4 py-3"
           data-tm-learning-half-hour-detail=""
         >
-          <div className="flex items-center justify-between gap-3 text-[12px]">
+          <div className="flex items-center justify-between gap-3 text-[length:var(--font-size-base)]">
             <span className="font-medium">{activeBucket.label}</span>
             <span className={MUTED_CLASS}>
               {formatDurationCompact(activeBucket.duration)} · {activeBucket.sessionIds.length} 次
@@ -139,7 +139,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
               {detailSessions.map((session) => {
                 const isRunning = isActive && isToday && currentSessionId === session.id
                 return (
-                  <div key={session.id} className="flex items-center justify-between gap-3 text-[12px]">
+                  <div key={session.id} className="flex items-center justify-between gap-3 text-[length:var(--font-size-base)]">
                     <span>{formatTime(session.startTime)} - {formatTime(session.endTime)}</span>
                     <span className={MUTED_CLASS}>{isRunning ? '进行中' : '已完成'}</span>
                     <span className="font-semibold text-[var(--color-accent)]">
@@ -149,7 +149,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
                 )
               })}
               {activeBucket.sessionIds.length > detailSessions.length ? (
-                <span className={`text-[11px] ${MUTED_CLASS}`}>
+                <span className={`text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>
                   仅显示前 {detailSessions.length} 次
                 </span>
               ) : null}

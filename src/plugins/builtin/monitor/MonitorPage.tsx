@@ -78,7 +78,7 @@ export default function MonitorPage({
 
   return (
     <MonitorHostContext.Provider value={{ logs, performance, plugins, log }}>
-      <div className="flex w-full h-full bg-[var(--color-bg-app)] font-sans text-[13px] text-[var(--color-text-primary)]">
+      <div className="flex w-full h-full bg-[var(--color-bg-app)] font-sans text-[length:var(--font-size-md)] text-[var(--color-text-primary)]">
         <Sidebar />
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           {/* v3 P4 统一控制条：等级 / session / 详细 / 显示采样 / 实时 / 回放，所有视图共用 */}

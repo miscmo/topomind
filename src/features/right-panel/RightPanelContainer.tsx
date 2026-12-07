@@ -238,7 +238,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
       {!maximized && willAutoCollapse && isResizing && (
         <>
           <div className="pointer-events-none absolute right-0 top-0 bottom-0 z-[22] w-[3px] bg-[var(--color-danger)] shadow-[-10px_0_20px_rgba(239,68,68,0.15)] transition-all" />
-          <div className="pointer-events-none absolute right-3 top-3 z-[23] rounded-full border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-1.5 text-[12px] font-medium text-[var(--color-danger)] shadow-[var(--shadow-md)] backdrop-blur-md tm-popover-enter">
+          <div className="pointer-events-none absolute right-3 top-3 z-[23] rounded-full border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-1.5 text-[length:var(--font-size-base)] font-medium text-[var(--color-danger)] shadow-[var(--shadow-md)] backdrop-blur-md tm-popover-enter">
             松开即可折叠
           </div>
         </>

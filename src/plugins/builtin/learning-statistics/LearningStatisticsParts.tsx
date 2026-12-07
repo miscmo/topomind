@@ -127,11 +127,11 @@ export function MetricTile({
 }) {
   return (
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] px-4 py-3">
-      <div className={`text-[11px] ${MUTED_CLASS}`}>{label}</div>
+      <div className={`text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>{label}</div>
       <div className="mt-1.5 text-[19px] leading-none font-semibold text-[var(--color-text-primary)]">
         {value}
       </div>
-      {hint ? <div className={`mt-1.5 text-[11px] ${MUTED_CLASS}`}>{hint}</div> : null}
+      {hint ? <div className={`mt-1.5 text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>{hint}</div> : null}
     </div>
   )
 }
@@ -151,12 +151,12 @@ export function DistributionCard({
 
   return (
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] p-4">
-      <div className="text-[12px] font-medium">{title}</div>
+      <div className="text-[length:var(--font-size-base)] font-medium">{title}</div>
       {displayItems.length > 0 ? (
         <div className="mt-3 flex flex-col gap-3">
           {displayItems.map((item) => (
             <div key={`${title}-${item.key}`}>
-              <div className="flex items-center justify-between gap-2 text-[12px]">
+              <div className="flex items-center justify-between gap-2 text-[length:var(--font-size-base)]">
                 <span className="min-w-0 truncate" title={item.key}>{item.label}</span>
                 <span className={`shrink-0 font-medium ${MUTED_CLASS}`}>
                   {formatDurationCompact(item.duration)}
@@ -172,7 +172,7 @@ export function DistributionCard({
           ))}
         </div>
       ) : (
-        <div className={`mt-3 text-[12px] ${MUTED_CLASS}`}>{emptyText}</div>
+        <div className={`mt-3 text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>{emptyText}</div>
       )}
     </div>
   )

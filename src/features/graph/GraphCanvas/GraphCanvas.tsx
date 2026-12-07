@@ -301,7 +301,7 @@ export default memo(function GraphCanvas({
             <div className="bg-[var(--color-accent)] text-[var(--color-text-inverse)] p-1 rounded-full flex items-center justify-center">
               <PaintRoller className="w-3.5 h-3.5" />
             </div>
-            <span className="text-[13px] font-medium tracking-wide">
+            <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
               {isEdgeFormatPainterActive
                 ? "格式刷已激活，点击连线应用样式。按 Esc 退出"
                 : "格式刷已激活，点击节点应用样式。按 Esc 退出"}
@@ -314,10 +314,10 @@ export default memo(function GraphCanvas({
       {isShiftPressed && state.isMouseOverCanvas && !isFormatPainterActive && !state.isInputFocused
         && !canvasReadOnly && selectedNodeCount === 0 && (
         <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
-          <div className="bg-[var(--color-primary)] text-[var(--color-text-inverse)] p-1 px-2 rounded flex items-center justify-center font-bold text-[12px]">
+          <div className="bg-[var(--color-primary)] text-[var(--color-text-inverse)] p-1 px-2 rounded flex items-center justify-center font-bold text-[length:var(--font-size-base)]">
             Shift
           </div>
-          <span className="text-[13px] font-medium tracking-wide">
+          <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
             按住 Shift 并拖拽鼠标进行多选，多选后可批量移动节点
           </span>
         </div>

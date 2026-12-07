@@ -31,7 +31,7 @@ const TONE_COLORS: Record<string, string> = {
 
 function Placeholder({ text }: { text: string }) {
   return (
-    <div className="flex min-h-6 items-center justify-center rounded border border-dashed border-[var(--color-border)] px-2 py-1 text-center text-[var(--font-size-xs)] leading-4 text-[var(--color-text-muted)]">
+    <div className="flex min-h-6 items-center justify-center rounded border border-dashed border-[var(--color-border)] px-2 py-1 text-center text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-muted)]">
       {text}
     </div>
   )
@@ -80,7 +80,7 @@ function MediaAudio({ src, label, cardPath, visible }: {
   if (state === 'missing' || !url) return <Placeholder text={`资源缺失：${src}`} />
   return (
     <div className="flex flex-col gap-1">
-      {label && <div className="truncate text-[var(--font-size-sm)] text-[var(--color-text-primary)]">{label}</div>}
+      {label && <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]">{label}</div>}
       <audio controls preload="metadata" src={url} className="nodrag nowheel h-8 w-full" />
     </div>
   )
@@ -99,7 +99,7 @@ function MediaVideo({ src, label, poster, cardPath, visible }: {
   if (state === 'missing' || !url) return <Placeholder text={`资源缺失：${src}`} />
   return (
     <div className="flex flex-col gap-1">
-      {label && <div className="truncate text-[var(--font-size-sm)] text-[var(--color-text-primary)]">{label}</div>}
+      {label && <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]">{label}</div>}
       <video
         controls
         preload="metadata"
@@ -138,7 +138,7 @@ export const CardComponentView = memo(function CardComponentView({
     case 'title': {
       const { text } = resolveText(component, cardTitle)
       const level = num(props.level, 1)
-      const sizeClass = level === 1 ? 'text-[var(--font-size-lg)]' : level === 2 ? 'text-[var(--font-size-md)]' : 'text-[var(--font-size-base)]'
+      const sizeClass = level === 1 ? 'text-[length:var(--font-size-lg)]' : level === 2 ? 'text-[length:var(--font-size-md)]' : 'text-[length:var(--font-size-base)]'
       return (
         <div className={`${sizeClass} break-words font-semibold leading-5 text-[var(--color-text-primary)]`}>
           {text || '（空标题）'}
@@ -149,7 +149,7 @@ export const CardComponentView = memo(function CardComponentView({
       const { text } = resolveText(component, cardTitle)
       const isCaption = props.variant === 'caption'
       return (
-        <div className={`whitespace-pre-wrap break-words leading-4 ${isCaption ? 'text-[var(--font-size-xs)] text-[var(--color-text-muted)]' : 'text-[var(--font-size-sm)] text-[var(--color-text-primary)]'}`}>
+        <div className={`whitespace-pre-wrap break-words leading-4 ${isCaption ? 'text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]' : 'text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]'}`}>
           {text || '（空文本）'}
         </div>
       )
@@ -159,7 +159,7 @@ export const CardComponentView = memo(function CardComponentView({
       return (
         <div className="flex flex-wrap gap-1">
           <span
-            className="inline-flex max-w-full items-center truncate rounded-full border px-2 py-0.5 text-[var(--font-size-xs)] leading-4"
+            className="inline-flex max-w-full items-center truncate rounded-full border px-2 py-0.5 text-[length:var(--font-size-xs)] leading-4"
             style={{ color: tone, borderColor: tone }}
           >
             {str(props.text) || '（空徽标）'}
@@ -195,7 +195,7 @@ export const CardComponentView = memo(function CardComponentView({
       if (columns.length === 0) return <Placeholder text="（空表格）" />
       return (
         <div className="nodrag nowheel max-h-40 overflow-auto rounded border border-[var(--color-border)]">
-          <table className="w-full border-collapse text-[var(--font-size-xs)] leading-4 text-[var(--color-text-primary)]">
+          <table className="w-full border-collapse text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-primary)]">
             <thead>
               <tr>
                 {columns.map((column, i) => (
@@ -225,7 +225,7 @@ export const CardComponentView = memo(function CardComponentView({
       const tone = TONE_COLORS[str(props.tone)] ?? TONE_COLORS.accent
       return (
         <div className="flex flex-col gap-1">
-          <div className="flex items-baseline justify-between text-[var(--font-size-xs)] leading-4">
+          <div className="flex items-baseline justify-between text-[length:var(--font-size-xs)] leading-4">
             <span className="truncate text-[var(--color-text-primary)]">{str(props.label)}</span>
             <span className="shrink-0 text-[var(--color-text-muted)]">{Math.round(value)}%</span>
           </div>

@@ -129,14 +129,14 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
 
   return (
     <div
-      className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[10000]`}
+      className={`${modalOverlayBaseClassName} ${modalOverlayEnterClassName} z-[var(--z-dialog)]`}
       onMouseDown={closeDialog}
       onKeyDown={(e) => {
         if (e.key === 'Escape') { e.preventDefault(); closeDialog() }
       }}
     >
       <div
-        className={`w-[460px] max-w-[92vw] bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] shadow-2xl overflow-hidden ${modalPanelEnterClassName}`}
+        className={`tm-dialog tm-dialog--scroll tm-dialog--flush w-[460px] max-w-[92vw] ${modalPanelEnterClassName}`}
         onMouseDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -146,12 +146,12 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
         data-tm-link-document-search={search.isSearching ? 'true' : 'false'}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border-subtle)]">
-          <div id="link-document-dialog-title" className="text-[14px] font-semibold text-[var(--color-text-primary)]">关联已有文档</div>
+          <div id="link-document-dialog-title" className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">关联已有文档</div>
           <button type="button" onClick={closeDialog} className="p-1 rounded hover:bg-[var(--color-bg-muted)] text-[var(--color-text-muted)]" aria-label="关闭">
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="px-4 pt-3 pb-1.5 text-[12px] leading-snug text-[var(--color-text-muted)]">
+        <div className="px-4 pt-3 pb-1.5 text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-muted)]">
           为「{dialog.label}」选择文档，最多 {MAX_LINKED_DOCUMENTS} 篇。按节点树逐层展开，或搜索直达；内容仍保存在原节点下。
         </div>
         <div className="flex items-center px-3 py-2 border-b border-[var(--color-border-subtle)]">
@@ -161,18 +161,18 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
             value={search.query}
             onChange={(e) => search.setQuery(e.target.value)}
             placeholder="搜索文档标题、所属节点或节点内路径…"
-            className="flex-1 bg-transparent border-none outline-none px-2 text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] min-w-0"
+            className="flex-1 bg-transparent border-none outline-none px-2 text-[length:var(--font-size-md)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] min-w-0"
           />
-          <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]" title="按层加载的次数">
+          <span className="shrink-0 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]" title="按层加载的次数">
             {tree.loadCount} 层
           </span>
         </div>
         <div className="max-h-[320px] overflow-y-auto">
           {search.isSearching ? (
             search.loading ? (
-              <div className="py-8 text-center text-[13px] text-[var(--color-text-muted)]">搜索中…</div>
+              <div className="py-8 text-center text-[length:var(--font-size-md)] text-[var(--color-text-muted)]">搜索中…</div>
             ) : search.error ? (
-              <div className="py-8 text-center text-[13px] text-[var(--color-danger)]">搜索失败：{search.error}</div>
+              <div className="py-8 text-center text-[length:var(--font-size-md)] text-[var(--color-danger)]">搜索失败：{search.error}</div>
             ) : search.results.length === 0 ? (
               <EmptyState size="sm" icon={<SearchX className="h-4 w-4" />} title="没有匹配的文档" />
             ) : (
@@ -217,7 +217,7 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
           <div className="border-t border-[var(--color-border-subtle)] px-4 py-1.5">
             <button
               type="button"
-              className="flex w-full items-center gap-1 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
+              className="flex w-full items-center gap-1 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
               onClick={() => setShowSelected((value) => !value)}
             >
               {showSelected ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -231,7 +231,7 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
                     type="button"
                     title="取消选择"
                     onClick={() => toggle(link.docId)}
-                    className="max-w-[180px] truncate rounded border border-[var(--color-border-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                    className="max-w-[180px] truncate rounded border border-[var(--color-border-subtle)] px-1.5 py-0.5 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                   >
                     {link.title} ×
                   </button>
@@ -241,18 +241,18 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
           </div>
         ) : null}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-[var(--color-border-subtle)]">
-          <span className={`text-[12px] ${selected.size > MAX_LINKED_DOCUMENTS ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]'}`}>
+          <span className={`text-[length:var(--font-size-base)] ${selected.size > MAX_LINKED_DOCUMENTS ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]'}`}>
             已选 {selected.size} / {MAX_LINKED_DOCUMENTS}
           </span>
           <div className="flex gap-2">
-            <button type="button" onClick={closeDialog} className="px-3 py-1.5 rounded-md text-[13px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]">
+            <button type="button" onClick={closeDialog} className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]">
               取消
             </button>
             <button
               type="button"
               onClick={() => { void save() }}
               disabled={saving || isBusy || selected.size > MAX_LINKED_DOCUMENTS}
-              className="px-3 py-1.5 rounded-md text-[13px] font-medium bg-[var(--color-accent)] text-[var(--color-text-inverse)] disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] font-medium bg-[var(--color-accent)] text-[var(--color-text-inverse)] disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {saving ? '保存中…' : '保存'}
             </button>

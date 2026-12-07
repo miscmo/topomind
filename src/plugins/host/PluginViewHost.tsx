@@ -165,7 +165,7 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
 
   if (state.status === 'loading') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[13px]">
+      <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[length:var(--font-size-md)]">
         正在加载页面...
       </div>
     )
@@ -179,20 +179,20 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
       <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] px-6">
         <div className="max-w-[520px] text-center space-y-2">
           <div className="text-[15px] font-medium text-[var(--color-text-primary)]">页面加载失败</div>
-          <div className="text-[13px]">viewId: {viewId}</div>
-          {state.pluginId && <div className="text-[13px]">pluginId: {state.pluginId}</div>}
-          {state.pluginState && <div className="text-[13px]">state: {state.pluginState}</div>}
-          {state.errorMessage && <div className="text-[13px]">{state.errorMessage}</div>}
+          <div className="text-[length:var(--font-size-md)]">viewId: {viewId}</div>
+          {state.pluginId && <div className="text-[length:var(--font-size-md)]">pluginId: {state.pluginId}</div>}
+          {state.pluginState && <div className="text-[length:var(--font-size-md)]">state: {state.pluginState}</div>}
+          {state.errorMessage && <div className="text-[length:var(--font-size-md)]">{state.errorMessage}</div>}
           {state.lastErrorMessage &&
             state.lastErrorMessage !== state.errorMessage && (
-              <div className="text-[13px]">lastError: {state.lastErrorMessage}</div>
+              <div className="text-[length:var(--font-size-md)]">lastError: {state.lastErrorMessage}</div>
             )}
-          {failedAtLabel && <div className="text-[13px]">lastFailedAt: {failedAtLabel}</div>}
+          {failedAtLabel && <div className="text-[length:var(--font-size-md)]">lastFailedAt: {failedAtLabel}</div>}
           {canRetry && (
             <div className="pt-2">
               <button
                 type="button"
-                className="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[13px] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
+                className="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-md)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
                 onClick={retryActivation}
               >
                 重试激活插件

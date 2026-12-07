@@ -53,7 +53,7 @@ function StyleSection({ label, hint, children }: { label: string; hint?: string;
   return (
     <section className="border-t border-[var(--color-border-light)] py-3 last:pb-0">
       <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3 className="m-0 text-[var(--font-size-base)] font-medium text-[var(--color-text-primary)]">{label}</h3>
+        <h3 className="m-0 text-[length:var(--font-size-base)] font-medium text-[var(--color-text-primary)]">{label}</h3>
         {hint && <span className={TM_UI.hint}>{hint}</span>}
       </div>
       {children}
@@ -150,8 +150,8 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
           <Palette className="h-3.5 w-3.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[var(--font-size-md)] font-medium text-[var(--color-text-primary)]">文档样式</div>
-          <div className="truncate text-[var(--font-size-sm)] text-[var(--color-text-muted)]">{title || '未命名文档'}</div>
+          <div className="truncate text-[length:var(--font-size-md)] font-medium text-[var(--color-text-primary)]">文档样式</div>
+          <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{title || '未命名文档'}</div>
         </div>
         <button type="button" className={TM_UI.iconButton} onClick={onClose} aria-label="关闭" title="关闭">
           <X className="h-3.5 w-3.5" />
@@ -199,7 +199,7 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
                 : <FileText className="h-4 w-4 text-[var(--color-text-muted)]" />}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[var(--font-size-base)] text-[var(--color-text-primary)]">
+              <div className="truncate text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">
                 {draft.icon ? '自定义表情' : '文档默认图标'}
               </div>
               <div className={TM_UI.hint}>支持中文 / 拼音搜索</div>

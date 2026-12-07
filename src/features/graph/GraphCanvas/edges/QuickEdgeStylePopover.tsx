@@ -70,7 +70,7 @@ function WidthSlider({ value, onCommit }: { value: number; onCommit: (next: numb
         style={{ accentColor: 'var(--color-accent)' }}
         className="h-4 min-w-0 flex-1 cursor-pointer"
       />
-      <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-[var(--color-text-muted)]">
+      <span className="w-8 shrink-0 text-right text-[length:var(--font-size-sm)] tabular-nums text-[var(--color-text-muted)]">
         {draft.toFixed(1)}
       </span>
     </div>
@@ -100,7 +100,7 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
       style={{ pointerEvents: 'all' }}
     >
       <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">线型</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线型</span>
         <SegmentedControl
           size="sm"
           ariaLabel="线型"
@@ -115,7 +115,7 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">线条</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线条</span>
         <SegmentedControl
           size="sm"
           ariaLabel="线条"
@@ -129,12 +129,12 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">线条粗细 (px)</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线条粗细 (px)</span>
         <WidthSlider value={edgeStyle.lineWidth} onCommit={(lineWidth) => onChange({ lineWidth })} />
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">连线颜色</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">连线颜色</span>
         <div className="flex items-center gap-1.5">
           {EDGE_COLOR_PRESETS.map((preset) => {
             const active = currentColor === preset.toLowerCase()

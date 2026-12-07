@@ -612,7 +612,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
 
   return (
     <div id="detail-panel" className="w-full flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--color-surface)] shrink-0 overflow-hidden transition-opacity">
-      <div className="flex-1 flex min-h-0 overflow-hidden p-0 leading-relaxed text-[13px] [&>*]:flex-1 [&>*]:min-h-0 [&>*]:min-w-0">
+      <div className="flex-1 flex min-h-0 overflow-hidden p-0 leading-relaxed text-[length:var(--font-size-md)] [&>*]:flex-1 [&>*]:min-h-0 [&>*]:min-w-0">
         {isActive ? <DocumentWorkspace
           value={draftContent}
           isDirty={isDocumentDirty}
@@ -666,13 +666,13 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
                         </button>
                       )}
                       {childCount > 0 && (
-                        <span className="py-0.5 px-[7px] rounded-lg bg-[var(--color-hover-bg)] text-[10px] text-[var(--color-text-muted)] shrink-0" title="含有子概念">
+                        <span className="py-0.5 px-[7px] rounded-lg bg-[var(--color-hover-bg)] text-[length:var(--font-size-xs)] text-[var(--color-text-muted)] shrink-0" title="含有子概念">
                           {childCount} 子
                         </span>
                       )}
                     </div>
                     {detailView === 'linked' ? (
-                      <div className="flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] min-w-0 truncate" title={`来源：${activeLinked?.sourceLabel || '未知位置'} / ${activeDocumentDisplayName}`}>
+                      <div className="flex items-center gap-1 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] min-w-0 truncate" title={`来源：${activeLinked?.sourceLabel || '未知位置'} / ${activeDocumentDisplayName}`}>
                         <MapPin className="w-3 h-3 shrink-0" />
                         <span className="truncate">来源：{activeLinked?.sourceLabel || '未知位置'} / {activeDocumentDisplayName}</span>
                       </div>

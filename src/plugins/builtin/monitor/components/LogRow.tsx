@@ -28,8 +28,8 @@ export function LogRow({ entry, selected, onClick, keyword }: LogRowProps) {
       }`}
       onClick={onClick}
     >
-      <span className="w-[90px] min-w-[90px] shrink-0 font-mono text-[11px] text-[var(--color-text-muted)]">{formatTimestamp(entry.timestamp ?? '')}</span>
-      <span className="w-[52px] min-w-[52px] shrink-0 text-[10px] font-bold tracking-[0.3px]" style={{ color: levelColor }}>
+      <span className="w-[90px] min-w-[90px] shrink-0 font-mono text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{formatTimestamp(entry.timestamp ?? '')}</span>
+      <span className="w-[52px] min-w-[52px] shrink-0 text-[length:var(--font-size-xs)] font-bold tracking-[0.3px]" style={{ color: levelColor }}>
         {level.padEnd(5)}
       </span>
       <span
@@ -39,9 +39,9 @@ export function LogRow({ entry, selected, onClick, keyword }: LogRowProps) {
       >
         {CATEGORY_SHORT_LABELS[category] ?? category}
       </span>
-      <span className="w-[100px] min-w-[80px] shrink-0 text-[11px] font-medium text-[var(--color-primary)] overflow-hidden text-ellipsis whitespace-nowrap">{highlightText(entry.module || 'Unknown', keyword)}</span>
-      <span className="w-[140px] min-w-[100px] shrink-0 text-[11px] text-[var(--color-accent)] overflow-hidden text-ellipsis whitespace-nowrap">{highlightText(entry.action || '—', keyword)}</span>
-      <span className="flex-1 min-w-0 text-[12px] text-[var(--color-text-primary)] overflow-hidden text-ellipsis whitespace-nowrap" title={entry.message || ''}>{highlightText(entry.label || entry.message || '', keyword)}</span>
+      <span className="w-[100px] min-w-[80px] shrink-0 text-[length:var(--font-size-sm)] font-medium text-[var(--color-primary)] overflow-hidden text-ellipsis whitespace-nowrap">{highlightText(entry.module || 'Unknown', keyword)}</span>
+      <span className="w-[140px] min-w-[100px] shrink-0 text-[length:var(--font-size-sm)] text-[var(--color-accent)] overflow-hidden text-ellipsis whitespace-nowrap">{highlightText(entry.action || '—', keyword)}</span>
+      <span className="flex-1 min-w-0 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] overflow-hidden text-ellipsis whitespace-nowrap" title={entry.message || ''}>{highlightText(entry.label || entry.message || '', keyword)}</span>
     </div>
   )
 }

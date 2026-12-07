@@ -31,11 +31,11 @@ function ToastCard({ item }: { item: ToastItem }) {
     >
       <div className={`mt-0.5 h-full w-1 shrink-0 rounded-full ${style.bar}`} />
       <div className="min-w-0 flex-1">
-        <div className={`text-[13px] font-semibold ${style.label}`}>
+        <div className={`text-[length:var(--font-size-md)] font-semibold ${style.label}`}>
           {LEVEL_LABEL[item.level]}：{item.title}
         </div>
         {item.message && (
-          <div className="mt-1 break-words text-[12px] leading-snug text-[var(--color-text-secondary)]">
+          <div className="mt-1 break-words text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-secondary)]">
             {item.message}
           </div>
         )}
@@ -46,7 +46,7 @@ function ToastCard({ item }: { item: ToastItem }) {
               item.action?.onClick()
               dismiss(item.id)
             }}
-            className="mt-2 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-accent)] transition-colors hover:bg-[var(--color-accent-soft)]"
+            className="mt-2 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-base)] font-medium text-[var(--color-accent)] transition-colors hover:bg-[var(--color-accent-soft)]"
           >
             {item.action.label}
           </button>
@@ -67,13 +67,11 @@ function ToastCard({ item }: { item: ToastItem }) {
 export function Toaster() {
   const toasts = useToastStore((s) => s.toasts)
   return (
-    // Toasts must sit ABOVE every dialog, otherwise e.g. a "deleted" toast is
-    // hidden behind the still-open dialog that triggered it. Existing layers:
-    // ConfirmModal 99999 > KB dialogs 10000 > PromptModal 9999 > BlockNote
-    // popovers 4000/4001 > TabBar dropdown 3002 > titlebar menu 3000.
-    // Keep this above the highest of them.
+    // Toast 必须高于一切对话框，否则「已删除」这类提示会被触发它的对话框盖住。
+    // 层级真源是 tokens.css 的对话框栈（--z-dialog < --z-dialog-nested <
+    // --z-dialog-confirm < --z-toast），这里只引用，不维护第二份排序清单。
     <div
-      className="pointer-events-none fixed z-[100000] flex flex-col gap-2"
+      className="pointer-events-none fixed z-[var(--z-toast)] flex flex-col gap-2"
       style={{
         right: 'calc(var(--window-inner-lining) + 8px)',
         bottom: 'calc(var(--window-inner-lining) + 8px)',

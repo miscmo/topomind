@@ -40,7 +40,7 @@ const CONTAINER_FIT_MAX_HEIGHT = 1200
 
 function ContainerMessage({ text }: { text: string }) {
   return (
-    <div className="flex h-full w-full items-center justify-center px-3 text-center text-[11px] leading-4 text-[var(--color-text-muted)]">
+    <div className="flex h-full w-full items-center justify-center px-3 text-center text-[length:var(--font-size-sm)] leading-4 text-[var(--color-text-muted)]">
       {text}
     </div>
   )

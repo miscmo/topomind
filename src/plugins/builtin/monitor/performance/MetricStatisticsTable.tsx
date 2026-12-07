@@ -2,8 +2,8 @@ import { formatDuration, formatSuccessRate } from '@/shared/observability/perfor
 import type { MetricStatistics } from '@/shared/observability/performanceStatistics'
 import type { PerformanceMetricId } from '@/shared/observability/performanceContract'
 
-const HEAD = 'px-3 py-2 text-left text-[11px] font-semibold text-[var(--color-text-muted)] whitespace-nowrap'
-const CELL = 'px-3 py-2 text-[12px] whitespace-nowrap'
+const HEAD = 'px-3 py-2 text-left text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] whitespace-nowrap'
+const CELL = 'px-3 py-2 text-[length:var(--font-size-base)] whitespace-nowrap'
 
 export function MetricStatisticsTable({
   stats,
@@ -22,10 +22,10 @@ export function MetricStatisticsTable({
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] px-4 py-3">
         <div>
-          <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">指标统计</div>
-          <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">按 P95 降序，点击一行可切换下方趋势图</div>
+          <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">指标统计</div>
+          <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">按 P95 降序，点击一行可切换下方趋势图</div>
         </div>
-        <div className="text-[11px] text-[var(--color-text-muted)]">已接入未采样 {idleCount} 项</div>
+        <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">已接入未采样 {idleCount} 项</div>
       </div>
 
       <div className="overflow-x-auto">
@@ -46,7 +46,7 @@ export function MetricStatisticsTable({
           <tbody>
             {withSamples.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-[12px] text-[var(--color-text-muted)]">
+                <td colSpan={9} className="px-4 py-8 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
                   当前筛选条件下没有样本
                 </td>
               </tr>
@@ -65,7 +65,7 @@ export function MetricStatisticsTable({
                       <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: item.color }} />
                       <span className="font-medium text-[var(--color-text-primary)]">{item.label}</span>
                       {overThreshold && (
-                        <span className="rounded-full px-1.5 py-0.5 text-[10px]" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-warning)' }}>
+                        <span className="rounded-full px-1.5 py-0.5 text-[length:var(--font-size-xs)]" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-warning)' }}>
                           P95 超阈值
                         </span>
                       )}

@@ -147,6 +147,17 @@ export function useSemanticLod(options: UseSemanticLodOptions) {
     // 压力曲线 / 碰撞）。满缩放连拼串都省掉；只有真正缩小时才纳入整份选中集合。
     // selectedNodeId（单个 id）仍进签名：左上角诊断面板的深度 / 类型 / 隐藏阈值
     // 来自同一次计算，选中节点变了必须重算一次，否则面板会停在旧节点上。
+    // 【2026-12-07 LOD 恒 off 短路】lodModeForZoomMode 恒返回 'off'（见
+    // domain/graph/zoomModes.ts），语义缩放在单一普通缩放模式下永不激活。
+    // 此时 buildLodHierarchyKey 必然全量遍历 nodes/edges、却只用来算一个恒定签名：
+    // 拖动节点时 nodes 每帧变化，这份 O(N+E) 哈希遍历是纯浪费（1469 节点 / 2938 边
+    // 规模下每帧多出数千次 String() + 哈希步进）。
+    // off 态下签名退化为常量串：既不读 nodes/edges，也不触发 plan 重算。
+    // 仍保留 selectedNodeId —— 隐藏诊断宿主（CanvasDiagnostics）读的是同一次计算的
+    // 深度 / 类型 / 隐藏阈值，选中节点变了必须重算一次，否则读数会停在旧节点上。
+    if (effectiveLodMode === 'off') {
+      return `off|${configuredProfileId}|${selectedNodeId ?? ''}`
+    }
     const fullZoom = isLodFullZoom(zoom)
     const selectedKey = fullZoom
       ? ''

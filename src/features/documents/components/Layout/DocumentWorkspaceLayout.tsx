@@ -36,7 +36,7 @@ const TOC_PANEL_MAX_WIDTH = 480
 // 目录列表左右 padding（pl-2 + pr-4），测量内容自然宽度时补回。
 const TOC_LIST_PADDING_X = 8 + 16
 // 目录项共用样式：真实按钮与离屏宽度探针必须用同一套字号/缩进/间距，测量才准。
-const TOC_ROW_CLASS = 'flex min-w-0 items-center gap-1.5 text-left text-[12px] leading-[1.5] py-1 px-1.5 rounded-md border-none bg-transparent'
+const TOC_ROW_CLASS = 'flex min-w-0 items-center gap-1.5 text-left text-[length:var(--font-size-base)] leading-[1.5] py-1 px-1.5 rounded-md border-none bg-transparent'
 const TOC_PANEL_MIN_HEIGHT = TOC_RAIL_HEIGHT + TOC_HEADER_HEIGHT
 const TOC_MORPH_MS = 300
 // 标准缓动而非前载的 easeOutQuint：前 1/4 时间只张开约 1/3，才看得出「竖条在长成面板」。
@@ -706,7 +706,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                     }}
                   >
                     <ListTree size={14} strokeWidth={2} aria-hidden="true" />
-                    <span className="text-[10px] font-semibold leading-none tracking-[0.15em]" style={{ writingMode: 'vertical-rl' }}>目录</span>
+                    <span className="text-[length:var(--font-size-xs)] font-semibold leading-none tracking-[0.15em]" style={{ writingMode: 'vertical-rl' }}>目录</span>
                   </button>
 
                   {/* 展开态：内容层与容器左缘同步左移，clip-path 同时裁掉超出容器的右/下部分。
@@ -727,7 +727,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                   >
                     <div
                       data-toc-drag-handle
-                      className={`shrink-0 flex items-center gap-1.5 w-full pl-2 pr-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] border-b border-[var(--color-border-light)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                      className={`shrink-0 flex items-center gap-1.5 w-full pl-2 pr-2 py-1.5 text-[length:var(--font-size-sm)] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] border-b border-[var(--color-border-light)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                       style={{
                         height: TOC_HEADER_HEIGHT,
                         boxSizing: 'border-box',
@@ -749,7 +749,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                         {tocPinned ? <PinOff size={12} aria-hidden="true" /> : <Pin size={12} aria-hidden="true" />}
                       </button>
                       <span className="flex-1 text-center select-none">目录</span>
-                      <span className="shrink-0 text-[10px] font-normal tabular-nums opacity-80">{tocItems.length}</span>
+                      <span className="shrink-0 text-[length:var(--font-size-xs)] font-normal tabular-nums opacity-80">{tocItems.length}</span>
                     </div>
                     <div
                       ref={tocListRef}

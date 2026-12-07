@@ -101,7 +101,7 @@ export const PasteImportDialog = memo(function PasteImportDialog({
       data-tm-paste-import-dialog
     >
       <div
-        className={`flex w-full max-w-[880px] flex-col gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-popover ${modalPanelEnterClassName}`}
+        className={`tm-dialog w-full max-w-[880px] ${modalPanelEnterClassName}`}
         style={{ maxHeight: 'calc(100vh - 80px)' }}
         onClick={(event) => event.stopPropagation()}
         role="dialog"

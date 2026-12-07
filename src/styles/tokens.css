@@ -54,6 +54,15 @@
   --color-border-subtle: #edf1f5;
   --color-border-strong: #cbd5e1;
   --color-hover-bg: #eef2f7;
+  /* 极淡悬停底色：用于卡片内已可点击的小装饰（emoji 等），需要比 --color-hover-bg
+     轻得多，否则会盖过它承载的图形本身。原为 KnowledgeCard 里的
+     hover:bg-black/[0.045] / dark:hover:bg-white/[0.06] 调色板类（2026-12-07 收敛）。
+     三套主题各自取值，深色下用白色叠加而非黑色叠加。 */
+  --color-hover-subtle: rgba(0, 0, 0, 0.045);
+  /* 模态遮罩（11 个对话框共用底板，原 modal.ts 里的 bg-black/40）。
+     三套主题当前同值 = 零视觉变更，只为把它从 Tailwind 调色板类收进 token 体系；
+     深色主题若觉得遮罩不够明显，可在此单独加深而不必改组件。 */
+  --color-overlay: rgba(0, 0, 0, 0.4);
   --color-active-bg: #ffffff;
   --color-selected-bg: var(--tm-brand-selected, rgba(9, 105, 218, 0.08));
   --color-danger: #e74c3c;
@@ -218,7 +227,6 @@
   --z-dropdown: 30;
   --z-modal: 40;
   --z-contextmenu: 50;
-  --z-toast: 60;
   /* 全局导航层：0 < 画布浮层 30 < 导航 40 < 右键菜单 50 < 弹窗 10000 */
   --z-nav-rail: 40;
   /* AI 设置窗口：必须高于右栏文档面板 / 左栏浮层（30），低于 fixed 右键菜单（50）
@@ -255,6 +263,29 @@
      避免把致命错误弹窗盖住。它不是 OS 级置顶窗口，随主窗口最小化而隐藏。 */
   --z-debug-hud: 9000;
   --z-global: 10000;
+
+  /* ===== 对话框栈（2026-12-07 修复层级倒置）=====
+     历史值散落为 z-[9999] / z-[10000] / z-[99999] / z-[100000] 四个魔法数字，
+     且 PromptModal(9999) **低于**业务对话框(10000) —— 知识库设置里点「删除」
+     弹出的输入确认框被父对话框的遮罩与面板整体盖住，用户看不到输入框、
+     也点不到（父对话框的 onClick 只在 e.target === e.currentTarget 时关闭），
+     「删除知识库」这条路径在 UI 上实际走不通。
+     现按「谁可能压在谁上面」排序，四个值各自成为语义 token：
+       dialog          业务对话框（KB / 文档 / 画布共 9 个）
+       dialog-nested   从对话框内再弹出的输入框（PromptModal）
+       dialog-confirm  全局确认（ConfirmModal，可从任意层触发，含对话框内）
+       toast           必须高于一切对话框，否则「已删除」提示会被触发它的对话框盖住
+     新增对话框只允许引用这四个变量，禁止再写 z-[数字]。
+     排序不变量：dialog < dialog-nested < dialog-confirm < toast。 */
+  --z-dialog: 10000;
+  --z-dialog-nested: 10001;
+  --z-dialog-confirm: 10002;
+  --z-toast: 10003;
+  /* 编辑器内浮层（文档链接选择器 / 样式浮层）：portal 到 body，z-index:auto 会被
+     标题栏 / 右栏盖住，所以必须显式抬高。**不参与对话框栈** —— 它们不会从对话框
+     内部弹出，也不该压过 PromptModal / ConfirmModal / Toast；数值与 --z-dialog
+     相同只是因为二者都需要「压过标题栏 chrome」这一档。 */
+  --z-editor-popover: 10000;
 }
 
 html[data-theme='dark'], html.dark {
@@ -286,6 +317,8 @@ html[data-theme='dark'], html.dark {
   --color-border-subtle: #1d2633;
   --color-border-strong: #3a495f;
   --color-hover-bg: #202a37;
+  --color-hover-subtle: rgba(255, 255, 255, 0.06);
+  --color-overlay: rgba(0, 0, 0, 0.4);
   --color-active-bg: #1b2330;
   --color-selected-bg: var(--tm-brand-selected, rgba(77, 158, 255, 0.16));
   --color-danger: #ff7b72;
@@ -359,6 +392,8 @@ html[data-theme='github-light'] {
   --color-border-subtle: #eaeef2;
   --color-border-strong: #afb8c1;
   --color-hover-bg: #f3f4f6;
+  --color-hover-subtle: rgba(0, 0, 0, 0.045);
+  --color-overlay: rgba(0, 0, 0, 0.4);
   --color-active-bg: #eaeef2;
   --color-selected-bg: var(--tm-brand-selected, rgba(9, 105, 218, 0.08));
   --color-danger: #cf222e;

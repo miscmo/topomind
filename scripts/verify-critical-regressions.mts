@@ -7662,7 +7662,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const guiSrc32 = await readSrc32('scripts/verify-linked-documents-gui.mjs')
 
   const delStart32 = crudSrc32.indexOf('const deleteChildNode = async')
-  const delEnd32 = crudSrc32.indexOf('const renameNode = async')
+  // 批量删除是紧随其后的独立 operation；单删契约只切片到它的起点。
+  const batchDelStart32 = crudSrc32.indexOf('const deleteChildNodes = async')
+  const delEnd32 = batchDelStart32 > delStart32 ? batchDelStart32 : crudSrc32.indexOf('const renameNode = async')
   assert.ok(delStart32 > 0 && delEnd32 > delStart32,
     '【删除节点丝滑】必须存在独立的删除节点实现')
   const delSrc32 = crudSrc32.slice(delStart32, delEnd32)
@@ -7681,6 +7683,21 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【删除节点丝滑】落盘只走后台 debounced 保存，与后续编辑按房间 key 合并')
   assert.ok(!delSrc32.includes('.map('),
     '【删除节点丝滑】不得再全量 map 一遍节点清选中')
+  // 【多选批量删除】与单删同源，但整批只更新一次 store / 暂停一次撤销历史 / 落盘一次。
+  const batchDelEnd32 = crudSrc32.indexOf('const renameNode = async')
+  assert.ok(batchDelStart32 > 0 && batchDelEnd32 > batchDelStart32,
+    '【批量删除】必须存在独立的整批删除实现')
+  const batchDelSrc32 = crudSrc32.slice(batchDelStart32, batchDelEnd32)
+  assert.ok(!batchDelSrc32.includes('loadRoom(') && !batchDelSrc32.includes('saveNow('),
+    '【批量删除】不得整房间重载 / 同步全量写盘')
+  assert.ok(batchDelSrc32.includes('current.removeNodes(deletedIds)')
+    && batchDelSrc32.includes('current.removeEdgesByNodeIds(deletedIds)'),
+    '【批量删除】整批只调一次 store 原语删节点与关联边')
+  assert.ok(batchDelSrc32.includes('temporal.pause()') && batchDelSrc32.includes('temporal.resume()')
+    && (batchDelSrc32.match(/temporal\.pause\(\)/g) || []).length === 1,
+    '【批量删除】整批只暂停一次 undo 历史')
+  assert.ok(batchDelSrc32.includes('void saveLater(currentRoomPath)'),
+    '【批量删除】整批只走一次后台 debounced 保存')
   assert.ok(!cardSvcSrc32.includes('nodesById.delete') && !cardSvcSrc32.includes('edgesById.delete')
     && !appIndexSrc32.includes('deleteCardNodeAndPruneGraph'),
     '【删除节点丝滑】应用层不得保留绕过 zustand set 的 Map 直改副作用')

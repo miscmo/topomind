@@ -32,14 +32,14 @@ import { HOST_VIEW_IDS } from '@/features/layout/NavRail/navModel'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 const SECTION = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
-const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[14px] font-medium text-[var(--color-text-primary)]'
-const SECTION_HINT = 'mb-4 text-[12px] leading-relaxed text-[var(--color-text-muted)]'
+const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]'
+const SECTION_HINT = 'mb-4 text-[length:var(--font-size-base)] leading-relaxed text-[var(--color-text-muted)]'
 const ROW = 'flex items-center justify-between gap-4 border-b border-[var(--color-border-light)] py-3 last:border-b-0'
-const LABEL = 'text-[13px] text-[var(--color-text-primary)]'
-const DESC = 'mt-0.5 text-[11px] text-[var(--color-text-muted)]'
-const BTN = 'h-8 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[12px] text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)]'
+const LABEL = 'text-[length:var(--font-size-md)] text-[var(--color-text-primary)]'
+const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]'
+const BTN = 'h-8 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)]'
 const SEG_BTN = (active: boolean) =>
-  `h-8 rounded-md border px-3 text-[12px] cursor-pointer transition-colors ${active
+  `h-8 rounded-md border px-3 text-[length:var(--font-size-base)] cursor-pointer transition-colors ${active
     ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
     : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]'}`
 
@@ -55,7 +55,7 @@ export default memo(function SettingsPage() {
       <div className="mx-auto w-full max-w-[720px]">
         <div className="mb-6">
           <h1 className="text-[22px] font-semibold tracking-tight text-[var(--color-text-primary)]">设置</h1>
-          <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">导航、外观与工作区偏好 · 修改后立即生效并自动保存</p>
+          <p className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">导航、外观与工作区偏好 · 修改后立即生效并自动保存</p>
         </div>
 
         <div className={SECTION}>
@@ -177,7 +177,7 @@ export default memo(function SettingsPage() {
 
         <div className={`${SECTION} mt-4`}>
           <h2 className={SECTION_TITLE}><Book className="h-4 w-4 text-[var(--color-accent)]" />快捷键</h2>
-          <div className="grid grid-cols-[1fr_auto] gap-y-2 text-[12px]">
+          <div className="grid grid-cols-[1fr_auto] gap-y-2 text-[length:var(--font-size-base)]">
             {[
               ['Ctrl + 1 … 9', '直达导航项（首页 / 插件视图 / 设置 / 账户）'],
               ['Alt + 1 … 9', '直达第 N 个知识库标签'],
@@ -192,7 +192,7 @@ export default memo(function SettingsPage() {
 
         <div className={`${SECTION} mt-4`}>
           <h2 className={SECTION_TITLE}><ExternalLink className="h-4 w-4 text-[var(--color-accent)]" />关于</h2>
-          <div className="flex items-center justify-between text-[12px] text-[var(--color-text-secondary)]">
+          <div className="flex items-center justify-between text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
             <span>TopoMind · 可漫游拓扑知识大脑</span>
             <span className="tabular-nums">v5.2.1</span>
           </div>
@@ -302,7 +302,7 @@ function AccentColorControl() {
 function FragmentRow({ shortcut, description }: { shortcut: string; description: string }) {
   return (
     <>
-      <span className="font-mono text-[11px] text-[var(--color-accent)]">{shortcut}</span>
+      <span className="font-mono text-[length:var(--font-size-sm)] text-[var(--color-accent)]">{shortcut}</span>
       <span className="pl-4 text-[var(--color-text-secondary)]">{description}</span>
     </>
   )

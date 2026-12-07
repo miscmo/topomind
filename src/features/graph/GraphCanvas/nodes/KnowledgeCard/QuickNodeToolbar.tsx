@@ -210,7 +210,7 @@ function QuickNodeToolbar({
         }}
       >
         <Type className="mr-1 h-3.5 w-3.5" strokeWidth={2.5} />
-        <span className="text-[13px] font-medium min-w-[16px] text-center tracking-tight">{fontSize}</span>
+        <span className="text-[length:var(--font-size-md)] font-medium min-w-[16px] text-center tracking-tight">{fontSize}</span>
         <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-50" strokeWidth={2.5} />
         {isFontSizeMenuOpen && (
           <div className="absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 min-w-[90px] p-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] z-[70] flex flex-col gap-0.5 tm-fade-enter">
@@ -219,7 +219,7 @@ function QuickNodeToolbar({
                 key={size}
                 type="button"
                 className={cn(
-                  "flex items-center justify-between w-full h-7 px-2 border-none rounded-md cursor-pointer text-left text-[13px] font-medium transition-colors outline-none",
+                  "flex items-center justify-between w-full h-7 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none",
                   fontSize === size 
                     ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)]" 
                     : "bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)]"
@@ -231,7 +231,7 @@ function QuickNodeToolbar({
                 }}
               >
                 <span>{size}px</span>
-                {fontSize === size && <span className="text-[var(--color-accent)] text-[11px]">✓</span>}
+                {fontSize === size && <span className="text-[var(--color-accent)] text-[length:var(--font-size-sm)]">✓</span>}
               </button>
             ))}
           </div>

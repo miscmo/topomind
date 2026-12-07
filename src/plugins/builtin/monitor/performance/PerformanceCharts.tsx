@@ -14,8 +14,8 @@ const PANEL = 'rounded-xl border border-[var(--color-border-subtle)] bg-[var(--c
 function PanelTitle({ title, hint }: { title: string; hint: string }) {
   return (
     <div>
-      <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">{title}</div>
-      <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">{hint}</div>
+      <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">{title}</div>
+      <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">{hint}</div>
     </div>
   )
 }
@@ -58,7 +58,7 @@ export function DistributionChart({ stats }: { stats: MetricStatistics[] }) {
         <text x="2" y="22" fontSize="4" style={{ fill: 'var(--color-text-muted)' }}>{formatDuration(maxValue)}</text>
         <text x="2" y="66" fontSize="4" style={{ fill: 'var(--color-text-muted)' }}>0</text>
       </svg>
-      <div className="mt-3 flex items-center gap-4 text-[11px] text-[var(--color-text-muted)]">
+      <div className="mt-3 flex items-center gap-4 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
         <span className="inline-flex items-center gap-1">
           <span className="h-2.5 w-2.5 rounded-sm" style={{ background: 'color-mix(in srgb, var(--color-accent) 55%, transparent)' }} /> P50
         </span>
@@ -90,7 +90,7 @@ export function TimeBucketChart({ buckets }: { buckets: TimeBucket[] }) {
     <div className={PANEL}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <PanelTitle title="时间分布" hint="柱为样本量，折线为该时段 P95；空桶表示这段没有操作" />
-        <div className="text-[11px] text-[var(--color-text-muted)]">{first} - {last}</div>
+        <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{first} - {last}</div>
       </div>
       <svg viewBox="0 0 100 78" className="mt-4 h-[190px] w-full" role="img" aria-label="样本量与 P95 的时间分布">
         <line x1="8" y1="64" x2="98" y2="64" style={{ stroke: 'var(--color-border-subtle)' }} strokeWidth="1" />
@@ -117,7 +117,7 @@ export function TimeBucketChart({ buckets }: { buckets: TimeBucket[] }) {
         <text x="2" y="20" fontSize="4" style={{ fill: 'var(--color-text-muted)' }}>{formatDuration(maxP95)}</text>
         <text x="2" y="66" fontSize="4" style={{ fill: 'var(--color-text-muted)' }}>0</text>
       </svg>
-      <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-[var(--color-text-muted)]">
+      <div className="mt-3 flex flex-wrap items-center gap-4 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
         <span>峰值样本 {maxCount} 条/桶</span>
         <span className="inline-flex items-center gap-1">
           <span className="h-2.5 w-2.5 rounded-sm" style={{ background: 'var(--color-warning)' }} /> P95
@@ -158,7 +158,7 @@ export function TrendChart({
     <div className={PANEL}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <PanelTitle title="最近样本趋势" hint={`展示最近 ${chartSamples.length} 个样本的耗时波动`} />
-        <div className="text-right text-[11px] text-[var(--color-text-muted)]">
+        <div className="text-right text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
           <div>峰值 {formatDuration(maxDuration)}</div>
           <div>{formatCompactDateTime(chartSamples[0].timestamp)} - {formatCompactDateTime(chartSamples[chartSamples.length - 1].timestamp)}</div>
         </div>
@@ -183,7 +183,7 @@ export function TrendChart({
         <text x="3" y="20" fontSize="4" style={{ fill: 'var(--color-text-muted)' }}>{formatDuration(maxDuration)}</text>
         <text x="3" y="90" fontSize="4" style={{ fill: 'var(--color-text-muted)' }}>0</text>
       </svg>
-      <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+      <div className="mt-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
         圆点为单次采样，<span style={{ color: 'var(--color-danger)' }}>红色</span>表示失败；虚线为该指标阈值
       </div>
     </div>
@@ -211,14 +211,14 @@ export function ActiveMetricSummary({ stat }: { stat: MetricStatistics | null })
     <div className={PANEL}>
       <div className="flex items-center gap-2">
         <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: stat.color }} />
-        <span className="text-[14px] font-semibold text-[var(--color-text-primary)]">{stat.label}</span>
+        <span className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">{stat.label}</span>
       </div>
-      <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">{stat.description || stat.categoryLabel}</div>
+      <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">{stat.description || stat.categoryLabel}</div>
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {cells.map((cell) => (
           <div key={cell.label} className="rounded-lg bg-[var(--color-bg-muted)] px-3 py-2.5">
-            <div className="text-[11px] text-[var(--color-text-muted)]">{cell.label}</div>
-            <div className="mt-1 text-[16px] font-semibold text-[var(--color-text-primary)]">{cell.value}</div>
+            <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{cell.label}</div>
+            <div className="mt-1 text-[length:var(--font-size-xl)] font-semibold text-[var(--color-text-primary)]">{cell.value}</div>
           </div>
         ))}
       </div>

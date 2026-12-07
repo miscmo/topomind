@@ -331,6 +331,61 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     }
   }
 
+  /**
+   * 多选批量删除：与 deleteChildNode 热路径同源，但把 N 次 store 更新 / temporal.pause /
+   * saveLater 收敛成各一次。目录删除仍是「每个节点自己的目录 rename 进回收站」的局部 IO，
+   * 并发跑在主进程的同步 handler 里，互不干扰。
+   *
+   * 部分失败时只从内存移除真正进回收站的节点，返回成功 id 列表供上层提示，
+   * 绝不把「目录还在、内存里没了」这种不一致扩散成整批成功。
+   */
+  const deleteChildNodes = async (nodeIds: readonly string[]): Promise<string[]> => {
+    const store = storeApi.getState()
+    const ids = [...new Set(nodeIds)].filter((id) => store.nodesMap.has(id))
+    if (ids.length === 0) return []
+    const currentRoomPath = getActiveGraphSession().roomPath || getActiveGraphSession().kbPath || ''
+    const span = startCanvasSpan(storeApi, {
+      operation: CANVAS_OPERATIONS.deleteBatch,
+      roomPath: currentRoomPath,
+      affectedCount: ids.length,
+    })
+    const results = await Promise.all(ids.map(async (nodeId) => {
+      const cardPath = resolveRoomChildRef(currentRoomPath, nodeId)
+      try {
+        await storage.deleteCard(cardPath, store.nodesMap.get(nodeId)?.data.label ?? nodeId)
+        logAction('node.delete', 'graphOperations', {
+          nodeId, path: cardPath, strategy: 'optimistic-batch',
+        })
+        return nodeId
+      } catch (e) {
+        logger.catch('graphOperations', 'deleteChildNodes', e)
+        return null
+      }
+    }))
+    const deletedIds = results.filter((id): id is string => id !== null)
+    if (deletedIds.length === 0) {
+      span.fail(new Error('批量删除：全部目录删除失败'), { requested: ids.length })
+      return []
+    }
+    // 与单删一致：目录已进回收站，撤销会造出空壳节点，因此这段不进 undo 历史。
+    const temporal = storeApi.temporal.getState()
+    temporal.pause()
+    try {
+      const current = storeApi.getState()
+      current.removeNodes(deletedIds)
+      current.removeEdgesByNodeIds(deletedIds)
+    } finally {
+      temporal.resume()
+    }
+    if (currentRoomPath) {
+      void saveLater(currentRoomPath).catch((cause) => {
+        logger.catch('graphOperations', 'deleteChildNodes:saveLater', cause)
+      })
+    }
+    span.end({ deleted: deletedIds.length, requested: ids.length })
+    return deletedIds
+  }
+
   const renameNode = async (nodeId: string, newName: string): Promise<boolean> => {
     const dirPath = getActiveGraphSession().roomPath
     const currentRoomPath = dirPath || getActiveGraphSession().kbPath || ''
@@ -441,6 +496,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
   return {
     createChildNode,
     deleteChildNode,
+    deleteChildNodes,
     renameNode,
     updateNodeStyle,
     updateNodesStyle,

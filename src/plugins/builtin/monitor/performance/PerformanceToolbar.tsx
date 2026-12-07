@@ -32,7 +32,7 @@ interface PerformanceToolbarProps {
   onExport: () => void
 }
 
-const INPUT_CLASS = 'h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[12px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]'
+const INPUT_CLASS = 'h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]'
 
 export function PerformanceToolbar({
   filters, onFiltersChange, onReset, onRefresh, streaming, onStreamingChange,
@@ -49,13 +49,13 @@ export function PerformanceToolbar({
     <div className="shrink-0 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-5 py-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[18px] font-semibold text-[var(--color-text-primary)]">性能监控</h1>
-          <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">
+          <h1 className="text-[length:var(--font-size-2xl)] font-semibold text-[var(--color-text-primary)]">性能监控</h1>
+          <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
             已接入 {metricCount} 项指标 · {selectedDate ? `日志日期 ${selectedDate}` : '全部日志日期'}
             {' · '}同期错误日志 {errorCount} 条
           </div>
         </div>
-        <div className="text-[12px] text-[var(--color-text-secondary)]">
+        <div className="text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
           显示 <span className="font-semibold text-[var(--color-text-primary)]">{sampleCount}</span> / {totalCount} 条样本
         </div>
       </div>
@@ -117,7 +117,7 @@ export function PerformanceToolbar({
                 key={category}
                 type="button"
                 onClick={() => toggleCategory(category)}
-                className="h-7 rounded-md border px-2 text-[11px] font-medium transition-colors duration-75"
+                className="h-7 rounded-md border px-2 text-[length:var(--font-size-sm)] font-medium transition-colors duration-75"
                 style={{
                   borderColor: active ? color : 'var(--color-border)',
                   background: active ? `color-mix(in srgb, ${color} 14%, var(--color-surface))` : 'var(--color-surface)',
@@ -152,7 +152,7 @@ export function PerformanceToolbar({
           )}
         </div>
 
-        <label className="flex shrink-0 items-center gap-1 text-[12px] text-[var(--color-text-muted)] [&>input]:accent-[var(--color-primary)]">
+        <label className="flex shrink-0 items-center gap-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)] [&>input]:accent-[var(--color-primary)]">
           <input
             type="checkbox"
             checked={streaming}
@@ -178,7 +178,7 @@ export function PerformanceToolbar({
         </button>
         <button
           type="button"
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-50"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-50"
           onClick={onExport}
           disabled={totalCount === 0}
           title={`导出当前日期全部 ${totalCount} 条样本（JSON，可直接用于 perf:calibrate --input）`}

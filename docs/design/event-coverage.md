@@ -113,7 +113,7 @@
 | `kb.trash_restore` | 回收站恢复 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/TrashDialog/model/useTrashDialogModel.ts` |
 | `kb.trash_clear` | 回收站清空 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/TrashDialog/model/useTrashDialogModel.ts` |
 | `node.create` | 创建节点 | intent | per-interaction | 1 | 已接入 | 17（多入口需核对） | 13 处：`src/core/log-backend.ts`、`src/core/logger.ts`、`src/features/ai-agent/config/agentTemplates.ts` … |
-| `node.delete` | 删除节点 | intent | per-interaction | 1 | 已接入 | 4（多入口需核对） | 4 处：`src/features/ai-agent/config/toolCatalog.ts`、`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/hooks/useGraph/nodeCrudOperations.ts` … |
+| `node.delete` | 删除节点 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 4 处：`src/features/ai-agent/config/toolCatalog.ts`、`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/hooks/useGraph/nodeCrudOperations.ts` … |
 | `node.rename` | 重命名节点 | intent | per-interaction | 1 | 已接入 | 15（多入口需核对） | 8 处：`src/features/ai-agent/config/toolCatalog.ts`、`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts` … |
 | `node.select` | 选中节点 | state | per-state-change | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/selectionOperations.ts`、`src/hooks/useGraph/selectionSubtreeOperations.ts` |
 | `node.enter` | 进入节点 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |

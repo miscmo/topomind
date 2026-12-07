@@ -18,7 +18,7 @@ import { useCardAssetUrl } from '../cardspec/useCardAssetUrl'
 
 function EditorMessage({ text }: { text: string }) {
   return (
-    <div className="flex h-full w-full items-center justify-center px-4 text-center text-[var(--font-size-sm)] text-[var(--color-text-muted)]">
+    <div className="flex h-full w-full items-center justify-center px-4 text-center text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
       {text}
     </div>
   )
@@ -63,11 +63,11 @@ export const ImageContainerEditor = memo(function ImageContainerEditor({
   return (
     <div className="flex h-full w-full flex-col" data-tm-image-editor="true">
       <div className="flex shrink-0 items-center gap-3 border-b border-[var(--color-border)] px-4 py-2">
-        <span className="min-w-0 flex-1 truncate text-[var(--font-size-sm)] text-[var(--color-text-secondary)]">
+        <span className="min-w-0 flex-1 truncate text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]">
           {fileName}
         </span>
         {error && (
-          <span className="shrink-0 text-[var(--font-size-sm)] text-[var(--color-danger)]">{error}</span>
+          <span className="shrink-0 text-[length:var(--font-size-sm)] text-[var(--color-danger)]">{error}</span>
         )}
         <button
           type="button"
@@ -81,7 +81,7 @@ export const ImageContainerEditor = memo(function ImageContainerEditor({
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[var(--color-bg-muted)] p-4">
         {!src ? (
-          <div className="flex flex-col items-center gap-3 text-[var(--font-size-sm)] text-[var(--color-text-muted)]">
+          <div className="flex flex-col items-center gap-3 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
             <ImageIcon className="h-10 w-10" aria-hidden="true" />
             <span>尚未选择图片 · 点右上角「选择图片…」导入本地文件</span>
           </div>

@@ -56,7 +56,7 @@ function PreviewPlaceholder({
       style={backgroundColor ? { backgroundColor } : undefined}
     >
       {/* 占位文案加半透明底衬：用户把画布背景设成深色时，提示文字仍要看得清。 */}
-      <span className="rounded bg-[color:color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-2 py-1 text-[11px] leading-4 text-[var(--color-text-muted)]">
+      <span className="rounded bg-[color:color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-2 py-1 text-[length:var(--font-size-sm)] leading-4 text-[var(--color-text-muted)]">
         {text}
       </span>
     </div>

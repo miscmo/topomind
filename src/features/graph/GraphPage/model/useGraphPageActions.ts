@@ -68,6 +68,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     handleNewImageContainerChild,
     handleEnterNode,
     handleDelete,
+    handleDeleteSelection,
     handleEdgeDelete,
     handleEdgeStyle,
   } = useNodeActions({ graph })
@@ -327,6 +328,8 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
         graph.selectSubtree([nodeId])
       },
       onDelete: handleDelete,
+      // 批量删除同样用打开菜单时冻结的 selectedIds，不回读 store。
+      onDeleteSelection: () => handleDeleteSelection(contextMenu.selectedIds),
       onEdgeDelete: handleEdgeDelete,
       onEdgeStyle: handleEdgeStyle,
       onAddEmoji: (nodeId: string, position: { x: number, y: number }) => {
@@ -335,7 +338,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
           document.dispatchEvent(new CustomEvent('topomind:add-emoji', { detail: { nodeId, position } }))
         }, 50)
       },
-      // 三个批量入口一律使用打开菜单时冻结的 selectedIds，不回读 store。
+      // 批量入口一律使用打开菜单时冻结的 selectedIds，不回读 store。
       onMoveToRoom: (nodeId: string) => openMoveToRoom(nodeId, contextMenu.selectedIds),
       onMoveSelectionToRoom: () => openMoveIdsToRoom(contextMenu.selectedIds),
       onClearSelection: () => graph.deselectNode(),

@@ -42,6 +42,8 @@ function matchKeyCombo(event: KeyboardEvent, combo: string) {
   return eventKey === key || eventCode === key
 }
 
+const consumedEscapeEvents = new WeakSet<KeyboardEvent>()
+
 /**
  * 统一的快捷键管理 Hook
  * 支持全局快捷键和局部（Scope）快捷键
@@ -88,10 +90,21 @@ export function useShortcut(
         }
       }
 
+      // 【2026-12-07 Escape 单次消费】Escape 是唯一被多个浮层同时监听的键：
+      // 标题栏应用菜单与 TabBar 溢出菜单 / 「+」浮窗都是 scope='global'（window
+      // 捕获阶段），画布的格式刷 + 节点搜索是 scope='canvas'（冒泡阶段）。
+      // 捕获与冒泡两个阶段都会执行，同一阶段内多个 global handler 的执行顺序
+      // 取决于注册顺序 —— 用户按一次 Esc 可能同时关掉两层浮层。
+      // 这里用事件对象本身做消费标记：一次 keydown 只被第一个命中的 handler 处理。
+      // 顺序契约：global（捕获）先于 canvas（冒泡）；同阶段内按 hook 挂载顺序。
+      // 新增 Escape 消费者时无需自证「不会和别人同时开着」，由本机制兜住。
+      if (event.key === 'Escape' && consumedEscapeEvents.has(event)) return
+
       const isMatch = keysRef.current.some((combo) => matchKeyCombo(event, combo))
       if (isMatch) {
         if (preventDefault) event.preventDefault()
         if (stopPropagation) event.stopPropagation()
+        if (event.key === 'Escape') consumedEscapeEvents.add(event)
         callbackRef.current(event)
       }
     }

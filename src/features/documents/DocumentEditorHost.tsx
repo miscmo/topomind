@@ -109,8 +109,8 @@ export function DocumentEditorHost({
                       key={type}
                       type="button"
                       className={index === 0
-                        ? 'h-8 px-3 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] text-[12px] font-semibold cursor-pointer disabled:opacity-50'
-                        : 'h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] text-[12px] font-semibold cursor-pointer disabled:opacity-50 hover:bg-[var(--color-hover-bg)]'}
+                        ? 'h-8 px-3 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] text-[length:var(--font-size-base)] font-semibold cursor-pointer disabled:opacity-50'
+                        : 'h-8 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] text-[length:var(--font-size-base)] font-semibold cursor-pointer disabled:opacity-50 hover:bg-[var(--color-hover-bg)]'}
                       onClick={() => {
                         let initialValue = definition.defaultTitle
                         if (topoDocuments.length === 0 && nodeId) {
@@ -142,13 +142,13 @@ export function DocumentEditorHost({
   const adapter = getDocumentEditorAdapter(activeTopoDocument.type)
   const loadingContent = (
     <div className="h-full min-h-0 flex items-center justify-center bg-[var(--color-surface)] p-6">
-      <div className="text-[13px] text-[var(--color-text-muted)]">正在加载文档内容...</div>
+      <div className="text-[length:var(--font-size-md)] text-[var(--color-text-muted)]">正在加载文档内容...</div>
     </div>
   )
   const retiredContent = (
     <div className="h-full min-h-0 flex flex-col items-center justify-center gap-2 bg-[var(--color-surface)] p-6 text-center">
-      <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">该文档类型已下线或仅属于画布容器</div>
-      <div className="max-w-[420px] text-[12px] leading-5 text-[var(--color-text-muted)]">
+      <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">该文档类型已下线或仅属于画布容器</div>
+      <div className="max-w-[420px] text-[length:var(--font-size-base)] leading-5 text-[var(--color-text-muted)]">
         文件仍保留在节点目录中，未被删除或转换；右栏不再提供编辑与重建入口。
       </div>
     </div>

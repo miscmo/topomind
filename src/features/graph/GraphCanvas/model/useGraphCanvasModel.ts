@@ -426,17 +426,25 @@ export function useGraphCanvasModel({
     logAction('ui.shortcut', 'GraphCanvas', { source: 'redo' })
   }, { scope: 'canvas', preventDefault: true })
 
-  useShortcut(['Enter', 'NumpadEnter', 'Tab'], (event) => {
+  // 【2026-12-07 Tab 不再劫持焦点导航】原来这里是 ['Enter', 'NumpadEnter', 'Tab']：
+  // 选中任一节点后（xyflow nodesFocusable 会把焦点移进节点），Tab 被无条件
+  // preventDefault 变成「右侧建兄弟节点」，画布内的键盘焦点导航被整个切断 ——
+  // 用户无法用 Tab 走到 QuickNodeToolbar / resize 控件 / 连线手柄，也无法用
+  // Shift+Tab 退回去。
+  // 现在「右侧建兄弟节点」改到 Alt+Enter，Tab 交还给浏览器。
+  // 选 Alt 的理由：Ctrl+Tab 已被右栏显隐占用、Shift+Tab 是反向焦点导航、
+  // Alt+Tab 属操作系统；Alt 在画布键盘层无其它占用（TabBar 的 Alt+1..9 是数字键）。
+  useShortcut(['Enter', 'NumpadEnter', 'Alt+Enter'], (event) => {
     if (activeTabId !== tabId) return
     // 快捷键新建节点 + 自动连线属于编辑，只读期不落盘（底层闸门也会拦，这里省掉确认框）。
     if (isCanvasReadOnly(tabId)) return
-    const isTab = event.key === 'Tab'
+    const isSibling = event.altKey
 
     const selectedNode = nodes.find((node) => node.selected)
     if (!selectedNode) return
 
     const rect = getNodeRect(selectedNode as Node)
-    const position = isTab
+    const position = isSibling
       ? {
           x: rect.x + rect.width + KEYBOARD_NEW_NODE_HORIZONTAL_GAP,
           y: rect.y,
@@ -449,12 +457,12 @@ export function useGraphCanvasModel({
     event.preventDefault()
     void (async () => {
       logAction('node.create', 'GraphCanvas', {
-        source: isTab ? 'tab-create-right-sibling' : 'enter-below-selected-node',
+        source: isSibling ? 'alt-enter-create-right-sibling' : 'enter-below-selected-node',
         selectedNodeId: selectedNode.id,
         position,
       })
       const newNodeId = await graph.createChildNode('新节点', undefined, position, { editTitle: true })
-      if (isTab && newNodeId) {
+      if (isSibling && newNodeId) {
         await graph.createEdge(selectedNode.id, newNodeId)
       }
     })()

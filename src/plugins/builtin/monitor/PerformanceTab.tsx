@@ -158,7 +158,7 @@ export default function PerformanceTab() {
         ) : (
           <>
             {filteredSamples.length === 0 && (
-              <div className="rounded-lg border px-4 py-3 text-[12px]"
+              <div className="rounded-lg border px-4 py-3 text-[length:var(--font-size-base)]"
                 style={{ borderColor: 'var(--color-warning-border)', background: 'var(--color-warning-soft)', color: 'var(--color-warning)' }}>
                 当前筛选条件下没有样本，可放宽时间范围或重置筛选。
               </div>

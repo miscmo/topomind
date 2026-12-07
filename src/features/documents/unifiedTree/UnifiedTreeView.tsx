@@ -73,13 +73,13 @@ export const UnifiedTreeView = memo(function UnifiedTreeView({
       data-tm-unified-tree-mode={mode}
     >
       {loadingRoot ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-[var(--color-text-muted)]">
+        <div className="flex items-center justify-center gap-2 py-8 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> 加载中…
         </div>
       ) : error ? (
-        <div className="px-3 py-6 text-center text-[12px] text-[var(--color-danger)]">加载失败：{error}</div>
+        <div className="px-3 py-6 text-center text-[length:var(--font-size-base)] text-[var(--color-danger)]">加载失败：{error}</div>
       ) : rows.length === 0 ? (
-        <div className="px-3 py-6 text-center text-[12px] text-[var(--color-text-muted)]">{emptyText}</div>
+        <div className="px-3 py-6 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">{emptyText}</div>
       ) : (
         rows.map((row, index) => {
           const { node } = row
@@ -135,11 +135,11 @@ export const UnifiedTreeView = memo(function UnifiedTreeView({
                 >
                   <NodeIcon node={node} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12px] text-[var(--color-text-primary)]">{node.label}</span>
-                    <span className="block truncate text-[11px] text-[var(--color-text-muted)]">
+                    <span className="block truncate text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">{node.label}</span>
+                    <span className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
                       {node.origin ? (
                         <span
-                          className={`mr-1.5 rounded px-1 py-[1px] text-[10px] ${
+                          className={`mr-1.5 rounded px-1 py-[1px] text-[length:var(--font-size-xs)] ${
                             node.origin === 'subordinate'
                               ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                               : 'bg-[var(--color-hover-bg)] text-[var(--color-text-secondary)]'
@@ -150,7 +150,7 @@ export const UnifiedTreeView = memo(function UnifiedTreeView({
                     </span>
                     {node.candidate?.documentPathLabel ? (
                       <span
-                        className="block truncate text-[11px] text-[var(--color-text-secondary)]"
+                        className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]"
                         title={`节点内文档路径：${node.candidate.documentPathLabel}`}
                         {...{ [pathLabelAttribute]: '' }}
                       >
@@ -164,7 +164,7 @@ export const UnifiedTreeView = memo(function UnifiedTreeView({
                 </button>
               </div>
               {row.expanded && row.loading ? (
-                <div className="py-1 pl-8 text-[11px] text-[var(--color-text-muted)]">加载中…</div>
+                <div className="py-1 pl-8 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">加载中…</div>
               ) : null}
             </div>
           )

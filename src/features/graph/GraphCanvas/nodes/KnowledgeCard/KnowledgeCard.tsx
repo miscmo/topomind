@@ -464,7 +464,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
                     {emojis.map((emoji, index) => (
                       <div 
                         key={`${index}-${emoji}`}
-                        className="inline-flex items-center justify-center cursor-pointer rounded-md px-[2px] transition-colors leading-none hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
+                        className="inline-flex items-center justify-center cursor-pointer rounded-md px-[2px] transition-colors leading-none hover:bg-[var(--color-hover-subtle)]"
                         style={{ fontSize: '1.08em', lineHeight: 1, transform: 'translateY(0.02em)' }}
                         onClick={(e) => {
                           e.stopPropagation()

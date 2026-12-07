@@ -107,7 +107,7 @@ function CompactRelationPopup({
 
 function MenuCaption({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-[10px] leading-none text-[var(--color-text-muted)]">
+    <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-[length:var(--font-size-xs)] leading-none text-[var(--color-text-muted)]">
       {children}
     </div>
   )
@@ -222,7 +222,7 @@ export function EdgeRelationPicker({
             disabled={option.blocked}
             onMouseEnter={() => setFocused(index)}
             onClick={() => choose(option.id)}
-            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors ${
+            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[length:var(--font-size-base)] transition-colors ${
               option.blocked
                 ? 'cursor-not-allowed text-[var(--color-text-muted)] opacity-55'
                 : focused === index
@@ -245,7 +245,7 @@ export function EdgeRelationPicker({
       })}
       {pending.subordinateBlockedReason && (
         <div
-          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[10px] leading-[1.5] text-[var(--color-text-muted)]"
+          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-text-muted)]"
           data-tm-edge-relation-blocked-reason=""
         >
           {pending.subordinateBlockedReason}
@@ -346,7 +346,7 @@ export function EdgeRelationQuickEditor() {
               commit(draft)
             }
           }}
-          className="h-7 min-w-0 flex-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[12px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
+          className="h-7 min-w-0 flex-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
         />
         <button
           type="button"
@@ -363,7 +363,7 @@ export function EdgeRelationQuickEditor() {
           type="button"
           data-tm-edge-relation-label-reset=""
           onClick={() => commit('')}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]"
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]"
         >
           <RotateCcw size={12} aria-hidden="true" />
           <span>恢复默认名（{definitions.find((item) => item.id === currentRelation)?.name ?? semantic.label}）</span>
@@ -378,7 +378,7 @@ export function EdgeRelationQuickEditor() {
           data-tm-edge-relation-editor-choice={item.id}
           aria-pressed={item.id === currentRelation}
           onClick={() => switchRelation(item.id as EdgeRelation)}
-          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors ${
+          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[length:var(--font-size-base)] transition-colors ${
             item.id === currentRelation
               ? 'bg-[var(--color-selected-bg)] text-[var(--color-accent)]'
               : 'text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
@@ -394,7 +394,7 @@ export function EdgeRelationQuickEditor() {
       ))}
       {error && (
         <div
-          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[10px] leading-[1.5] text-[var(--color-danger)]"
+          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-danger)]"
           data-tm-edge-relation-editor-error=""
         >
           {error}

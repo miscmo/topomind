@@ -1962,3 +1962,47 @@
   background: var(--color-surface);
   cursor: pointer;
 }
+
+/* ===== 对话框契约（2026-12-07）=====
+   11 个自绘对话框此前各自手写面板尺寸 / 圆角 / 阴影 / 内边距，实际漂移成三套：
+     ConfirmModal / PromptModal  rounded-xl(12px) + shadow-popover(且该类无效，见下)
+     KB 系四个对话框             rounded-2xl(16px) + shadow-[var(--shadow-lg)]
+     文档 / 画布系三个对话框      rounded-xl(12px) + shadow-2xl
+   宽度写法也有 w-full max-w-[Npx] / w-[Npx] max-w-[90%] / max-w-[92vw] 三种。
+   现在把「面板外观」收成一条契约，尺寸仍由组件用 w-* / max-w-* 决定（不同对话框
+   内容宽度确实不同），但圆角 / 边框 / 底色 / 阴影 / 内边距只有一份。
+
+   【务必用 box-shadow 而不是 shadow-<name> 类名】tailwind.config.js 的 colors 里
+   有 `popover` 键，裸写 `shadow-popover` 会被 Tailwind 解析成「阴影颜色」而不是
+   「阴影尺寸」，最终 box-shadow 透明不可见。这里直接写属性，绕开该歧义。 */
+.tm-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding: var(--space-xl);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-popover);
+}
+
+/* 内容区可滚动、头部与底部按钮不滚：长表单 / 长列表对话框用。 */
+.tm-dialog--scroll {
+  max-height: 80vh;
+  overflow: hidden;
+}
+
+/* 三段式布局（header / body / footer 各自带 padding 与分隔线）用：面板自己不能再加
+   内边距与 gap，否则头部 / 底部的底色条会被内缩、不再贴边，且内容出现双重内边距。
+   KB 系四个对话框与文档 / 画布系三个对话框都是这种结构。 */
+.tm-dialog--flush {
+  gap: 0;
+  padding: 0;
+}
+
+.tm-dialog-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}

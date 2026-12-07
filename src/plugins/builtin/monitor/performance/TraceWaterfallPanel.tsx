@@ -27,16 +27,16 @@ export function TraceWaterfallPanel({ groups, selectedTraceId, onSelect }: Trace
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] px-4 py-3">
         <div>
-          <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">慢操作链路</div>
-          <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">
+          <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">慢操作链路</div>
+          <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
             同一次操作按 traceId 串联；后台构建与写盘按房间 + 时间窗归并
           </div>
         </div>
-        <div className="text-[11px] text-[var(--color-text-muted)]">{groups.length} 条链路</div>
+        <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{groups.length} 条链路</div>
       </div>
 
       {listed.length === 0 ? (
-        <div className="px-4 py-8 text-center text-[12px] text-[var(--color-text-muted)]">
+        <div className="px-4 py-8 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
           暂无画布操作链路；新建 / 删除 / 移动 / 缩放节点后会自动出现
         </div>
       ) : (
@@ -49,7 +49,7 @@ export function TraceWaterfallPanel({ groups, selectedTraceId, onSelect }: Trace
                   key={group.traceId}
                   type="button"
                   onClick={() => onSelect(group.traceId)}
-                  className="rounded-md border px-2 py-1 text-[11px]"
+                  className="rounded-md border px-2 py-1 text-[length:var(--font-size-sm)]"
                   style={{
                     borderColor: active ? 'var(--color-accent)' : 'var(--color-border)',
                     background: active
@@ -69,7 +69,7 @@ export function TraceWaterfallPanel({ groups, selectedTraceId, onSelect }: Trace
 
           {resolved && (
             <div className="border-t border-[var(--color-border-subtle)] px-4 py-3">
-              <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
                 <span className="font-mono">{shortTraceId(resolved.traceId)}</span>
                 {resolved.contextKey && <span>· {resolved.contextKey}</span>}
                 <span>· {resolved.spans.length} 段 · 合计 {formatDuration(resolved.totalMs)}</span>
@@ -85,7 +85,7 @@ export function TraceWaterfallPanel({ groups, selectedTraceId, onSelect }: Trace
                       : 'var(--color-accent)'
                   return (
                     <div key={span.id} className="flex items-center gap-2">
-                      <div className="w-[150px] shrink-0 truncate text-[11px] text-[var(--color-text-secondary)]" title={span.label}>
+                      <div className="w-[150px] shrink-0 truncate text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]" title={span.label}>
                         {span.label}
                         {span.operation ? ` · ${span.operation}` : ''}
                       </div>
@@ -100,7 +100,7 @@ export function TraceWaterfallPanel({ groups, selectedTraceId, onSelect }: Trace
                           }}
                         />
                       </div>
-                      <div className="w-[76px] shrink-0 text-right text-[11px] text-[var(--color-text-primary)]">
+                      <div className="w-[76px] shrink-0 text-right text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]">
                         {formatDuration(span.durationMs)}
                       </div>
                     </div>
@@ -108,7 +108,7 @@ export function TraceWaterfallPanel({ groups, selectedTraceId, onSelect }: Trace
                 })}
               </div>
               {resolved.spans.some((span) => span.scaleLabel) && (
-                <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+                <div className="mt-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
                   规模：{resolved.spans.find((span) => span.scaleLabel)?.scaleLabel}
                 </div>
               )}

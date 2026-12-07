@@ -94,7 +94,7 @@ export const ExcalidrawContainerEditor = memo(function ExcalidrawContainerEditor
 
   if (versionError) {
     return (
-      <div className="flex h-full w-full items-center justify-center px-3 text-center text-[12px] text-[var(--color-text-muted)]">
+      <div className="flex h-full w-full items-center justify-center px-3 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
         载荷版本不受支持，已保留原始数据，不提供编辑入口
       </div>
     )

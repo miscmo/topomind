@@ -28,6 +28,7 @@ import {
 } from '../../../documents/ImageDocument/imageDocumentTypes'
 import { useActiveContainerStore } from '../../GraphCanvas/containers/activeContainerStore'
 import { useActiveRoomGrid } from '../../../../hooks/useActiveRoomGrid'
+import { toast } from '../../../../shared/ui/Toaster/toastStore'
 import {
   DEFAULT_CONTAINER_NODE_CELLS,
   gridCellsToDimensions,
@@ -193,6 +194,40 @@ export function useNodeActions(options: UseNodeActionsOptions) {
     if (deleted) onAction?.()
   }, [confirmAndDeleteNode, onAction])
 
+  /**
+   * 多选菜单的批量删除：一次确认覆盖整批，集合来自打开菜单时冻结的选中快照。
+   * 只读期直接返回，免得弹出一个必定删不掉的确认框。
+   */
+  const handleDeleteSelection = useCallback(async (nodeIds: readonly string[]) => {
+    if (isActiveCanvasReadOnly()) return
+    const { nodesMap } = storeApi.getState()
+    const ids = [...new Set(nodeIds)].filter((id) => nodesMap.has(id))
+    if (ids.length === 0) return
+    const confirmed = await confirm({
+      title: '删除选中节点',
+      message: `将删除选中的 ${ids.length} 个节点。若这些节点已有文档或子房间，其目录会移入全局回收站。`,
+      confirmText: `删除 ${ids.length} 个节点`,
+    })
+    if (!confirmed) return
+    recordStep({
+      name: 'node.delete.confirm', outcome: 'confirmed',
+      params: { count: ids.length, source: 'context-menu-batch' },
+    })
+    const deleted = await graph.deleteChildNodes(ids)
+    if (deleted.length === 0) {
+      toast({ level: 'error', title: '删除失败', message: '节点目录未能移入回收站，画布保持原状' })
+      return
+    }
+    if (deleted.length < ids.length) {
+      toast({ level: 'warn', title: '部分删除成功',
+        message: `已删除 ${deleted.length} 个节点，另有 ${ids.length - deleted.length} 个删除失败` })
+    } else {
+      toast({ level: 'info', title: '删除完成',
+        message: `已删除 ${deleted.length} 个节点，可从回收站恢复` })
+    }
+    onAction?.()
+  }, [confirm, graph, onAction, storeApi])
+
   return {
     handleNewChild,
     handleNewContainerChild,
@@ -200,6 +235,7 @@ export function useNodeActions(options: UseNodeActionsOptions) {
     handleNewImageContainerChild,
     handleEnterNode,
     handleDelete,
+    handleDeleteSelection,
     handleEdgeDelete,
     handleEdgeStyle,
   }

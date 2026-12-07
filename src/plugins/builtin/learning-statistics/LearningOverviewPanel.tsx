@@ -80,32 +80,32 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex items-center gap-6">
             <div>
-              <div className={`text-[12px] ${MUTED_CLASS}`}>今日学习</div>
+              <div className={`text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>今日学习</div>
               <div className="mt-2 text-[32px] leading-none font-semibold text-[var(--color-accent)]">
                 {formatDuration(todayDuration)}
               </div>
             </div>
-            <div className={`flex items-center gap-1.5 text-[12px] ${MUTED_CLASS}`}>
+            <div className={`flex items-center gap-1.5 text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>
               <span className={`h-2 w-2 rounded-full ${isActive ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-text-muted)]'}`} />
               {isActive ? '学习中' : '已暂停'}
             </div>
           </div>
 
           <div className="min-w-[240px] max-w-[420px] flex-1">
-            <div className="flex items-center justify-between gap-3 text-[12px]">
+            <div className="flex items-center justify-between gap-3 text-[length:var(--font-size-base)]">
               <span className={MUTED_CLASS}>日目标 {formatDurationCompact(dailyGoal)}</span>
               <span className="font-medium">{Math.round(todayRatio * 100)}%</span>
             </div>
             <div className="mt-2">
               <ProgressBar ratio={todayRatio} />
             </div>
-            <div className={`mt-2 text-[11px] ${MUTED_CLASS}`}>
+            <div className={`mt-2 text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>
               {todayRemaining > 0 ? `还差 ${formatDurationCompact(todayRemaining)}` : '今日目标已达成'}
             </div>
           </div>
         </div>
 
-        <div className={`mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-[var(--color-border-subtle)] pt-3 text-[12px] ${MUTED_CLASS}`}>
+        <div className={`mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-[var(--color-border-subtle)] pt-3 text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>
           <span>连续 <span className="font-medium text-[var(--color-text-primary)]">{meta?.summary.currentStreak || 0}</span> 天</span>
           <span>最长 <span className="font-medium text-[var(--color-text-primary)]">{meta?.summary.longestStreak || 0}</span> 天</span>
           <span>累计 <span className="font-medium text-[var(--color-text-primary)]">{formatDurationCompact(meta?.summary.totalDuration || 0)}</span></span>
@@ -140,7 +140,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
           title="每日记录"
           testId="heatmap"
           aside={
-            <span className={`text-[12px] ${MUTED_CLASS}`}>
+            <span className={`text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>
               {hoveredDay
                 ? `${hoveredDay.date} · ${formatDurationCompact(hoveredDay.duration)}`
                 : selectedDate
@@ -152,14 +152,14 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
           <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
             <div className="pt-5 pr-1 flex flex-col" style={{ gap: 4 }}>
               {WEEKDAY_LABELS.map((label, index) => (
-                <div key={label} className="text-[10px] leading-[13px]" style={{ height: HEAT_CELL_SIZE }}>
+                <div key={label} className="text-[length:var(--font-size-xs)] leading-[13px]" style={{ height: HEAT_CELL_SIZE }}>
                   {index % 2 === 1 ? label : ''}
                 </div>
               ))}
             </div>
             <div className="min-w-0">
               <div
-                className="mb-1 grid gap-1 text-[10px] text-[var(--color-text-muted)]"
+                className="mb-1 grid gap-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]"
                 style={{ gridTemplateColumns: `repeat(${heatmap.weeks.length}, ${HEAT_CELL_SIZE}px)` }}
               >
                 {Array.from({ length: heatmap.weeks.length }).map((_, index) => (
@@ -200,7 +200,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
             </div>
           </div>
 
-          <div className="mt-4 flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-4 flex items-center gap-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
             <span>少</span>
             {[0, 0.3, 0.55, 0.8, 1.2].map((ratio) => (
               <span
@@ -217,7 +217,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
         <SectionCard
           title="学习趋势"
           testId="trend"
-          aside={<span className="text-[12px] font-medium text-[var(--color-accent)]">{trendSummary}</span>}
+          aside={<span className="text-[length:var(--font-size-base)] font-medium text-[var(--color-accent)]">{trendSummary}</span>}
         >
           <div className="mt-4 flex items-end gap-1 h-[150px] overflow-x-auto pb-2">
             {trendPoints.map((point, index) => (
@@ -234,7 +234,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
             ))}
           </div>
 
-          <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border-subtle)] pt-3 text-[11px] ${MUTED_CLASS}`}>
+          <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border-subtle)] pt-3 text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>
             <span>{habitSummary}</span>
             <span>
               单日峰值 {analytics.bestDay ? formatDurationCompact(analytics.bestDay.duration) : '0m'}
