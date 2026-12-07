@@ -85,7 +85,9 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
     headerFontStyle: 'normal',
     borderColor: '#e2e8f0',
     borderWidth: 1,
-    borderRadius: 8,
+    // 边框层恒直角：圆角会让四角弯离直线格线，破坏与格线的重合契约。
+    // 该配置仍作用于卡片内部内容容器的裁切圆角，不影响边框描边层。
+    borderRadius: 0,
   },
   // 格数：默认 4 列 × 3 行（30×24 格时 = 120×72 px）
   defaultNodeSize: {

@@ -437,12 +437,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(registerSrc.includes("import './excalidrawContainerType'"),
     '【P2】领域 spec 必须在宿主装配时完成注册')
   // ---- v1.4：编辑从「节点内嵌」改为「全屏覆盖」，节点永久只读预览 ----
+  // 2026-12-06：远景模式的「低于 60% 只给静态占位」随 far 一起下线，
+  // 容器预览在任何镜头比例都完整渲染，不再有 displayPercent 门槛。
   assert.ok(!cardSrc.includes('<Editor')
     && !cardSrc.includes('registerTabSaver')
     && !cardSrc.includes('minEditDisplayPercent')
     && cardSrc.includes('<Preview')
     && cardSrc.includes('activate({')
-    && cardSrc.includes('displayPercent >= PREVIEW_MIN_DISPLAY_PERCENT'),
+    && cardSrc.includes('visible')
+    && !cardSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
+    && !cardSrc.includes('displayPercent >= '),
   '【P4-v1.4】节点必须退化为只读预览：零编辑器实例、零 saver、零缩放编辑门槛')
   assert.ok(cardSrc.includes('isCanvasReadOnly') === false,
     '【P4】容器内容编辑不得绑画布只读闸门（大房间 LOD hidden>0 会永远只读）')
@@ -581,16 +585,17 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(blockFullscreenCode.includes("theme: 'light'")
     && containerEditorCode.includes("theme: 'light'"),
   '【Excalidraw 主题】落盘 appState.theme 保持场景值，软件主题不得写进文档数据')
-  // 回归锁：显示 100% 的 raw zoom 是 ZOOM_REFERENCE（1:1 基准下为 1），拿裸 transform[2] 跟 1 比
-  // 会让预览 LOD 判定错位；编辑入口则已彻底与缩放解耦。
-  assert.ok(cardSrc.includes('toDisplayPercent(zoom)')
-    && cardSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
+  // 2026-12-06：远景预览 LOD 随 far 模式下线，容器不再订阅镜头 zoom，
+  // 也就不存在「按显示百分比降级」；编辑入口仍与缩放彻底解耦。
+  assert.ok(!cardSrc.includes('toDisplayPercent(zoom)')
+    && !cardSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
+    && !cardSrc.includes('state.transform[2]')
     && !cardSrc.includes('minEditDisplayPercent')
     && !registerSrc.includes('minEditDisplayPercent')
     && !cardSrc.includes('minEditZoom')
     && !cardSrc.includes('zoom >= 1')
     && !canvasSrc.includes('zoomLevel < 1'),
-  '【P4-v1.4】预览 LOD 仍按显示百分比；编辑入口与缩放彻底解耦，禁止裸 zoom 比较')
+  '【P4-v1.4】远景预览 LOD 已下线；编辑入口与缩放彻底解耦，禁止裸 zoom 比较')
   // ---- v1.5：节点边框可拖拽 resize，SVG 预览按节点内容区实测尺寸等比适配 ----
   assert.ok(cardSrc.includes('<NodeResizer')
     && cardSrc.includes('overflow-visible')
@@ -4554,24 +4559,28 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【P0】昂贵部件的档位必须由同一份 alpha 派生',
   )
 
-  // 4) 接线守卫：视觉变量必须按连续 zoom 写、两层壳必须分离、装饰必须连续淡出。
+  // 4) 接线守卫（2026-12-06 远景模式下线后）：语义变量恒等，节点视觉壳 1:1。
+  // 远景的 scale(--tm-glyph-comp) 会让描边中心线按节点宽度离开格线坐标，
+  // 同一格列的边界互相错开；这里把「不得再有任何缩放层」锁成硬契约。
   const semanticCanvasSource = await readFile(new URL('../src/features/graph/GraphCanvas/GraphCanvas.tsx', import.meta.url), 'utf-8')
   const semanticCardSource = await readFile(new URL('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx', import.meta.url), 'utf-8')
   const semanticCssSource = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf-8')
-  assert.ok(semanticCanvasSource.includes('semanticZoomVarsForZoom(zoomLevel)'),
-    '【P0】视觉变量必须按连续 zoomLevel 写，不能用 2% 台阶的 lodZoom（会在远景跳成 20%+ 一格）')
-  assert.ok(semanticCanvasSource.includes("setProperty('--tm-glyph-comp'"), '【P0】画布必须下发字形补偿变量')
+  assert.ok(semanticCanvasSource.includes('NORMAL_SEMANTIC_ZOOM_VARS')
+    && !semanticCanvasSource.includes('semanticZoomVarsForZoom('),
+    '【P0】远景按连续 zoom 换算语义变量已下线，视觉变量恒等')
+  assert.ok(semanticCanvasSource.includes("setProperty('--tm-glyph-comp'"), '【P0】画布必须下发恒等字形变量')
   assert.ok(semanticCanvasSource.includes("setProperty('--tm-detail-alpha'"), '【P0】画布必须下发细节显现度变量')
   assert.ok(semanticCardSource.includes('data-tm-glyph-layer="true"') && semanticCardSource.includes('data-tm-card-anchor="true"'),
-    '【P0】锚点壳与视觉壳必须分离，否则 transform 会污染 handleBounds')
-  assert.ok(semanticCardSource.includes('scale(var(--tm-glyph-comp, 1))'),
-    '【P0】只有视觉壳做缩放，锚点壳尺寸不得随镜头变化')
-  assert.ok(semanticCardSource.includes('detailTierForZoom(s.transform[2])'),
-    '【P0】昂贵部件档位必须与连续 alpha 同源，不得再各写一套 raw 阈值')
+    '【P0】锚点壳与视觉壳语义宿主必须保留')
+  assert.ok(!semanticCardSource.includes('scale(var(--tm-glyph-comp')
+    && !semanticCardSource.includes('transformOrigin'),
+    '【P0】视觉壳不得有任何缩放 transform，描边中心线恒落在格线上')
+  assert.ok(!semanticCardSource.includes('detailTierForZoom('),
+    '【P0】远景按镜头卸载细节的分档已下线，resizer / 手柄恒挂载')
   assert.equal(semanticCardSource.includes('isMinimalDetail ? null'), false,
-    '【P0】远景不得再把标题整块卸载成纯色块（现在有字形补偿，文字恒可读）')
+    '【P0】标题不得整块卸载成纯色块')
   assert.ok(semanticCardSource.includes('tm-card-detail') && semanticCssSource.includes('.tm-card-detail'),
-    '【P0】装饰必须由连续 alpha 淡出，而不是硬切条件渲染')
+    '【P0】装饰仍由连续 alpha 变量驱动，而不是硬切条件渲染')
   assert.ok(semanticCssSource.includes('opacity: var(--tm-detail-alpha, 1)'),
     '【P0】CSS 必须消费细节显现度变量')
 }
@@ -5138,14 +5147,17 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(!cssSource.includes('transition: transform'),
     '【P0】不得用 CSS transform 过渡：内部 viewport 会先跳到终值、画面滞后导致点击错位')
   assert.ok(canvasSource.includes('<CanvasDiagnostics') && canvasSource.includes('lod.revealNode(node.id)'), 'LOD 语义宿主与搜索临时显示必须接线')
-  // 【2026-11-25】置顶控件迁入左栏后无法直接消费画布实例的 visibility，
-  // 回退改读 React Flow 的 nodes.selected（与旧可见性计划的选中节点同源）。
-  assert.ok(controlSource.includes('s.nodes.find((node) => node.selected)')
-    && controlSource.includes('selectedNodeId ?? fallbackSelectedNodeId'),
-    '【P0】置顶目标必须回退到 React Flow 派生的选中节点')
-  assert.ok(modelSource.includes('getGraphSession(tabId)?.roomPath'), '【P0】房间路径必须走官方会话查询，否则 pin 偏好写不进去')
+  // 【2026-12-06】远景 LOD 的可见控件（模式 / 层数 / 置顶）随 far 模式一起下线，
+  // 不留「能操作却没反应」的死控件；画布仍保留隐藏的 data-tm-lod-* 语义宿主供 GUI 读数。
+  assert.ok(!controlSource.includes('data-tm-lod-pin-toggle')
+    && !controlSource.includes('data-tm-lod-mode={option.value}')
+    && !controlSource.includes('data-tm-lod-preserved-depth-select')
+    && !controlSource.includes('data-tm-zoom-mode='),
+    '【P0】远景专属控件必须随 far 模式下线，置顶目标回退逻辑一并移除')
+  assert.ok(modelSource.includes('getGraphSession(tabId)?.roomPath'), '【P0】房间路径必须走官方会话查询')
   assert.ok(modelSource.includes('quantizeLodZoom(nextZoom)') && modelSource.includes('setLodZoom(nextLodZoom)'), '【P0】必须把连续 zoom 量化后再喂给 LOD，不能每帧重算')
-  assert.ok(modelSource.includes('rebaseViewport(storedViewport)'), '【P0】重定基必须在模型层完成')
+  assert.ok(modelSource.includes("rebaseViewportForMode('normal', storedViewport)")
+    && !modelSource.includes('rebaseViewport(storedViewport)'), '【P0】落盘 viewport 只钳制、不重定基')
   assert.ok(canvasSource.includes('data-tm-canvas-zoom-percent={formatZoomPercent(zoomLevel)}')
     && canvasSource.includes('formatZoomPercent,')
     && !canvasSource.includes('Math.round(zoomLevel * 100)'),
@@ -5155,7 +5167,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && controlSource.includes('data-tm-lod-wheel-sensitivity='),
     '【抽屉下线】比例调节与标题比例读数已移除，缩放只保留滚轮与只读提示条的恢复按钮')
   assert.ok(controlSource.includes('data-tm-lod-control') && controlSource.includes('data-tm-lod-tier=')
-    && controlSource.includes('data-tm-lod-mode={option.value}') && controlSource.includes('data-tm-lod-pin-toggle'), '控件必须暴露可断言的档位/模式/pin 标识')
+    && !controlSource.includes('data-tm-lod-mode={option.value}') && !controlSource.includes('data-tm-lod-pin-toggle'),
+    '【P0】隐藏档位语义宿主保留；可见的 LOD 模式 / pin 标识随 far 下线')
   assert.ok(controlSource.includes('data-tm-lod-depth-panel')
     && !controlSource.includes('data-tm-lod-depth-histogram')
     && controlSource.includes('data-tm-lod-selected-depth')
@@ -5191,18 +5204,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【自定义永久层数】depth <= N 的全部树节点必须恒定显示并进入碰撞保护，游离节点不得混入')
   assert.ok(controlSource.includes('data-tm-lod-visible-depth-levels={visibility.visibleDepthLevelCount}'),
     '【默认两层】控件必须暴露可见深度层数供 GUI 实测')
-  assert.ok(controlSource.includes('data-tm-lod-preserved-depth-select')
-    && controlSource.includes('setLodPreservedDepth(Number(event.target.value))')
-    && controlSource.includes('LOD_MAX_PRESERVED_DEPTH')
-    && controlSource.includes('data-tm-lod-preserved-depth={visibility.preservedDepth}'),
-    '【自定义永久层数】画布设置页提供可随时变更的层数下拉，抽屉仍暴露生效层数')
+  assert.ok(controlSource.includes('data-tm-lod-preserved-depth={visibility.preservedDepth}')
+    && !controlSource.includes('data-tm-lod-preserved-depth-select')
+    && !controlSource.includes('setLodPreservedDepth(Number(event.target.value))'),
+    '【远景下线】生效层数仍由隐藏诊断宿主暴露，可变更的下拉控件已移除')
   assert.ok(hookSource.includes('preservedDepth: prefs.preservedDepth')
     && hookSource.includes('prefs.preservedDepth,')
     && hookSource.includes('setPreservedDepth: setLodPreservedDepth')
     && prefsSource.includes('export function setLodPreservedDepth')
-    && prefsSource.includes('normalizePreservedDepth(value.preservedDepth)')
-    && controlSource.includes('setLodPreservedDepth(Number(event.target.value))'),
-    '【自定义永久层数】偏好变更必须进 signature 立即重算、持久化并由画布设置页控件直写')
+    && prefsSource.includes('normalizePreservedDepth(value.preservedDepth)'),
+    '【偏好链路】层数偏好仍进 signature 并持久化（控件已下线，偏好层保留旧档兼容）')
   const bannerSource12 = await readFile(new URL('../src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx', import.meta.url), 'utf-8')
   assert.ok(bannerSource12.includes('ZOOM_TRANSITION_MS') && bannerSource12.includes('ZOOM_REFERENCE')
     && bannerSource12.includes('data-tm-canvas-readonly-restore'),
@@ -5777,9 +5788,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && collisionControlSource.includes('data-tm-lod-collision-guard=')
     && collisionControlSource.includes('data-tm-lod-collision-protected-pairs='),
   '【P1.9】控件必须暴露碰撞诊断供 GUI 直读')
-  assert.ok(collisionGuiSource.includes('overlapSteps.every((pairs) => pairs === 0)')
-    && collisionGuiSource.includes('data-tm-lod-collision-hidden'),
-  '【P1.9】GUI 必须用真实 DOM AABB 断言逐档无重叠')
+  assert.ok(collisionGuiSource.includes('data-tm-lod-collision-hidden')
+    && collisionGuiSource.includes("collisionActive === 'off'")
+    && collisionGuiSource.includes('collisionHiddenSteps.every((n) => n === 0)'),
+  '【P1.9】GUI 必须直读碰撞诊断并断言普通缩放下抽稀恒不生效')
   const collisionWhitelistFiles = [
     'src/types/graph.ts', 'src/domain/graph/model.ts', 'src/domain/graph/graphMapper.ts',
     'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/file.ts',
@@ -6074,33 +6086,36 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && scaleSource17.includes('if (safe >= GLYPH_FAR_START_RATIO) return GLYPH_MIN_SCALE'),
     '【100% 上限】规则源不得残留 200%、近景放大常量或 pow 放大分支')
 
-  // 6) GUI 端到端断言守卫：上限 / 唯一恢复入口 / 左下角控件下线都必须能先被静态回归拦下。
+  // 6) GUI 端到端断言守卫（2026-12-06 迁移到单一普通缩放）：
+  //    两态开关 / 永久层数 / 缩小只读 / 5% 紧凑行程 / 唯一恢复按钮全部下线。
   const zoomGuiSource = await readFile(new URL('./verify-linked-documents-gui.mjs', import.meta.url), 'utf-8')
   assert.ok(!zoomGuiSource.includes('data-tm-canvas-zoom-slider-input')
     && zoomGuiSource.includes('__tmZoomTo')
     && zoomGuiSource.includes("=== '200%'") === false,
     '【缩放条下线】GUI 不得再引用滑动条，精确比例改走画布语义桥，且不得再等 200%')
   assert.ok(zoomGuiSource.includes('data-tm-canvas-zoom-percent')
-    && !zoomGuiSource.includes('data-tm-zoom-')
+    && zoomGuiSource.includes('data-tm-canvas-zoom-mode')
     && !zoomGuiSource.includes('bottom.left')
     && !zoomGuiSource.includes('画布缩略图'),
     '【左下角下线】GUI 只读画布语义属性，不得再引用已删除的缩放控件 / 缩略图')
-  assert.ok(zoomGuiSource.includes('setZoomPercent(page, 20)') && zoomGuiSource.includes('setZoomPercent(page, target)'),
-    '【比例驱动】GUI 用画布语义桥精确设置比例，不再依赖任何可见缩放控件')
-  assert.ok(zoomGuiSource.includes('data-tm-lod-visible-depth-levels')
-    && zoomGuiSource.includes('至少保留两层深度'),
-    '【默认两层】GUI 必须实测最远镜头至少两层深度')
+  assert.ok(zoomGuiSource.includes('setZoomPercent(page, 160)')
+    && zoomGuiSource.includes('setZoomPercent(page, 30)')
+    && zoomGuiSource.includes('setZoomPercent(page, 100)'),
+    '【比例驱动】GUI 用画布语义桥覆盖 30%~200% 全区间，不再依赖任何可见缩放控件')
+  assert.ok(zoomGuiSource.includes('data-tm-lod-visible-count')
+    && zoomGuiSource.includes('LOD 不再按镜头收起'),
+    '【LOD 下线】GUI 必须实测任意比例都不按深度收起节点')
   assert.ok(zoomGuiSource.includes('data-tm-lod-preserved-depth-select')
-    && zoomGuiSource.includes('"preservedDepth":2')
-    && zoomGuiSource.includes("page.select('[data-tm-lod-preserved-depth-select]', '1')"),
-    '【自定义永久层数】GUI 必须实测面板随时变更层数、立即生效并持久化')
-  assert.ok(zoomGuiSource.includes('data-tm-canvas-readonly-restore')
-    && zoomGuiSource.includes('restoreHittable')
-    && zoomGuiSource.includes('page.mouse.click(restoreRect.x, restoreRect.y)'),
-    '【唯一恢复入口】GUI 必须用真实鼠标点击中间提示条的恢复按钮')
-  assert.ok(zoomGuiSource.includes('viewportCenterFlow')
-    && zoomGuiSource.includes('一键重置只改比例、不平移视野'),
-    '【唯一恢复入口】GUI 必须断言恢复只改比例、不平移视野')
+    && zoomGuiSource.includes('远景模式已移除')
+    && !zoomGuiSource.includes("page.select('[data-tm-lod-preserved-depth-select]'"),
+    '【层数控件下线】GUI 只断言该控件不再暴露，不再改永久层数')
+  assert.ok(zoomGuiSource.includes('data-tm-canvas-readonly')
+    && zoomGuiSource.includes('无只读提示条')
+    && !zoomGuiSource.includes('restoreHittable'),
+    '【只读下线】GUI 断言任意比例可编辑，不再有提示条 / 恢复按钮命中夹具')
+  assert.ok(zoomGuiSource.includes('__tmResetViewport')
+    && zoomGuiSource.includes('语义桥可随时回到 100%'),
+    '【语义桥】GUI 用无界面桥复位视口并回到 100%')
   const scaleWhitelistFiles = [
     'src/types/graph.ts', 'src/domain/graph/model.ts', 'src/domain/graph/graphMapper.ts',
     'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/file.ts',
@@ -6236,10 +6251,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【只读】选中 / 查看类操作必须保持放行')
 
   const canvasSource18 = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-  assert.ok(canvasSource18.includes('computeCanvasReadOnly(zoomLevel, hiddenNodeCount)')
-    && canvasSource18.includes('publishCanvasReadOnly(tabId, zoomLevel, hiddenNodeCount)')
+  // 【2026-12-06】远景的「缩小 / 有隐藏节点即禁写」随 far 一起下线，
+  // 画布恒发布可编辑态；写闸门链路本身仍保留（其它只读来源可继续接入）。
+  assert.ok(canvasSource18.includes('CANVAS_EDITABLE_STATE')
+    && canvasSource18.includes('publishCanvasEditable(tabId)')
+    && !canvasSource18.includes('publishCanvasReadOnly(')
+    && !canvasSource18.includes('computeCanvasReadOnly(')
     && canvasSource18.includes('useLayoutEffect(() => {'),
-    '【只读】画布必须按同源判定发布只读状态，且在绘制前生效')
+    '【只读】远景只读已下线；画布恒发布可编辑态，且在绘制前生效')
   assert.ok(canvasSource18.includes('nodesDraggable={!canvasReadOnly}')
     && canvasSource18.includes('nodesConnectable={!canvasReadOnly && connectHandlesEnabled}'),
     '【只读】React Flow 手势层必须关掉拖节点 / 拉连线（连线手柄开关关闭时同样禁连）')
@@ -6289,8 +6308,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const controlSource18 = (await readSrc('src/features/graph/GraphCanvas/components/CanvasDiagnostics.tsx'))
     + (await readSrc('src/features/graph/GraphPage/components/CanvasViewSettings.tsx'))
   assert.ok(controlSource18.includes('data-tm-canvas-readonly={readOnlyState.readOnly')
-    && controlSource18.includes('data-tm-lod-readonly='),
-    '【只读】画布设置页与状态抽屉都要显示只读状态')
+    && !controlSource18.includes('data-tm-lod-readonly='),
+    '【只读】隐藏诊断属性保留；远景只读提示条随 far 模式下线')
   const cssSource18 = await readSrc('src/styles/base.css')
   assert.ok(cssSource18.includes('.tm-canvas-readonly .react-flow__handle'),
     '【只读】CSS 必须收掉残留的连线手柄命中与 grab 光标')
@@ -6312,14 +6331,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
       `【只读】${file} 不得出现画布只读字段（只读不落盘）`)
   }
 
-  // 7) GUI 端到端守卫：必须真机验证「缩小禁写」与「恢复 100% 解锁」两个方向。
+  // 7) GUI 端到端守卫（2026-12-06）：far 下线后缩小不再禁写，
+  //    提示条 / 恢复按钮必须彻底不出现，任意比例都保持可编辑。
   const guiSource18 = await readSrc('scripts/verify-linked-documents-gui.mjs')
-  assert.ok(guiSource18.includes('data-tm-canvas-readonly-banner')
-    && guiSource18.includes('data-tm-canvas-readonly-restore')
-    && guiSource18.includes('只读期双击重命名不进入编辑、拖动节点坐标不变')
-    && guiSource18.includes('只读期仍可选中节点查看')
-    && guiSource18.includes('恢复 100% 后只读解除'),
-    '【只读】GUI 必须实测缩小禁写（重命名 / 拖动）与恢复 100% 解锁')
+  assert.ok(guiSource18.includes('data-tm-canvas-readonly')
+    && guiSource18.includes('无只读提示条')
+    && guiSource18.includes('缩小不再禁写')
+    && !guiSource18.includes('恢复 100% 后只读解除'),
+    '【只读下线】GUI 必须实测任意比例可编辑、无只读条 / 恢复按钮')
   const stylePanelSource18 = await readSrc('src/features/right-panel/components/StyleTab/StyleSection.tsx')
   assert.ok(stylePanelSource18.includes('data-tm-style-panel-readonly=')
     && stylePanelSource18.includes('useActiveCanvasReadOnly()'),
@@ -6449,31 +6468,31 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 5) 源码接线守卫：滚轮 / 按钮 / 面板诊断 / GUI 都必须消费这套规则。
   const readSrc19 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
   const canvasSource19 = await readSrc19('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-  assert.ok(canvasSource19.includes('wheelSensitivityForZoom(')
+  assert.ok(!canvasSource19.includes('wheelSensitivityForZoom(')
+    && canvasSource19.includes('const wheelSensitivity = 1')
     && canvasSource19.includes('clampWheelDelta(native.deltaY) * wheelSensitivity')
     && canvasSource19.includes('data-tm-canvas-compact='),
-    '【恢复固定步进】滚轮仍走唯一规则源（当前配置为恒 1），并暴露紧凑诊断')
+    '【远景下线】紧凑区密度自适应限速已移除，滚轮阻尼恒 1，仍暴露紧凑诊断')
   const controlSource19 = (await readSrc19('src/features/graph/GraphCanvas/components/CanvasDiagnostics.tsx'))
     + (await readSrc19('src/features/graph/GraphPage/components/CanvasViewSettings.tsx'))
   assert.ok(!controlSource19.includes('stepGraphZoom(reactFlow.getZoom()')
     && controlSource19.includes('zoomStepSensitivityForGraph(')
     && controlSource19.includes('data-tm-lod-compact=')
     && controlSource19.includes('data-tm-lod-wheel-sensitivity=')
-    && controlSource19.includes('data-tm-lod-compact-hint')
-    && controlSource19.includes('data-tm-lod-compact-glyph-held="true"'),
-    '【两段镜头】步进灵敏度读数仍挂状态面板，紧凑提示随视图控件迁入画布设置页')
+    && !controlSource19.includes('data-tm-lod-compact-hint')
+    && !controlSource19.includes('data-tm-lod-compact-glyph-held'),
+    '【远景下线】步进灵敏度读数仍挂隐藏语义宿主，可见紧凑提示已移除')
   const lodSource19 = await readSrc19('src/domain/graph/lod.ts')
   assert.ok(lodSource19.includes('LOD_FLOOR_RATIO = COMPACT_START_RATIO')
     && lodSource19.includes('Math.max(LOD_FLOOR_RATIO, ratio)')
     && lodSource19.includes('ratio >= LOD_FLOOR_RATIO && ratio < LOD_FULL_RATIO'),
     '【紧凑区】渐隐终点必须同源，可见集合冻结且跳过碰撞抽稀')
   const guiSource19 = await readSrc19('scripts/verify-linked-documents-gui.mjs')
-  assert.ok(guiSource19.includes("=== '5%'")
-    && guiSource19.includes("=== '20%'")
-    && guiSource19.includes('5% 紧凑镜头：可见集合与 20% 端点完全一致')
-    && guiSource19.includes('5% 紧凑镜头：文字保持可读字号')
-    && guiSource19.includes('data-tm-lod-compact-hint'),
-    '【两段镜头】GUI 必须实测 20% 渐隐终点、5% 下限、紧凑区节点冻结与文字保持')
+  assert.ok(guiSource19.includes("=== '30%'")
+    && guiSource19.includes('缩放下限是 30%')
+    && guiSource19.includes('30% 时 8 个节点仍全部可见')
+    && !guiSource19.includes("=== '5%'"),
+    '【单一普通缩放】GUI 必须实测 30% 下限、任意比例节点全可见、5% 紧凑行程下线')
 }
 
 // ===========================================================================
@@ -6647,8 +6666,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const guiSource20 = await readSrc20('scripts/verify-linked-documents-gui.mjs')
   assert.ok(guiSource20.includes('Shift 多选两个节点后右键出现镜像菜单')
     && guiSource20.includes('水平镜像翻转：节点左右互换')
-    && guiSource20.includes('5% 紧凑镜头：文字保持可读字号'),
-    '【多选镜像 / 文字保持】GUI 必须端到端实测')
+    && guiSource20.includes('30% 时标题文字随镜头等比缩小'),
+    '【多选镜像 / 等比缩放】GUI 必须端到端实测')
 }
 
 // --- 第 21 组：画布顶部浮层重构（2026-11-27）---
@@ -6727,7 +6746,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 4) 缩放滑动条下线：不留 range 输入，精确比例只由无 UI 语义桥提供。
   assert.ok(!bannerSrc21.includes('CanvasZoomSlider') && !bannerSrc21.includes('type="range"')
     && !canvasSrc21.includes('CanvasZoomSlider')
-    && bridgeSrc21.includes('fromDisplayPercent(percent)')
+    && bridgeSrc21.includes("fromDisplayPercentForMode('normal', percent)")
     && bridgeSrc21.includes('duration: 0')
     && bridgeSrc21.includes('return null'),
     '【缩放条下线】只读条不再挂滑块，GUI 精确设比例走不渲染任何节点的语义桥')
@@ -6742,11 +6761,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !diagnosticsSrc21.includes('useRecentRooms'),
     '【抽屉下线】LOD 诊断只剩隐藏语义属性，最近打开 / 折叠 / 按钮全部移除')
 
-  // 6) 视图配置项仍只在左栏「画布设置」页，不因抽屉下线而丢契约。
+  // 6) 视图配置项仍只在左栏「画布设置」页；远景 LOD 控件随 far 下线，只剩房间图型。
   assert.ok(viewSrc21.includes('id="view"') && viewSrc21.includes('data-tm-canvas-view-settings')
-    && viewSrc21.includes('setLodMode(') && viewSrc21.includes('togglePinned(roomKey, nodeId)')
+    && viewSrc21.includes('data-tm-graph-profile-select')
+    && !viewSrc21.includes('setLodMode(') && !viewSrc21.includes('togglePinned(')
     && settingsPanelSrc21.includes('<CanvasViewSettings tabId={tabId} />'),
-    '【视图迁移】左栏画布设置页仍承载全部视图控件')
+    '【视图迁移】左栏画布设置页仍承载有效视图配置，远景死控件已移除')
 
   // 7) 视觉统一走设计系统，GUI 有端到端证据。
   for (const cls21 of ['.tm-crumb', '.tm-crumb-list', '.tm-crumb-item', '.tm-crumb-item--current', '.tm-crumb-sep']) {
@@ -7126,7 +7146,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(!exists26(toPath26(new URL('../' + sliderFile26, import.meta.url))),
     '【缩放条下线】CanvasZoomSlider.tsx 必须已删除，画布上不再有可见缩放拖动条')
   const bridge26 = await readSrc26('src/features/graph/GraphCanvas/components/CanvasZoomBridge.tsx')
-  assert.ok(bridge26.includes('fromDisplayPercent(percent)')
+  assert.ok(bridge26.includes("fromDisplayPercentForMode('normal', percent)")
     && bridge26.includes('duration: 0')
     && bridge26.includes('return null')
     && !bridge26.includes('<input')
@@ -10718,8 +10738,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【设计契约】controls.css 不得用 !important 覆盖被精确断言的 className')
   assert.ok(contract59.includes('export const TM_UI') && contract59.includes('tmUI'),
     '【设计契约】TM_UI 常量是新增控件的唯一 TS 入口，不得退化成第二份 Tailwind 真源')
-  assert.ok(lod59.includes('tm-btn') && lod59.includes('tm-select') && lod59.includes('tm-icon'),
-    '【设计契约】画布状态抽屉已迁移到统一控件，禁止回退到手写 className')
+  assert.ok(lod59.includes('tm-select') && lod59.includes('tm-label') && lod59.includes('tm-hint'),
+    '【设计契约】左栏视图配置沿用统一控件类，禁止回退到手写 className')
   assert.ok(pkg59.scripts['verify:design'] && pkg59.scripts.prebuild && pkg59.scripts.verify,
     '【设计契约】verify:design 必须独立可跑，并挂到 prebuild 与 verify 总入口')
   assert.ok(!String(pkg59.scripts.verify).includes('&&'),
@@ -10953,37 +10973,39 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【表情选择器】直接依赖必须移除；词库与本地字形必须由跨平台 prepare-assets 在 predev / prebuild 生成')
 }
 
-// ===== 63) 智能参考线：吸附闭环 / 屏幕像素阈值 / 候选收敛 / 可控性 =====
+// ===== 63) 智能参考线 / 对齐吸附已下线：画布对齐唯一真源是房间格子 =====
+// 旧的「中心 / 同侧边对齐打分 + 迟滞 + Alt 忽略 + 动态辅助线」整套机制随格子坐标尺一起移除；
+// 这里改成反向契约，防止有人把 onNodesChangeIntercept 或开关再回灌进来。
 {
   const read63 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
-  const guides63 = await read63('src/features/graph/GraphCanvas/useSmartGuides.ts')
-  const renderer63 = await read63('src/features/graph/GraphCanvas/SmartGuidesRenderer.tsx')
+  const readOptional63 = async (p: string) => read63(p).catch(() => null)
+  const canvas63 = await read63('src/features/graph/GraphCanvas/GraphCanvas.tsx')
+  const model63 = await read63('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
   const uiStore63 = await read63('src/stores/graphUiStore.ts')
   const settings63 = await read63('src/features/settings/SettingsPage.tsx')
   const canvasSettings63 = await read63('src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx')
+  const gridScript63 = await read63('scripts/verify-canvas-grid.mts')
 
-  assert.ok(guides63.includes('lastSnapRef') && guides63.includes("c.dragging === false")
-    && guides63.includes('snapped.x') && guides63.includes('snapped.y'),
-    '【智能参考线】drag end 必须用吸附结果覆盖 XYDrag 派发的原始位置，否则松手即回弹、落盘未吸附坐标')
-  assert.ok(guides63.includes("c.resizing === false") && !guides63.includes('!c.dragging'),
-    '【智能参考线】结束帧必须严格 === false，不能把自动测量的 dimensions change 误判成拖动结束')
-  assert.ok(guides63.includes('SNAP_ENTER_SCREEN_PX / zoom')
-    && guides63.includes('SNAP_RELEASE_SCREEN_PX / zoom')
-    && guides63.includes('getZoom'),
-    '【智能参考线】阈值必须是屏幕像素除以 zoom，且带「进入 / 释放」迟滞，不能固定画布单位')
-  assert.ok(guides63.includes('if (node.hidden) continue')
-    && guides63.includes('getVisibleNodes') && guides63.includes('NEARBY_SCREEN_PX'),
-    '【智能参考线】候选必须过滤 LOD 隐藏节点并收敛到可见 / 邻近范围，不得扫全图')
-  assert.ok(guides63.includes('computeAxisSnap') && guides63.includes("kind: 'center'")
-    && guides63.includes('dragRects.reduce') && !guides63.includes('Less chaotic snaps during move'),
-    '【智能参考线】对齐必须区分中心 / 同侧边语义并按优先级打分，多选按整体包围盒吸附，不得回灌旧版贴边混合打分')
-  assert.ok(guides63.includes('smartGuidesEnabled') && guides63.includes('altRef.current')
-    && uiStore63.includes('smartGuidesEnabled: true')
-    && canvasSettings63.includes('setSmartGuidesEnabled'),
-    '【智能参考线】必须有全局开关、Alt 临时忽略吸附与左栏画布设置页入口')
-  assert.ok(renderer63.includes('guide.position * zoom')
-    && renderer63.includes('var(--color-accent)') && !renderer63.includes('transformOrigin'),
-    '【智能参考线】渲染层必须逐点换算屏幕坐标保持 1px 线宽，且颜色走设计 token')
+  assert.equal(await readOptional63('src/features/graph/GraphCanvas/useSmartGuides.ts'), null,
+    '【智能参考线下线】吸附算法文件必须删除，画布只按格子对齐')
+  assert.equal(await readOptional63('src/features/graph/GraphCanvas/SmartGuidesRenderer.tsx'), null,
+    '【智能参考线下线】动态辅助线渲染层必须删除')
+
+  for (const [name, source] of [
+    ['GraphCanvas', canvas63], ['canvasModel', model63], ['graphUiStore', uiStore63],
+    ['SettingsPage', settings63], ['CanvasSettingsPanel', canvasSettings63],
+  ] as const) {
+    assert.ok(!/useSmartGuides|SmartGuidesRenderer|smartGuidesEnabled|setSmartGuidesEnabled|onNodesChangeIntercept|guideLines|canvas-smart-guides|智能参考线|对齐吸附/.test(source),
+      `【智能参考线下线】${name} 不得残留参考线 / 吸附开关链路`)
+  }
+
+  assert.match(canvas63, /snapToGrid=\{true\}/, '【格子对齐】React Flow 拖拽层仍按房间格点吸附')
+  assert.match(canvas63, /snapGrid=\{\[grid\.width, grid\.height\]\}/, '【格子对齐】吸附间距读房间格子')
+  assert.match(model63, /applyCanvasGridSnap\(changes, getRoomGrid\(roomPath\)\)/,
+    '【格子对齐】手动交互在落盘前统一吸附到房间格子，不再经过任何 intercept 中间层')
+  assert.doesNotMatch(gridScript63, /applyCanvasGridSnap\(nextChanges/, '【格子对齐】格子验证脚本已改为直读 changes，不再经过 intercept 中间层')
+  assert.ok(!uiStore63.includes('createJSONStorage'),
+    '【智能参考线下线】开关是唯一被持久化的画布 UI 偏好，移除后 store 不再写 localStorage')
 }
 
 // ===== 64) 选中文字工具条：点「复制」不得让右栏消失，剪贴板必须真的写入 =====

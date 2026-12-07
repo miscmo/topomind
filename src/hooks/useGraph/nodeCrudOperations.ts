@@ -21,8 +21,18 @@ import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '../../domain/style/styleC
 /**
  * 新建节点尺寸按「格数」配置，落盘/内存存的是像素：用目标房间自己的格子尺寸换算。
  * 于是格子一变，新节点自动跟着变，且永远是整数格。
+ * 粘贴导入等批量入口会显式给已是整格的像素尺寸，避免整批节点套用默认 4×3 格
+ * 而互相重叠；buildCreatedKnowledgeNode 内部仍会再吸附一次，保证不出整数格。
  */
-function resolveCreatedNodeSize(roomPath: string): { width: number; height: number } {
+export interface CreatedNodeOptions {
+  editTitle?: boolean
+  size?: { width: number; height: number }
+}
+
+function resolveCreatedNodeSize(roomPath: string, options?: CreatedNodeOptions): { width: number; height: number } {
+  const size = options?.size
+  if (size && Number.isFinite(size.width) && Number.isFinite(size.height)
+    && size.width > 0 && size.height > 0) return size
   return gridCellsToDimensions(useGraphUiStore.getState().defaultNodeSize, getRoomGrid(roomPath))
 }
 
@@ -90,7 +100,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     targetPath: string,
     reloadPath: string,
     position?: { x: number; y: number },
-    options?: { editTitle?: boolean },
+    options?: CreatedNodeOptions,
   ): Promise<string | null> => {
     const graphSession = getActiveGraphSession()
     const roomPath = graphSession.roomPath || null
@@ -114,7 +124,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
         reloadRef: reloadPath,
         cardId,
         position: resolveCreatedNodePosition(graphSession.roomPath || reloadPath, position),
-        size: resolveCreatedNodeSize(graphSession.roomPath || reloadPath),
+        size: resolveCreatedNodeSize(graphSession.roomPath || reloadPath, options),
       })
       logAction('node.create', 'graphOperations', {
         nodeName: name,
@@ -166,7 +176,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     name: string,
     roomPath: string,
     position?: { x: number; y: number },
-    options?: { editTitle?: boolean },
+    options?: CreatedNodeOptions,
   ): Promise<string | null> => {
     const graphSession = getActiveGraphSession()
     const cardId = generateId('card-')
@@ -192,7 +202,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
         cardId,
         name,
         position: resolveCreatedNodePosition(roomPath, position),
-        size: resolveCreatedNodeSize(roomPath),
+        size: resolveCreatedNodeSize(roomPath, options),
         editTitle: options?.editTitle === true,
         fallbackIndex: store.nodes.length,
         grid: getRoomGrid(roomPath),
@@ -231,7 +241,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     }
   }
 
-  const createChildNode = async (name: string, parentId?: string, position?: { x: number; y: number }, options?: { editTitle?: boolean }): Promise<string | null> => {
+  const createChildNode = async (name: string, parentId?: string, position?: { x: number; y: number }, options?: CreatedNodeOptions): Promise<string | null> => {
     const graphSession = getActiveGraphSession()
     const dirPath = graphSession.roomPath
     const currentRoomPath = dirPath || graphSession.kbPath

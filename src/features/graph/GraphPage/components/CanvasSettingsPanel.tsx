@@ -10,7 +10,8 @@
  *  - 每个分区独立折叠、DOM 常驻（折叠只改 max-height / opacity），
  *    新增配置项只需再加一个 SettingsSection，不必改外壳或导航；
  *  - 各分区的数据源互不重叠：视图 = lodPreferences + roomProfiles，
- *    画布编辑 = graphUiStore，当前画布节点 = graphStore 节点 + 工作区默认样式，
+ *    画布编辑 = 工作区 _config.json 的连线手柄配置，
+ *    当前画布节点 = graphStore 节点 + 工作区默认样式，
  *    节点与连线样式 = 工作区 _config.json（StyleSection）。
  */
 import { memo, useState, type ReactNode } from 'react'
@@ -77,11 +78,8 @@ function SettingsSection({ id, title, icon: Icon, hint, open, onToggle, children
   )
 }
 
-/** 智能参考线与对齐吸附：与全局设置页原本的开关共用 graphUiStore 同一字段。 */
+/** 画布编辑：节点连线手柄写工作区 _config.json（与图型 / 关系标签同源），缺省开启。 */
 function CanvasEditingSettings() {
-  const enabled = useGraphUiStore((s) => s.smartGuidesEnabled !== false)
-  const setEnabled = useGraphUiStore((s) => s.setSmartGuidesEnabled)
-  // 节点连线手柄：画布级开关写工作区 _config.json（与图型 / 关系标签同源），缺省开启。
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
   const setConnectHandlesEnabled = useGraphUiStore((s) => s.setNodeConnectHandlesEnabled)
   const storage = useStorage()
@@ -99,33 +97,10 @@ function CanvasEditingSettings() {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[var(--color-text-primary)]" style={{ fontSize: 'var(--font-size-base)' }}>智能参考线与对齐吸附</div>
-          <div className="tm-hint mt-0.5 leading-relaxed">
-            开启时松手保持对齐；按住 Alt 拖动可临时忽略吸附，自由摆放
-          </div>
-        </div>
-        <div data-tm-canvas-smart-guides="" className="flex shrink-0 gap-1">
-          <button
-            type="button"
-            aria-pressed={enabled}
-            onClick={() => setEnabled(true)}
-            className={enabled ? 'tm-btn tm-btn--active' : 'tm-btn'}
-          >开启</button>
-          <button
-            type="button"
-            aria-pressed={!enabled}
-            onClick={() => setEnabled(false)}
-            className={!enabled ? 'tm-btn tm-btn--active' : 'tm-btn'}
-          >关闭</button>
-        </div>
-      </div>
-
       <div
         data-tm-canvas-connect-handles=""
         data-tm-canvas-connect-handles-state={connectHandlesEnabled ? 'on' : 'off'}
-        className="flex items-center justify-between gap-3 border-t border-[var(--color-border-light)] pt-2"
+        className="flex items-center justify-between gap-3"
       >
         <div className="min-w-0">
           <div className="text-[var(--color-text-primary)]" style={{ fontSize: 'var(--font-size-base)' }}>节点连线手柄</div>
@@ -189,7 +164,7 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
           id="editing"
           title="画布编辑"
           icon={Crosshair}
-          hint="对齐吸附 / 连线手柄"
+          hint="连线手柄"
           open={openSections.editing}
           onToggle={toggle('editing')}
         >

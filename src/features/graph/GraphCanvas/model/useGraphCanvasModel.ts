@@ -17,13 +17,11 @@ import { useGraphContext } from '../../../../contexts/GraphContext'
 import { useEdgeRelationEditorStore, useEdgeRelationPickerStore } from '../../../../stores/edgeRelationPickerStore'
 import { useShortcut } from '../../../../hooks/useShortcut'
 import { logAction } from '../../../../core/log-backend'
-import { useSmartGuides } from '../useSmartGuides'
 import { buildRectSpatialIndex, distanceToRect, getNodeRect, queryRectSpatialIndex } from '../utils/math'
 import { CARD_CONNECT_SNAP_DISTANCE, KEYBOARD_NEW_NODE_HORIZONTAL_GAP, KEYBOARD_NEW_NODE_VERTICAL_GAP } from '../constants'
 import {
   ZOOM_REFERENCE,
   quantizeLodZoom,
-  rebaseViewport,
   resolveLodStage,
 } from '../../../../domain/graph/zoomScale'
 import {
@@ -82,14 +80,10 @@ export function useGraphCanvasModel({
   // 粗档位只用来清空「搜索临时显示」，不参与可见性裁剪。
   const [lodTier, setLodTier] = useState(() => resolveLodStage(ZOOM_REFERENCE))
   const lodTierRef = useRef(lodTier)
-  // 落盘值不改写：远景分支保留历史默认镜头的重定基（1 / 0.5 / 0.65 → 1）并钳到 5%~100%；
-  // 普通模式只钳到 30%~200%，绝不重定基（用户手动停在 65% 不该被拉回 100%）。
-  // 模式切换会让这里产出新的 viewport，下面的 setViewport effect 顺带把镜头钳进新区间。
+  // 落盘值不改写：只钳到 30%~200%，绝不重定基（用户手动停在 65% 不该被拉回 100%）。
   const renderViewport = useMemo(
-    () => zoomMode === 'far'
-      ? rebaseViewport(storedViewport)
-      : rebaseViewportForMode('normal', storedViewport),
-    [storedViewport, zoomMode],
+    () => rebaseViewportForMode('normal', storedViewport),
+    [storedViewport],
   )
   const [isShiftPressed, setIsShiftPressed] = useState(false)
   const [isMouseOverCanvas, setIsMouseOverCanvas] = useState(false)
@@ -164,16 +158,6 @@ export function useGraphCanvasModel({
     return buildRectSpatialIndex(candidates, 256)
   }, [connectingSourceId, nodes])
   
-  // LOD 派生后真正渲染的节点由 GraphCanvas 在 useSemanticLod 之后写入这个 ref：
-  // 参考线只跟屏幕上存在的对象对齐，不再扫全图。
-  const visibleNodesRef = useRef<Node[] | null>(null)
-  const getSmartGuideZoom = useCallback(() => zoomLevelRef.current, [])
-  const getSmartGuideVisibleNodes = useCallback(() => visibleNodesRef.current, [])
-  const { guideLines, onNodesChangeIntercept } = useSmartGuides(nodes as Node[], {
-    getZoom: getSmartGuideZoom,
-    getVisibleNodes: getSmartGuideVisibleNodes,
-  })
-
   useEffect(() => {
     connectingTargetIdRef.current = connectingTargetId
   }, [connectingTargetId])
@@ -228,11 +212,10 @@ export function useGraphCanvasModel({
   }, [connectingSourceId])
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
-    const nextChanges = onNodesChangeIntercept(changes)
-    // 格子是画布的坐标尺：智能参考线之后、落盘之前统一吸附。
-    // 必须在 intercept 之后，格子优先级高于参考线；存量数据不经这条链路，保持原样。
-    graph.onNodesChange(applyCanvasGridSnap(nextChanges, getRoomGrid(roomPath)))
-  }, [graph, onNodesChangeIntercept, roomPath])
+    // 格子是画布唯一的坐标尺：手动交互的位置 / 尺寸在落盘前统一吸附到房间格点。
+    // 存量数据不经这条链路，保持原样。
+    graph.onNodesChange(applyCanvasGridSnap(changes, getRoomGrid(roomPath)))
+  }, [graph, roomPath])
 
   // 只有 React Flow 真正派发的画布点击（带事件对象）才触发右栏自动折叠；
   // 关系浮层关闭等程序化 onPaneClick 不带事件，不能把用户正在看的面板一起收掉。
@@ -710,7 +693,6 @@ export function useGraphCanvasModel({
       zoomMode,
       roomPath,
       selectedNodeId,
-      guideLines,
       isFormatPainterActive,
       isEdgeFormatPainterActive,
       isShiftPressed,
@@ -718,7 +700,6 @@ export function useGraphCanvasModel({
       isSearchOpen,
       isInputFocused,
     },
-    visibleNodesRef,
     graph,
     actions: {
       handleNodesChange,

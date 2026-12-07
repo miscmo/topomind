@@ -7,7 +7,6 @@ import ContainerCard from './nodes/ContainerCard'
 // 容器注册表静态装配（副作用）：必须在任何节点渲染前完成注册。
 import './containers/registerContainers'
 import FloatingEdge from './edges/FloatingEdge'
-import { SmartGuidesRenderer } from './SmartGuidesRenderer'
 import { CardSnappedConnectionLine } from './components/CardSnappedConnectionLine'
 import { NodeSearchBox } from './components/NodeSearchBox'
 import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRelationPicker'
@@ -25,24 +24,16 @@ import {
   clampPendingWheelDelta,
   clampWheelDelta,
   wheelDeltaStep,
-  semanticZoomVarsForZoom,
-  wheelSensitivityForZoom,
   formatZoomPercent,
 } from '../../../domain/graph/zoomScale'
-import {
-  CANVAS_EDITABLE_STATE,
-  computeCanvasReadOnly,
-} from '../../../domain/graph/canvasReadOnly'
+import { CANVAS_EDITABLE_STATE } from '../../../domain/graph/canvasReadOnly'
 import {
   NORMAL_SEMANTIC_ZOOM_VARS,
   ZOOM_MODE_BOUNDS,
-  isCompactZoomForMode,
-  screenCompensationForMode,
 } from '../../../domain/graph/zoomModes'
 import {
   clearCanvasReadOnly,
   publishCanvasEditable,
-  publishCanvasReadOnly,
 } from '../../../stores/canvasReadOnlyStore'
 import { useActiveContainerStore, deactivateActiveContainer } from './containers/activeContainerStore'
 import {
@@ -68,7 +59,7 @@ export default memo(function GraphCanvas({
   onCloseContextMenu,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const { state, graph, actions, visibleNodesRef } = useGraphCanvasModel({
+  const { state, graph, actions } = useGraphCanvasModel({
     tabId,
     onNodeContextMenu,
     onEdgeContextMenu,
@@ -88,7 +79,6 @@ export default memo(function GraphCanvas({
     zoomMode,
     roomPath,
     selectedNodeId,
-    guideLines,
     isFormatPainterActive,
     isEdgeFormatPainterActive,
     isShiftPressed,
@@ -128,25 +118,19 @@ export default memo(function GraphCanvas({
     handlePaneClick(event)
   }, [handlePaneClick])
 
-  // 语义缩放的视觉变量挂在最外层容器上，由所有节点继承。
-  // 必须用连续 zoomLevel（不是 2% 台阶的 lodZoom）：compensation ≈ glyphScale/ratio，
-  // 在 30% 附近一个量化台阶会被放大成 20%+ 的跳变，看起来一格一格蹦。
-  // 只写 CSS 变量、不进 React state，节点组件不订阅 zoom，缩放期间零重渲染。
+  // 纯几何等比缩放：语义视觉变量恒等，节点与文字只跟 viewport 一起缩放。
+  // 远景字形补偿已下线——它曾让节点视觉壳按节点宽度放大，边框离开格线坐标。
+  // 只写 CSS 变量、不进 React state，缩放期间零重渲染。
   useEffect(() => {
     const element = containerRef.current
     if (!element) return
-    // 远景分支保留原有的「连续 zoom → 语义变量」换算（逐值不变）；
-    // 普通模式全部恒等，节点与文字只跟 viewport 一起等比缩放。
-    const farVars = semanticZoomVarsForZoom(zoomLevel)
-    const vars = zoomMode === 'far' ? farVars : NORMAL_SEMANTIC_ZOOM_VARS
+    const vars = NORMAL_SEMANTIC_ZOOM_VARS
     element.style.setProperty('--tm-glyph-comp', vars.glyphCompensation.toFixed(6))
     element.style.setProperty('--tm-detail-alpha', vars.detailAlpha.toFixed(4))
     element.style.setProperty('--tm-detail-hit', vars.detailHit)
-    // 内嵌富内容（节点正文预览）：远景抵消 viewport × 视觉壳两层 transform，存总屏幕
-    // 倍率的倒数；普通模式恒等 1。只写 CSS 变量、不进 React state，缩放期零重渲染。
-    const screenCompensation = screenCompensationForMode(zoomMode, zoomLevel, vars.glyphCompensation)
-    element.style.setProperty('--tm-screen-comp', screenCompensation.toFixed(6))
-  }, [zoomLevel, zoomMode])
+    // 节点正文预览不再反向撑大：恒等 1，跟着镜头等比缩放。
+    element.style.setProperty('--tm-screen-comp', '1.000000')
+  }, [])
 
   // 房间图型是「视图意图」：存全局 _config.json 的 roomProfiles（roomPath → id），
   // 不进 _graph.json 索引、不碰节点/边字段 7 处白名单；旧房间无配置即为 auto。
@@ -154,7 +138,7 @@ export default memo(function GraphCanvas({
   const roomProfiles = useGraphUiStore((s) => s.roomProfiles)
   const currentRoom = roomPath || tabId
   const configuredProfileId = normalizeGraphProfileId(roomProfiles[currentRoom])
-  // 缩放边界按模式分流：远景 5%~100%，普通 30%~200%，唯一真源是 zoomModes。
+  // 缩放边界唯一真源是 zoomModes：纯几何等比缩放 30%~200%。
   const zoomBounds = ZOOM_MODE_BOUNDS[zoomMode]
 
   // 语义缩放：只派发 hidden 属性，节点/边数据本身不动（位置、选中、连线全部保住）。
@@ -169,34 +153,20 @@ export default memo(function GraphCanvas({
     selectedNodeId,
     zoomMode,
   })
-  // 参考线候选只认真正渲染出来的节点：渲染期同步 ref，拖动发生时已是最新集合。
-  visibleNodesRef.current = lod.visibleNodes as Node[]
-  // 【画布只读 2026-11-11】判定唯一源是 domain 纯函数：显示比没到 100% 或还有隐藏节点
-  // 就整张画布禁写。UI（props / 提示）与写操作闸门（useGraph 读 store）共用这一份状态，
-  // 由 layout effect 在浏览器绘制前发布，避免「画面已缩小、闸门还没合上」的一帧空窗。
+  // 【画布只读】远景模式下的「缩小 / 有隐藏节点即整张画布禁写」随该模式一起下线。
+  // 现在任意比例都可编辑：判定、UI 提示、写操作闸门共用这一份恒等状态。
   const hiddenNodeCount = lod.visibility.hiddenNodeIds.size
-  // 远景分支保留既有只读判定；普通模式任意比例都可编辑。
-  const farReadOnlyState = computeCanvasReadOnly(zoomLevel, hiddenNodeCount)
-  const readOnlyState = zoomMode === 'far' ? farReadOnlyState : CANVAS_EDITABLE_STATE
+  const readOnlyState = CANVAS_EDITABLE_STATE
   const canvasReadOnly = readOnlyState.readOnly
   // 选中态只用于 Shift 提示条的让位：顶部「已选 N 个节点」浮层已整体下线，
   // 镜像与选中子树统一走右键菜单，这里不再有第二个功能入口。
   const selectedNodeCount = useGraphStore((s) => s.selectedNodeCount)
-  // 【恢复固定步进 2026-11-11 晚】灵敏度统一取 zoomScale 规则源：当前配置关闭密度
-  // 自适应，渐隐区与紧凑区都恒为 1（一格约 10 个百分点）。保留这个调用点，
-  // 开关切回 true 即恢复大图限速，无需改接线。
-  const compactZoom = isCompactZoomForMode(zoomMode, zoomLevel)
-  const wheelSensitivity = zoomMode === 'far'
-    ? wheelSensitivityForZoom(
-      zoomLevel,
-      lod.visibility.totalNodeCount,
-      lod.visibility.treeMaxDepth,
-    )
-    : 1
+  // 滚轮阻尼恒为 1：远景的密度自适应限速与「紧凑行程」已随该模式一起下线。
+  const compactZoom = false
+  const wheelSensitivity = 1
   useLayoutEffect(() => {
-    if (zoomMode === 'far') publishCanvasReadOnly(tabId, zoomLevel, hiddenNodeCount)
-    else publishCanvasEditable(tabId)
-  }, [tabId, zoomLevel, hiddenNodeCount, zoomMode])
+    publishCanvasEditable(tabId)
+  }, [tabId])
   useLayoutEffect(() => {
     // 卡片 / 容器 / 连线拿不到 roomKey，只读这份活跃模式决定是否降级细节。
     useGraphUiStore.getState().setActiveZoomMode(zoomMode)
@@ -427,7 +397,6 @@ export default memo(function GraphCanvas({
           background: 'var(--color-canvas-bg)'
         }}
       >
-        <SmartGuidesRenderer guideLines={guideLines} />
         {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条与房间面包屑。
             「已选 N 个节点」浮层已整体下线：水平镜像翻转收进多选右键菜单，
             选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。 */}
@@ -453,6 +422,13 @@ export default memo(function GraphCanvas({
             id={tabId}
             variant={'lines' as BackgroundVariant}
             gap={[grid.width, grid.height]}
+            // 节点边框与格线「完美重合」的前提：格线中心必须落在格点上。
+            // xyflow 的 lines pattern 把线画在 tile 中心 (scaledGap/2)，而 offset=0 时
+            // scaledOffset 会走 `offset*zoom || 1 + scaledGap/2` 的兜底，把线推到
+            // pattern.x - 1（屏幕像素），格线因此恒比格点（=节点边界）偏 1px。
+            // 传 gap/2 让 scaledOffset = scaledGap/2，线正好回到 tile 起点 = 格点；
+            // 与 zoom 无关，格子尺寸变化时跟着 gap 一起变。
+            offset={[grid.width / 2, grid.height / 2]}
             lineWidth={CANVAS_GRID_LINE_WIDTH}
             color="var(--color-canvas-grid)"
           />

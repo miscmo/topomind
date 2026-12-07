@@ -170,8 +170,9 @@ assert.match(canvasSrc, /lineWidth=\{CANVAS_GRID_LINE_WIDTH\}/, '格线宽度取
 assert.match(canvasSrc, /color="var\(--color-canvas-grid\)"/, '格线颜色引用设计 token，不写死色值')
 assert.match(canvasSrc, /<CanvasZoomIndicator zoomLevel=\{zoomLevel\} \/>/, '左下角瞬时缩放比例已接线')
 assert.doesNotMatch(canvasSrc, /variant=\{'dots'/, '点阵背景已下线')
-assert.match(modelSrc, /applyCanvasGridSnap\(nextChanges, getRoomGrid\(roomPath\)\)/, '落盘前按房间格子统一吸附')
+assert.match(modelSrc, /applyCanvasGridSnap\(changes, getRoomGrid\(roomPath\)\)/, '落盘前按房间格子统一吸附')
 assert.match(modelSrc, /from '\.\.\/\.\.\/\.\.\/\.\.\/domain\/graph\/canvasGrid'/, '模型层从唯一真源取吸附函数')
+assert.doesNotMatch(modelSrc, /useSmartGuides|onNodesChangeIntercept|guideLines/, '旧智能参考线 / 对齐吸附链路已下线，格子是唯一对齐机制')
 
 assert.match(roomLoaderSrc, /normalizeCanvasGridSize\(rawMeta\.grid\)/, '房间打开时从 _graph.json 读自己的格子')
 assert.match(roomLoaderSrc, /alignMetaNodesToGrid/, '旧档惰性对齐只在打开房间时发生')

@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight } from 'lucide-react'
+import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
@@ -38,6 +38,8 @@ interface GraphPageContextMenuProps {
   onNewContainerChild: (position?: { x: number; y: number }) => void
   onNewCardSpecContainerChild: (position?: { x: number; y: number }) => void
   onNewImageContainerChild: (position?: { x: number; y: number }) => void
+  /** 粘贴表格纯文本导入：记下右键屏幕坐标，弹窗确认后整块表格落在该点 */
+  onPasteImport: (position: { x: number; y: number }) => void
   onEnterNode: (nodeId: string) => void
   onSelectSubtree: (nodeId: string) => void
   onDelete: (nodeId: string) => void
@@ -71,6 +73,7 @@ export default memo(function GraphPageContextMenu({
   onNewContainerChild,
   onNewCardSpecContainerChild,
   onNewImageContainerChild,
+  onPasteImport,
   onEnterNode,
   onSelectSubtree,
   onDelete,
@@ -160,6 +163,17 @@ export default memo(function GraphPageContextMenu({
       action: async () => {
         await onNewChild({ x, y })
         onClose()
+      },
+    },
+    {
+      label: '粘贴文本导入…',
+      icon: <ClipboardPaste className="w-4 h-4" />,
+      disabled: canvasReadOnly,
+      action: () => {
+        // 先关菜单再开弹窗：菜单挂着时 document 的 contextmenu 兜底会把下一次
+        // 右键当成「点在外面」吞掉，和异步 action 同一条契约。
+        onClose()
+        onPasteImport({ x, y })
       },
     },
     {

@@ -5,7 +5,6 @@ import {
   getSmoothStepPath,
   getStraightPath,
   useInternalNode,
-  useStore,
   type EdgeProps,
 } from '@xyflow/react'
 import { STYLE_CONFIG_DEFAULTS } from '../../../../domain/style/styleDefaults'
@@ -43,8 +42,6 @@ import EdgeToolbarAnchor from './EdgeToolbarAnchor'
 const ARROW_VIEWBOX = 12
 const ARROW_PATH = 'M 0 0 L 12 6 L 0 12'
 const ARROW_STROKE_WIDTH = 1.2
-/** 低于此缩放就不渲染箭头：此时箭头不足 1 像素，纯属白付 DOM 与光栅成本 */
-const ARROW_MIN_ZOOM = 0.35
 
 /** 从连线数据里取出完整样式快照（缺字段回落到默认样式），供格式刷复制 */
 function readEdgeStyleSnapshot(edgeData: KnowledgeEdge['data'] | undefined): EdgeStylePatch {
@@ -93,14 +90,9 @@ function FloatingEdge({
 
   const sourceNode = useInternalNode(source)
   const targetNode = useInternalNode(target)
-  // 必须在下方「节点缺失时提前 return」之前调用，否则 hook 顺序会随渲染变化
-  // 箭头在极低缩放下只有亚像素大小，却要为每条边额外渲染 <defs>+<marker>+<path>
-  // （可见边的 SVG DOM 直接三倍）。低于阈值就不画箭头，只留线条本身。
-  // 订阅的是布尔而非 zoom 浮点值，只在跨阈值时重渲染一次。
-  const showArrowsInFarMode = useStore((s) => s.transform[2] >= ARROW_MIN_ZOOM)
-  // 普通模式不按远景阈值裁掉箭头：连线整体跟镜头等比缩放。
-  const activeZoomMode = useGraphUiStore((s) => s.activeZoomMode)
-  const showArrows = activeZoomMode === 'normal' ? true : showArrowsInFarMode
+  // 远景模式的「极低缩放不画箭头」已随该模式一起下线：连线整体跟着镜头
+  // 等比缩放，箭头在任何比例都完整保留。
+  const showArrows = true
 
   const handleAnchorCommit = useCallback((patch: EdgeAnchorPatch) => {
     void updateEdgeAnchor(id, patch)

@@ -351,8 +351,8 @@ async function main() {
       !!firstPreviewText && !firstPreviewText.includes('正在加载节点正文'),
       JSON.stringify(firstPreviewText.slice(0, 140)))
 
-    // 1:1 基准下 100% 的 viewport 就是 scale(1)，补偿值应为 1；正文预览靠
-    // --tm-screen-comp 抵消 viewport + 视觉壳两层 transform，rect/offset 比值应回到 1。
+    // far 模式移除后不再有 --tm-screen-comp 反向补偿：100% 基准下正文 1:1，
+    // 缩放时随 viewport 等比变化，描边中心线始终留在格线上。
     const screenMetrics = await page.evaluate(() => {
       const layer = document.querySelector('[data-tm-node-body-screen]')
       const body = document.querySelector('[data-tm-node-body]')
@@ -365,7 +365,7 @@ async function main() {
         layerH: Number(r.height.toFixed(1)), bodyH: Number(b.height.toFixed(1)),
       }
     })
-    check('节点正文按屏幕像素 1:1 渲染（100% 基准下补偿为 1）',
+    check('节点正文按屏幕像素 1:1 渲染（100% 基准）',
       !!screenMetrics && Math.abs(screenMetrics.ratio - 1) < 0.06,
       JSON.stringify(screenMetrics))
     check('屏幕补偿层不溢出正文区（锚点壳与 fitView 不受影响）',
@@ -587,6 +587,7 @@ async function main() {
       JSON.stringify({ docTransformAfter, reopenTransform, diskPosAfter, reopenPos }))
 
     // 补偿量由 GraphCanvas 按连续 zoomLevel 写入，档位变化后必须跟着更新。
+    // 新契约：恒定语义变量下不再反向撑大，缩到 80% 正文就等比缩到 0.8。
     // 拖动夹具平移过画布，先复位 pan 再跳档，避免节点被 onlyRenderVisibleElements 卸载。
     await page.evaluate(() =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.())
@@ -601,8 +602,8 @@ async function main() {
       const r = layer.getBoundingClientRect()
       return Number((r.width / Math.max(1, layer.offsetWidth)).toFixed(4))
     })
-    check('缩到 80% 后正文仍保持屏幕像素 1:1',
-      zoomedRatio !== null && Math.abs(zoomedRatio - 1) < 0.06,
+    check('缩到 80% 后正文随镜头等比缩小（不再做屏幕像素反向补偿）',
+      zoomedRatio !== null && Math.abs(zoomedRatio - 0.8) < 0.06,
       JSON.stringify({ zoomedRatio }))
   } finally {
     browser.disconnect()

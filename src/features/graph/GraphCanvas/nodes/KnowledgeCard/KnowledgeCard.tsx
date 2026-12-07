@@ -5,14 +5,14 @@
  * @file components/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx
  */
 import { memo, useMemo, useState, useEffect, useRef, useCallback, useSyncExternalStore, type CSSProperties } from 'react'
-import { Handle, NodeResizer, Position, type NodeProps, useStore } from '@xyflow/react'
+import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import type { KnowledgeNode } from '../../../../../types'
 import { cn } from '@/lib/utils'
 import { EmojiGlyph } from '@/shared/ui/emoji/EmojiGlyph'
 import { EmojiPickerPanel } from '@/shared/ui/emoji/EmojiPickerPanel'
 import { useKnowledgeCardModel } from './model/useKnowledgeCardModel'
 import { getTitleClampStyle } from './model/cardSizeLimits'
-import { getKnowledgeCardStyles } from './utils/styles'
+import { buildCenteredNodeStroke, getKnowledgeCardStyles } from './utils/styles'
 import QuickNodeToolbar from './QuickNodeToolbar'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { Link2 } from 'lucide-react'
@@ -25,7 +25,6 @@ import { useRightPanelStore } from '../../../../../stores/rightPanelStore'
 import { useDetailPanelStore } from '../../../../../features/right-panel/model/detailPanelStore'
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
-import { detailTierForZoom } from '../../../../../domain/graph/zoomScale'
 import {
   getCollapsedCount,
   subscribeCollapsedCount,
@@ -38,6 +37,10 @@ type AddEmojiListener = (event: AddEmojiEvent) => void
 
 // 标题截断样式是纯常量，提到模块级，避免每个节点每次渲染都新建样式对象。
 const TITLE_CLAMP_STYLE = getTitleClampStyle()
+
+// hover 临时反馈层（高亮描边 + 四角 resize 方块）需要脱离同层 DOM 顺序；
+// 与 xyflow elevateNodesOnSelect 的选中态层级保持一致。
+const HOVER_FEEDBACK_Z_INDEX = '1000'
 
 const addEmojiListeners = new Map<string, AddEmojiListener>()
 
@@ -67,7 +70,7 @@ function subscribeToAddEmoji(nodeId: string, listener: AddEmojiListener) {
  * 【P1.75】折叠子树徽标：缩小镜头时主干仍留在画面上，这里告诉用户「底下收了多少」。
  * 计数由 useSemanticLod 广播到运行时 store，按 nodeId 精确订阅 —— 计数不变的
  * 卡片不会因缩放重渲染，也不需要在 nodes[].data 上加字段（7 处白名单 / 落盘全不碰）。
- * 挂在视觉壳内部，跟着 --tm-glyph-comp 一起补偿，远景屏幕尺寸保持可读。
+ * 挂在视觉壳内部。远景字形补偿已下线，徽标与节点一起等比缩放。
  */
 function LodCollapseBadge({ nodeId }: { nodeId: string }) {
   const subscribe = useCallback(
@@ -107,18 +110,11 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     horizontalPadding,
   } = state.decorations
 
-  // 昂贵交互部件分三档挂载，用一次订阅拿到档位而不是 zoom 浮点值本身。
-  // useStore 不传 equalityFn 时按 Object.is 比较：若 selector 返回 transform[2]，
-  // 缩放期间每一个 zoom 变化都会让**所有可见节点**重渲染（大图缩放掉帧的主因）；
-  // 返回 0/1/2 这种档位值后，只会在跨过阈值时重渲染一次。
-  // 阈值由 zoomScale.detailTierForZoom 与「连续 detailAlpha」同源派生，
-  // 不再各写一套 raw 阈值（旧 0.25/0.45 是重定基前的值，与当前基准已错位）。
-  //   2 = 完整；1 = 低细节（去掉 resizer/工具栏/阴影）；0 = 极低（再去掉手柄加号）
-  // 视觉装饰与标题的连续淡入淡出交给 CSS 变量 --tm-detail-alpha，不走 React。
-  const farZoomDetailLevel = useStore((s) => detailTierForZoom(s.transform[2]))
-  // 普通缩放是纯几何缩放：缩小也不卸载工具栏 / resizer / 手柄，节点只跟着等比变小。
-  const activeZoomMode = useGraphUiStore((s) => s.activeZoomMode)
-  const zoomDetailLevel = activeZoomMode === 'far' ? farZoomDetailLevel : 2
+  // 昂贵交互部件恒为完整档（2），只在「缩放进行中 + 大房间」临时降到 0，
+  // 避免视口边界反复进出造成的成批 mount/unmount（缩放时每帧挂载十几个 DOM 元素）。
+  // 远景按镜头卸载 resizer / 工具栏 / 手柄的分档已随该模式一起下线：
+  // 节点边框与四角控制点在任何比例下都完整可用。
+  const zoomDetailLevel = 2
   const {
     titleEditing,
     showHoverControls,
@@ -187,6 +183,35 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   const [emojiPickerPosition, setEmojiPickerPosition] = useState<{ x: number, y: number } | null>(null)
   const cardRootRef = useRef<HTMLDivElement>(null)
 
+  // 【hover 临时反馈层】高亮描边与 NodeResizer 的四角方块都有一半跨在节点盒外。
+  // 同 z-index 的定位兄弟元素按 DOM 顺序绘制，右/下邻居后画的不透明背景会把
+  // 这半条线吞掉（表现为高亮框只剩 L 形残角）。选中态由 xyflow 的
+  // elevateNodesOnSelect 抬到 1000 才没暴露，hover 态没有这层保护。
+  // 这里只在 hover 期间把 xyflow 的 wrapper 临时抬层，离开/卸载时精确还原原值；
+  // 节点本体仍是同层平铺，不引入第二套层叠关系。
+  const hoverWrapperRef = useRef<HTMLElement | null>(null)
+  const hoverZIndexRef = useRef<string | null>(null)
+  const setHoverElevated = useCallback((elevated: boolean) => {
+    if (elevated) {
+      const wrapper = cardRootRef.current?.closest<HTMLElement>('.react-flow__node')
+      if (!wrapper) return
+      hoverWrapperRef.current = wrapper
+      hoverZIndexRef.current = wrapper.style.zIndex
+      wrapper.style.zIndex = HOVER_FEEDBACK_Z_INDEX
+    } else if (hoverZIndexRef.current !== null) {
+      hoverWrapperRef.current?.style.setProperty('z-index', hoverZIndexRef.current)
+      hoverZIndexRef.current = null
+      hoverWrapperRef.current = null
+    }
+  }, [])
+  useEffect(() => () => {
+    if (hoverZIndexRef.current !== null && hoverWrapperRef.current) {
+      hoverWrapperRef.current.style.setProperty('z-index', hoverZIndexRef.current)
+      hoverZIndexRef.current = null
+      hoverWrapperRef.current = null
+    }
+  }, [])
+
   const { titleInputRef, titleDraftRef } = refs
 
   // ===== 节点正文：只读预览 =====
@@ -216,8 +241,9 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   } = useMemo(() => getKnowledgeCardStyles(nodeStyle, nodeBadgeSize), [nodeStyle, nodeBadgeSize])
 
   // 边框色优先级：节点显式自定义 > 域色(domainColor) > 默认样式。
-  // 只写 CSS 变量、不直接写 border-color：inline 的 border-color 会压过 hover/active 变体类，
-  // 让自定义过颜色的节点彻底失去悬停反馈（历史 bug）。
+  // 颜色统一走 --tm-card-border 这一个变量：描边层（outline）只读它，
+  // 于是 hover / 选中 / 连接目标态改的只是描边颜色，中心线永远不变，
+  // 看起来就是「格子系统那几条线局部变了色」。
   // 「锚点壳」保持 React Flow 认定的节点盒：尺寸绝不随镜头变化，
   // Handle / NodeResizer / 拖拽命中 / measured 尺寸 / 落盘 width/height 全部留在这里。
   const cardStyle = useMemo(() => {
@@ -227,7 +253,9 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         ? 'var(--color-success)'
         : visuallySelected
           ? 'var(--color-accent)'
-          : (data.nodeStyle?.borderColor ?? data.domainColor ?? nodeStyle.borderColor),
+          : visuallyHovered
+            ? 'var(--color-border-strong)'
+            : (data.nodeStyle?.borderColor ?? data.domainColor ?? nodeStyle.borderColor),
       width: nodeWidth,
       height: nodeHeight,
     }
@@ -240,18 +268,19 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     nodeHeight,
     nodeStyle,
     nodeWidth,
+    visuallyHovered,
     visuallySelected,
   ])
 
-  // 「视觉壳」单独缩放：屏幕尺寸 = base × compensation × viewportZoom = base × glyphScale。
-  // 变换只作用于这一层，Handle 是锚点壳的子元素（不是变换的祖先），
-  // 因此 xyflow 用 getBoundingClientRect 差值算 handleBounds 时不会被污染。
+  // 「视觉壳」与锚点壳严格 1:1：不做任何 transform。
+  // 远景字形补偿 scale(--tm-glyph-comp) 曾让这一层按节点自身宽度放大，
+  // 描边中心线随之离开格线 → 同一格列的边界互相错开，已整体下线。
+  // 描边走 buildCenteredNodeStroke：outline 的中心线落在盒边界（=格线）上；
+  // 圆角恒 0 保证四角也贴着直线格线。契约详见 utils/styles.ts。
   const glyphLayerStyle = useMemo<CSSProperties>(() => ({
-    borderWidth: isConnectTarget ? 2 : nodeStyle.borderWidth,
-    borderRadius,
-    transform: 'scale(var(--tm-glyph-comp, 1))',
-    transformOrigin: 'center center',
-  }), [borderRadius, isConnectTarget, nodeStyle.borderWidth])
+    ...buildCenteredNodeStroke(isConnectTarget ? 2 : (nodeStyle.borderWidth ?? 1)),
+    borderRadius: 0,
+  }), [isConnectTarget, nodeStyle.borderWidth])
 
   useEffect(() => {
     let emojiTimer: ReturnType<typeof setTimeout> | null = null
@@ -281,9 +310,9 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   return (
     <div
       ref={cardRootRef}
-      onPointerEnter={() => setIsHovered(true)}
+      onPointerEnter={() => { setIsHovered(true); setHoverElevated(true) }}
       onPointerDownCapture={selectNode}
-      onPointerLeave={() => setIsHovered(false)}
+      onPointerLeave={() => { setIsHovered(false); setHoverElevated(false) }}
       data-tm-card-anchor="true"
       data-tm-node-title-visible={showNodeTitle ? 'true' : 'false'}
       className="relative w-full h-full overflow-visible box-border"
@@ -365,19 +394,18 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         )}
       </Handle>
 
-      {/* 视觉壳：唯一做字形缩放补偿的一层。锚点壳不缩放，Handle 是它的子元素，
-          所以 xyflow 用 getBoundingClientRect 差值算 handleBounds 时不会被这层 transform 污染；
-          measured 尺寸走 offsetWidth，外层宽高恒定 → 落盘尺寸、fitView、框选全部不变。 */}
+      {/* 视觉壳与锚点壳严格 1:1，不做任何 transform：节点边框（outline）的
+          中心线因此恒落在盒边界（=格线）上，缩放镜头也不会离开格线。
+          锚点壳承载 Handle / NodeResizer / 拖拽命中 / measured 尺寸 / 落盘宽高。 */}
       <div
         data-tm-glyph-layer="true"
         className={cn(
-          "relative flex items-stretch justify-stretch overflow-visible rounded-lg border border-[var(--tm-card-border)] bg-[var(--color-surface)] w-full h-full box-border",
-          !isLowDetail && "shadow-sm transition-opacity duration-75 active:border-[var(--color-accent)] active:shadow-[0_0_0_1px_var(--color-accent-soft)]",
+          "relative flex items-stretch justify-stretch overflow-visible bg-[var(--color-surface)] w-full h-full box-border",
+          // 常驻 shadow-sm 与 active 外扩环会向左右溢出中心线，在相邻接缝叠加压暗，
+          // 已整体下线；选中 / 连线目标这类临时态外扩环按配置保留。
+          !isLowDetail && "transition-opacity duration-75",
           selected && "shadow-[0_0_0_1px_var(--color-accent)] z-10",
-          isConnectTarget && "border-2 border-[var(--color-success)] shadow-[0_0_0_1px_var(--color-success)] !border-[var(--color-success)] z-10",
-          // hover/active 必须用变体类：inline style 的 border-color 优先级高于任何非 !important 的 class，
-          // 之前把颜色写进 inline 导致自定义过颜色的节点完全没有悬停反馈。
-          visuallyHovered && !visuallySelected && !isConnectTarget && "hover:border-[var(--color-border-strong)]",
+          isConnectTarget && "shadow-[0_0_0_1px_var(--color-success)] z-10",
           dragging && "opacity-90"
         )}
         style={glyphLayerStyle}
@@ -420,10 +448,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
                 }}
               />
             ) : (
-              // 【语义缩放】标题始终渲染：内层视觉壳按 --tm-glyph-comp 补偿后，
-              // 30% 镜头下屏幕字号比 100% 还大（远景字形放大），不再退化成纯色块。
-              // 装饰的连续淡入淡出由 --tm-detail-alpha 驱动（不走 React），
-              // 于是放大时细节「从缝隙里长出来」，缩小时平滑缩回去。
+              // 纯几何等比缩放：标题跟着镜头一起放大缩小，不再反向补偿。
+              // 装饰常显（--tm-detail-alpha 恒 1），放大缩小都不卸载细节。
               <div
                 className="w-full h-full break-words whitespace-pre-wrap pointer-events-auto select-none flex items-center justify-center gap-[3px] min-w-0"
                 onDoubleClick={contentInteractionsEnabled ? startTitleEdit : undefined}
@@ -542,19 +568,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
             data-tm-node-body-document-id={primaryDocumentId}
             className={cn("relative flex min-h-0 flex-1 flex-col", showNodeTitle && "border-t border-[var(--color-border-light)]")}
           >
-            {/* 节点正文是「嵌入的文档预览」，不该跟着画布镜头一起缩小：用
-                --tm-screen-comp 抵消 viewport 与视觉壳两层 transform，让内部
-                字号 / 按钮 / 滚动条按真实屏幕像素渲染。补偿层缩放后的视觉尺寸
-                仍等于父容器，锚点壳、fitView、连线端点完全不受影响。 */}
+            {/* 正文跟着画布镜头等比缩放，不再反向撑大：远景的 --tm-screen-comp
+                补偿层（viewport × 视觉壳两层 transform 抵消）已随该模式整体下线。
+                data-tm-node-body-screen 保留为稳定的语义宿主。 */}
             <div
               data-tm-node-body-screen=""
-              className="absolute left-0 top-0 flex min-h-0 flex-col"
-              style={{
-                width: 'calc(100% / var(--tm-screen-comp, 1))',
-                height: 'calc(100% / var(--tm-screen-comp, 1))',
-                transform: 'scale(var(--tm-screen-comp, 1))',
-                transformOrigin: 'top left',
-              }}
+              className="absolute inset-0 flex min-h-0 flex-col"
             >
               <div className="min-h-0 flex-1">
                 <NodeDocumentPreview entry={nodeBodyPreview} onRetry={handleRetryNodeBody} />

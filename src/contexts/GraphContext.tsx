@@ -36,7 +36,8 @@ export interface GraphContextValue {
   onNodeContextMenu: (event: React.MouseEvent, node: Node<KnowledgeNodeData>) => void
 
   // Node operations
-  createChildNode: (name: string, parentId?: string, position?: { x: number; y: number }, options?: { editTitle?: boolean }) => Promise<string | null>
+  /** size 是像素且须已是整格；粘贴导入用它给整批节点紧凑尺寸，避免套默认 4×3 格重叠 */
+  createChildNode: (name: string, parentId?: string, position?: { x: number; y: number }, options?: { editTitle?: boolean; size?: { width: number; height: number } }) => Promise<string | null>
   deleteChildNode: (nodeId: string) => Promise<boolean>
   renameNode: (nodeId: string, newName: string) => Promise<boolean>
   updateNodeStyle: (nodeId: string, style: NodeStylePatch) => Promise<void>

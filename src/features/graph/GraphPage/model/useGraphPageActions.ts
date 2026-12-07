@@ -17,6 +17,9 @@ import { useLinkedDocumentStore } from '../../linkedDocumentStore'
 import { useStorage } from '../../../../core/storage'
 import { topoDocumentPath } from '../../../documents/types/documentTypes'
 import { ensureNodeBodyForNode } from '../../GraphCanvas/nodes/KnowledgeCard/model/nodeBodyDocument'
+import { useActiveRoomGrid } from '../../../../hooks/useActiveRoomGrid'
+import { gridCellsToDimensions, snapCanvasGridPosition } from '../../../../domain/graph/canvasGrid'
+import { planToGridPlacements, type PasteImportPlan } from './pasteImportParser'
 
 interface UseGraphPageActionsOptions {
   graph: GraphContextValue
@@ -53,7 +56,11 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
   const { screenToFlowPosition } = useReactFlow()
   const graphStoreApi = useGraphStoreApi()
   const storage = useStorage()
+  const grid = useActiveRoomGrid()
   const [contextMenu, setContextMenu] = useState<PageContextMenuState>(CLOSED_MENU)
+  // 粘贴导入的落点：打开菜单时就冻结成画布整格坐标，弹窗期间视口不会变，
+  // 确认时直接用它当整块表格的左上角，不必再回读鼠标位置。
+  const [pasteImportOrigin, setPasteImportOrigin] = useState<{ x: number; y: number } | null>(null)
   const {
     handleNewChild,
     handleNewContainerChild,
@@ -151,6 +158,43 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
   const flipSelection = useCallback(async () => {
     await graph.flipSelectionHorizontally()
   }, [graph])
+
+  /** 右键「粘贴文本导入…」：只记下落点并开弹窗，真正建节点等用户确认预览后才做。 */
+  const openPasteImport = useCallback((point: { x: number; y: number }) => {
+    const flowPosition = screenToFlowPosition(point)
+    setPasteImportOrigin(snapCanvasGridPosition(flowPosition, grid))
+    logAction('ui.context_menu', 'GraphPage', { type: 'paste-import', x: point.x, y: point.y })
+  }, [screenToFlowPosition, grid])
+
+  const closePasteImport = useCallback(() => setPasteImportOrigin(null), [])
+
+  /**
+   * 确认导入：一个非空单元格 = 一个节点，位置 = 落点 + (列/行 × 每单元格格数 × 格尺寸)。
+   * 走正规 createChildNode operation（内部 saveLater 落盘、只读闸门、格点吸附），
+   * 显式的紧凑 size 保证整批 4×2 格节点不重叠；预览与这里共用 planToGridPlacements。
+   */
+  const handlePasteImport = useCallback(async (plan: PasteImportPlan) => {
+    if (!pasteImportOrigin) return
+    const size = gridCellsToDimensions(
+      { columns: plan.cellColumns, rows: plan.cellRows },
+      grid,
+    )
+    const placements = planToGridPlacements(plan)
+    let created = 0
+    for (const item of placements) {
+      const id = await graph.createChildNode(item.text, undefined, {
+        x: pasteImportOrigin.x + item.colSteps * grid.width,
+        y: pasteImportOrigin.y + item.rowSteps * grid.height,
+      }, { size })
+      if (id) created += 1
+    }
+    setPasteImportOrigin(null)
+    if (created === 0) {
+      toast({ level: 'warn', title: '导入未生效', message: '画布可能处于只读状态，请检查后重试' })
+    } else {
+      toast({ level: 'info', title: '导入完成', message: `已创建 ${created} 个节点，可继续拖动调整` })
+    }
+  }, [pasteImportOrigin, grid, graph])
 
   const openNodeMenu = useCallback((nodeId: string, event: MouseEvent | React.MouseEvent) => {
     event.preventDefault()
@@ -299,8 +343,14 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       onEditNodeBody: editNodeBody,
       onLinkDocument: openLinkDocument,
       onFlipSelection: flipSelection,
+      onPasteImport: openPasteImport,
       onClose: closeContextMenu,
     },
     moveDialogProps: { moveState, closeMoveToRoom, handleMoveNodesToRoom },
+    pasteImportProps: {
+      origin: pasteImportOrigin,
+      onConfirm: handlePasteImport,
+      onClose: closePasteImport,
+    },
   }
 }

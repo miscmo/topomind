@@ -125,7 +125,7 @@
 | `edge.update` | 更新连线 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 2 处：`src/features/graph/GraphPage/model/useEdgeActions.ts`、`src/hooks/useGraph/edgeOperations.ts` |
 | `room.navigate` | 房间导航 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 2 处：`src/features/layout/Breadcrumb/Breadcrumb.tsx`、`src/hooks/useGraph/graphEventHandlers.ts` |
 | `graph.page_enter` | 进入图谱页 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useGraphPageController.ts` |
-| `ui.context_menu` | 右键菜单 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 1 处：`src/features/graph/GraphPage/model/useGraphPageActions.ts` |
+| `ui.context_menu` | 右键菜单 | intent | per-interaction | 1 | 已接入 | 6（多入口需核对） | 1 处：`src/features/graph/GraphPage/model/useGraphPageActions.ts` |
 | `ui.shortcut` | 快捷键 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts` |
 | `ui.view` | 视图操作 | intent | per-interaction | 1 | 保留未启用 | 0 | 唯一的产生点是画布左下角缩略图（显隐 / 尺寸 / 点击定位）；2026-11-24 缩略图与左下角缩放控件整体下线后，视图交互改由中间只读提示条与 `user.*` 语义事件承接，不再单独落盘 `ui.view`。事件 id 保留仅为归一化历史日志 |
 | `ui.tab` | 标签页切换 | intent | per-interaction | 1 | 保留未启用 | 0 | P7 决定由语义事件 `user.tab_close` / `user.tab_switch` 独家承接 tab 交互：关闭与切换各只写 1 条 user 记录，领域侧的 `ui.tab` 降级为内存步骤，不再落盘 |

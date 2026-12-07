@@ -16,7 +16,8 @@ export const NODE_STYLE_PRESETS: Array<{ label: string; style: DefaultNodeStyle;
       headerFontStyle: 'normal',
       borderColor: '#e2e8f0',
       borderWidth: 1,
-      borderRadius: 8,
+      // 预设也归零：圆角会把边框描边层弯离直线格线，破坏重合契约。
+      borderRadius: 0,
     },
     // 尺寸语义是「列数 × 行数」，不是像素；格子大小按房间独立配置。
     size: { width: 4, height: 3 },
@@ -32,7 +33,7 @@ export const NODE_STYLE_PRESETS: Array<{ label: string; style: DefaultNodeStyle;
       headerFontStyle: 'normal',
       borderColor: '#93c5fd',
       borderWidth: 1,
-      borderRadius: 10,
+      borderRadius: 0,
     },
     size: { width: 4, height: 3 },
   },
@@ -47,7 +48,7 @@ export const NODE_STYLE_PRESETS: Array<{ label: string; style: DefaultNodeStyle;
       headerFontStyle: 'normal',
       borderColor: '#334155',
       borderWidth: 2,
-      borderRadius: 6,
+      borderRadius: 0,
     },
     size: { width: 5, height: 3 },
   },

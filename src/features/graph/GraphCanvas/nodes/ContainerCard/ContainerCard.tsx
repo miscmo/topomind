@@ -9,12 +9,13 @@
  * v1.5：节点边框可拖拽调整尺寸。刻意拆成两层壳——
  *   - 锚点壳 overflow-visible：NodeResizer 的 8 个手柄画在边框外侧，
  *     若沿用单层 overflow-hidden，手柄会被直接裁掉（KnowledgeCard 同理用 overflow-visible）；
- *   - 视觉壳 overflow-hidden：只负责圆角、边框与 SVG 预览裁切。
+ *   - 视觉壳 overflow-hidden：只负责居中描边（中心线落在格线上、圆角恒 0）
+ *     与 SVG 预览裁切。
  * 尺寸链路完全复用既有 NodeResizer → onNodesChange(dimensions) → applyNodeDimensionChanges
  * → buildMetaFromNodesEdges → _graph.json，不新增任何持久化字段。
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Handle, NodeResizer, Position, type NodeProps, useStore } from '@xyflow/react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import type { KnowledgeNode } from '../../../../../types'
 import { useStorage } from '../../../../../core/storage'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
@@ -23,15 +24,12 @@ import { useGraphStore, useGraphStoreApi } from '../../../../../stores/graphStor
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { useActiveRoomGrid } from '../../../../../hooks/useActiveRoomGrid'
 import { snapCanvasGridDimensions } from '../../../../../domain/graph/canvasGrid'
+import { buildCenteredNodeStroke } from '../KnowledgeCard/utils/styles'
 import { resolveRoomChildRef } from '../../../../../domain/graph/path-utils'
-import { toDisplayPercent } from '../../../../../domain/graph/zoomScale'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { getContainerType } from '../../../../../domain/container/containerTypes'
 import { getContainerRenderer } from '../../containers/containerRenderers'
 import { useActiveContainerStore } from '../../containers/activeContainerStore'
-
-/** 低于该显示百分比只给静态占位，不为远景容器排队导出 SVG。 */
-const PREVIEW_MIN_DISPLAY_PERCENT = 60
 
 /**
  * 图片首次适配时的内容上限：只用于把超大原图压到可读范围，不是节点的尺寸约束。
@@ -55,7 +53,6 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   const storage = useStorage()
   const graph = useGraphContext()
   const storeApi = useGraphStoreApi()
-  const zoom = useStore((state) => state.transform[2])
   const session = useActiveContainerStore((state) => state.session)
   const revision = useActiveContainerStore((state) => state.revision)
   const activate = useActiveContainerStore((state) => state.activate)
@@ -66,8 +63,6 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
   // 但 React Flow 仍会用 source handle 建立连接，所以必须走 isConnectable）。
   const connectHandlesEnabled = useGraphUiStore((state) => state.nodeConnectHandlesEnabled !== false)
   const isMultiSelected = useGraphStore((state) => state.selectedNodeCount > 1)
-  // 普通模式不按远景阈值降级预览：容器内容跟着镜头等比缩放即可。
-  const activeZoomMode = useGraphUiStore((state) => state.activeZoomMode)
   const grid = useActiveRoomGrid()
   const containerFitLimits = useMemo(() => ({
     minWidth: grid.width,
@@ -85,9 +80,8 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
     typeof data.cardRef === 'string' ? data.cardRef : id,
   ), [data.parent, data.cardRef, id])
   const title = String(data.label || '未命名容器')
-  // 显示 100% 的 raw zoom 是 ZOOM_REFERENCE（1:1 基准下为 1）；预览 LOD 必须走显示比，
-  // 但**编辑入口不再有缩放门槛**——全屏编辑与画布镜头无关。
-  const displayPercent = toDisplayPercent(zoom)
+  // 远景模式的「低于 60% 只给静态占位」已随该模式一起下线：容器预览在任何
+  // 比例都完整渲染，跟着镜头等比缩放，不再额外排队 / 卸载 SVG。
   const isEditingThis = session?.nodeId === id
   const docKey = `${cardPath}:${containerRef?.documentId ?? ''}`
   const content = loaded?.key === docKey ? loaded.value : undefined
@@ -234,9 +228,14 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
       )}
 
       <div
-        className={`absolute inset-0 overflow-hidden rounded-lg border bg-[var(--color-surface)] ${
-          selected ? 'border-[var(--color-accent)]' : 'border-[var(--color-border)]'
-        }`}
+        className="absolute inset-0 overflow-hidden bg-[var(--color-surface)]"
+        style={{
+          ...buildCenteredNodeStroke(1),
+          // 与 KnowledgeCard 同一套重合契约：描边中心线落在盒边界（=格线）上，
+          // 边框层恒直角；颜色也统一走 --tm-card-border，只改色不动中心线。
+          borderRadius: 0,
+          '--tm-card-border': selected ? 'var(--color-accent)' : 'var(--color-border)',
+        } as CSSProperties}
       >
         {/* 【2026-11-23】容器节点默认不渲染 28px 标题栏，整块区域只放内容预览：
             节点名由外层 title / aria-label 与节点树承载，全屏编辑态由
@@ -256,7 +255,7 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
               cardPath={cardPath}
               content={content}
               title={title}
-              visible={activeZoomMode === 'normal' || displayPercent >= PREVIEW_MIN_DISPLAY_PERCENT}
+              visible
               onIntrinsicSize={handleIntrinsicSize}
             />
           ) : (

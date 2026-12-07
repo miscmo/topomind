@@ -103,7 +103,7 @@ export default memo(function SettingsPage() {
         <div className={`${SECTION} mt-4`} data-tm-settings-canvas-entry="">
           <h2 className={SECTION_TITLE}><SlidersHorizontal className="h-4 w-4 text-[var(--color-accent)]" />画布设置</h2>
           <p className={SECTION_HINT}>
-            画布视图、智能参考线与节点 / 连线样式已统一迁入画布页左栏的「画布设置」页，
+            画布视图、格子与节点 / 连线样式已统一迁入画布页左栏的「画布设置」页，
             可在画布就地调整，修改后立即生效。
           </p>
           <div className={ROW}>
@@ -184,7 +184,6 @@ export default memo(function SettingsPage() {
               ['Ctrl + PageUp / PageDown', '前后切换知识库标签'],
               ['Ctrl + F', '画布内搜索节点'],
               ['Ctrl + Tab', '键盘切换右侧详情面板（界面无手动按钮，仅作可达性保留）'],
-              ['按住 Alt 拖动节点', '临时忽略对齐吸附，按鼠标位置自由摆放'],
             ].map(([key, desc]) => (
               <FragmentRow key={key} shortcut={key} description={desc} />
             ))}

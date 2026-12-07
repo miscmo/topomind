@@ -1,5 +1,4 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
 import type { DefaultEdgeStyle, DefaultNodeSize, DefaultNodeStyle, DefaultEditorStyle } from '../types/uiStoreTypes'
 import { STYLE_CONFIG_DEFAULTS } from '../domain/style/styleDefaults'
 import {
@@ -45,8 +44,6 @@ interface GraphUiStore {
   showEdgeRelationLabels: boolean
   /** 是否开启节点连线手柄：关闭后节点不显示手柄、画布禁止拉线，缺省 true */
   nodeConnectHandlesEnabled: boolean
-  /** 拖动节点时的智能参考线 / 对齐吸附（关闭后完全自由摆放） */
-  smartGuidesEnabled: boolean
   /** 房间图型（roomPath → id），由 _config.json hydrate，不进 localStorage */
   roomProfiles: Record<string, GraphProfileId>
   /** 房间缩放模式（roomPath → far/normal），由 _config.json hydrate，不进 localStorage */
@@ -72,14 +69,13 @@ interface GraphUiStore {
   setEdgeRelations: (relations: EdgeRelationDefinition[]) => void
   setShowEdgeRelationLabels: (visible: boolean) => void
   setNodeConnectHandlesEnabled: (enabled: boolean) => void
-  setSmartGuidesEnabled: (enabled: boolean) => void
   setRoomProfiles: (profiles: Record<string, GraphProfileId>) => void
   setRoomZoomModes: (modes: Record<string, ZoomMode>) => void
   setActiveZoomMode: (mode: ZoomMode) => void
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'formatPainterStyle' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'roomGrids' | 'nodeBadgeSize' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'smartGuidesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'formatPainterStyle' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'roomGrids' | 'nodeBadgeSize' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
@@ -92,61 +88,52 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   edgeRelations: normalizeEdgeRelationDefinitions(undefined),
   showEdgeRelationLabels: true,
   nodeConnectHandlesEnabled: true,
-  smartGuidesEnabled: true,
   roomProfiles: {},
   roomZoomModes: {},
   activeZoomMode: DEFAULT_ZOOM_MODE,
 }
 
-export const useGraphUiStore = create<GraphUiStore>()(
-  persist(
-    (set) => ({
-      ...GRAPH_UI_INITIAL_STATE,
-      setSelectedEdgeId: (selectedEdgeId) => set({ selectedEdgeId }),
-      setConnectingSourceId: (connectingSourceId) => set({ connectingSourceId }),
-      setConnectingTargetId: (connectingTargetId) => set({ connectingTargetId }),
-      setFormatPainterStyle: (formatPainterStyle) => set({ formatPainterStyle }),
-      setEdgeFormatPainterStyle: (edgeFormatPainterStyle) => set({ edgeFormatPainterStyle }),
-      setViewportZooming: (isViewportZooming) => set({ isViewportZooming }),
-      setDefaultEdgeStyle: (style) => set((state) => ({
-        defaultEdgeStyle: { ...state.defaultEdgeStyle, ...style },
-      })),
-      replaceDefaultEdgeStyle: (defaultEdgeStyle) => set({ defaultEdgeStyle }),
-      setDefaultNodeStyle: (style) => set((state) => ({
-        defaultNodeStyle: { ...state.defaultNodeStyle, ...style },
-      })),
-      replaceDefaultNodeStyle: (defaultNodeStyle) => set({ defaultNodeStyle }),
-      setDefaultNodeSize: (size) => set((state) => ({
-        defaultNodeSize: { ...state.defaultNodeSize, ...size },
-      })),
-      replaceDefaultNodeSize: (defaultNodeSize) => set({ defaultNodeSize }),
-      setDefaultEditorStyle: (style) => set((state) => ({
-        defaultEditorStyle: { ...state.defaultEditorStyle, ...style },
-      })),
-      replaceDefaultEditorStyle: (defaultEditorStyle) => set({ defaultEditorStyle }),
-      setRoomGrid: (roomPath, grid) => set((state) => ({
-        roomGrids: { ...state.roomGrids, [roomPath]: normalizeCanvasGridSize(grid) },
-      })),
-      setNodeBadgeSize: (nodeBadgeSize) => set({ nodeBadgeSize }),
-      setEdgeRelations: (edgeRelations) => set({ edgeRelations: normalizeEdgeRelationDefinitions(edgeRelations) }),
-      setShowEdgeRelationLabels: (showEdgeRelationLabels) => set({ showEdgeRelationLabels }),
-      setNodeConnectHandlesEnabled: (nodeConnectHandlesEnabled) => set({ nodeConnectHandlesEnabled }),
-      setSmartGuidesEnabled: (smartGuidesEnabled) => set({ smartGuidesEnabled }),
-      setRoomProfiles: (roomProfiles) => set({ roomProfiles: normalizeRoomProfiles(roomProfiles) }),
-      setRoomZoomModes: (roomZoomModes) => set({ roomZoomModes: normalizeRoomZoomModes(roomZoomModes) }),
-      setActiveZoomMode: (activeZoomMode) => set({ activeZoomMode: normalizeZoomMode(activeZoomMode) }),
-      resetGraphUi: () => set({ ...GRAPH_UI_INITIAL_STATE }),
-    }),
-    {
-      name: 'topomind-graph-ui-storage',
-      storage: createJSONStorage(() => localStorage),
-      // 缩略图显隐 / 尺寸偏好已随组件下线；这里只持久化仍存在的用户设置。
-      partialize: (state) => ({
-        smartGuidesEnabled: state.smartGuidesEnabled,
-      }),
-    }
-  )
-)
+/**
+ * 画布 UI 状态全是运行时镜像 / 由 _config.json hydrate 的工作区配置。
+ * 画布 UI 状态全是运行时镜像 / 由 _config.json hydrate 的工作区配置，
+ * 不再有任何需要写 localStorage 的用户偏好。
+ */
+export const useGraphUiStore = create<GraphUiStore>((set) => ({
+  ...GRAPH_UI_INITIAL_STATE,
+  setSelectedEdgeId: (selectedEdgeId) => set({ selectedEdgeId }),
+  setConnectingSourceId: (connectingSourceId) => set({ connectingSourceId }),
+  setConnectingTargetId: (connectingTargetId) => set({ connectingTargetId }),
+  setFormatPainterStyle: (formatPainterStyle) => set({ formatPainterStyle }),
+  setEdgeFormatPainterStyle: (edgeFormatPainterStyle) => set({ edgeFormatPainterStyle }),
+  setViewportZooming: (isViewportZooming) => set({ isViewportZooming }),
+  setDefaultEdgeStyle: (style) => set((state) => ({
+    defaultEdgeStyle: { ...state.defaultEdgeStyle, ...style },
+  })),
+  replaceDefaultEdgeStyle: (defaultEdgeStyle) => set({ defaultEdgeStyle }),
+  setDefaultNodeStyle: (style) => set((state) => ({
+    defaultNodeStyle: { ...state.defaultNodeStyle, ...style },
+  })),
+  replaceDefaultNodeStyle: (defaultNodeStyle) => set({ defaultNodeStyle }),
+  setDefaultNodeSize: (size) => set((state) => ({
+    defaultNodeSize: { ...state.defaultNodeSize, ...size },
+  })),
+  replaceDefaultNodeSize: (defaultNodeSize) => set({ defaultNodeSize }),
+  setDefaultEditorStyle: (style) => set((state) => ({
+    defaultEditorStyle: { ...state.defaultEditorStyle, ...style },
+  })),
+  replaceDefaultEditorStyle: (defaultEditorStyle) => set({ defaultEditorStyle }),
+  setRoomGrid: (roomPath, grid) => set((state) => ({
+    roomGrids: { ...state.roomGrids, [roomPath]: normalizeCanvasGridSize(grid) },
+  })),
+  setNodeBadgeSize: (nodeBadgeSize) => set({ nodeBadgeSize }),
+  setEdgeRelations: (edgeRelations) => set({ edgeRelations: normalizeEdgeRelationDefinitions(edgeRelations) }),
+  setShowEdgeRelationLabels: (showEdgeRelationLabels) => set({ showEdgeRelationLabels }),
+  setNodeConnectHandlesEnabled: (nodeConnectHandlesEnabled) => set({ nodeConnectHandlesEnabled }),
+  setRoomProfiles: (roomProfiles) => set({ roomProfiles: normalizeRoomProfiles(roomProfiles) }),
+  setRoomZoomModes: (roomZoomModes) => set({ roomZoomModes: normalizeRoomZoomModes(roomZoomModes) }),
+  setActiveZoomMode: (activeZoomMode) => set({ activeZoomMode: normalizeZoomMode(activeZoomMode) }),
+  resetGraphUi: () => set({ ...GRAPH_UI_INITIAL_STATE }),
+}))
 
 /**
  * 非 React 链路（保存 / 新建节点 / 格子 operation）读房间格子尺寸的唯一入口。

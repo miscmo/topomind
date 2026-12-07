@@ -1,10 +1,13 @@
 /**
- * 画布缩放模式（远景 / 普通）单项验证：纯函数 esbuild 真跑 + 配置白名单 + 源码接线契约。
+ * 画布缩放「单一普通缩放模式」验证：纯函数 esbuild 真跑 + 配置白名单 + 源码接线契约。
  *
  * 跑法：npm run verify:zoom:mode
  *
- * 刻意不查 GUI：远景是默认值，既有 verify:linked:gui / verify:node:body:gui 的
- * LOD / 只读 / 字形断言全部逐值不变；普通模式的 GUI 走独立冒烟（不纳入 verify-all）。
+ * 【2026-12-06】远景缩放（far / 语义缩放）整体下线。根因：远景按
+ * `--tm-glyph-comp` 放大节点视觉壳，放大量正比于节点自身宽度，导致节点边框
+ * 的中心线离开格线坐标，同一格列的边界互相错开。画布现在只有 normal 一种行为：
+ * 纯几何等比缩放，30%~200%，不隐藏节点、不做字形补偿、任意比例可编辑。
+ * 旧 `_config.json` 里存过 `far` 的房间经归一化收敛为 normal，无需磁盘迁移。
  */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -26,115 +29,105 @@ async function loadBundled(relative: string): Promise<Record<string, any>> {
   return await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`) as Record<string, any>
 }
 
-const zm = await loadBundled('../src/domain/graph/zoomModes.ts')
 const {
   DEFAULT_ZOOM_MODE, ZOOM_MODE_IDS, ZOOM_MODE_BOUNDS, ZOOM_MODE_LABELS, ZOOM_MODE_HINTS,
-  NORMAL_MIN_RAW_ZOOM, NORMAL_MAX_RAW_ZOOM,
+  NORMAL_MIN_RAW_ZOOM, NORMAL_MAX_RAW_ZOOM, NORMAL_SEMANTIC_ZOOM_VARS,
   normalizeZoomMode, normalizeRoomZoomModes, resolveZoomModeForRoom,
   clampRawZoomForMode, rebaseViewportZoomForMode, rebaseViewportForMode,
-  fromDisplayPercentForMode, NORMAL_SEMANTIC_ZOOM_VARS, semanticZoomVarsForMode,
-  screenCompensationForMode, detailTierForMode, computeCanvasReadOnlyForMode,
-  isCompactZoomForMode, lodModeForZoomMode,
-} = zm
+  fromDisplayPercentForMode, semanticZoomVarsForMode, screenCompensationForMode,
+  detailTierForMode, computeCanvasReadOnlyForMode, isCompactZoomForMode,
+  lodModeForZoomMode,
+} = await loadBundled('../src/domain/graph/zoomModes.ts')
 
-// ---- 1) 默认值与边界：默认仍是远景，普通模式是 30%~200% 的纯几何缩放 ----
-assert.equal(DEFAULT_ZOOM_MODE, 'far', '默认必须保持远景，既有回归零改动')
-assert.deepEqual([...ZOOM_MODE_IDS], ['far', 'normal'])
-assert.equal(ZOOM_MODE_BOUNDS.far.minRawZoom, 0.05)
-assert.equal(ZOOM_MODE_BOUNDS.far.maxRawZoom, 1)
-assert.equal(ZOOM_MODE_BOUNDS.far.minDisplayPercent, 5)
-assert.equal(ZOOM_MODE_BOUNDS.far.maxDisplayPercent, 100)
+// ---- 1) 单一模式：远景已移除，默认与唯一可选值都是 normal ----
+assert.equal(DEFAULT_ZOOM_MODE, 'normal', '远景模式下线后默认必须是普通缩放')
+assert.deepEqual([...ZOOM_MODE_IDS], ['normal'], '只能有一个缩放模式')
+assert.equal(ZOOM_MODE_LABELS.normal, '普通缩放')
+assert.ok(ZOOM_MODE_HINTS.normal.includes('可编辑'))
+assert.equal((ZOOM_MODE_BOUNDS as Record<string, unknown>).far, undefined, '远景边界必须移除')
 assert.equal(ZOOM_MODE_BOUNDS.normal.minRawZoom, 0.3)
 assert.equal(ZOOM_MODE_BOUNDS.normal.maxRawZoom, 2)
 assert.equal(ZOOM_MODE_BOUNDS.normal.minDisplayPercent, 30)
 assert.equal(ZOOM_MODE_BOUNDS.normal.maxDisplayPercent, 200)
 assert.equal(NORMAL_MIN_RAW_ZOOM, 0.3)
 assert.equal(NORMAL_MAX_RAW_ZOOM, 2)
-assert.equal(ZOOM_MODE_LABELS.far, '远景缩放')
-assert.equal(ZOOM_MODE_LABELS.normal, '普通缩放')
-assert.ok(ZOOM_MODE_HINTS.far.includes('只读') && ZOOM_MODE_HINTS.normal.includes('可编辑'))
 
-// ---- 2) 脏配置归一化：旧档 / 未知值一律收敛到默认，按房间互不串味 ----
-assert.equal(normalizeZoomMode(undefined), 'far')
-assert.equal(normalizeZoomMode('bogus'), 'far')
-assert.equal(normalizeZoomMode(42), 'far')
-assert.equal(normalizeZoomMode('normal'), 'normal')
+// ---- 2) 旧档兼容：任何 far / 脏值都收敛为 normal，按房间互不串味 ----
+for (const raw of ['far', 'normal', 'bogus', undefined, null, 42]) {
+  assert.equal(normalizeZoomMode(raw), 'normal', `脏值 ${String(raw)} 必须收敛到 normal`)
+}
 assert.deepEqual(normalizeRoomZoomModes(null), {})
 assert.deepEqual(normalizeRoomZoomModes([]), {})
-assert.deepEqual(normalizeRoomZoomModes({ a: 'normal', b: 'bogus', '': 'normal' }), { a: 'normal', b: 'far' })
-const roomModes = { '/kb/room-a': 'normal', '/kb/room-b': 'far' }
-assert.deepEqual(normalizeRoomZoomModes(normalizeRoomZoomModes(roomModes)), normalizeRoomZoomModes(roomModes), '归一化必须幂等')
-assert.equal(resolveZoomModeForRoom(roomModes, '/kb/room-a'), 'normal')
-assert.equal(resolveZoomModeForRoom(roomModes, '/kb/room-b'), 'far')
-assert.equal(resolveZoomModeForRoom(roomModes, '/kb/unknown'), 'far')
-assert.equal(resolveZoomModeForRoom(roomModes, ''), 'far')
+assert.deepEqual(normalizeRoomZoomModes({ a: 'far', b: 'normal', '': 'far' }),
+  { a: 'normal', b: 'normal' }, '旧档 far 必须自动迁移，且空房间键被丢弃')
+const legacyModes = { '/kb/room-a': 'far', '/kb/room-b': 'normal' }
+const normalized = normalizeRoomZoomModes(legacyModes)
+assert.deepEqual(normalizeRoomZoomModes(normalized), normalized, '归一化必须幂等')
+assert.equal(resolveZoomModeForRoom(legacyModes, '/kb/room-a'), 'normal')
+assert.equal(resolveZoomModeForRoom(legacyModes, '/kb/unknown'), 'normal')
+assert.equal(resolveZoomModeForRoom(legacyModes, ''), 'normal')
 
-// ---- 3) 钳制与重定基：远景沿用历史白名单，普通模式绝不改写用户镜头 ----
-assert.equal(clampRawZoomForMode('far', 4), 1)
-assert.equal(clampRawZoomForMode('far', 0.01), 0.05)
+// ---- 3) 钳制与重定基：只钳到 30%~200%，绝不改写用户镜头 ----
 assert.equal(clampRawZoomForMode('normal', 4), 2)
 assert.equal(clampRawZoomForMode('normal', 0.01), 0.3)
 assert.equal(clampRawZoomForMode('normal', 1.8), 1.8)
 for (const legacy of [1, 0.5, 0.65]) {
-  assert.equal(rebaseViewportZoomForMode('far', legacy), 1, `远景历史默认值 ${legacy} 必须重定基到 100%`)
-  assert.equal(rebaseViewportZoomForMode('normal', legacy), clampRawZoomForMode('normal', legacy),
-    `普通模式不得重定基历史值 ${legacy}`)
+  assert.equal(rebaseViewportZoomForMode('normal', legacy), legacy,
+    `历史默认值 ${legacy} 不得再被重定基到 100%`)
 }
 assert.equal(rebaseViewportZoomForMode('normal', 0.65), 0.65, '手动停在 65% 重开必须还是 65%')
-assert.equal(rebaseViewportZoomForMode('normal', 1.8), 1.8, '普通模式 180% 必须保留')
+assert.equal(rebaseViewportZoomForMode('normal', 1.8), 1.8, '180% 必须保留')
 assert.equal(rebaseViewportZoomForMode('normal', 9), 2)
+assert.equal(rebaseViewportZoomForMode('normal', Number.NaN), 1)
 assert.deepEqual(rebaseViewportForMode('normal', { x: 12, y: 34, zoom: 0.65 }),
   { x: 12, y: 34, zoom: 0.65 }, '重定基只改 zoom，pan 原样保留')
-assert.equal(fromDisplayPercentForMode('far', 150), 1, '远景 150% 仍钳到 100%')
-assert.equal(fromDisplayPercentForMode('normal', 150), 1.5, '普通 150% 必须真的放大')
+assert.equal(fromDisplayPercentForMode('normal', 150), 1.5, '150% 必须真的放大')
 assert.equal(fromDisplayPercentForMode('normal', 999), 2)
 assert.equal(fromDisplayPercentForMode('normal', 1), 0.3)
 
-// ---- 4) 普通模式关闭全部远景语义：字形 / 细节 / 紧凑 / 只读 / LOD ----
+// ---- 4) 全部远景语义恒等：字形 / 细节 / 正文 / 只读 / 紧凑 / LOD ----
 assert.deepEqual(NORMAL_SEMANTIC_ZOOM_VARS,
   { glyphCompensation: 1, detailAlpha: 1, detailHit: 'auto' })
 for (const raw of [0.3, 0.5, 1, 1.8, 2]) {
   assert.deepEqual(semanticZoomVarsForMode('normal', raw), NORMAL_SEMANTIC_ZOOM_VARS,
-    `普通模式 ${raw} 的语义变量必须恒等`)
+    `${raw} 的语义变量必须恒等（不得随镜头放大节点）`)
   assert.equal(screenCompensationForMode('normal', raw, 1), 1, '正文预览必须跟镜头等比缩放')
   assert.equal(detailTierForMode('normal', raw), 2, '缩小也不得卸载工具栏 / resizer / 手柄')
-  assert.equal(isCompactZoomForMode('normal', raw), false, '普通模式没有紧凑行程')
+  assert.equal(isCompactZoomForMode('normal', raw), false, '不存在紧凑行程')
   const state = computeCanvasReadOnlyForMode('normal', raw, 0)
-  assert.equal(state.readOnly, false, `普通模式 ${raw} 必须可编辑`)
+  assert.equal(state.readOnly, false, `${raw} 必须可编辑`)
   assert.equal(state.reason, 'editable')
+  assert.equal(lodModeForZoomMode('normal', 'force'), 'off', 'LOD 必须恒关')
+  assert.equal(lodModeForZoomMode('normal', 'auto'), 'off')
 }
-assert.equal(computeCanvasReadOnlyForMode('far', 0.5, 0).readOnly, true, '远景 <100% 仍只读')
-assert.equal(computeCanvasReadOnlyForMode('far', 1, 3).readOnly, true, '远景有隐藏节点仍只读')
-assert.equal(isCompactZoomForMode('far', 0.1), true)
-assert.equal(isCompactZoomForMode('far', 0.3), false)
-assert.equal(lodModeForZoomMode('normal', 'force'), 'off', '普通模式强制关 LOD')
-assert.equal(lodModeForZoomMode('normal', 'auto'), 'off')
-assert.equal(lodModeForZoomMode('far', 'force'), 'force', '远景不改写用户 LOD 选择')
-const farVars = semanticZoomVarsForMode('far', 0.2)
-assert.ok(farVars.glyphCompensation > 1 && farVars.detailAlpha === 0, '远景分支仍保持语义缩放')
-assert.equal(screenCompensationForMode('far', 0.2, farVars.glyphCompensation),
-  1 / (0.2 * farVars.glyphCompensation), '远景正文补偿必须抵消两层 transform')
+// 即便传入已废弃的 far，也不得复活远景语义（单模式是硬契约）。
+assert.deepEqual(semanticZoomVarsForMode('far' as never, 0.2), NORMAL_SEMANTIC_ZOOM_VARS)
+assert.equal(screenCompensationForMode('far' as never, 0.2, 6.5), 1)
+assert.equal(detailTierForMode('far' as never, 0.2), 2)
+assert.equal(isCompactZoomForMode('far' as never, 0.1), false)
+assert.equal(computeCanvasReadOnlyForMode('far' as never, 0.5, 3).readOnly, false)
+assert.equal(lodModeForZoomMode('far' as never, 'force'), 'off')
 
-// ---- 5) _config.json 白名单：写进配置后必须能原样读回来 ----
+// ---- 5) _config.json 白名单：旧值写进配置后必须能原样收敛读回来 ----
 const { normalizeConfig } = await loadBundled('../src/core/storage/normalizeConfig.ts')
-const roundTrip = normalizeConfig({ roomZoomModes: roomModes, roomProfiles: { '/kb/room-a': 'tree' } })
-assert.deepEqual(roundTrip.roomZoomModes, { '/kb/room-a': 'normal', '/kb/room-b': 'far' },
-  '归一化白名单漏列会让模式写进 _config.json 后读回来凭空消失')
+const roundTrip = normalizeConfig({ roomZoomModes: legacyModes, roomProfiles: { '/kb/room-a': 'tree' } })
+assert.deepEqual(roundTrip.roomZoomModes, { '/kb/room-a': 'normal', '/kb/room-b': 'normal' })
 assert.deepEqual(roundTrip.roomProfiles, { '/kb/room-a': 'tree' }, '不得顺手破坏 roomProfiles')
-assert.deepEqual(normalizeConfig({}).roomZoomModes, {}, '旧档缺省必须是远景')
-assert.deepEqual(normalizeConfig({ roomZoomModes: { r: 'bogus' } }).roomZoomModes, { r: 'far' })
+assert.deepEqual(normalizeConfig({}).roomZoomModes, {})
+assert.deepEqual(normalizeConfig({ roomZoomModes: { r: 'far' } }).roomZoomModes, { r: 'normal' })
 
-// ---- 6) 源码接线契约：配置链路五处 + 画布远景分支保留 + UI 开关 ----
+// ---- 6) 源码接线契约：远景分支不得复活 + 描边 / hover 契约 ----
 const [
   typesSrc, configSrc, serviceSrc, hydrateSrc, uiStoreSrc,
-  canvasSrc, modelSrc, lodHookSrc, viewSrc, bridgeSrc,
-  cardSrc, containerSrc, edgeSrc, readOnlyStoreSrc,
+  zoomModesSrc, canvasSrc, modelSrc, lodHookSrc, viewSrc, bridgeSrc,
+  cardSrc, containerSrc, edgeSrc,
 ] = await Promise.all([
   readSrc('src/core/storage/types.ts'),
   readSrc('src/core/storage/normalizeConfig.ts'),
   readSrc('src/core/storage/service.ts'),
   readSrc('src/application/config/configService.ts'),
   readSrc('src/stores/graphUiStore.ts'),
+  readSrc('src/domain/graph/zoomModes.ts'),
   readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx'),
   readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
   readSrc('src/features/graph/GraphCanvas/model/useSemanticLod.ts'),
@@ -143,10 +136,9 @@ const [
   readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx'),
   readSrc('src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx'),
   readSrc('src/features/graph/GraphCanvas/edges/FloatingEdge.tsx'),
-  readSrc('src/stores/canvasReadOnlyStore.ts'),
 ])
 
-assert.ok(typesSrc.includes('roomZoomModes?: Record<string, ZoomMode>'), 'VaultConfig 必须登记新字段')
+assert.ok(typesSrc.includes('roomZoomModes?: Record<string, ZoomMode>'), 'VaultConfig 必须保留旧档字段')
 assert.ok(configSrc.includes('normalizeRoomZoomModes(c.roomZoomModes)'), 'normalizeConfig 必须显式重建字段')
 assert.ok(serviceSrc.includes('if (config.roomZoomModes !== undefined)')
   && serviceSrc.includes('nextConfig.roomZoomModes = config.roomZoomModes'), 'writeConfig 必须显式透传字段')
@@ -154,32 +146,43 @@ assert.ok(hydrateSrc.includes('setRoomZoomModes('), '启动 hydrate 必须把配
 assert.ok(uiStoreSrc.includes('roomZoomModes: {}') && uiStoreSrc.includes('activeZoomMode: DEFAULT_ZOOM_MODE'),
   'store 必须有按房间配置与活跃模式两份状态')
 
+// 远景分支全链路不得复活。
+for (const [name, src] of [
+  ['zoomModes', zoomModesSrc], ['GraphCanvas', canvasSrc], ['useGraphCanvasModel', modelSrc],
+  ['CanvasViewSettings', viewSrc], ['CanvasZoomBridge', bridgeSrc],
+  ['KnowledgeCard', cardSrc], ['ContainerCard', containerSrc], ['FloatingEdge', edgeSrc],
+] as const) {
+  assert.ok(!src.includes("=== 'far'") && !src.includes("=== \"far\""),
+    `${name} 不得再有远景模式分支`)
+}
+assert.ok(!zoomModesSrc.includes('semanticZoomVarsForZoom'), '模式规则源不得再引用远景换算')
+assert.ok(!viewSrc.includes('data-tm-zoom-mode='), '左栏不得再暴露缩放模式两态开关')
+assert.ok(!viewSrc.includes('data-tm-lod-preserved-depth-select'), '左栏不得再留失效的 LOD 控件')
+
+// 节点视觉壳 1:1：这是「边框与格线重合」的几何前提，绝不能被 transform 破坏。
+assert.ok(cardSrc.includes('data-tm-glyph-layer'), '视觉壳语义宿主必须保留')
+assert.ok(!cardSrc.includes('scale(var(--tm-glyph-comp'), '视觉壳不得再被字形补偿缩放')
+assert.ok(!cardSrc.includes('scale(var(--tm-screen-comp'), '正文预览不得再反向撑大')
+assert.ok(cardSrc.includes('buildCenteredNodeStroke('), '居中描边单一真源必须保留')
+assert.ok(canvasSrc.includes("setProperty('--tm-glyph-comp'")
+  && canvasSrc.includes('NORMAL_SEMANTIC_ZOOM_VARS'), '画布必须下发恒等语义变量')
+assert.ok(canvasSrc.includes('publishCanvasEditable(tabId)')
+  && !canvasSrc.includes('publishCanvasReadOnly('), '画布必须恒发布可编辑态')
 assert.ok(canvasSrc.includes('ZOOM_MODE_BOUNDS[zoomMode]')
   && canvasSrc.includes('minZoom={zoomBounds.minRawZoom}') && canvasSrc.includes('maxZoom={zoomBounds.maxRawZoom}'),
-  'ReactFlow 边界必须按模式分流')
+  'ReactFlow 边界仍取唯一规则源')
 assert.ok(canvasSrc.includes('data-tm-canvas-zoom-mode={zoomMode}'), '画布必须暴露模式语义属性')
-// 远景分支必须逐值保留既有调用，否则老回归会静默改语义。
-assert.ok(canvasSrc.includes('semanticZoomVarsForZoom(zoomLevel)')
-  && canvasSrc.includes("setProperty('--tm-glyph-comp'")
-  && canvasSrc.includes('computeCanvasReadOnly(zoomLevel, hiddenNodeCount)')
-  && canvasSrc.includes('publishCanvasReadOnly(tabId, zoomLevel, hiddenNodeCount)'),
-  '远景语义变量 / 只读判定 / 只读发布必须保持原链路')
-assert.ok(canvasSrc.includes("publishCanvasEditable(tabId)") && readOnlyStoreSrc.includes('export function publishCanvasEditable'),
-  '普通模式必须发布可编辑态，否则写闸门仍锁着')
-assert.ok(canvasSrc.includes('setActiveZoomMode(zoomMode)'), '叶子组件必须能拿到活跃模式')
-assert.ok(modelSrc.includes('rebaseViewport(storedViewport)')
-  && modelSrc.includes("rebaseViewportForMode('normal', storedViewport)"), '落盘重定基必须按模式分流')
-assert.ok(lodHookSrc.includes('lodModeForZoomMode(zoomMode, prefs.mode)'), '普通模式必须强制关 LOD')
+assert.ok(modelSrc.includes("rebaseViewportForMode('normal', storedViewport)")
+  && !modelSrc.includes('rebaseViewport(storedViewport)'), '落盘 viewport 不得重定基')
+assert.ok(lodHookSrc.includes('lodModeForZoomMode(zoomMode, prefs.mode)'), 'LOD 必须经单一模式闸门（恒 off）')
 assert.ok(bridgeSrc.includes("fromDisplayPercentForMode('normal', percent)"), 'GUI 桥必须支持 >100%')
 
-assert.ok(viewSrc.includes('data-tm-zoom-mode={id}') && viewSrc.includes('data-tm-canvas-zoom-mode-control')
-  && viewSrc.includes('storage.writeConfig({ roomZoomModes: map })'), '左栏视图分区必须有两态开关且真写盘')
-assert.ok(viewSrc.includes('disabled={!isFarMode}') && viewSrc.includes('data-tm-lod-disabled-hint'),
-  '普通模式下远景专属控件必须禁用并给出说明')
-assert.ok(viewSrc.includes('storage.writeConfig({ roomProfiles: map })'), '不得顺手破坏图型写盘')
-for (const [name, src] of [['KnowledgeCard', cardSrc], ['ContainerCard', containerSrc], ['FloatingEdge', edgeSrc]] as const) {
-  assert.ok(src.includes('activeZoomMode'), `${name} 必须按活跃模式决定是否降级细节`)
-}
-assert.ok(cardSrc.includes('detailTierForZoom(s.transform[2])'), '远景细节档位仍必须与连续 alpha 同源')
+// hover 临时反馈（高亮描边 + 四角 resize 方块）必须脱离同层 DOM 顺序，否则被右/下邻居吞掉。
+assert.ok(cardSrc.includes('HOVER_FEEDBACK_Z_INDEX')
+  && cardSrc.includes('setHoverElevated(true)') && cardSrc.includes('setHoverElevated(false)'),
+  'hover 期间必须临时抬层、离开时还原')
+// 容器 / 连线不再按远景阈值降级细节。
+assert.ok(!containerSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
+  && !edgeSrc.includes('ARROW_MIN_ZOOM'), '远景细节降级必须下线')
 
 console.log('ZOOM_MODE_VERIFIED')

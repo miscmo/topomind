@@ -1,49 +1,33 @@
 /**
- * 画布缩放「模式」唯一规则源（纯函数：无 DOM / 无 store / 无 IPC，供回归 esbuild 真跑）。
+ * 画布缩放规则唯一源（纯函数：无 DOM / 无 store / 无 IPC，供回归 esbuild 真跑）。
  *
- * 【用户决策 2026-12-02】远景缩放（语义缩放）对节点较少的房间不友好：
- * 100% 已是放大上限、缩小就隐藏节点且整张画布只读。于是新增可选模式：
- *   - `far`   （默认）：既有远景语义缩放，行为逐值不变，区间 5%~100%；
- *   - `normal`（A 方案）：纯几何等比缩放，区间 30%~200%，节点与文字整体跟着镜头
- *     放大缩小，不隐藏节点、不做字形补偿 / 装饰淡出 / 紧凑行程、任意比例可编辑。
+ * 【用户决策 2026-12-06】远景缩放（far，语义缩放）整体下线：它会把节点视觉壳
+ * 按 `--tm-glyph-comp` 放大，导致节点边框离开格线坐标，同一格列的边界互相错开。
+ * 画布现在只有一种行为——纯几何等比缩放：节点与文字整体跟着镜头放大缩小，
+ * 不隐藏节点、不做字形补偿 / 装饰淡出 / 紧凑行程、任意比例可编辑，30%~200%。
  *
- * 模式按房间记忆，存全局 `_config.json` 的 `roomZoomModes`（roomPath → mode），
- * 与 `roomProfiles` 完全同构：不进 `_graph.json`、不碰节点 / 边字段白名单。
- * 落盘 viewport 仍是同一份 raw zoom + pan，**不做磁盘迁移**：两种模式只是对同一
- * 个 raw 值采用不同的边界钳制与语义解释。
- *
- * 【重定基必须按模式分流】远景模式沿用 zoomScale 的三个历史默认值白名单
- * （raw 1 / 0.5 / 0.65 → 1）；普通模式**绝不重定基**，否则用户手动停在 65%
- * 的镜头每次重开都会被拉回 100%，而且 200% 会被钳回 100% 上限。
+ * 【兼容旧档】`roomZoomModes` 里存过 `far` 的房间，经 `normalizeRoomZoomModes`
+ * 一律收敛为 `normal`，无需磁盘迁移、用户无需手动切模式。字段与配置链路保留，
+ * 只是不再提供第二个可选值（左栏「缩放模式」开关已下线）。
  */
 import {
-  MAX_DISPLAY_PERCENT,
-  MAX_RAW_ZOOM,
-  MIN_DISPLAY_PERCENT,
-  MIN_RAW_ZOOM,
   ZOOM_REFERENCE,
-  detailTierForZoom,
-  fromDisplayPercent,
-  isCompactZoom,
-  rebaseViewportZoom,
-  semanticZoomVarsForZoom,
   type SemanticZoomVars,
   type ViewportLike,
 } from './zoomScale.ts'
 import {
   CANVAS_EDITABLE_STATE,
-  computeCanvasReadOnly,
   type CanvasReadOnlyState,
 } from './canvasReadOnly.ts'
 import type { LodMode } from './lod.ts'
 
-export const ZOOM_MODE_IDS = ['far', 'normal'] as const
+/** 单一缩放模式：远景模式已移除，不再有第二态。 */
+export const ZOOM_MODE_IDS = ['normal'] as const
 export type ZoomMode = typeof ZOOM_MODE_IDS[number]
 
-/** 默认仍是远景：既有回归 / GUI 冒烟全部零改动，普通模式是 opt-in。 */
-export const DEFAULT_ZOOM_MODE: ZoomMode = 'far'
+export const DEFAULT_ZOOM_MODE: ZoomMode = 'normal'
 
-/** 普通模式沿用 2026-11-09 的「放大到 200%、缩小到 30%」区间（1:1 基准下 raw 0.3~2）。 */
+/** 放大到 200%、缩小到 30%（1:1 基准下 raw 0.3~2）。 */
 export const NORMAL_MIN_DISPLAY_PERCENT = 30
 export const NORMAL_MAX_DISPLAY_PERCENT = 200
 export const NORMAL_MIN_RAW_ZOOM = (ZOOM_REFERENCE * NORMAL_MIN_DISPLAY_PERCENT) / 100
@@ -58,12 +42,6 @@ export interface ZoomModeBounds {
 
 /** 边界唯一定义表：ReactFlow 的 minZoom / maxZoom 与 GUI 桥都从这里取。 */
 export const ZOOM_MODE_BOUNDS: Record<ZoomMode, ZoomModeBounds> = {
-  far: {
-    minRawZoom: MIN_RAW_ZOOM,
-    maxRawZoom: MAX_RAW_ZOOM,
-    minDisplayPercent: MIN_DISPLAY_PERCENT,
-    maxDisplayPercent: MAX_DISPLAY_PERCENT,
-  },
   normal: {
     minRawZoom: NORMAL_MIN_RAW_ZOOM,
     maxRawZoom: NORMAL_MAX_RAW_ZOOM,
@@ -73,35 +51,31 @@ export const ZOOM_MODE_BOUNDS: Record<ZoomMode, ZoomModeBounds> = {
 }
 
 export const ZOOM_MODE_LABELS: Record<ZoomMode, string> = {
-  far: '远景缩放',
   normal: '普通缩放',
 }
 
 export const ZOOM_MODE_HINTS: Record<ZoomMode, string> = {
-  far: '按层级收起节点并放大主干文字；缩小后画布只读，适合节点多的大图',
-  normal: '节点与文字整体等比缩放，不隐藏节点、随时可编辑，适合节点少的房间',
+  normal: '节点与文字整体等比缩放，不隐藏节点、随时可编辑',
 }
 
-/** 脏配置 / 旧档 / 未知值一律收敛到默认远景。 */
-export function normalizeZoomMode(raw: unknown): ZoomMode {
-  return raw === 'normal' ? 'normal' : DEFAULT_ZOOM_MODE
+/** 单一模式：任何值（含旧档 `far`）都收敛到 normal。 */
+export function normalizeZoomMode(_raw: unknown): ZoomMode {
+  return DEFAULT_ZOOM_MODE
 }
 
-/** `_config.json` 的 roomZoomModes 归一化：非法键 / 值一律收敛，读多少次都幂等。 */
+/** `_config.json` 的 roomZoomModes 归一化：只保留合法房间键，值一律为 normal。 */
 export function normalizeRoomZoomModes(raw: unknown): Record<string, ZoomMode> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const result: Record<string, ZoomMode> = {}
-  for (const [room, value] of Object.entries(raw as Record<string, unknown>)) {
+  for (const room of Object.keys(raw as Record<string, unknown>)) {
     if (!room) continue
-    result[room] = normalizeZoomMode(value)
+    result[room] = DEFAULT_ZOOM_MODE
   }
   return result
 }
 
-/** 房间键与 roomProfiles 严格同源（roomPath 为空时用 tabId 兜底）。 */
-export function resolveZoomModeForRoom(raw: unknown, roomKey: string): ZoomMode {
-  if (!roomKey) return DEFAULT_ZOOM_MODE
-  return normalizeZoomMode(normalizeRoomZoomModes(raw)[roomKey])
+export function resolveZoomModeForRoom(_raw: unknown, _roomKey: string): ZoomMode {
+  return DEFAULT_ZOOM_MODE
 }
 
 export function clampRawZoomForMode(mode: ZoomMode, zoom: number): number {
@@ -110,76 +84,70 @@ export function clampRawZoomForMode(mode: ZoomMode, zoom: number): number {
   return Math.min(bounds.maxRawZoom, Math.max(bounds.minRawZoom, value))
 }
 
-/**
- * 远景：沿用历史默认值白名单重定基（1 / 0.5 / 0.65 → 1）。
- * 普通：只做边界钳制，用户保存过的任何镜头都不擅自改写。
- */
+/** 只做边界钳制，绝不重定基：用户手动停在 65% 的镜头重开后仍是 65%。 */
 export function rebaseViewportZoomForMode(mode: ZoomMode, zoom: number): number {
   if (!Number.isFinite(zoom)) return ZOOM_REFERENCE
-  return normalizeZoomMode(mode) === 'far'
-    ? rebaseViewportZoom(zoom)
-    : clampRawZoomForMode('normal', zoom)
+  return clampRawZoomForMode(mode, zoom)
 }
 
 export function rebaseViewportForMode<T extends ViewportLike>(mode: ZoomMode, viewport: T): T {
   return { ...viewport, zoom: rebaseViewportZoomForMode(mode, viewport.zoom) } as T
 }
 
-/** 显示百分比 → raw zoom：GUI 桥 `__tmZoomTo` 用，普通模式允许到 200%。 */
+/** 显示百分比 → raw zoom：GUI 桥 `__tmZoomTo` 用，允许到 200%。 */
 export function fromDisplayPercentForMode(mode: ZoomMode, percent: number): number {
-  if (normalizeZoomMode(mode) === 'far') return fromDisplayPercent(percent)
   const value = Number.isFinite(percent) ? percent : 100
-  return clampRawZoomForMode('normal', (value / 100) * ZOOM_REFERENCE)
+  return clampRawZoomForMode(mode, (value / 100) * ZOOM_REFERENCE)
 }
 
-/** 普通模式下语义缩放的全部视觉变量恒等，节点随 viewport 等比缩放。 */
+/** 纯几何缩放下语义缩放的全部视觉变量恒等，节点随 viewport 等比缩放。 */
 export const NORMAL_SEMANTIC_ZOOM_VARS: SemanticZoomVars = {
   glyphCompensation: 1,
   detailAlpha: 1,
   detailHit: 'auto',
 }
 
+/**
+ * 以下 *ForMode 函数保留签名是为了让画布 / LOD / 配置链路等调用点保持单一真源，
+ * 但远景分支已整体移除，返回值恒为普通缩放语义。参数保留，便于未来若要新增
+ * 别的镜头策略时不必再改一圈调用点。
+ */
+
 export function semanticZoomVarsForMode(mode: ZoomMode, rawZoom: number): SemanticZoomVars {
-  return normalizeZoomMode(mode) === 'far'
-    ? semanticZoomVarsForZoom(rawZoom)
-    : NORMAL_SEMANTIC_ZOOM_VARS
+  void normalizeZoomMode(mode); void rawZoom
+  return NORMAL_SEMANTIC_ZOOM_VARS
 }
 
-/**
- * 节点正文预览的 `--tm-screen-comp` 值：远景抵消 viewport × 字形壳两层 transform，
- * 普通模式恒等 1（正文跟着镜头等比缩放，不再反向撑大）。
- */
 export function screenCompensationForMode(
   mode: ZoomMode,
   rawZoom: number,
   glyphCompensation: number,
 ): number {
-  if (normalizeZoomMode(mode) === 'normal') return 1
-  return 1 / Math.max(1e-4, rawZoom * glyphCompensation)
+  void normalizeZoomMode(mode); void rawZoom; void glyphCompensation
+  return 1
 }
 
-/** 昂贵部件档位：普通模式恒为完整档（2），缩小也不卸载 resizer / 工具栏 / 手柄。 */
 export function detailTierForMode(mode: ZoomMode, rawZoom: number): 0 | 1 | 2 {
-  return normalizeZoomMode(mode) === 'normal' ? 2 : detailTierForZoom(rawZoom)
+  void normalizeZoomMode(mode); void rawZoom
+  return 2
 }
 
-/** 普通模式任意比例可编辑；远景沿用「<100% 或有隐藏节点即只读」。 */
 export function computeCanvasReadOnlyForMode(
   mode: ZoomMode,
   zoom: number,
   hiddenNodeCount: number,
 ): CanvasReadOnlyState {
-  return normalizeZoomMode(mode) === 'normal'
-    ? CANVAS_EDITABLE_STATE
-    : computeCanvasReadOnly(zoom, hiddenNodeCount)
+  void normalizeZoomMode(mode); void zoom; void hiddenNodeCount
+  return CANVAS_EDITABLE_STATE
 }
 
-/** 普通模式不存在「紧凑行程」，20% 以下也不该出现紧凑提示。 */
 export function isCompactZoomForMode(mode: ZoomMode, rawZoom: number): boolean {
-  return normalizeZoomMode(mode) === 'far' && isCompactZoom(rawZoom)
+  void normalizeZoomMode(mode); void rawZoom
+  return false
 }
 
-/** 普通模式强制关闭 LOD（全部节点恒显示），远景沿用用户 / 图型派生的模式。 */
+/** LOD 随远景模式一起下线：所有节点恒显示。 */
 export function lodModeForZoomMode(mode: ZoomMode, lodMode: LodMode): LodMode {
-  return normalizeZoomMode(mode) === 'normal' ? 'off' : lodMode
+  void normalizeZoomMode(mode); void lodMode
+  return 'off'
 }

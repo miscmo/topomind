@@ -39,7 +39,6 @@
     "src/features/documents/unifiedTree/DocumentCandidateRow.tsx",
     "src/features/documents/unifiedTree/UnifiedTreeView.tsx",
     "src/features/graph/GraphCanvas/GraphCanvas.tsx",
-    "src/features/graph/GraphCanvas/SmartGuidesRenderer.tsx",
     "src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx",
     "src/features/graph/GraphCanvas/components/CardSnappedConnectionLine.tsx",
     "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx",

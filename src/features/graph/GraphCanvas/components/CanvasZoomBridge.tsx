@@ -12,7 +12,7 @@
 import { useEffect } from 'react'
 import type { RefObject } from 'react'
 import { useReactFlow } from '@xyflow/react'
-import { fromDisplayPercent, ZOOM_REFERENCE } from '../../../../domain/graph/zoomScale'
+import { ZOOM_REFERENCE } from '../../../../domain/graph/zoomScale'
 import { fromDisplayPercentForMode, type ZoomMode } from '../../../../domain/graph/zoomModes'
 
 type ZoomHost = HTMLElement & {
@@ -33,10 +33,8 @@ export default function CanvasZoomBridge({
     const host = hostRef.current as ZoomHost | null
     if (!host) return
     host.__tmZoomTo = (percent) => {
-      // 远景分支保留原有钳制（>100% 会被收到 100%）；普通模式可到 200%。
-      const raw = zoomMode === 'far'
-        ? fromDisplayPercent(percent)
-        : fromDisplayPercentForMode('normal', percent)
+      // 纯几何缩放：钳到 30%~200%，>100% 是真实放大，不再被收到 100%。
+      const raw = fromDisplayPercentForMode('normal', percent)
       void reactFlow.zoomTo(raw, { duration: 0 })
     }
     // GUI 从 5% 一键跳回 100% 时 zoomTo 只改 zoom、不改 pan，连续往返会把夹具

@@ -12,6 +12,7 @@ import { ContainerFullscreenEditorHost } from '../GraphCanvas/containers/Contain
 import GraphPageContextMenu from './components/GraphPageContextMenu'
 import NodeTreePanel from './components/NodeTreePanel'
 import { NodeMoveToRoomDialog } from './components/NodeMoveToRoomDialog'
+import { PasteImportDialog } from './components/PasteImportDialog'
 import { useGraphPageController } from './model/useGraphPageController'
 import { useGraphPageActions } from './model/useGraphPageActions'
 import { useShortcut } from '../../../hooks/useShortcut'
@@ -28,7 +29,7 @@ interface GraphPageProps {
 
 export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProps) {
   const { graph } = useGraphPageController({ tabId })
-  const { canvasProps, contextMenuProps, moveDialogProps } = useGraphPageActions({ graph, tabId })
+  const { canvasProps, contextMenuProps, moveDialogProps, pasteImportProps } = useGraphPageActions({ graph, tabId })
   const selectedNodeId = useSelectedNodeId()
   const graphStoreApi = useGraphStoreApi()
   // 【三边栏水平互斥 2026-11-25】几何由本标签页自己的 #app-layout 实测；
@@ -108,6 +109,12 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
             kbPath={moveDialogProps.moveState.kbPath}
             onConfirm={moveDialogProps.handleMoveNodesToRoom}
             onClose={moveDialogProps.closeMoveToRoom}
+          />
+        )}
+        {pasteImportProps.origin && (
+          <PasteImportDialog
+            onConfirm={pasteImportProps.onConfirm}
+            onClose={pasteImportProps.onClose}
           />
         )}
         {/* v1.4 全屏编辑：与 GraphCanvas 同级（不是它的后代），React 事件不会回流到画布。

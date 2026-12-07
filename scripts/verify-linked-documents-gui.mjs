@@ -286,15 +286,18 @@ async function wheelOnPane(page, deltaY, x = 500, y = 750) {
   }, { deltaY, x, y })
 }
 
-// 画布上方的缩放滑动条已于 2026-11-27 下线。GUI 的 LOD / 只读 / 紧凑镜头阶段
-// 仍需把镜头精确落在 5% / 20% / 40% 等档位，滚轮一格一格逼近做不到；
-// 改用画布根容器上无界面的语义桥 __tmZoomTo（产品侧不消费、不渲染任何控件）。
+// 画布上方的缩放滑动条已于 2026-11-27 下线。GUI 需要把镜头精确落在 30% / 160% 等档位，
+// 滚轮一格一格逼近做不到；改用画布根容器上无界面的语义桥 __tmZoomTo（产品侧不消费、不渲染任何控件）。
 async function setZoomPercent(page, percent) {
   await page.evaluate((p) => {
     const canvas = document.querySelector('[data-tm-canvas-zoom-percent]')
     canvas?.__tmZoomTo?.(p)
   }, percent)
 }
+
+// 顶层缩放读数入口：隐藏语义宿主上的百分比字符串（阶段 S 内部另有同名局部助手）。
+const readZoomPercentAttr = (page) => page.evaluate(() =>
+  document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || '')
 
 const clickByDialogText = (page, text) => page.evaluate((text) => {
   const dlg = document.querySelector('[role="dialog"]')
@@ -1641,741 +1644,122 @@ async function main() {
     // 用完立刻切回节点结构页并收起左栏，避免 absolute 浮层盖住后续 LOD 阶段的画布节点。
     await closeCanvasSettings(page)
 
-    // ===== 阶段 K：语义缩放 LOD（镜头档位 / 树根保护 / 游离先隐藏 / pin） =====
-    // 测试库初始图是一棵合规树（4 树节点 + 2 游离 + 2 原有节点 = 50% 覆盖）。
-    // 先用空白点击清掉选中态，避免「选中节点始终可见」干扰隐藏断言。
+    // ===== 阶段 K / N（2026-12-06 重写）：单一普通缩放模式 =====
+    // 远景缩放（LOD 收起节点 / 缩小只读 / 字形补偿 / 紧凑行程）整体下线。
+    // 新契约：任意比例 8 个节点全可见、可编辑、视觉壳 1:1、区间 30%~200%。
+    // 夹具是一棵合规树（4 树节点 + 2 游离 + 2 原有节点 = 8 个）。
     await page.mouse.click(500, 800)
     await sleep(250)
-    const lodFull = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      return {
-        exists: !!el,
-        tier: el?.getAttribute('data-tm-lod-tier'),
-        active: el?.getAttribute('data-tm-lod-active'),
-        pressure: el?.getAttribute('data-tm-lod-pressure'),
-        samples: Number(el?.getAttribute('data-tm-lod-pressure-samples') ?? '0'),
-        text: el?.textContent || '',
-        ids: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id')),
-        collapsedTotal: Number(el?.getAttribute('data-tm-lod-collapsed-total') ?? '0'),
-        badgeCount: document.querySelectorAll('[data-tm-lod-collapse-badge]').length,
-      }
-    })
-    check('几何重叠压力在真实布局上生效（不是恒等退回）',
-      lodFull.pressure === 'on' && lodFull.samples >= 3,
-      JSON.stringify({ pressure: lodFull.pressure, samples: lodFull.samples }))
-    check('画布存在镜头 LOD 控件且完整档启用',
-      lodFull.exists && lodFull.tier === '0' && lodFull.active === 'true',
-      JSON.stringify({ tier: lodFull.tier, active: lodFull.active, text: lodFull.text.slice(0, 60) }))
-    check('完整档下树根 / 深层 / 游离节点全部渲染',
-      ['lod-root', 'lod-c1', 'lod-g1', 'lod-free1', 'node-a'].every((id) => lodFull.ids.includes(id)),
-      JSON.stringify(lodFull.ids))
-    check('100% 全图可见时没有折叠徽标，控件合计为 0',
-      lodFull.badgeCount === 0 && lodFull.collapsedTotal === 0,
-      JSON.stringify({ badgeCount: lodFull.badgeCount, collapsedTotal: lodFull.collapsedTotal }))
 
-    // 真实滚轮缩小：单格已阻尼 + 逐帧缓动（约 240ms 滑过去），逐格采样可见节点数验证「平滑」。
-    // 新节奏按累计节点数铺阈值，深层 3 级不再在跨 70% 的一瞬收起，所以采样要一直
-    // 做到「3 级确实收起」为止，而不是停在刚进 2 档的那一格。
-    await page.mouse.move(500, 750)
-    let smallTier = '0'
-    let deepCollapsed = false
-    const visibleCounts = []
-    const depthSteps = []
-    const pressureStates = []
-    const collapseSteps = []
-    const overlapSteps = []
-    const chainSteps = []
-    const collisionStates = []
-    // 【默认永久显示 2 层后】depth 3 会在 80% 左右就收起，不能再拿它当「滚够了」的
-    // 终止条件（否则只采 2 格，单调 / 零重叠 / 压力节奏全都没有足够样本）。
-    // 固定滚 6 格到远景区间，覆盖完整退场序列。
-    for (let i = 0; i < 6; i += 1) {
-      await wheelOnPane(page, 220)
-      await sleep(320)
-      const sample = await page.evaluate(() => {
-        const el = document.querySelector('[data-tm-lod-control]')
-        const badges = [...document.querySelectorAll('[data-tm-lod-collapse-badge]')].map((badge) => {
-          const id = badge.getAttribute('data-tm-lod-collapse-badge') || ''
-          return {
-            id,
-            count: Number(badge.getAttribute('data-tm-lod-collapse-count') ?? '0'),
-            opacity: Number(getComputedStyle(badge).opacity),
-            pointerEvents: getComputedStyle(badge).pointerEvents,
-            visible: !!document.querySelector(`.react-flow__node[data-id="${id}"]`),
-          }
-        })
-        const glyphRects = [...document.querySelectorAll('.react-flow__node')].map((node) => {
-          const layer = node.querySelector('[data-tm-glyph-layer]')
-          const anchor = node.querySelector('[data-tm-card-anchor]')
-          if (!layer || !anchor) return null
-          const r = layer.getBoundingClientRect()
-          const a = anchor.getBoundingClientRect()
-          return { id: node.getAttribute('data-id') || '', left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height, aw: a.width, ah: a.height }
-        }).filter(Boolean)
-        let overlapPairs = 0
-        for (let x = 0; x < glyphRects.length; x += 1) {
-          for (let y = x + 1; y < glyphRects.length; y += 1) {
-            const p = glyphRects[x], q = glyphRects[y]
-            if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) overlapPairs += 1
-          }
-        }
-        return {
-          overlapPairs,
-          visibleIds: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id') || ''),
-          glyphRects: glyphRects.map((r) => ({ id: r.id, w: Math.round(r.w), h: Math.round(r.h), aw: Math.round(r.aw), ah: Math.round(r.ah) })),
-          tier: el?.getAttribute('data-tm-lod-tier') ?? '0',
-          count: Number(el?.getAttribute('data-tm-lod-visible-count') ?? '0'),
-          pressure: el?.getAttribute('data-tm-lod-pressure') ?? '',
-          collapsedTotal: Number(el?.getAttribute('data-tm-lod-collapsed-total') ?? '0'),
-          collapsedFree: Number(el?.getAttribute('data-tm-lod-collapsed-free') ?? '0'),
-          collision: el?.getAttribute('data-tm-lod-collision') ?? '',
-          collisionHidden: Number(el?.getAttribute('data-tm-lod-collision-hidden') ?? '0'),
-          guard: Number(el?.getAttribute('data-tm-lod-collision-guard') ?? '0'),
-          badges,
-          levels: [...document.querySelectorAll('[data-tm-depth-level]')].map((item) => ({
-            depth: Number(item.getAttribute('data-tm-depth-level')),
-            visible: Number(item.getAttribute('data-tm-depth-visible')),
-            total: Number(item.getAttribute('data-tm-depth-total')),
-          })),
-        }
-      })
-      smallTier = sample.tier
-      visibleCounts.push(sample.count)
-      depthSteps.push(sample.levels)
-      pressureStates.push(sample.pressure)
-      collapseSteps.push(sample)
-      overlapSteps.push(sample.overlapPairs)
-      chainSteps.push(sample.visibleIds)
-      collisionStates.push({ on: sample.collision, hidden: sample.collisionHidden, guard: sample.guard })
-      const l3 = sample.levels.find((item) => item.depth === 3)
-      deepCollapsed = !!l3 && l3.visible < l3.total
-    }
-    check('缩小画布进入 2/3 档（镜头拉近 / 远离）', Number(smallTier) >= 2, `tier=${smallTier}`)
-    const lodSmall = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      const attr = (name) => Number(el?.getAttribute(name) ?? '0')
-      return {
-        ids: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id')),
-        active: el?.getAttribute('data-tm-lod-active'),
-        visibleCount: attr('data-tm-lod-visible-count'),
-        totalNodes: attr('data-tm-lod-total-nodes'),
-        treeMaxDepth: attr('data-tm-lod-tree-max-depth'),
-        visibleDepthLevels: attr('data-tm-lod-visible-depth-levels'),
-        collapsedTotal: attr('data-tm-lod-collapsed-total'),
-        text: el?.textContent || '',
-      }
-    })
-    check('缩小后树根永不隐藏，节点按连续阈值渐进隐藏',
-      lodSmall.ids.includes('lod-root') && lodSmall.visibleCount > 1 && lodSmall.visibleCount < 8,
-      JSON.stringify({ ids: lodSmall.ids, visibleCount: lodSmall.visibleCount }))
-    check('缩放过程中可见节点数单调下降且不成批消失',
-      visibleCounts.every((count, i) => i === 0 || count <= visibleCounts[i - 1])
-      && visibleCounts.every((count, i) => i === 0 || visibleCounts[i - 1] - count <= 3)
-      && new Set(visibleCounts).size >= 3,
-      JSON.stringify(visibleCounts))
-    // 【诊断文案收口 2026-11-25】「树覆盖 50% / 隐藏 N 节点」的可见行已移除，
-    // 同一份事实改由 [data-tm-lod-control] 的隐藏语义宿主直读（CanvasDiagnostics.tsx 是唯一真源）。
-    check('控件以语义属性暴露节点总数 / 可见数 / 隐藏数 / 树最大深度',
-      lodSmall.totalNodes === 8 && lodSmall.treeMaxDepth === 3
-      && lodSmall.visibleCount > 1 && lodSmall.visibleCount < lodSmall.totalNodes
-      && lodSmall.totalNodes - lodSmall.visibleCount > 0
-      && lodSmall.visibleDepthLevels >= 1,
-      JSON.stringify({ total: lodSmall.totalNodes, visible: lodSmall.visibleCount,
-        hidden: lodSmall.totalNodes - lodSmall.visibleCount, maxDepth: lodSmall.treeMaxDepth,
-        levels: lodSmall.visibleDepthLevels }))
-
-    // 【P0 方向铁律，2026-11-09】用户报「缩小的时候树的主干先消失」。
-    // 逐深度「可见/总数」的可见行已收口为一行选中节点深度，事实改由语义属性直读。
-    const depthPanel = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-depth-panel]')
-      const control = document.querySelector('[data-tm-lod-control]')
-      return {
-        exists: !!el,
-        hidden: !!el && (el.classList.contains('hidden')
-          || getComputedStyle(el).display === 'none'),
-        maxDepth: el?.getAttribute('data-tm-lod-tree-max-depth') || '',
-        selectedDepth: el?.getAttribute('data-tm-lod-selected-depth') || '',
-        controlMaxDepth: control?.getAttribute('data-tm-lod-tree-max-depth') || '',
-        visibleDepthLevels: control?.getAttribute('data-tm-lod-visible-depth-levels') || '',
-        visibleCount: control?.getAttribute('data-tm-lod-visible-count') || '',
-        text: el?.textContent || '',
-      }
-    })
-    // 【阶段 Q 后】深度诊断收口成隐藏语义宿主（className="hidden"），可见正文行与
-    // 旧状态抽屉一起下线；最大深度 / 可见层数 / 选中深度全部改由 data-* 属性直读。
-    check('层级诊断属性挂在隐藏语义宿主与控制根节点（最大深度 / 可见层数 / 选中深度）',
-      depthPanel.exists && depthPanel.hidden && depthPanel.text === ''
-      && depthPanel.maxDepth === '3' && depthPanel.controlMaxDepth === '3'
-      && Number(depthPanel.visibleDepthLevels) >= 2 && Number(depthPanel.visibleCount) > 0,
-      JSON.stringify(depthPanel))
-    // 【P1.9 碰撞硬约束】P0 把视觉壳钉在屏幕尺寸上，密集布局缩小时会真的压在一起
-    // （改密集布局前实测逐档为 [0,1,2,2,2]）。逐档用真实 getBoundingClientRect 验证
-    // 「主干紧凑到重叠 → 相对边缘节点渐隐」把重叠彻底消掉，而不是只看隐藏计数。
-    const LOD_PARENTS = { 'lod-c1': 'lod-root', 'lod-c2': 'lod-root', 'lod-g1': 'lod-c1' }
-    const chainIntact = (ids) => Object.entries(LOD_PARENTS)
-      .every(([child, parent]) => !ids.includes(child) || ids.includes(parent))
-    const chainBrokenAt = chainSteps.findIndex((ids) => !chainIntact(ids))
-    check('缩放全程可见卡片两两不重叠（紧凑到重叠就渐隐）',
-      overlapSteps.length >= 3 && overlapSteps.every((pairs) => pairs === 0),
-      JSON.stringify(overlapSteps))
-    check('缩放全程不会出现「子节点可见、父节点已隐藏」的断链', chainBrokenAt === -1,
-      JSON.stringify({ chainBrokenAt, chainSteps }))
-    // 几何抽稀（谁挤在一起谁先退）与按 depth 的退场计数是两条正交维度：
-    // 不同分支的一级主干可能因为贴着树根先被抽稀、远处深叶仍留，这不算断链；
-    // 但树根恒定、父子链完整、单步小量三条铁律不能破。
-    // 逐深度 DOM 行收口后，用「可见节点数首次下降」定位渐隐起点，
-    // 再断言该格树根仍在、父子链完整（chainIntact 才是真正不变量）。
-    const deepCollapseIndex = visibleCounts.findIndex((count, i) => i > 0 && count < visibleCounts[0])
-    check('开始渐隐后树根仍可见、且该格没有父子断链',
-      deepCollapseIndex >= 0 && !!chainSteps[deepCollapseIndex]
-      && chainSteps[deepCollapseIndex].includes('lod-root')
-      && chainIntact(chainSteps[deepCollapseIndex]),
-      JSON.stringify({ deepCollapseIndex, count: visibleCounts[deepCollapseIndex],
-        ids: chainSteps[deepCollapseIndex] }))
-    check('碰撞约束在远景平滑启用并真的抽稀了重叠节点',
-      collisionStates.some((state) => state.on === 'on' && state.hidden > 0 && state.guard > 0),
-      JSON.stringify(collisionStates))
-    check('隐藏摊到多格而不是集中在一两格（前期不空转、后期不骤降）',
-      visibleCounts.filter((count, i) => i > 0 && visibleCounts[i - 1] - count > 0).length >= 3,
-      JSON.stringify(visibleCounts))
-    check('缩放全程几何压力持续生效（渐隐节奏跟着布局走）',
-      pressureStates.length >= 3 && pressureStates.every((state) => state === 'on'),
-      JSON.stringify(pressureStates))
-    // 【P1.75】主干上要能读出「底下收了多少」，且计数不能在祖先链上重复。
-    const collapseBrief = collapseSteps.map((s) => ({
-      count: s.count, total: s.collapsedTotal, free: s.collapsedFree,
-      badges: s.badges.map((b) => `${b.id}:+${b.count}`),
-    }))
-    check('缩小时主干出现 +N 折叠徽标（不是把节点悄悄藏掉）',
-      collapseSteps.some((s) => s.badges.some((b) => b.count > 0)),
-      JSON.stringify(collapseBrief))
-    check('徽标只挂在可见节点上，各卡片计数之和恰等于控件合计',
-      collapseSteps.every((s) => s.badges.every((b) => b.visible && b.count > 0)
-        && s.badges.reduce((sum, b) => sum + b.count, 0) === s.collapsedTotal),
-      JSON.stringify(collapseBrief))
-    check('折叠计数守恒（已折叠 + 游离收起 = 隐藏数）且随缩小单调不减',
-      collapseSteps.every((s, i) => s.collapsedTotal + s.collapsedFree === 8 - s.count
-        && (i === 0 || s.collapsedTotal >= collapseSteps[i - 1].collapsedTotal)),
-      JSON.stringify(collapseBrief))
-    check('徽标随镜头渐显且不吃鼠标事件',
-      collapseSteps.flatMap((s) => s.badges).length > 0
-      && collapseSteps.flatMap((s) => s.badges).every((b) => b.opacity >= 0.55 && b.pointerEvents === 'none'),
-      JSON.stringify(collapseSteps.flatMap((s) => s.badges).map((b) => [b.opacity, b.pointerEvents])))
-
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-mode="off"]')?.click()))
-    await sleep(250)
-    check('关闭 LOD 后全部节点回来', await page.evaluate(() =>
-      !!document.querySelector('.react-flow__node[data-id="node-a"]')
-      && document.querySelector('[data-tm-lod-control]')?.getAttribute('data-tm-lod-active') === 'false'))
-
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-mode="auto"]')?.click()))
-    await sleep(250)
-    check('切回自动档重新按连续阈值收起边缘节点', await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      return el?.getAttribute('data-tm-lod-active') === 'true'
-        && Number(el?.getAttribute('data-tm-lod-visible-count') ?? '99') < 8
-    }))
-
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-mode="force"]')?.click()))
-    await sleep(250)
-    check('强制模式状态为 forced', await page.evaluate(() =>
-      document.querySelector('[data-tm-lod-control]')?.getAttribute('data-tm-lod-reason') === 'forced'))
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-mode="auto"]')?.click()))
-
-    // 缩小视图现在是只读态：后续图型 / 滑条阶段必须在 100% 下开始，
-    // 否则 profile 会停在 52% 只读档并连锁污染缩放滑动条的显隐判定。
-    // 恢复入口已统一为中间只读提示条的「恢复 100%」。
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
-    await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
-    // 右栏浮层会盖住画布右侧，后续「真实点击节点」的用例先在折叠态跑；
-    // 画布宽度恒定不变，折叠只影响遮挡，不影响任何布局断言。
-    await setRightPanelCollapsed(page, true)
-
-    // ===== 阶段 L：房间级图型分类（P3-A） =====
-    // 图型存全局 _config.json 的 roomProfiles；验证写盘 / 刷新恢复 / LOD 定制 /
-    // 用户手动模式压过图型，以及新字段不挤掉既有配置。
-    const configPathL = path.join(WORKDIR, '_config.json')
-    const profileState = () => withCanvasSettings(page, () => page.evaluate(() => {
-      const panel = document.querySelector('[data-tm-lod-control]')
-      const view = document.querySelector('[data-tm-canvas-view-settings]')
-      return {
-        value: document.querySelector('[data-tm-graph-profile-select]')?.value || '',
-        options: [...document.querySelectorAll('[data-tm-graph-profile-select] option')].map((o) => o.value),
-        effective: document.querySelector('[data-tm-graph-profile-effective]')?.getAttribute('data-tm-graph-profile-effective') || '',
-        id: panel?.getAttribute('data-tm-graph-profile-id') || '',
-        reason: panel?.getAttribute('data-tm-lod-reason') || '',
-        active: panel?.getAttribute('data-tm-lod-active') || '',
-        policySource: panel?.getAttribute('data-tm-lod-policy-source') || '',
-        effectiveMode: panel?.getAttribute('data-tm-lod-effective-mode') || '',
-        text: (view?.textContent || '').replace(/\s+/g, ' '),
-        nodeA: !!document.querySelector('.react-flow__node[data-id="node-a"]'),
-      }
-    }))
-    const initialProfile = await profileState()
-    check('画布控件提供 4 种图型且旧房间默认自动识别',
-      initialProfile.value === 'auto' && initialProfile.id === 'auto'
-      && initialProfile.options.join(',') === 'auto,tree,flow,network',
-      JSON.stringify({ value: initialProfile.value, options: initialProfile.options }))
-    check('自动识别给出可解释的建议图型',
-      initialProfile.effective === 'network' && initialProfile.text.includes('自动识别'),
-      JSON.stringify({ effective: initialProfile.effective, text: initialProfile.text.slice(0, 80) }))
-
-    await withCanvasSettings(page, () => page.select('[data-tm-graph-profile-select]', 'flow'))
-    await sleep(350)
-    const flowState = await profileState()
-    // 「显示全部节点」以 LOD 可见集合为准：视口外的节点本来就不该被
-    // onlyRenderVisibleElements 渲染，用 DOM 节点数判定会把视口裁剪误判成 LOD 回归。
-    const flowVisibleCount = await page.evaluate(() =>
-      Number(document.querySelector('[data-tm-lod-control]')?.getAttribute('data-tm-lod-visible-count') ?? '0'))
-    check('流程图图型自动关闭语义缩放并显示全部节点',
-      flowState.value === 'flow' && flowState.reason === 'off' && flowState.active === 'false'
-      && flowState.policySource === 'profile' && flowVisibleCount === 8,
-      JSON.stringify({ value: flowState.value, reason: flowState.reason, active: flowState.active,
-        policySource: flowState.policySource, visibleCount: flowVisibleCount }))
-
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-mode="force"]')?.click()))
-    await sleep(250)
-    const forcedState = await profileState()
-    check('用户「强制」压过流程图的关闭策略',
-      forcedState.reason === 'forced' && forcedState.policySource === 'user'
-      && forcedState.effectiveMode === 'force',
-      JSON.stringify({ reason: forcedState.reason, source: forcedState.policySource }))
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-mode="auto"]')?.click()))
-    await sleep(250)
-    const backState = await profileState()
-    check('切回自动后图型重新接管', backState.reason === 'off' && backState.policySource === 'profile',
-      JSON.stringify({ reason: backState.reason, source: backState.policySource }))
-
-    await withCanvasSettings(page, () => page.select('[data-tm-graph-profile-select]', 'tree'))
-    await sleep(350)
-    let treeWritten = false
-    for (let attempt = 0; attempt < 20 && !treeWritten; attempt += 1) {
-      try {
-        const config = JSON.parse(fs.readFileSync(configPathL, 'utf8'))
-        treeWritten = !!config.roomProfiles
-          && Object.values(config.roomProfiles).includes('tree')
-      } catch { /* 写盘尚未完成 */ }
-      if (!treeWritten) await sleep(200)
-    }
-    check('图型选择写进工作区 _config.json 的 roomProfiles', treeWritten)
-    const treeState = await profileState()
-    check('层级图图型保持语义缩放启用且控件回显已指定图型',
-      treeState.value === 'tree' && treeState.id === 'tree' && treeState.effective === 'tree'
-      && treeState.reason === 'active' && treeState.text.includes('已指定'),
-      JSON.stringify({ value: treeState.value, reason: treeState.reason, text: treeState.text.slice(0, 80) }))
-
-    // 不能复用 enterWorkspace 的「等待 node-a」判据：K 阶段缩小画布后 viewport 会落盘，
-    // 重载仍在低档位，node-a 本就该被 LOD 隐藏。镜头控件恒在，用它判断画布已恢复。
-    await page.reload({ waitUntil: 'networkidle2' })
-    await sleep(1800)
-    await page.evaluate((name) => {
-      const els = [...document.querySelectorAll('*')].filter((e) =>
-        e.children.length === 0 && (e.textContent || '').includes(name))
-      if (els.length) els[0].parentElement?.click()
-    }, KB_NAME)
-    const reloadedControl = await waitFor(page, () =>
-      !!document.querySelector('[data-tm-lod-control]'), 15000)
-    const reloadedViewControl = await withCanvasSettings(page, () => page.evaluate(() =>
-      !!document.querySelector('[data-tm-graph-profile-select]')))
-    check('重载后画布与镜头控件恢复', reloadedControl && reloadedViewControl)
-    // reload 重置了右栏折叠态（Zustand 内存态），重新折叠以继续真实点击画布。
-    await setRightPanelCollapsed(page, true)
-    await setNodeTreeCollapsed(page, true)
-    await sleep(400)
-    const reloadedProfile = await profileState()
-    check('重启后图型从 _config.json 恢复（hydrate）',
-      reloadedProfile.value === 'tree' && reloadedProfile.id === 'tree',
-      JSON.stringify({ value: reloadedProfile.value, id: reloadedProfile.id }))
-    const configAfter = JSON.parse(fs.readFileSync(configPathL, 'utf8'))
-    check('新增图型字段没有挤掉既有配置',
-      configAfter.showEdgeRelationLabels === false
-      && Array.isArray(configAfter.edgeRelations) && configAfter.edgeRelations.length === 2
-      && Object.values(configAfter.roomProfiles).includes('tree'),
-      JSON.stringify({ labels: configAfter.showEdgeRelationLabels, relations: configAfter.edgeRelations?.length }))
-
-    // 阶段 M（知识库总览覆盖层）已随功能整体移除；房间跳转走标题面包屑 / 最近打开。
-
-    // ===== 阶段 N：比例规则（100% 上限 / 5% 下限 / 中间提示条恢复 / 滚轮缓动 / 渐隐渐出） =====
-    // 左下角比例尺、步进按钮、复位按钮与缩略图已下线；比例读数取画布容器语义属性。
-    const zoomPercent = () => page.evaluate(() =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || '')
-    // 语义缩放读数：CSS 变量来自最外层画布容器，视觉壳 transform 与锚点壳分离。
-    const semanticZoomRead = () => page.evaluate(() => {
+    const plainZoomRead = () => page.evaluate(() => {
       const scope = document.querySelector('[data-shortcut-scope="canvas"]')
-      const glyphLayer = document.querySelector('[data-tm-glyph-layer]')
-      const anchor = document.querySelector('[data-tm-card-anchor]')
-      const title = document.querySelector('[data-tm-glyph-layer] span[title]')
+      const layer = document.querySelector('[data-tm-glyph-layer="true"]')
       const cs = scope ? getComputedStyle(scope) : null
-      const comp = Number(cs?.getPropertyValue('--tm-glyph-comp') || '1')
-      const alpha = Number(cs?.getPropertyValue('--tm-detail-alpha') || '1')
-      const hit = (cs?.getPropertyValue('--tm-detail-hit') || 'auto').trim()
-      const matrixScale = (el) => {
-        if (!el) return 1
-        const m = /matrix\(([^,]+)/.exec(getComputedStyle(el).transform)
-        return m ? Number(m[1]) : 1
-      }
-      const viewportScale = matrixScale(document.querySelector('.react-flow__viewport'))
-      const layerScale = matrixScale(glyphLayer)
-      const fontPx = title ? parseFloat(getComputedStyle(title).fontSize) : 0
-      const anchorRect = anchor?.getBoundingClientRect()
-      const layerRect = glyphLayer?.getBoundingClientRect()
-      return {
-        comp: Number(comp.toFixed(3)), alpha, hit, layerScale: Number(layerScale.toFixed(3)),
-        viewportScale: Number(viewportScale.toFixed(3)),
-        fontScreenPx: Number((fontPx * layerScale * viewportScale).toFixed(2)),
-        anchorW: Number((anchorRect?.width ?? 0).toFixed(1)),
-        layerW: Number((layerRect?.width ?? 0).toFixed(1)),
-      }
-    })
-    let read100 = null
-    let read30 = null
-    // 视口中心对应的 flow 坐标：一键重置只改比例、不改平移，它必须保持不变。
-    const viewportCenterFlow = () => page.evaluate(() => {
-      const viewport = document.querySelector('.react-flow__viewport')
-      const pane = document.querySelector('.react-flow__pane')
-      if (!viewport || !pane) return null
-      const m = /matrix\(([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)\)/.exec(getComputedStyle(viewport).transform)
-      if (!m) return null
-      const zoom = Number(m[1])
-      const x = Number(m[5])
-      const y = Number(m[6])
-      const rect = pane.getBoundingClientRect()
-      return { zoom, flowX: (rect.width / 2 - x) / zoom, flowY: (rect.height / 2 - y) / zoom }
-    })
-    // 单一读数：画布容器比例 + 中间只读提示条 / 恢复按钮；缩放滑动条已下线。
-    const canvasZoomRead = () => page.evaluate(() => {
-      const canvas = document.querySelector('[data-tm-canvas-zoom-percent]')
-      const banner = document.querySelector('[data-tm-canvas-readonly-banner]')
-      const restore = document.querySelector('[data-tm-canvas-readonly-restore]')
-      const percent = canvas?.getAttribute('data-tm-canvas-zoom-percent') ?? ''
-      return {
-        percent,
-        atMax: percent === '100%' ? 'true' : 'false',
-        banner: !!banner,
-        restore: !!restore,
-        noZoomControls: !document.querySelector('[data-tm-canvas-zoom-slider]')
-          && document.querySelectorAll('#graph-panel input[type="range"]').length === 0,
-      }
-    })
-    // 100% 时提示条不显示，恢复按钮自然缺席；这里只确认常规比例读数。
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
-    check('画布默认处于 100% 常规阅读比例', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000),
-      await zoomPercent())
-    // 清空选中态：LOD 会强制显示选中节点，否则 30% 端点的折叠计数读数会漂移。
-    await page.mouse.click(500, 800)
-    await sleep(200)
-    check('常规比例下镜头处于完整档且 8 个节点全部可见', await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      return el?.getAttribute('data-tm-lod-tier') === '0'
-        && Number(el?.getAttribute('data-tm-lod-visible-count') ?? '0') === 8
-    }))
-    read100 = await semanticZoomRead()
-    check('几何压力已计入远景字形放大（主干更清晰但不会挤成一堆）', await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      return el?.getAttribute('data-tm-lod-pressure') === 'on'
-        && el?.getAttribute('data-tm-lod-pressure-glyph') === 'on'
-    }), await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      return `${el?.getAttribute('data-tm-lod-pressure')}/${el?.getAttribute('data-tm-lod-pressure-glyph')}`
-    }))
-    // 【2026-11-10】100% 已是放大上限：滚轮往上推也不能越过它。
-    const atReferenceControl = await canvasZoomRead()
-    check('100% 常规比例下只读提示条隐藏，且画布上没有任何缩放控件',
-      atReferenceControl.percent === '100%' && atReferenceControl.atMax === 'true'
-      && !atReferenceControl.banner && !atReferenceControl.restore && atReferenceControl.noZoomControls,
-      JSON.stringify(atReferenceControl))
-    await page.mouse.move(500, 750)
-    await wheelOnPane(page, -220)
-    await sleep(400)
-    check('滚轮上推被锁在 100% 上限（再放大没有意义）', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000),
-      await zoomPercent())
-    check('100% 上限处语义缩放恒等（不虚胖、不补偿、细节完整）', await page.evaluate(() => {
-      const scope = document.querySelector('[data-shortcut-scope="canvas"]')
-      if (!scope) return false
-      const comp = Number(getComputedStyle(scope).getPropertyValue('--tm-glyph-comp') || '0')
-      const alpha = Number(getComputedStyle(scope).getPropertyValue('--tm-detail-alpha') || '0')
-      return Math.abs(comp - 1) < 0.02 && alpha === 1
-    }), JSON.stringify(await semanticZoomRead()))
-    // 【2026-11-11 两段镜头】用无界面语义桥直接落到 20% 渐隐终点（滑动条与步进按钮均已下线），
-    // 在这里做全部 LOD / 只读 / 字形断言。
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
-    await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
-    await setZoomPercent(page, 20)
-    check('语义桥落到 20% 渐隐终点', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '20%', 8000),
-      await zoomPercent())
-    read30 = await semanticZoomRead()
-
-    // 【画布只读，2026-11-11】缩小 + 有隐藏节点时整张画布禁写，恢复 100% 才解锁。
-    const readOnlyRead = () => withCanvasSettings(page, () => page.evaluate(() => {
-      const scope = document.querySelector('[data-shortcut-scope="canvas"]')
+      const title = document.querySelector('[data-tm-glyph-layer] span[title]')
       const control = document.querySelector('[data-tm-lod-control]')
+      const vp = document.querySelector('.react-flow__viewport')
+      const m = /matrix\(([^,]+)/.exec(vp ? getComputedStyle(vp).transform : '')
       return {
-        scope: scope?.getAttribute('data-tm-canvas-readonly') ?? '',
-        reason: scope?.getAttribute('data-tm-canvas-readonly-reason') ?? '',
-        hidden: Number(scope?.getAttribute('data-tm-canvas-readonly-hidden') ?? '0'),
-        control: control?.getAttribute('data-tm-canvas-readonly') ?? '',
-        panelRow: !!document.querySelector('[data-tm-lod-readonly]'),
-        banner: !!document.querySelector('[data-tm-canvas-readonly-banner]'),
-        restore: !!document.querySelector('[data-tm-canvas-readonly-restore]'),
-      }
-    }))
-    const readOnly30 = await readOnlyRead()
-    check('20% 缩小 + 有隐藏节点时画布进入只读（状态面板 / 容器 / 提示条同源）',
-      readOnly30.scope === 'true' && readOnly30.control === 'true'
-      && readOnly30.reason === 'zoomed-out' && readOnly30.hidden > 0
-      && readOnly30.panelRow && readOnly30.banner && readOnly30.restore,
-      JSON.stringify(readOnly30))
-    const nodeRect30 = await page.evaluate(() => {
-      const el = document.querySelector('.react-flow__node[data-id="lod-root"]') ?? document.querySelector('.react-flow__node')
-      if (!el) return null
-      const r = el.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2, transform: el.style.transform || '' }
-    })
-    if (nodeRect30) {
-      // 双击标题（重命名入口）+ 按住左键拖动节点：两者在只读期都必须毫无效果。
-      await page.mouse.click(nodeRect30.x, nodeRect30.y, { clickCount: 2 })
-      await page.mouse.move(nodeRect30.x, nodeRect30.y)
-      await page.mouse.down()
-      await page.mouse.move(nodeRect30.x + 70, nodeRect30.y + 45, { steps: 6 })
-      await page.mouse.up()
-      await sleep(250)
-    }
-    const nodeAfterDrag = await page.evaluate(() => {
-      const el = document.querySelector('.react-flow__node[data-id="lod-root"]') ?? document.querySelector('.react-flow__node')
-      return {
-        transform: el?.style.transform || '',
-        titleEditing: !!document.querySelector('.react-flow__node input'),
-        selected: !!document.querySelector('.react-flow__node.selected'),
-      }
-    })
-    check('只读期双击重命名不进入编辑、拖动节点坐标不变',
-      !!nodeRect30 && !!nodeRect30.transform
-      && nodeAfterDrag.transform === nodeRect30.transform && !nodeAfterDrag.titleEditing,
-      JSON.stringify({ nodeRect30, nodeAfterDrag }))
-    check('只读期仍可选中节点查看（只禁写、不禁看）', nodeAfterDrag.selected,
-      JSON.stringify({ selected: nodeAfterDrag.selected }))
-
-    // 【保底两层，2026-11-11】最远镜头必须仍有 depth 1（树根）+ depth 2（一级主干），
-    // 不能最后只剩孤零零一个节点；折叠计数守恒、徽标只挂可见骨架。
-    const collapse30 = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      return {
-        visibleCount: Number(el?.getAttribute('data-tm-lod-visible-count') ?? '0'),
-        visibleDepthLevels: Number(el?.getAttribute('data-tm-lod-visible-depth-levels') ?? '0'),
-        // 逐深度 DOM 行已移除，改由真实可见节点 id 证明「树根 + 全部一级主干」仍在。
+        mode: document.querySelector('[data-tm-canvas-zoom-mode]')?.getAttribute('data-tm-canvas-zoom-mode') ?? '',
+        glyphComp: Number(cs?.getPropertyValue('--tm-glyph-comp') || '0'),
+        detailAlpha: Number(cs?.getPropertyValue('--tm-detail-alpha') || '0'),
+        detailHit: (cs?.getPropertyValue('--tm-detail-hit') || '').trim(),
+        layerTransform: layer ? getComputedStyle(layer).transform : '',
+        fontPx: title ? parseFloat(getComputedStyle(title).fontSize) : 0,
+        viewportScale: m ? Number(m[1]) : 1,
         visibleIds: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id') || ''),
-        total: Number(el?.getAttribute('data-tm-lod-collapsed-total') ?? '0'),
-        free: Number(el?.getAttribute('data-tm-lod-collapsed-free') ?? '0'),
-        holders: Number(el?.getAttribute('data-tm-lod-collapsed-holders') ?? '0'),
-        summary: document.querySelector('[data-tm-lod-collapsed-summary]')?.textContent || '',
-        badges: [...document.querySelectorAll('[data-tm-lod-collapse-badge]')].map((b) => {
-          const id = b.getAttribute('data-tm-lod-collapse-badge') || ''
-          return {
-            id,
-            count: Number(b.getAttribute('data-tm-lod-collapse-count') ?? '0'),
-            text: (b.textContent || '').trim(),
-            opacity: Number(getComputedStyle(b).opacity),
-            pointerEvents: getComputedStyle(b).pointerEvents,
-            visible: !!document.querySelector(`.react-flow__node[data-id="${id}"]`),
-          }
-        }),
-      }
-    })
-    check('20% 渐隐终点至少保留两层深度（树根 + 全部一级主干），不会只剩一个节点',
-      collapse30.visibleDepthLevels >= 2 && collapse30.visibleCount >= 3
-      && ['lod-root', 'lod-c1', 'lod-c2'].every((id) => collapse30.visibleIds.includes(id)),
-      JSON.stringify(collapse30))
-    check('20% 折叠计数守恒，徽标只挂可见骨架且完全显现、不吃鼠标事件',
-      collapse30.total + collapse30.free === 8 - collapse30.visibleCount
-      && collapse30.badges.length === collapse30.holders && collapse30.badges.length > 0
-      && collapse30.badges.every((b) => b.visible && b.count > 0 && b.text === `+${b.count}`
-        && b.opacity >= 0.99 && b.pointerEvents === 'none'),
-      JSON.stringify(collapse30))
-
-    // 【自定义永久显示层数，2026-11-11】面板随时改：1 层 → 3 层 → 2 层，
-    // 20% 渐隐端点必须立即跟着变，并把偏好写进 localStorage（不用刷新 / 换房间）。
-    const depthPanelRead = () => withCanvasSettings(page, () => page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      const select = document.querySelector('[data-tm-lod-preserved-depth-select]')
-      return {
-        preserved: Number(el?.getAttribute('data-tm-lod-preserved-depth') ?? '0'),
-        selectValue: select?.value ?? '',
-        visibleCount: Number(el?.getAttribute('data-tm-lod-visible-count') ?? '0'),
-        visibleIds: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id') || ''),
-        stored: localStorage.getItem('topomind_semantic_lod_preferences_v1') || '',
-      }
-    }))
-    const initialDepth = await depthPanelRead()
-    check('左侧状态面板默认「永久显示 2 层」，下拉值与生效值一致',
-      initialDepth.preserved === 2 && initialDepth.selectValue === '2',
-      JSON.stringify(initialDepth))
-    await withCanvasSettings(page, () => page.select('[data-tm-lod-preserved-depth-select]', '1'))
-    const oneLevel = await waitFor(page, () =>
-      document.querySelector('[data-tm-lod-control]')?.getAttribute('data-tm-lod-preserved-depth') === '1'
-      && document.querySelector('[data-tm-lod-control]')?.getAttribute('data-tm-lod-visible-count') === '1', 8000)
-    check('改成 1 层后立即只剩树根（随时变更、无需刷新）', oneLevel,
-      JSON.stringify(await depthPanelRead()))
-    await withCanvasSettings(page, () => page.select('[data-tm-lod-preserved-depth-select]', '3'))
-    const threeLevels = await waitFor(page, () => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      // depth 3 夹具节点是 lod-g1；逐深度 DOM 行收口后用真实可见节点证明第 3 层已常驻。
-      const deepVisible = !!document.querySelector('.react-flow__node[data-id="lod-g1"]')
-      return el?.getAttribute('data-tm-lod-preserved-depth') === '3'
-        && el?.getAttribute('data-tm-lod-visible-count') === '4'
-        && deepVisible
-    }, 8000)
-    check('改成 3 层后 depth 3 也永久显示（层数优先于碰撞抽稀）', threeLevels,
-      JSON.stringify(await depthPanelRead()))
-    await withCanvasSettings(page, () => page.select('[data-tm-lod-preserved-depth-select]', '2'))
-    const backToTwo = await waitFor(page, () => {
-      const el = document.querySelector('[data-tm-lod-control]')
-      const raw = localStorage.getItem('topomind_semantic_lod_preferences_v1') || ''
-      return el?.getAttribute('data-tm-lod-preserved-depth') === '2'
-        && el?.getAttribute('data-tm-lod-visible-count') === '3'
-        && /"preservedDepth":2/.test(raw)
-    }, 8000)
-    check('改回 2 层立即恢复两层全保，且偏好已持久化', backToTwo,
-      JSON.stringify(await depthPanelRead()))
-
-    check('100% 是语义缩放恒等点（不补偿、细节完整、锚点壳与视觉壳同尺寸）',
-      !!read100 && Math.abs(read100.comp - 1) < 0.02 && Math.abs(read100.layerScale - 1) < 0.02
-      && read100.alpha === 1 && read100.hit === 'auto',
-      JSON.stringify(read100))
-    const atFloorControl = await canvasZoomRead()
-    // 缩放滑动条已在阶段 Q 下线：单一读数只剩比例 + 只读提示条 / 恢复按钮，
-    // noZoomControls 是「没有滑块、画布里没有任何 range input」的反向确认。
-    check('20% 渐隐终点：比例读作 20%，提示条 / 恢复按钮同源出现且无缩放滑块',
-      atFloorControl.percent === '20%' && atFloorControl.atMax === 'false'
-      && atFloorControl.banner && atFloorControl.restore && atFloorControl.noZoomControls,
-      JSON.stringify(atFloorControl))
-    check('20% 时视觉壳按 glyphScale/0.2 补偿，屏幕节点尺寸不再缩小',
-      !!read30 && Math.abs(read30.comp - 1.3 / 0.2) < 0.15
-      && Math.abs(read30.layerScale - read30.comp) < 0.05
-      && Math.abs(read30.layerW / Math.max(1, read30.anchorW) - read30.comp) < 0.5,
-      JSON.stringify(read30))
-    check('20% 时远景字形放大，主干标题比 100% 更大且可读',
-      !!read30 && !!read100 && read30.fontScreenPx >= 8
-      && read30.fontScreenPx > read100.fontScreenPx * 1.2
-      && read30.fontScreenPx < read100.fontScreenPx * 1.5,
-      JSON.stringify({ at30: read30?.fontScreenPx, at100: read100?.fontScreenPx }))
-    check('远景细节连续淡出且不吃鼠标事件，近景完整显现',
-      !!read30 && !!read100 && read30.alpha === 0 && read30.hit === 'none'
-      && read100.alpha === 1 && read100.hit === 'auto',
-      JSON.stringify({ at30: [read30?.alpha, read30?.hit], at100: [read100?.alpha, read100?.hit] }))
-
-    // 【2026-11-11 紧凑行程】20%→5% 只让图谱更紧凑：可见集合冻结、字形补偿冻结、
-    // 节点与间距同比例缩小。步进按钮已下线，改用滑块逐档逼近 5% 并验证下界钳制。
-    const compactSteps = []
-    for (const target of [18, 15, 12, 10, 8, 6, 5, 5]) {
-      await setZoomPercent(page, target)
-      await sleep(120)
-      compactSteps.push(Number((await zoomPercent()).replace('%', '')))
-    }
-    check('继续缩小被锁在 5% 下限（最小比例可以到 5%）', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '5%', 8000),
-      JSON.stringify({ percent: await zoomPercent(), steps: compactSteps }))
-    const read5 = await semanticZoomRead()
-    const compactState = await withCanvasSettings(page, () => page.evaluate(() => {
-      const control = document.querySelector('[data-tm-lod-control]')
-      const scope = document.querySelector('[data-shortcut-scope="canvas"]')
-
-      return {
-        visibleCount: Number(control?.getAttribute('data-tm-lod-visible-count') ?? '0'),
-        visibleDepthLevels: Number(control?.getAttribute('data-tm-lod-visible-depth-levels') ?? '0'),
-        compact: control?.getAttribute('data-tm-lod-compact') ?? '',
-        compactHint: !!document.querySelector('[data-tm-lod-compact-hint]'),
-        canvasCompact: scope?.getAttribute('data-tm-canvas-compact') ?? '',
+        lodActive: control?.getAttribute('data-tm-lod-active') ?? '',
+        // LOD 策略层的可见数：不受 onlyRenderVisibleElements 的视口裁切影响，
+        // 放大到 160% 时 DOM 只挂视口内节点，但策略层必须仍认为 8 个节点全可见。
+        lodVisibleCount: Number(control?.getAttribute('data-tm-lod-visible-count') ?? '0'),
+        lodTotalNodes: Number(control?.getAttribute('data-tm-lod-total-nodes') ?? '0'),
+        collisionActive: control?.getAttribute('data-tm-lod-collision') ?? '',
+        collisionHidden: Number(control?.getAttribute('data-tm-lod-collision-hidden') ?? '0'),
+        collapsedTotal: Number(control?.getAttribute('data-tm-lod-collapsed-total') ?? '0'),
         readOnly: scope?.getAttribute('data-tm-canvas-readonly') ?? '',
-
+        readonlyBanner: !!document.querySelector('[data-tm-canvas-readonly-banner]'),
+        restoreButton: !!document.querySelector('[data-tm-canvas-readonly-restore]'),
+        panelRow: !!document.querySelector('[data-tm-lod-readonly]'),
+        farButton: !!document.querySelector('[data-tm-zoom-mode="far"]'),
+        lodControls: !!document.querySelector('[data-tm-lod-preserved-depth-select]')
+          || !!document.querySelector('[data-tm-lod-pin-toggle]'),
+        compact: scope?.getAttribute('data-tm-canvas-compact') ?? '',
       }
-    }))
-    check('5% 紧凑镜头：可见集合与 20% 端点完全一致（不再隐藏或放出节点）',
-      compactState.visibleCount === collapse30.visibleCount
-      && compactState.visibleDepthLevels === collapse30.visibleDepthLevels
-      && compactState.visibleDepthLevels >= 2 && compactState.readOnly === 'true',
-      JSON.stringify({ compactState, at20: { visible: collapse30.visibleCount, levels: collapse30.visibleDepthLevels } }))
-    // 【文字仍保持】紧凑区补偿按 1/ratio 继续撑大（5% 时 1.3/0.05=26），
-    // 于是屏幕字号与 20% 端点一致；只有节点间距随镜头继续收紧。
-    // 5% 端点带按钮保底步长的残差（实测停在 5.22%），comp 不会恰好等于 1.3/0.05；
-    // 真正要锁住的是「comp × 镜头比例」恒定 → 屏幕字号不缩水。
-    check('5% 紧凑镜头：文字保持可读字号、整图间距继续收紧',
-      !!read5 && !!read30 && read5.comp > read30.comp * 3
-      && read5.viewportScale < read30.viewportScale / 3
-      && Math.abs(read5.fontScreenPx - read30.fontScreenPx) < read30.fontScreenPx * 0.12
-      && Math.abs(read5.comp * read5.viewportScale - read30.comp * read30.viewportScale)
-        < read30.comp * read30.viewportScale * 0.08,
-      JSON.stringify({ at20: read30, at5: read5 }))
-    check('5% 紧凑镜头：面板与容器同源提示，滑块停在 5% 下端点',
-      compactState.compact === 'true' && compactState.canvasCompact === 'true'
-      && compactState.compactHint && compactSteps.at(-1) === 5,
-      JSON.stringify({ compactSteps, compactState }))
-    // 从 5% 紧凑远景用中间只读提示条的「恢复 100%」回到常规比例：
-    // 必须真的改比例，且保持平移中心不变。
-    const centerBeforeReset = await viewportCenterFlow()
-    const restoreRect = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-canvas-readonly-restore]')
-      if (!el) return null
-      const r = el.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height }
     })
-    const restoreHittable = restoreRect
-      ? await page.evaluate(({ x, y }) => {
-        const el = document.elementFromPoint(x, y)
-        return !!el?.closest('[data-tm-canvas-readonly-restore]')
-      }, restoreRect)
-      : false
-    check('中间提示条的恢复按钮真实可见且可命中（非 pointer-events:none）',
-      !!restoreRect && restoreRect.width > 10 && restoreRect.height > 10 && restoreHittable,
-      JSON.stringify({ restoreRect, restoreHittable }))
-    if (restoreRect) await page.mouse.click(restoreRect.x, restoreRect.y)
-    check('5% 紧凑远景可一键恢复到 100%（中间提示条，真实鼠标点击）', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000),
-      await zoomPercent())
-    await sleep(300)
-    const centerAfterReset = await viewportCenterFlow()
-    check('一键重置只改比例、不平移视野（视口中心 flow 坐标不变）',
-      !!centerBeforeReset && !!centerAfterReset
-      && Math.abs(centerBeforeReset.flowX - centerAfterReset.flowX) < 2
-      && Math.abs(centerBeforeReset.flowY - centerAfterReset.flowY) < 2
-      && Math.abs(centerAfterReset.zoom - 1) < 0.02,
-      JSON.stringify({ centerBeforeReset, centerAfterReset }))
-    const editable100 = await readOnlyRead()
-    check('恢复 100% 后只读解除（提示条 / 滑块 / 恢复按钮一起消失，画布重新可编辑）',
-      editable100.scope === 'false' && editable100.control === 'false'
-      && !editable100.banner && !editable100.panelRow && !editable100.restore
-      && (await zoomPercent()) === '100%',
-      JSON.stringify({ editable100, percent: await zoomPercent() }))
-    const beforeWheel = Number((await zoomPercent()).replace('%', ''))
-    await page.mouse.move(500, 750)
-    await wheelOnPane(page, 220)
-    // 在 240ms 渐隐窗口里多次采样：节点必须带 enter/exit 关键帧动画，而不是硬切 hidden。
-    const wheelAnimNames = new Set()
-    for (let i = 0; i < 6; i += 1) {
-      // 浏览器会把 animation 简写规范化成「时长在前、名称在后」，不能只取首段；
-      // 同时读 computed animationName（只返回名称），两种读数都收进来。
-      const names = await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')]
-        .flatMap((el) => [el.style.animation || '', getComputedStyle(el).animationName || ''])
-        .filter((value) => value && value !== 'none'))
-      names.forEach((name) => wheelAnimNames.add(name))
-      await sleep(45)
-    }
-    await sleep(200)
-    const afterWheel = Number((await zoomPercent()).replace('%', ''))
-    check('滚轮单格被阻尼（不再一格跳掉 26%）',
-      beforeWheel - afterWheel >= 2 && beforeWheel - afterWheel <= 15,
-      `${beforeWheel}% → ${afterWheel}%`)
-    check('缩放中节点带渐隐 / 渐显关键帧动画（不是硬切）',
-      [...wheelAnimNames].some((name) => name.includes('tm-lod-enter') || name.includes('tm-lod-exit')),
-      JSON.stringify([...wheelAnimNames]))
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
-    check('滚轮缩放后仍可一键回到 100%', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000))
 
+    const at100 = await plainZoomRead()
+    check('远景模式已移除：恒为普通缩放、两态开关与 LOD 控件全部下线',
+      at100.mode === 'normal' && !at100.farButton && !at100.lodControls && !at100.panelRow,
+      JSON.stringify({ mode: at100.mode, farButton: at100.farButton, lodControls: at100.lodControls }))
+    check('100% 时 8 个夹具节点全部可见，LOD 不再按镜头收起',
+      at100.visibleIds.length === 8 && at100.lodActive === 'false' && at100.collapsedTotal === 0,
+      JSON.stringify({ ids: at100.visibleIds, lodActive: at100.lodActive, collapsed: at100.collapsedTotal }))
+    check('语义视觉变量恒等：无字形补偿、细节常显、视觉壳不做 transform',
+      at100.glyphComp === 1 && at100.detailAlpha === 1 && at100.detailHit === 'auto'
+      && at100.layerTransform === 'none',
+      JSON.stringify({ glyphComp: at100.glyphComp, alpha: at100.detailAlpha,
+        hit: at100.detailHit, transform: at100.layerTransform }))
+    check('100% 任意比例可编辑：无只读态 / 无只读提示条 / 无恢复按钮',
+      at100.readOnly === 'false' && !at100.readonlyBanner && !at100.restoreButton,
+      JSON.stringify({ readOnly: at100.readOnly, banner: at100.readonlyBanner, restore: at100.restoreButton }))
+
+    // 放大到 160%：远景 100% 上限已解除。
+    await setZoomPercent(page, 160)
+    check('普通缩放可放大到 160%（不再被钳回 100% 上限）', await waitFor(page, () =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '160%', 8000),
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || ''))
+    const at160 = await plainZoomRead()
+    // 160% 时视口只覆盖部分画布，onlyRenderVisibleElements 会裁掉 DOM 节点；
+    // 「全可见」必须以 LOD 策略层的 visible-count / collapsed-total 为准，而不是 DOM 数量。
+    check('160% 时节点仍全可见、字形仍恒等、画布仍可编辑',
+      at160.lodVisibleCount === 8 && at160.lodTotalNodes === 8
+      && at160.lodActive === 'false' && at160.collapsedTotal === 0
+      && at160.glyphComp === 1 && at160.readOnly === 'false',
+      JSON.stringify({ dom: at160.visibleIds.length, lodVisible: at160.lodVisibleCount,
+        total: at160.lodTotalNodes, collapsed: at160.collapsedTotal,
+        glyphComp: at160.glyphComp, readOnly: at160.readOnly }))
+
+    // 落到 30%：远景 5% 下限 + 紧凑行程已下线。
+    await setZoomPercent(page, 30)
+    await sleep(400)
+    const at30 = await plainZoomRead()
+    check('缩放下限是 30%（不再有 5% 紧凑行程）', await waitFor(page, () =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '30%', 8000),
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || ''))
+    check('30% 时 8 个节点仍全部可见、仍无折叠徽标',
+      at30.visibleIds.length === 8 && at30.collapsedTotal === 0 && at30.lodActive === 'false',
+      JSON.stringify({ ids: at30.visibleIds, collapsed: at30.collapsedTotal }))
+    check('30% 时字形仍恒等、视觉壳仍不缩放（同列边界不会参差）',
+      at30.glyphComp === 1 && at30.detailAlpha === 1 && at30.layerTransform === 'none',
+      JSON.stringify({ glyphComp: at30.glyphComp, transform: at30.layerTransform }))
+    check('30% 时标题文字随镜头等比缩小（不再反向放大）',
+      at30.fontPx > 0 && at100.fontPx > 0
+      && at30.fontPx * at30.viewportScale < at100.fontPx * at100.viewportScale,
+      JSON.stringify({ at100: at100.fontPx * at100.viewportScale, at30: at30.fontPx * at30.viewportScale }))
+    check('30% 时仍可编辑、无只读条、无紧凑行程',
+      at30.readOnly === 'false' && !at30.readonlyBanner && !at30.restoreButton && at30.compact === 'false',
+      JSON.stringify({ readOnly: at30.readOnly, banner: at30.readonlyBanner, compact: at30.compact }))
+
+    // 夹具里的 lod-g1 故意与 lod-root 重叠：far 模式会靠碰撞抽稀把它渐隐。
+    // 普通缩放下 LOD 恒 off，任何镜头都不该再隐藏节点，8 个夹具节点全在。
+    const collisionHiddenSteps = [at100, at160, at30].map((s) => s.collisionHidden)
+    check('远景碰撞抽稀已下线：三档镜头零隐藏、连故意重叠的三级节点也保留',
+      collisionHiddenSteps.every((n) => n === 0)
+      && [at100, at160, at30].every((s) => s.collisionActive === 'off' && s.lodVisibleCount === 8),
+      JSON.stringify({ collisionHiddenSteps,
+        collision: [at100, at160, at30].map((s) => s.collisionActive),
+        visible: [at100, at160, at30].map((s) => s.lodVisibleCount) }))
+
+    // 越界输入仍由规则源钳到 30%。
+    await setZoomPercent(page, 10)
+    check('低于 30% 的输入被钳到 30% 下限', await waitFor(page, () =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '30%', 8000),
+      await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || ''))
+
+    // 恢复 100%，供后续阶段（连线 / 多选 / 右栏）继续。
+    await setZoomPercent(page, 100)
+    check('语义桥可随时回到 100%', await waitFor(page, () =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000))
     // ===== 阶段 O：从属连线原样式 + 关联关系名强显示 + 一次性「返回上个视野」 =====
     // 阶段 J 已把 showEdgeRelationLabels 关成 false、把 related 改名成「关联关系测试」，
     // 正好用来验证「关联边关系名不可被隐藏」「从属边恢复原样式、无额外固定标记」。
@@ -2400,10 +1784,19 @@ async function main() {
         && labels.every((el) => (el.textContent || '').trim() === '关联关系测试')
     }))
 
+    // React Flow 有时把视口变换写成 inline translate/scale，有时经 d3 过渡写成 computed matrix，
+    // 而 zoomTo(1) 后的 x/y 还可能是科学计数法。两条解析路径都要覆盖，否则 beforeJump 会是 null。
     const viewportState = () => page.evaluate(() => {
-      const t = document.querySelector('.react-flow__viewport')?.style.transform || ''
-      const m = t.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/)
-      return m ? { x: Number(m[1]), y: Number(m[2]), zoom: Number(m[3]) } : null
+      const vp = document.querySelector('.react-flow__viewport')
+      if (!vp) return null
+      const t = vp.style.transform || ''
+      const m = t.match(/translate\(([-\d.eE+]+)px,\s*([-\d.eE+]+)px\)\s*scale\(([-\d.eE+]+)\)/)
+      if (m) return { x: Number(m[1]), y: Number(m[2]), zoom: Number(m[3]) }
+      const cm = /^matrix\(([^)]+)\)$/.exec(getComputedStyle(vp).transform || '')
+      if (!cm) return null
+      const parts = cm[1].split(',').map((s) => Number(s.trim()))
+      if (parts.length !== 6 || parts.some((n) => !Number.isFinite(n))) return null
+      return { x: parts[4], y: parts[5], zoom: parts[0] }
     })
     const sameViewport = (a, b) => !!a && !!b
       && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.zoom - b.zoom) < 0.001
@@ -2477,7 +1870,7 @@ async function main() {
       || document.querySelector('[data-tm-viewport-back]')?.getAttribute('data-tm-viewport-back-available') === 'false', 4000))
 
     // ===== 阶段 P：多选区域水平镜像（上方菜单 / 只读 / 幂等） =====
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
     await page.mouse.click(500, 800)
@@ -2603,23 +1996,24 @@ async function main() {
       !!afterMirror && secondFlipClicked && restoredMirror,
       JSON.stringify({ rects: await mirrorRects(), secondFlipClicked, secondFlipLabels }))
 
-    // 缩小进入只读：右键菜单不再提供镜像入口；恢复 100% 再回来。
+    // 缩小不再禁写：右键镜像入口在任何比例都可用；语义桥恢复 100%。
     await page.mouse.move(500, 750)
     await wheelOnPane(page, 220)
-    const mirrorReadonly = await waitFor(page, () =>
-      document.querySelector('[data-shortcut-scope="canvas"]')?.getAttribute('data-tm-canvas-readonly') === 'true', 8000)
+    await sleep(400)
     await openMultiSelectMenu()
-    const menuWhileReadOnly = await mirrorItemInMenu()
-    check('缩小进入只读时右键不再提供镜像入口（位置失真时禁止翻转）',
-      mirrorReadonly && !menuWhileReadOnly,
-      JSON.stringify({ mirrorReadonly, menuWhileReadOnly, labels: await contextMenuLabels(page), percent: await zoomPercent() }))
+    const menuWhileZoomedOut = await mirrorItemInMenu()
+    check('缩小后画布仍可编辑，右键镜像入口不被只读闸门收起',
+      await page.evaluate(() =>
+        document.querySelector('[data-shortcut-scope="canvas"]')?.getAttribute('data-tm-canvas-readonly') === 'false')
+      && menuWhileZoomedOut,
+      JSON.stringify({ menuWhileZoomedOut, labels: await contextMenuLabels(page), percent: await readZoomPercentAttr(page) }))
     await page.keyboard.press('Escape')
 
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
     await openMultiSelectMenu()
-    check('恢复 100% 后右键镜像入口重新出现（选中态保留）', await waitFor(page, () =>
+    check('恢复 100% 后右键镜像入口仍在（选中态保留）', await waitFor(page, () =>
       [...document.querySelectorAll('[data-context-menu-item]')]
         .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 6000))
     await page.keyboard.press('Escape')
@@ -2630,12 +2024,8 @@ async function main() {
         .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 4000))
     await page.keyboard.press('Escape')
 
-    // ===== pin 夹具（画布全宽后移到视口复位的位置） =====
-    // 连续缩放的 pan 漂移会把节点推出 onlyRenderVisibleElements 视口；总览 / 多选
-    // 之后视口已复位、8 个夹具节点都在 DOM，这里才能做「真实点击选中」断言。
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
-    await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
+    // ===== 诊断宿主（原 pin 夹具位置）：远景置顶控件已下线 =====
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="lod-root"]'), 6000)
     let rootSelected = false
     try {
@@ -2644,42 +2034,24 @@ async function main() {
         !!document.querySelector('.react-flow__node.selected[data-id="lod-root"]'), 4000)
     } catch { rootSelected = false }
     check('树根节点仍可真实点击选中', rootSelected)
-    check('选中节点后置顶按钮可用', await withCanvasSettings(page, () => page.evaluate(() =>
-      !document.querySelector('[data-tm-lod-pin-toggle]')?.disabled)))
     const selectedDepthOk = await waitFor(page, () => {
       const el = document.querySelector('[data-tm-lod-depth-panel]')
-      // 阶段 Q：状态抽屉整体下线，深度 / 类型不再有可见正文，只留在隐藏语义宿主的属性上。
       return el?.getAttribute('data-tm-lod-selected-depth') === '1'
         && el?.getAttribute('data-tm-lod-selected-kind') === 'root'
         && el?.classList.contains('hidden')
         && (el?.textContent || '') === ''
     }, 4000)
-    const selectedDepthState = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-lod-depth-panel]')
-      return {
-        depth: el?.getAttribute('data-tm-lod-selected-depth') ?? '',
-        kind: el?.getAttribute('data-tm-lod-selected-kind') ?? '',
-        hidden: el?.classList.contains('hidden') ?? false,
-        text: (el?.textContent || '').slice(-70),
-      }
-    })
-    check('选中节点后诊断宿主记录它的深度与节点类型（隐藏语义属性）', selectedDepthOk, JSON.stringify(selectedDepthState))
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-pin-toggle]')?.click()))
-    await sleep(250)
-    const pinState = await withCanvasSettings(page, () => page.evaluate(() => ({
-      stored: localStorage.getItem('topomind_semantic_lod_preferences_v1') || '',
-      label: document.querySelector('[data-tm-lod-pin-toggle]')?.textContent?.trim() || '',
-      count: document.querySelector('[data-tm-lod-pinned-count]')?.textContent?.trim() || '',
-      hasClear: !!document.querySelector('[data-tm-lod-pin-clear]'),
-    })))
-    check('置顶选中节点写进本机偏好且控件回显',
-      pinState.stored.includes('lod-root') && pinState.label.includes('取消置顶')
-        && pinState.count === '1' && pinState.hasClear,
-      JSON.stringify(pinState))
-    await withCanvasSettings(page, () => page.evaluate(() => document.querySelector('[data-tm-lod-pin-clear]')?.click()))
-    await sleep(250)
-    check('清除置顶后偏好不再含该节点', await page.evaluate(() =>
-      !(localStorage.getItem('topomind_semantic_lod_preferences_v1') || '').includes('lod-root')))
+    check('选中节点后诊断宿主记录它的深度与节点类型（隐藏语义属性）', selectedDepthOk,
+      JSON.stringify(await page.evaluate(() => {
+        const el = document.querySelector('[data-tm-lod-depth-panel]')
+        return { depth: el?.getAttribute('data-tm-lod-selected-depth') ?? '',
+          kind: el?.getAttribute('data-tm-lod-selected-kind') ?? '',
+          hidden: el?.classList.contains('hidden') ?? false }
+      })))
+    check('远景置顶 / 永久层数控件已随模式下线', await withCanvasSettings(page, () => page.evaluate(() =>
+      !document.querySelector('[data-tm-lod-pin-toggle]')
+      && !document.querySelector('[data-tm-lod-preserved-depth-select]')
+      && !!document.querySelector('[data-tm-canvas-view-settings]'))))
     // 恢复无选中态，避免影响后面的状态抽屉 / 选中子树 / 阶段 V。
     await page.mouse.click(500, 800)
 
@@ -2742,7 +2114,7 @@ async function main() {
       [...document.querySelectorAll('.react-flow__node.selected')]
         .map((n) => n.getAttribute('data-id')).filter(Boolean).sort().join('|'))
     const selectionIds = domSelectedIds
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
     await waitFor(page, () =>
@@ -2814,16 +2186,15 @@ async function main() {
     // ===== 阶段 S：缩放滑动条下线 + 无界面语义桥精确设比例（2026-11-27）=====
     const zoomReadout = () => page.evaluate(() =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || '')
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
-    check('【阶段 S】100% 时只读提示条隐藏，画布上不存在任何缩放滑动条', await waitFor(page, () =>
+    check('【阶段 S】100% 时无只读提示条，画布上不存在任何缩放滑动条', await waitFor(page, () =>
       !document.querySelector('[data-tm-canvas-readonly-banner]')
       && !document.querySelector('[data-tm-canvas-zoom-slider]')
       && document.querySelectorAll('#graph-panel input[type="range"]').length === 0, 6000))
 
     await wheelOnPane(page, 220)
-    // 滚轮缩放走 rAF 逐帧缓动（约 240ms），先等比例稳定再测语义桥。
     await sleep(550)
     const afterWheelS = await page.evaluate(() => ({
       banner: !!document.querySelector('[data-tm-canvas-readonly-banner]'),
@@ -2832,26 +2203,30 @@ async function main() {
       ranges: document.querySelectorAll('#graph-panel input[type="range"]').length,
       bridge: typeof document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo === 'function',
     }))
-    check('【阶段 S】缩小后只出现只读提示条，缩放条不再回来；语义桥可用',
-      afterWheelS.banner && afterWheelS.restore && !afterWheelS.slider
+    check('【阶段 S】缩小后不再出现只读提示条，缩放条不回来；语义桥可用',
+      !afterWheelS.banner && !afterWheelS.restore && !afterWheelS.slider
       && afterWheelS.ranges === 0 && afterWheelS.bridge, JSON.stringify(afterWheelS))
 
     await setZoomPercent(page, 60)
-    check('【阶段 S】语义桥精确设到 60%（原滑动条的位置已让给房间面包屑）', await waitFor(page, () =>
+    check('【阶段 S】语义桥精确设到 60%', await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '60%', 8000),
       await zoomReadout())
 
-    await setZoomPercent(page, 5)
-    check('【阶段 S】语义桥能落到 5% 下端点（越界钳制仍由规则源负责）', await waitFor(page, () =>
-      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '5%', 8000),
+    await setZoomPercent(page, 30)
+    check('【阶段 S】语义桥能落到 30% 下端点（远景 5% 下限已移除）', await waitFor(page, () =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '30%', 8000),
+      await zoomReadout())
+
+    await setZoomPercent(page, 10)
+    check('【阶段 S】低于 30% 的输入被钳回 30%（边界仍由规则源负责）', await waitFor(page, () =>
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '30%', 8000),
       await zoomReadout())
 
     await setZoomPercent(page, 100)
     const restoredByBridge = await waitFor(page, () =>
-      !document.querySelector('[data-tm-canvas-readonly-banner]')
-      && !document.querySelector('[data-tm-canvas-zoom-slider]')
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%'
       && document.querySelector('[data-shortcut-scope="canvas"]')?.getAttribute('data-tm-canvas-readonly') === 'false', 8000)
-    check('【阶段 S】回到 100% 时提示条隐藏并解除只读', restoredByBridge, await zoomReadout())
+    check('【阶段 S】回到 100% 且全程保持可编辑', restoredByBridge, await zoomReadout())
 
     // 阶段 V 的基线必须是右栏展开态：先恢复，再由阶段 V 自己折叠/展开往返。
     await setRightPanelCollapsed(page, false)
@@ -4033,26 +3408,45 @@ async function main() {
     // ===== 阶段 AG：统一控件契约的运行时证据（2026-11-21）=====
     // 静态门禁只能证明「源码写了 .tm-*」，这里实测 CSS 真的生效：
     // 同类控件圆角一致、图标尺寸一致，且画布几何仍未被改变。
+    // 2026-12-06：远景置顶控件（原 pin 宿主）已随 far 模式下线，
+    // 改用仍在画布设置页的「节点连线手柄」按钮作为 .tm-btn 运行时证据。
     const controlsAG = await withCanvasSettings(page, () => page.evaluate(() => {
       const toggle = document.querySelector('[data-tm-left-dock-collapse]')
-      const pin = document.querySelector('[data-tm-lod-pin-toggle]')
+      const button = document.querySelector('[data-tm-canvas-connect-handles-on]')
       const select = document.querySelector('[data-tm-graph-profile-select]')
       const radius = (el) => el ? getComputedStyle(el).borderRadius : null
       const graph = document.querySelector('#graph-panel')?.getBoundingClientRect()
+      const iconWidths = [...document.querySelectorAll('.tm-icon-btn svg')]
+        .map((i) => Math.round(i.getBoundingClientRect().width)).filter((w) => w > 0)
+      // 产品里有 14px / 16px 两档图标按钮，跨档不该强行一致；
+      // 契约是「同一档（同一 class）内的图标尺寸一致」。
+      const iconGroups = {}
+      for (const svg of document.querySelectorAll('.tm-icon-btn svg')) {
+        const key = svg.getAttribute('class') || ''
+        const w = Math.round(svg.getBoundingClientRect().width)
+        if (!w) continue
+        ;(iconGroups[key] ||= []).push(w)
+      }
+      const iconSizesConsistent = Object.keys(iconGroups).length > 0
+        && Object.values(iconGroups).every((ws) => ws.every((w) => w === ws[0]))
       return {
         toggleHasTm: toggle?.className.includes('tm-icon-btn') ?? false,
-        pinHasTm: pin?.className.includes('tm-btn') ?? false,
+        buttonHasTm: button?.className.includes('tm-btn') ?? false,
         selectHasTm: select?.className.includes('tm-select') ?? false,
         toggleRadius: radius(toggle),
         selectRadius: radius(select),
-        iconWidth: (() => { const i = pin?.querySelector('svg'); return i ? Math.round(i.getBoundingClientRect().width) : null })(),
+        iconWidths,
+        iconGroups,
+        iconSizesConsistent,
+        iconWidth: iconWidths[0] ?? null,
         graphWidth: graph ? Math.round(graph.width) : null,
       }
     }))
     check('【阶段 AG】画布控件已套用统一 .tm-* 类，圆角/图标尺寸一致且画布宽度不变',
-      controlsAG.toggleHasTm && controlsAG.pinHasTm && controlsAG.selectHasTm
+      controlsAG.toggleHasTm && controlsAG.buttonHasTm && controlsAG.selectHasTm
       && !!controlsAG.toggleRadius && controlsAG.toggleRadius === controlsAG.selectRadius
-      && controlsAG.iconWidth === 12 && controlsAG.graphWidth === beforeAF?.app?.[0],
+      && controlsAG.iconSizesConsistent && controlsAG.iconWidth > 0
+      && controlsAG.graphWidth === beforeAF?.app?.[0],
     JSON.stringify(controlsAG))
     await page.screenshot({ path: path.join(shotDirAF, '05-controls-unified.png') })
 

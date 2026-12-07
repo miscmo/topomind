@@ -331,6 +331,63 @@ async function main() {
       !!bg && bg.strokeWidth === 0.6 && bg.stroke !== '',
       JSON.stringify({ strokeWidth: bg?.strokeWidth, stroke: bg?.stroke }))
 
+    // ---- 节点边框 × 格线：重合契约的真机证据（2026-12-06）----
+    // 契约：格线中心落在格点上；节点边框的描边中心线也落在同一条格线上。
+    // 前者看 patternTransform 与 tile 中心偏移是否抵消为 0（xyflow 默认
+    // offset=0 会留下 -1px 残留），后者看 outlineOffset === -outlineWidth/2
+    // 且没有内侧 CSS border。两者成立 → 相邻节点的边框描在同一段上、完全重叠。
+    const seam = await page.evaluate(() => {
+      const layer = document.querySelector('[data-tm-glyph-layer="true"]')
+      const cs = layer ? getComputedStyle(layer) : null
+      const pattern = document.querySelector('.react-flow__background pattern')
+      const line = pattern?.querySelector('path')
+      const pt = pattern?.getAttribute('patternTransform') ?? ''
+      const tr = /translate\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)/.exec(pt)
+      const d = String(line?.getAttribute('d') ?? '')
+      const dm = /^M([\d.]+)\s+0\s+V[\d.]+\s+M0\s+([\d.]+)\s+H/.exec(d)
+      return {
+        tx: tr ? Number(tr[1]) : null,
+        ty: tr ? Number(tr[2]) : null,
+        localX: dm ? Number(dm[1]) : null,
+        localY: dm ? Number(dm[2]) : null,
+        // inline 是描边契约的真源；computed 会被设备像素比量化（实测 1px → 0.8px），
+        // 所以验证 -W/2 关系必须读 inline，computed 只用来确认描边真的生效。
+        inlineWidth: layer?.style.outlineWidth ?? null,
+        inlineOffset: layer?.style.outlineOffset ?? null,
+        dpr: window.devicePixelRatio,
+        rootZoom: getComputedStyle(document.documentElement).zoom,
+        outlineStyle: cs?.outlineStyle ?? null,
+        outlineWidth: cs?.outlineWidth ?? null,
+        outlineOffset: cs?.outlineOffset ?? null,
+        outlineColor: cs?.outlineColor ?? null,
+        borderTopWidth: cs?.borderTopWidth ?? null,
+        borderRadius: cs?.borderRadius ?? null,
+        boxShadow: cs?.boxShadow ?? null,
+      }
+    })
+    check('格线中心钉在格点上（patternTransform 与 tile 中心偏移完全抵消）',
+      seam.tx !== null && seam.localX !== null && Math.abs(seam.tx + seam.localX) < 0.02
+      && seam.ty !== null && seam.localY !== null && Math.abs(seam.ty + seam.localY) < 0.02,
+      JSON.stringify({ tx: seam.tx, localX: seam.localX, ty: seam.ty, localY: seam.localY }))
+    const seamW = Number.parseFloat(seam.inlineWidth ?? '')
+    const seamOff = Number.parseFloat(seam.inlineOffset ?? '')
+    const computedW = Number.parseFloat(seam.outlineWidth ?? '')
+    const computedOff = Number.parseFloat(seam.outlineOffset ?? '')
+    check('节点边框描边中心线落在盒边界（=格线）上，无内侧 CSS border',
+      seam.outlineStyle === 'solid' && Number.isFinite(seamW) && seamW > 0
+      && Number.isFinite(seamOff) && Math.abs(seamOff + seamW / 2) < 0.02
+      && Number.isFinite(computedW) && computedW > 0 && Number.isFinite(computedOff) && computedOff < 0
+      && seam.borderTopWidth === '0px' && !!seam.outlineColor,
+      JSON.stringify({ inlineWidth: seam.inlineWidth, inlineOffset: seam.inlineOffset,
+        computedWidth: seam.outlineWidth, computedOffset: seam.outlineOffset,
+        dpr: seam.dpr, rootZoom: seam.rootZoom,
+        borderTopWidth: seam.borderTopWidth, outlineColor: seam.outlineColor }))
+    check('边框层恒直角，且常驻外扩阴影已下线',
+      seam.borderRadius === '0px'
+      && (seam.boxShadow === 'none' || seam.boxShadow === ''
+        || seam.boxShadow.includes('0px 0px 0px 1px')),
+      JSON.stringify({ borderRadius: seam.borderRadius, boxShadow: seam.boxShadow }))
+
     const loaded = await readNodePos(page, NODE_ID)
     // 旧档惰性对齐：格数 = round(像素 / 房间格子)，13,17 → 0,24，且要落盘一次。
     const legacyAligned = {
@@ -543,6 +600,114 @@ async function main() {
     const afterIdle = await readZoomIndicator(page)
     check('停止缩放后左下角比例自动隐藏',
       !!afterIdle && afterIdle.visible === false && afterIdle.opacity === 0, JSON.stringify(afterIdle))
+
+    // ---- 2026-12-06：相邻节点接缝（同列边界对齐 + hover 反馈不被遮挡） ----
+    // 远景字形补偿已下线：视觉壳不再缩放，节点边框 1:1 落在格线上；
+    // hover 的临时反馈抬出同层 DOM 顺序，四角控制点不再被右/下邻居吞掉。
+    await page.reload({ waitUntil: 'networkidle2' })
+    await sleep(1800) // 等自动保存落完，避免改盘被回写覆盖
+    const seamNode = (name, x, y, width, height) => ({
+      name, kind: 'knowledge', x, y, width, height,
+      expanded: true, expandedWidth: width, expandedHeight: height,
+    })
+    fs.writeFileSync(GRAPH_FILE, JSON.stringify({
+      children: {
+        'seam-a': seamNode('A', 420, 120, 120, 72),
+        'seam-b': seamNode('B', 540, 120, 90, 72),
+        'seam-c': seamNode('C', 420, 192, 150, 48),
+        'seam-d': seamNode('D', 540, 192, 90, 48),
+      },
+      edges: [], zoom: 1, pan: { x: 0, y: 0 }, grid: { width: 30, height: 24 },
+    }, null, 2), 'utf8')
+    // 复用进入工作空间的同一套夹具：reload 后 app 不会自动回到上次房间。
+    await page.evaluate((dir) => {
+      localStorage.setItem('topomind_last_workspace', dir)
+      localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
+      localStorage.removeItem('topomind_node_tree_expanded_v2')
+    }, WORKDIR)
+    await page.reload({ waitUntil: 'networkidle2' })
+    await sleep(2200)
+    await page.evaluate((name) => {
+      const els = [...document.querySelectorAll('*')].filter((e) =>
+        e.children.length === 0 && (e.textContent || '').includes(name))
+      if (els.length) els[0].parentElement?.click()
+    }, KB_NAME)
+    check('接缝夹具：同列 / 相邻的 4 个整格节点已渲染', await waitFor(page,
+      () => !!document.querySelector('.react-flow__node[data-id="seam-a"]'), 12000))
+
+    const seamRead = () => page.evaluate(() => {
+      const read = (id) => {
+        const wrapper = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+        const layer = wrapper?.querySelector('[data-tm-glyph-layer]')
+        if (!wrapper || !layer) return null
+        const r = layer.getBoundingClientRect()
+        return {
+          left: +r.left.toFixed(2), width: +r.width.toFixed(2),
+          transform: getComputedStyle(layer).transform,
+          outlineWidth: layer.style.outlineWidth,
+          outlineOffset: layer.style.outlineOffset,
+          z: wrapper.style.zIndex || '',
+        }
+      }
+      const scope = document.querySelector('[data-shortcut-scope="canvas"]')
+      return {
+        mode: document.querySelector('[data-tm-canvas-zoom-mode]')?.getAttribute('data-tm-canvas-zoom-mode') ?? '',
+        glyphComp: scope ? Number(getComputedStyle(scope).getPropertyValue('--tm-glyph-comp') || '0') : 0,
+        farButton: !!document.querySelector('[data-tm-zoom-mode="far"]'),
+        a: read('seam-a'), b: read('seam-b'), c: read('seam-c'), d: read('seam-d'),
+      }
+    })
+
+    const at100 = await seamRead()
+    check('远景模式已移除：画布恒为普通缩放、两态开关不再暴露',
+      at100.mode === 'normal' && !at100.farButton && at100.glyphComp === 1,
+      JSON.stringify({ mode: at100.mode, farButton: at100.farButton, glyphComp: at100.glyphComp }))
+    check('节点视觉壳无任何 transform（描边 1:1 落在格线上）',
+      [at100.a, at100.b, at100.c, at100.d].every((n) => !!n && n.transform === 'none'
+        && n.outlineWidth === '1px' && n.outlineOffset === '-0.5px'),
+      JSON.stringify({ a: at100.a, c: at100.c }))
+    check('同一格列、宽度不同的两个节点左边界完全对齐',
+      !!at100.a && !!at100.c && Math.abs(at100.a.left - at100.c.left) < 0.5
+      && Math.abs(at100.a.width - 120) < 0.5 && Math.abs(at100.c.width - 150) < 0.5,
+      JSON.stringify({ aLeft: at100.a?.left, cLeft: at100.c?.left, aW: at100.a?.width, cW: at100.c?.width }))
+    check('左右相邻节点的接缝边界完全重合（不是并排 2px）',
+      !!at100.a && !!at100.b && Math.abs(at100.a.left + at100.a.width - at100.b.left) < 0.5,
+      JSON.stringify({ aRight: at100.a ? at100.a.left + at100.a.width : null, bLeft: at100.b?.left }))
+
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(60))
+    await sleep(600)
+    const at60 = await seamRead()
+    check('60% 镜头下同列左边界仍完全对齐、视觉壳仍不缩放',
+      !!at60.a && !!at60.c && Math.abs(at60.a.left - at60.c.left) < 0.5
+      && [at60.a, at60.b, at60.c, at60.d].every((n) => !!n && n.transform === 'none'),
+      JSON.stringify({ aLeft: at60.a?.left, cLeft: at60.c?.left, transform: at60.a?.transform }))
+
+    // hover 临时反馈：resize 手柄一半跨在盒外，必须全部归自己。
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
+    await page.mouse.move(8, 8)
+    await sleep(350)
+    const center = await page.evaluate(() => {
+      const el = document.querySelector('.react-flow__node[data-id="seam-a"] [data-tm-card-anchor]')
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    if (center) await page.mouse.move(center.x, center.y)
+    await sleep(450)
+    const hover = await page.evaluate(() => {
+      const wrapper = document.querySelector('.react-flow__node[data-id="seam-a"]')
+      const handles = [...(wrapper?.querySelectorAll('.react-flow__resize-control.handle') ?? [])]
+      const owners = handles.map((h) => {
+        const r = h.getBoundingClientRect()
+        const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return el?.closest('.react-flow__node')?.getAttribute('data-id') ?? ''
+      })
+      return { count: handles.length, owners, z: wrapper?.style.zIndex ?? '' }
+    })
+    check('hover 时四角 resize 方块全部归自己（临时反馈脱离同层绘制顺序）',
+      hover.count >= 4 && hover.owners.length >= 4 && hover.owners.every((o) => o === 'seam-a')
+      && Number(hover.z) >= 1000,
+      JSON.stringify(hover))
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()
