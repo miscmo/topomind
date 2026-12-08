@@ -33,7 +33,7 @@ export const DocumentStatusBar = memo(function DocumentStatusBar({
           : { dot: 'bg-[var(--color-border-strong)]', text: '就绪', textClass: '' }
 
   return (
-    <div className="flex items-center justify-between h-8 px-4 border-t border-[var(--color-border-light)] bg-gradient-to-r from-[var(--color-surface)] to-[color-mix(in_srgb,var(--color-surface)_90%,transparent)] text-[length:var(--font-size-base)] text-[var(--color-text-muted)] select-none shrink-0 z-10 relative shadow-[0_-1px_2px_rgba(15,23,42,0.02)]">
+    <div data-tm-document-status-bar="" className="flex items-center justify-between h-8 px-4 border-t border-[var(--color-border-light)] bg-gradient-to-r from-[var(--color-surface)] to-[color-mix(in_srgb,var(--color-surface)_90%,transparent)] text-[length:var(--font-size-base)] text-[var(--color-text-muted)] select-none shrink-0 z-10 relative shadow-[0_-1px_2px_rgba(15,23,42,0.02)]">
       {/* 左侧区域：保存状态 */}
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-1.5 transition-all duration-200">

@@ -152,7 +152,7 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
           </button>
         </div>
         <div className="px-4 pt-3 pb-1.5 text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-muted)]">
-          为「{dialog.label}」选择文档，最多 {MAX_LINKED_DOCUMENTS} 篇。按节点树逐层展开，或搜索直达；内容仍保存在原节点下。
+          为「{dialog.label}」选择文档，最多 {MAX_LINKED_DOCUMENTS} 篇。按文档树逐层展开，或搜索直达；内容仍保存在原节点下。
         </div>
         <div className="flex items-center px-3 py-2 border-b border-[var(--color-border-subtle)]">
           <Search className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />

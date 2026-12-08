@@ -4,8 +4,8 @@
  * 用法（项目根目录执行）：node scripts/verify-input-focus-gui.mjs
  *
  * 独立 CDP 端口 9252 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222。
- * 覆盖用户实际报出的三处（节点结构页搜索 / 画布节点搜索 / 双击重命名），并做
- * 全页扫描：当前渲染出的每个 input/textarea/select 聚焦后 computed outline 都必须是 none。
+ * 覆盖画布节点搜索 / 双击重命名两处，并做全页扫描：当前渲染出的每个
+ * input/textarea/select 聚焦后 computed outline 都必须是 none。
  * 同时确认契约控件没有因此失去焦点反馈 —— .tm-input 聚焦后边框变为强调色。
  */
 import puppeteer from 'puppeteer'
@@ -92,7 +92,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
   }, WORKDIR)
   await page.reload({ waitUntil: 'networkidle2' })
   await sleep(2200)
@@ -110,14 +109,11 @@ async function main() {
   try {
     const page = await findRendererPage(browser)
     check('进入工作空间并渲染测试节点', await enterWorkspace(page))
+    // 左栏默认展开会盖住左上角的测试节点，先按唯一开关收起再测焦点。
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
+    await waitFor(page, () => !document.querySelector('[data-tm-node-tree-panel]'), 4000)
 
-    // 1) 节点结构页搜索框
-    await page.click('[data-tm-node-tree-search]')
-    const tree = await focusState(page)
-    check('节点结构页搜索框：鼠标聚焦无主题色矩形框',
-      noOutline(tree) && tree.focusVisible, JSON.stringify(tree))
-
-    // 2) 画布节点搜索框（Ctrl+F）
+    // 1) 画布节点搜索框（Ctrl+F）
     await page.mouse.click(700, 500)
     await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
     await sleep(600)
@@ -127,7 +123,7 @@ async function main() {
       noOutline(canvasSearch) && canvasSearch.focusVisible, JSON.stringify(canvasSearch))
     await page.keyboard.press('Escape'); await sleep(300)
 
-    // 3) 节点双击重命名
+    // 2) 节点双击重命名
     const center = await page.evaluate(() => {
       const n = document.querySelector('.react-flow__node[data-id="focus-node"]')
       const r = n?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null

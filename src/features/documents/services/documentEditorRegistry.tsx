@@ -15,6 +15,7 @@ import type { SmartDocumentSelectionInfo } from '../SmartDocumentEditor/types'
 const SmartDocumentEditor = lazy(() => import('../SmartDocumentEditor/SmartDocumentEditor').then(m => ({ default: m.SmartDocumentEditor })))
 const MindMapDocumentEditor = lazy(() => import('../MindMapDocumentEditor/MindMapDocumentEditor').then(m => ({ default: m.MindMapDocumentEditor })))
 const ExcalidrawDocumentEditor = lazy(() => import('../ExcalidrawDocument/ExcalidrawDocumentEditor').then(m => ({ default: m.ExcalidrawDocumentEditor })))
+const HtmlDocumentViewer = lazy(() => import('../HtmlDocument/HtmlDocumentViewer').then(m => ({ default: m.HtmlDocumentViewer })))
 
 // 对象存储返回的签名 URL 会过期，本地缓存默认给的是稳定的 local-file:// 地址。
 // 对 http(s) 地址设软 TTL 并低频巡检，过期的缓存项删掉后会自动走 missingAttachmentRefs 重解析。
@@ -522,6 +523,38 @@ function ExcalidrawDocumentAdapter({
 
 // 仍用 Partial：cardspec / image 等 container-only 载荷与已退场的 compat 类型
 // 没有右栏 adapter，查找失败由 DocumentEditorHost 显示「已下线」占位，不再直接崩。
+/**
+ * 导入型 HTML 文档：只读阅读器。不接 value / onChange，不参与草稿与自动保存。
+ * documentId + attachmentCardPath 交给主进程解析 local-file:// 载荷 URL。
+ */
+function HtmlDocumentAdapter({
+  documentId,
+  title,
+  attachmentCardPath,
+  attachmentInsertTargetKey,
+  onTocChange,
+  onTocItemClickReady,
+  onWordCountChange,
+}: DocumentEditorAdapterProps) {
+  React.useEffect(() => {
+    onTocChange([])
+    onTocItemClickReady(null)
+    onWordCountChange(null)
+  }, [onTocChange, onTocItemClickReady, onWordCountChange])
+
+  return (
+    <Suspense fallback={<div className="flex h-full w-full items-center justify-center text-muted-foreground">加载文档...</div>}>
+      <ErrorBoundary label="HTML 文档阅读器" resetKeys={[documentId ?? attachmentInsertTargetKey]}>
+        <HtmlDocumentViewer
+          cardPath={attachmentCardPath}
+          documentId={documentId ?? null}
+          title={title}
+        />
+      </ErrorBoundary>
+    </Suspense>
+  )
+}
+
 export const DOCUMENT_EDITOR_REGISTRY: Partial<Record<TopoDocumentType, DocumentEditorTypeAdapter>> = {
   smart: {
     type: 'smart',
@@ -536,6 +569,12 @@ export const DOCUMENT_EDITOR_REGISTRY: Partial<Record<TopoDocumentType, Document
   excalidraw: {
     type: 'excalidraw',
     render: (props) => <ExcalidrawDocumentAdapter {...props} />,
+  },
+  html: {
+    type: 'html',
+    render: (props) => <HtmlDocumentAdapter {...props} />,
+    hasToc: false,
+    hasStats: false,
   },
 }
 

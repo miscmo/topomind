@@ -89,6 +89,49 @@ function LodCollapseBadge({ nodeId }: { nodeId: string }) {
   )
 }
 
+/**
+ * 节点正文区：**只有真正挂了主文档的节点才挂载这个子组件**。
+ *
+ * 旧实现在每张卡片顶层无条件调用 useNodeBodyPreview：即使没有正文，也会挂
+ * 3 个 useSyncExternalStore 订阅 + 2 个 effect（读盘 / 订阅右栏保存），
+ * 2000 节点就是 6000 个订阅和 4000 个 effect。文档变更时的全局 emit 更会
+ * 唤醒所有卡片的 getSnapshot。挪进条件子组件后，纯标题节点的这部分成本为零，
+ * 有正文节点的 DOM 结构 / data 属性 / 重试行为逐字不变。
+ */
+const NodeBodySection = memo(function NodeBodySection({
+  cardPath,
+  documentId,
+  nodeId,
+  showNodeTitle,
+}: {
+  cardPath: string
+  documentId: string
+  nodeId: string
+  showNodeTitle: boolean
+}) {
+  const entry = useNodeBodyPreview(cardPath, documentId)
+  const handleRetry = useCallback(() => refreshNodeBodyPreview(documentId), [documentId])
+  return (
+    <div
+      data-tm-node-body={nodeId}
+      data-tm-node-body-document-id={documentId}
+      className={cn("relative flex min-h-0 flex-1 flex-col", showNodeTitle && "border-t border-[var(--color-border-light)]")}
+    >
+      {/* 正文跟着画布镜头等比缩放，不再反向撑大：远景的 --tm-screen-comp
+          补偿层（viewport × 视觉壳两层 transform 抵消）已随该模式整体下线。
+          data-tm-node-body-screen 保留为稳定的语义宿主。 */}
+      <div
+        data-tm-node-body-screen=""
+        className="absolute inset-0 flex min-h-0 flex-col"
+      >
+        <div className="min-h-0 flex-1">
+          <NodeDocumentPreview entry={entry} onRetry={handleRetry} />
+        </div>
+      </div>
+    </div>
+  )
+})
+
 function KnowledgeCard({ id, data, selected, dragging, width, height }: KnowledgeCardProps) {
   const { state, actions, refs } = useKnowledgeCardModel(id, data, selected, width, height)
   // 只读时把「加号连线手柄 / emoji 编辑」这类视觉编辑入口一并收起，
@@ -103,7 +146,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     emojis,
     hasDetail,
     childCount,
-    trailingWidth,
     horizontalPadding,
   } = state.decorations
 
@@ -134,6 +176,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     cardPath,
     hasNodeBody,
     showNodeTitle,
+    titleLayout,
   } = state
 
   // 缩放期间强制降到最低档：缩放会让大批节点在视口边界反复进出
@@ -160,6 +203,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     toggleItalic,
     toggleFormatPainter,
     toggleNodeTitle,
+    toggleTitleLayout,
     selectNode
   } = actions
 
@@ -183,13 +227,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   // ===== 节点正文：只读预览 =====
   // 只读是硬边界：这里不创建编辑器实例、不写盘、不注册任何模块级单例 handler。
   // 文档节点默认只显示正文；首次创建与再次编辑都走节点右键菜单，交给右栏唯一主编辑器。
+  // 订阅 / 读盘 effect 全部收进 NodeBodySection，只有带主文档的节点才挂载。
   const primaryDocumentId = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId
     ? data.primaryDocumentId
     : null
-  const nodeBodyPreview = useNodeBodyPreview(cardPath, primaryDocumentId)
-  const handleRetryNodeBody = useCallback(() => {
-    if (primaryDocumentId) refreshNodeBodyPreview(primaryDocumentId)
-  }, [primaryDocumentId])
 
   // 显示标题时标题栏不再占满整张卡片：取固定标题高度，剩余全部给正文区。
   // 节点整体尺寸由格子决定，改标题文字不会撑大卡片；标题隐藏时整张卡片都归正文。
@@ -285,12 +326,127 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   // 开关关闭 / 画布只读 / 未选中同理；这里只管可见控件，不改可连接性。
   const showConnectHandle = handleConnectable && showSelectionControls
 
+  // 标题栏三段装饰在两种主轴下共用同一份 JSX：横版仍钉在右侧绝对槽位（逐像素不变），
+  // 竖版把它放回正常流内排在标题之后。元素与顺序恒定：链环+表情 → 标题 → 文档图标+徽章。
+  // 只由 nodeStyle.titleLayout 决定，不按宽高比 / 可用宽度做任何自动判定。
+  const isVerticalTitle = titleLayout === 'vertical'
+  // 三段内容内部的主轴与标题栏主轴一致：竖版里多个表情 / 多个徽章也沿竖直方向排。
+  const segmentAxis = isVerticalTitle ? 'flex-col' : 'flex-row'
+
+  const leadingDecorations = (
+    <>
+      {linkedDocumentCount > 0 && (
+        <button
+          type="button"
+          className="tm-card-detail nodrag nowheel flex items-center gap-[1px] shrink-0 px-[2px] rounded text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] leading-none cursor-pointer border-none bg-transparent"
+          style={{ fontSize: '0.92em' }}
+          title={`${linkedDocumentCount} 篇关联文档 · 点击在右栏查看`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+            const rightPanel = useRightPanelStore.getState()
+            rightPanel.applyRightPanelAutoVisibility(true)
+            rightPanel.setRightPanelTab('detail')
+            useLinkedDocumentStore.getState().requestLinkedView(id, tabStore.getState().activeTabId ?? '')
+          }}
+        >
+          <Link2 style={{ width: '1em', height: '1em' }} />
+          {linkedDocumentCount > 1 && <span className="font-semibold" style={{ fontSize: '0.82em' }}>{linkedDocumentCount}</span>}
+        </button>
+      )}
+      {emojis.length > 0 && (
+        <div
+          data-tm-node-title-emojis=""
+          className={cn(
+            "tm-card-detail flex items-center shrink-0 gap-[2px]",
+            // 竖版：多个表情沿主轴竖排，而不是挤成一行。
+            isVerticalTitle ? "flex-col pb-[2px]" : "flex-row pr-[2px]"
+          )}
+          onDoubleClick={e => e.stopPropagation()}
+        >
+          {emojis.map((emoji, index) => (
+            <div
+              key={`${index}-${emoji}`}
+              className="inline-flex items-center justify-center cursor-pointer rounded-md px-[2px] transition-colors leading-none hover:bg-[var(--color-hover-subtle)]"
+              style={{ fontSize: '1.08em', lineHeight: 1, transform: 'translateY(0.02em)' }}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (canvasReadOnly) return
+                const rect = e.currentTarget.getBoundingClientRect()
+                setEmojiPickerPosition({ x: rect.left, y: rect.bottom })
+                setEditingEmojiIndex(index)
+              }}
+            >
+              <EmojiGlyph char={emoji} size="1.08em" />
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+
+  const trailingDecorations = (
+    <>
+      {hasDetail && (
+        <button
+          type="button"
+          className="tm-card-doc-icon flex items-center justify-center shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] rounded leading-none cursor-pointer border-none bg-transparent nodrag nowheel"
+          title="包含详情 · 点击在右栏查看本节点文档"
+          data-tm-doc-icon={id}
+          style={docIconStyle}
+          onPointerDownCapture={(event) => {
+            if (event.button !== 0 || !event.isPrimary) return
+            event.stopPropagation()
+            openOwnDocument()
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            event.preventDefault()
+            // 真实鼠标已由 pointerdown 处理；这里只接键盘 / 程序化 click。
+            if (event.detail === 0) openOwnDocument()
+          }}
+        >
+          <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" style={docIconSvgStyle}>
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+            <polyline points="10 9 9 9 8 9"></polyline>
+          </svg>
+        </button>
+      )}
+      {hasChildBadge && (
+        <div
+          className="flex items-center justify-center bg-[var(--color-accent)] text-[var(--color-text-inverse)] cursor-pointer transition-colors duration-75 hover:bg-[var(--color-accent-hover)] font-bold select-none nodrag nowheel"
+          onPointerDownCapture={(e) => {
+            e.stopPropagation()
+          }}
+          onClick={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+            handleDrillDown(e)
+          }}
+          title={`点击进入包含 ${childCount} 个子节点的画布`}
+          style={badgeStyle}
+        >
+          {childCount}
+        </div>
+      )}
+    </>
+  )
+
   return (
     <div
       ref={cardRootRef}
       onPointerDownCapture={selectNode}
       data-tm-card-anchor="true"
       data-tm-node-title-visible={showNodeTitle ? 'true' : 'false'}
+      data-tm-node-layout={titleLayout}
       className="relative w-full h-full overflow-visible box-border"
       style={cardStyle}
     >
@@ -298,7 +454,9 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         <QuickNodeToolbar
           hasNodeBody={hasNodeBody}
           showNodeTitle={showNodeTitle}
+          titleLayout={titleLayout}
           onToggleNodeTitle={() => { void toggleNodeTitle() }}
+          onToggleTitleLayout={() => { void toggleTitleLayout() }}
           fontSize={nodeStyle.headerFontSize ?? 11}
           backgroundColor={nodeStyle.headerBackgroundColor ?? 'var(--color-bg-muted)'}
           fontColor={data.nodeStyle?.headerColor}
@@ -398,21 +556,59 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         {showNodeTitle && (
         <div
           data-tm-node-title={id}
-          className={cn("relative flex w-full items-center justify-center shrink-0 min-h-0", !hasNodeBody && "h-full")}
+          data-tm-node-title-layout={titleLayout}
+          className={cn(
+            isVerticalTitle
+              ? "relative flex w-full shrink-0 min-h-0 flex-col items-stretch justify-start"
+              : "relative flex w-full items-center justify-center shrink-0 min-h-0",
+            !hasNodeBody && "h-full"
+          )}
           style={titleHeaderHeight === undefined ? headerStyle : { ...headerStyle, height: titleHeaderHeight }}
         >
+          {/* 统一布局：三段共用一条主轴，两侧装饰段是「可伸缩的留白」。
+              · 宽松（文字短、装饰少）：两段各 flex:1 1 0 等分余量，段内装饰用
+                justify-end / justify-start 主动朝标题靠拢，整组紧凑地居中，
+                标题段因此精确落在节点中心（上下 / 左右都居中）。
+              · 紧张（文字多、装饰多）：装饰段先被压回内容尺寸、自然贴到两端，
+                标题段是唯一可收缩项，吃掉剩余空间；装饰 shrink 到内容下限，
+                永远完整可见，不会被裁掉，也不会和折行文字叠在一起。
+              纯 flex，不做任何 JS 测量 / 尺寸自适应；横竖共用同一套规则。 */}
           <div
-            className={cn("flex w-full rounded-md transition-colors duration-75 items-center justify-center h-full", titleEditing && "bg-[color-mix(in_srgb,var(--color-surface)_20%,transparent)] shadow-[inset_0_0_0_1px_var(--color-border-light)] focus-within:bg-[color-mix(in_srgb,var(--color-surface)_40%,transparent)] focus-within:shadow-[inset_0_0_0_1px_var(--color-border),0_0_0_2px_var(--color-accent-soft)]")}
+            data-tm-node-title-group=""
+            className={cn(
+              "flex w-full rounded-md transition-colors duration-75 min-w-0 pointer-events-auto select-none break-words whitespace-pre-wrap",
+              isVerticalTitle ? "min-h-0 flex-1 flex-col" : "h-full",
+              titleEditing && "bg-[color-mix(in_srgb,var(--color-surface)_20%,transparent)] shadow-[inset_0_0_0_1px_var(--color-border-light)] focus-within:bg-[color-mix(in_srgb,var(--color-surface)_40%,transparent)] focus-within:shadow-[inset_0_0_0_1px_var(--color-border),0_0_0_2px_var(--color-accent-soft)]"
+            )}
             style={{
               ...titleFieldStyle,
+              flexDirection: isVerticalTitle ? 'column' : 'row',
+              // 居中由两侧等分的装饰段承担，不能用 center：溢出时会首尾一起裁掉。
+              justifyContent: 'flex-start',
+              // 零段间 gap：三段之间每多 1px gap 就直接从标题可用宽度里扣。
+              // 装饰与文字的呼吸位由装饰元素自身既有的 2px 内边距承担。
+              gap: 0,
+              // 唯一内边距，2px 仅防文字贴到描边；其余宽度全部给内容。
               paddingLeft: `${horizontalPadding}px`,
-              paddingRight: `${Math.max(horizontalPadding, trailingWidth)}px`,
+              paddingRight: `${horizontalPadding}px`,
             }}
+            onDoubleClick={contentInteractionsEnabled ? startTitleEdit : undefined}
+            title={contentInteractionsEnabled ? '双击编辑标题' : undefined}
           >
+            {/* 即使没有装饰也恒渲染，两段等分才成立，标题才始终精确居中。 */}
+            <div
+              data-tm-node-title-leading=""
+              className={cn("flex items-center justify-end gap-[3px]", segmentAxis)}
+              style={{ flex: '1 1 0' }}
+            >
+              {leadingDecorations}
+            </div>
+
             {titleEditing ? (
               <input
                 ref={titleInputRef}
-                className="w-full h-full px-[3px] py-[1px] border-none rounded-none bg-transparent text-inherit font-inherit leading-inherit outline-none box-border pointer-events-auto shadow-none caret-current transition-colors duration-75 nodrag nowheel text-center"
+                className="w-full px-[3px] py-[1px] border-none rounded-none bg-transparent text-inherit font-inherit leading-inherit outline-none box-border pointer-events-auto shadow-none caret-current transition-colors duration-75 nodrag nowheel text-center"
+                style={{ flex: '0 1 auto', minHeight: 0 }}
                 defaultValue={titleDraftRef.current}
                 onChange={(event) => { titleDraftRef.current = event.target.value }}
                 onBlur={() => void confirmTitleEdit({ restoreFocus: false })}
@@ -431,137 +627,37 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
                 }}
               />
             ) : (
-              // 纯几何等比缩放：标题跟着镜头一起放大缩小，不再反向补偿。
-              // 装饰常显（--tm-detail-alpha 恒 1），放大缩小都不卸载细节。
-              <div
-                className="w-full h-full break-words whitespace-pre-wrap pointer-events-auto select-none flex items-center justify-center gap-[3px] min-w-0"
-                onDoubleClick={contentInteractionsEnabled ? startTitleEdit : undefined}
-                title={contentInteractionsEnabled ? '双击编辑标题' : undefined}
-              >
-                {linkedDocumentCount > 0 && (
-                  <button
-                    type="button"
-                    className="tm-card-detail nodrag nowheel flex items-center gap-[1px] shrink-0 px-[2px] rounded text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] leading-none cursor-pointer border-none bg-transparent"
-                    style={{ fontSize: '0.92em' }}
-                    title={`${linkedDocumentCount} 篇关联文档 · 点击在右栏查看`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onDoubleClick={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      e.preventDefault()
-                      const rightPanel = useRightPanelStore.getState()
-                      rightPanel.applyRightPanelAutoVisibility(true)
-                      rightPanel.setRightPanelTab('detail')
-                      useLinkedDocumentStore.getState().requestLinkedView(id, tabStore.getState().activeTabId ?? '')
-                    }}
-                  >
-                    <Link2 style={{ width: '1em', height: '1em' }} />
-                    {linkedDocumentCount > 1 && <span className="font-semibold" style={{ fontSize: '0.82em' }}>{linkedDocumentCount}</span>}
-                  </button>
+              // 标题不设行数上限：文字按卡片实际高度自然折行，节点越高显示越多；
+              // 节点尺寸仍不随标题变化，超出可视区域的部分由卡片盒裁切，tooltip 可看全文。
+              // 竖版里 w-full 占满交叉轴，文字仍水平书写、宽度不够自动折成竖列。
+              <span
+                data-tm-node-title-label=""
+                className={cn(
+                  "min-w-0 break-words whitespace-pre-wrap text-center leading-[inherit] tracking-[-0.005em]",
+                  isVerticalTitle && "w-full"
                 )}
-                {emojis.length > 0 && (
-                  <div className="tm-card-detail flex items-center gap-[2px] shrink-0 pr-[2px]" onDoubleClick={e => e.stopPropagation()}>
-                    {emojis.map((emoji, index) => (
-                      <div 
-                        key={`${index}-${emoji}`}
-                        className="inline-flex items-center justify-center cursor-pointer rounded-md px-[2px] transition-colors leading-none hover:bg-[var(--color-hover-subtle)]"
-                        style={{ fontSize: '1.08em', lineHeight: 1, transform: 'translateY(0.02em)' }}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          if (canvasReadOnly) return
-                          const rect = e.currentTarget.getBoundingClientRect()
-                          setEmojiPickerPosition({ x: rect.left, y: rect.bottom })
-                          setEditingEmojiIndex(index)
-                        }}
-                      >
-                        <EmojiGlyph char={emoji} size="1.08em" />
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {/* 标题不设行数上限：文字按卡片实际高度自然折行，节点越高显示越多；
-                    节点尺寸仍不随标题变化，超出可视区域的部分由卡片盒裁切，tooltip 可看全文。 */}
-                <span
-                  className="min-w-0 flex-1 break-words whitespace-pre-wrap text-center leading-[inherit] tracking-[-0.005em]"
-                  title={data.label}
-                >{data.label}</span>
-              </div>
+                style={{ flex: '0 1 auto', minHeight: 0 }}
+                title={data.label}
+              >{data.label}</span>
             )}
-          </div>
 
-          {/* 右槽位：常驻但由 --tm-detail-alpha 连续淡出；远景 --tm-detail-hit=none，
-              淡出的徽章不吃鼠标事件。占位宽度始终由 decorations.trailingWidth 保留，
-              卡片宽度不会因缩放抖动，测量侧与渲染侧仍然同源。 */}
-          <div className="tm-card-detail absolute right-[6px] top-1/2 z-50 flex -translate-y-1/2 items-center justify-end gap-[2px] shrink-0">
-            {hasDetail && (
-              <button
-                type="button"
-                className="tm-card-doc-icon flex items-center justify-center shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] rounded leading-none cursor-pointer border-none bg-transparent nodrag nowheel"
-                title="包含详情 · 点击在右栏查看本节点文档"
-                data-tm-doc-icon={id}
-                style={docIconStyle}
-                onPointerDownCapture={(event) => {
-                  if (event.button !== 0 || !event.isPrimary) return
-                  event.stopPropagation()
-                  openOwnDocument()
-                }}
-                onPointerDown={(event) => event.stopPropagation()}
-                onMouseDown={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  event.preventDefault()
-                  // 真实鼠标已由 pointerdown 处理；这里只接键盘 / 程序化 click。
-                  if (event.detail === 0) openOwnDocument()
-                }}
-              >
-                <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" style={docIconSvgStyle}>
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <line x1="16" y1="13" x2="8" y2="13"></line>
-                  <line x1="16" y1="17" x2="8" y2="17"></line>
-                  <polyline points="10 9 9 9 8 9"></polyline>
-                </svg>
-              </button>
-            )}
-            {hasChildBadge && (
-              <div
-                className="flex items-center justify-center bg-[var(--color-accent)] text-[var(--color-text-inverse)] cursor-pointer transition-colors duration-75 hover:bg-[var(--color-accent-hover)] font-bold select-none nodrag nowheel"
-                onPointerDownCapture={(e) => {
-                  e.stopPropagation()
-                }}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  e.preventDefault()
-                  handleDrillDown(e)
-                }}
-                title={`点击进入包含 ${childCount} 个子节点的画布`}
-                style={badgeStyle}
-              >
-                {childCount}
-              </div>
-            )}
+            <div
+              data-tm-node-title-trailing=""
+              className={cn("tm-card-detail flex items-center justify-start gap-[2px]", segmentAxis)}
+              style={{ flex: '1 1 0' }}
+            >
+              {trailingDecorations}
+            </div>
           </div>
         </div>
         )}
         {hasNodeBody && primaryDocumentId && (
-          <div
-            data-tm-node-body={id}
-            data-tm-node-body-document-id={primaryDocumentId}
-            className={cn("relative flex min-h-0 flex-1 flex-col", showNodeTitle && "border-t border-[var(--color-border-light)]")}
-          >
-            {/* 正文跟着画布镜头等比缩放，不再反向撑大：远景的 --tm-screen-comp
-                补偿层（viewport × 视觉壳两层 transform 抵消）已随该模式整体下线。
-                data-tm-node-body-screen 保留为稳定的语义宿主。 */}
-            <div
-              data-tm-node-body-screen=""
-              className="absolute inset-0 flex min-h-0 flex-col"
-            >
-              <div className="min-h-0 flex-1">
-                <NodeDocumentPreview entry={nodeBodyPreview} onRetry={handleRetryNodeBody} />
-              </div>
-            </div>
-          </div>
+          <NodeBodySection
+            cardPath={cardPath}
+            documentId={primaryDocumentId}
+            nodeId={id}
+            showNodeTitle={showNodeTitle}
+          />
         )}
       </div>
         <LodCollapseBadge nodeId={id} />

@@ -60,8 +60,6 @@ export interface GraphContextValue {
   flipSelectionHorizontally: () => Promise<boolean>
   /** 以传入节点（省略则用当前选中）为根选中整棵从属子树；返回 false = 无有效根 */
   selectSubtree: (rootIds?: readonly string[]) => boolean
-  /** 左侧节点树拖动排序：只写同父兄弟的 treeOrder，返回 false = 无变化 / 只读 */
-  setNodeTreeOrder: (updates: ReadonlyArray<{ id: string; treeOrder: number }>) => Promise<boolean>
 
   // Edge operations
   /** weight 省略时沿用该边原权重；切换关系会套用关系自带的默认样式 */
@@ -117,7 +115,6 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     createEdge: graph.createEdge,
     flipSelectionHorizontally: graph.flipSelectionHorizontally,
     selectSubtree: graph.selectSubtree,
-    setNodeTreeOrder: graph.setNodeTreeOrder,
     updateEdgeRelation: graph.updateEdgeRelation,
     updateEdgeRelationLabel: graph.updateEdgeRelationLabel,
     updateEdgeStyle: graph.updateEdgeStyle,

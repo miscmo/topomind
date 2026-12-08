@@ -1,6 +1,7 @@
 import { memo, useCallback } from 'react'
 import { FileText } from 'lucide-react'
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../core/storage'
+import type { TopoImportableDocumentType } from '../../core/topoDocumentTypes'
 import { PANEL_LIST } from '../../shared/ui/panelList'
 import { EmptyState } from '../../shared/ui/EmptyState'
 import { useDocumentSidebarModel } from './model/useDocumentSidebarModel'
@@ -19,6 +20,7 @@ export interface DocumentSidebarProps {
   isBusy?: boolean
   onSelectDocument: (documentPath: string) => void
   onCreateTopoDocument: (type: TopoDocumentType, name: string, parentId?: string | null) => void
+  onImportDocuments?: (type: TopoImportableDocumentType, parentId?: string | null) => void
   onExportTopoDocument: (documentPath: string) => void
   onRenameDocument: (documentPath: string, name: string) => void
   onDeleteDocument: (documentPath: string) => void
@@ -34,6 +36,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
   isBusy,
   onSelectDocument,
   onCreateTopoDocument,
+  onImportDocuments,
   onExportTopoDocument,
   onRenameDocument,
   onDeleteDocument,
@@ -47,6 +50,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
     isBusy,
     onSelectDocument,
     onCreateTopoDocument,
+    onImportDocuments,
     onExportTopoDocument,
     onRenameDocument,
     onDeleteDocument,
@@ -170,7 +174,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
               size="sm"
               icon={<FileText className="h-4 w-4" />}
               title="还没有文档"
-              description="右键空白处新建，或拖入文件"
+              description="右键空白处新建或导入文档"
             />
           ) : (
             <>
@@ -224,7 +228,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
         </div>
       </div>
 
-      <div className={PANEL_LIST.footer}>右键新建 · 拖动调整层级 · 双击重命名</div>
+      <div className={PANEL_LIST.footer}>右键新建 / 导入 · 拖动调整层级 · 双击重命名</div>
 
       {/* 文档列表滚动进度条：滚动时出现、停手后淡出；贴右侧（最靠近分隔线） */}
       {scrollMetrics && (

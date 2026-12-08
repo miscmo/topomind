@@ -15,11 +15,11 @@
 
 | 指标 | 数值 |
 | ---- | ---- |
-| 事件总数 | 106 |
-| 已接入（静态引用） | 99 |
+| 事件总数 | 107 |
+| 已接入（静态引用） | 100 |
 | 保留未启用（有书面理由） | 7 |
 | 仅登记待核对（缺口） | 0 |
-| 多产生点事件（需核对） | 49 |
+| 多产生点事件（需核对） | 50 |
 
 ## error
 
@@ -93,7 +93,7 @@
 | `perf.canvas_gesture` | 性能 · 画布连续手势 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts`、`src/hooks/useGraph/nodeChangeOperations.ts` |
 | `perf.graph_meta_build` | 性能 · 图数据全量构建 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/graphOperations.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
 | `perf.graph_meta_flush` | 性能 · 图数据写盘 | metric | per-event | 0.5 | 已接入 | 2 | 2 处：`src/core/storage/service.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
-| `perf.canvas_query` | 性能 · 画布查询与定位 | metric | per-event | 1 | 已接入 | 4 | 4 处：`src/features/graph/GraphCanvas/components/NodeSearchBox.tsx`、`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts`、`src/features/graph/GraphPage/components/NodeTreePanel.tsx` … |
+| `perf.canvas_query` | 性能 · 画布查询与定位 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/features/graph/GraphCanvas/components/NodeSearchBox.tsx`、`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts` |
 | `perf.canvas_lod` | 性能 · LOD 可见集合重算 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphCanvas/model/useSemanticLod.ts` |
 
 ## user
@@ -130,6 +130,7 @@
 | `ui.view` | 视图操作 | intent | per-interaction | 1 | 保留未启用 | 0 | 唯一的产生点是画布左下角缩略图（显隐 / 尺寸 / 点击定位）；2026-11-24 缩略图与左下角缩放控件整体下线后，视图交互改由中间只读提示条与 `user.*` 语义事件承接，不再单独落盘 `ui.view`。事件 id 保留仅为归一化历史日志 |
 | `ui.tab` | 标签页切换 | intent | per-interaction | 1 | 保留未启用 | 0 | P7 决定由语义事件 `user.tab_close` / `user.tab_switch` 独家承接 tab 交互：关闭与切换各只写 1 条 user 记录，领域侧的 `ui.tab` 降级为内存步骤，不再落盘 |
 | `document.create` | 创建文档 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/documents/services/documentTypeRegistry.ts` |
+| `document.import` | 导入文档 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 2 处：`src/features/documents/services/documentTypeRegistry.ts`、`src/features/right-panel/model/useDetailDocuments.ts` |
 | `document.save` | 保存文档 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDetailDocumentSession.ts` |
 | `document.rename` | 重命名文档 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDetailDocuments.ts` |
 | `document.delete` | 删除文档 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDetailDocuments.ts` |
@@ -149,7 +150,7 @@
 
 ## 结论
 
-- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：106 个事件中 99 个有产生点、7 个书面保留、0 个待核对。
+- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：107 个事件中 100 个有产生点、7 个书面保留、0 个待核对。
 - 当前没有「仅登记待核对」项；目录中的每个事件要么有产生点，要么有明文的保留理由。
 - 运行时是否真的每条事件都会产生，仍需 P2 的拦截行为用例（C10）与人工按上表逐项走查共同证明；本表不冒充运行时覆盖率。
 - 新增事件只需登记到 `LOG_ACTIONS` / `PERFORMANCE_METRIC_SPECS`，重新运行 `npm run gen:events && npm run gen:coverage` 即可同步类型、分类产物与本表。

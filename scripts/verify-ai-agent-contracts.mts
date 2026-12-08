@@ -1966,7 +1966,7 @@ check('P4-C 焦点框：输入控件不画任何 accent outline，聚焦唯一�
   assert.ok(designDoc.includes('focus-visible'))
 })
 
-// --- P4-L 三边栏布局：顶部瘦身 + 左右折叠按钮（2026-11-26；左栏 2026-11-27 收敛为三页）---
+// --- P4-L 三边栏布局：顶部瘦身 + 左右折叠按钮（2026-11-26；2026-12-08 左栏收敛为两页）---
 const dockShellSource = stripComments(await readText('../src/features/graph/GraphPage/components/NodeTreePanel.tsx'))
 const canvasSettingsSource = stripComments(await readText('../src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx'))
 const dockStoreSource = stripComments(await readText('../src/stores/nodeTreePanelStore.ts'))
@@ -1974,16 +1974,16 @@ const collapseButtonSource = stripComments(await readText('../src/features/layou
 const workspaceLayoutSource = stripComments(await readText('../src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx'))
 const rightPanelContainerSource = stripComments(await readText('../src/features/right-panel/RightPanelContainer.tsx'))
 
-check('P4-L 左栏：三页共用冗余标题行已删，展开/收起按钮下移到搜索行', () => {
+check('P4-L 左栏：冗余标题行已删，节点结构页下线后两页各自保留折叠入口', () => {
   assert.ok(!dockShellSource.includes('PANEL_HEADER'))
   assert.ok(!dockShellSource.includes('入口已预留') && !dockShellSource.includes('当前工作区'))
   assert.ok(!dockShellSource.includes('当前画布') && !dockShellSource.includes('个节点'))
   assert.ok(!dockShellSource.includes('flex h-10 shrink-0 items-center gap-2 border-b'))
-  assert.ok(dockShellSource.includes('data-tm-node-tree-toolbar'))
-  assert.ok(dockShellSource.indexOf('data-tm-node-tree-toolbar')
-    < dockShellSource.indexOf('data-tm-node-tree-expand-all'), '展开全部必须落在下一层工具行')
-  assert.ok(dockShellSource.includes('data-tm-node-tree-collapse-all'))
-  assert.ok(dockShellSource.includes('<LeftDockCollapseButton />'))
+  assert.ok(!dockShellSource.includes('data-tm-node-tree-toolbar')
+    && !dockShellSource.includes('data-tm-node-tree-expand-all')
+    && !dockShellSource.includes('data-tm-node-tree-collapse-all')
+    && !dockShellSource.includes('data-tm-node-tree-search'),
+  '节点结构页的搜索 / 展开全部 / 收起全部必须随功能一起下线')
   assert.ok(panelSource.includes('<LeftDockCollapseButton />'))
   assert.ok(canvasSettingsSource.includes('trailing={<LeftDockCollapseButton />}'))
   assert.ok(dockStoreSource.includes('collapseLeftDock'))

@@ -6,8 +6,9 @@ import nodePath from 'path';
 import nodeFs from 'fs';
 import nodeDns from 'dns/promises';
 import nodeNet from 'net';
-import { shell } from 'electron';
-import { randomUUID } from 'crypto';
+import { pathToFileURL } from 'url';
+import { dialog, shell } from 'electron';
+import { createHash, randomUUID } from 'crypto';
 import {
   CARD_ASSET_DIR,
   CARD_ASSET_RULES,
@@ -559,6 +560,8 @@ const TOPO_DOCUMENT_EXTENSIONS = {
   excalidraw: '.exdraw.json',
   cardspec: '.cardspec.json',
   image: '.timg.json',
+  // 导入型文档：落盘的只是「引用卡片」JSON，正文按原始字节放在 _docs/_files/ 下。
+  html: '.thtml.json',
   // compat：X6 流程图退场后仍须保留扫描/归一化能力，避免旧 tree.json 条目被删。
   flowchart: '.tflow.json',
 };
@@ -568,9 +571,11 @@ const TOPO_DOCUMENT_SCHEMAS = {
   excalidraw: 'topomind.excalidraw-document',
   cardspec: 'topomind.card-spec',
   image: 'topomind.image-document',
+  html: 'topomind.imported-document',
   flowchart: 'topomind.flowchart-document',
 };
-// 只放行可新建的类型。flowchart 仅作「只索引不渲染」的 compat 类型存在。
+// 只放行可新建的类型。flowchart 仅作「只索引不渲染」的 compat 类型存在；
+// 导入型文档绝不走新建接口，只能由 _fs_importLocalDocuments 产生。
 const TOPO_CREATABLE_DOCUMENT_TYPES = {
   smart: true,
   mindmap: true,
@@ -578,6 +583,25 @@ const TOPO_CREATABLE_DOCUMENT_TYPES = {
   cardspec: true,
   image: true,
 };
+
+// ===== 导入型文档（文档 = 元数据 + 引用 JSON + 载荷文件） =====
+// 载荷目录是 _docs/ 的子目录：_fs_scanTopoDocumentFiles 只扫顶层文件，
+// 因此载荷天然不会出现在文档树里，其它遍历的 SKIP_DIRS 也本来就跳过 _docs。
+const TOPO_IMPORT_PAYLOAD_DIR = '_files';
+const TOPO_IMPORT_PAYLOAD_TRASH_CATEGORY = 'topo-document-payloads';
+// 强制真源：渲染层 documentImportRegistry.ts 的常量必须与这里一致，
+// scripts/verify-html-import.mts 会断言两者没有漂移。
+const TOPO_IMPORT_SPECS = {
+  html: {
+    extensions: ['.html', '.htm'],
+    mimeType: 'text/html',
+    exportExtension: '.html',
+    maxFileBytes: 20 * 1024 * 1024,
+  },
+};
+const TOPO_IMPORT_MAX_FILES = 20;
+const TOPO_IMPORT_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const TOPO_IMPORTABLE_DOCUMENT_TYPES = Object.freeze(Object.keys(TOPO_IMPORT_SPECS));
 
 function _fs_isPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value);
@@ -625,6 +649,69 @@ function _fs_topoDocumentAbsolutePath(rootDir, cardPath, item) {
 
 function _fs_topoDocumentPathKey(item) {
   return item.type + ':' + item.path;
+}
+
+function _fs_isImportedDocumentType(type) {
+  return TOPO_IMPORTABLE_DOCUMENT_TYPES.indexOf(String(type || '')) >= 0;
+}
+
+function _fs_topoDocumentPayloadDir(rootDir, cardPath) {
+  return nodePath.join(_fs_topoDocumentsDir(rootDir, cardPath), TOPO_IMPORT_PAYLOAD_DIR);
+}
+
+/**
+ * 解析引用 JSON 里的 payload.path。只允许 `_files/<basename>` 这一种形状：
+ * 目录名固定、无子目录、无 .. / 绝对路径 / 路径分隔符 / 非法字符。
+ * 返回 _docs 内的绝对路径；不合法一律 null，绝不把任意路径暴露给 local-file://。
+ */
+function _fs_resolveImportedPayloadPath(docsDir, descriptor) {
+  if (!_fs_isPlainObject(descriptor) || !_fs_isPlainObject(descriptor.payload)) return null;
+  var rel = String(descriptor.payload.path || '').trim().replace(/\\/g, '/');
+  if (rel.indexOf(TOPO_IMPORT_PAYLOAD_DIR + '/') !== 0) return null;
+  var baseName = rel.slice(TOPO_IMPORT_PAYLOAD_DIR.length + 1);
+  if (!baseName || baseName === '.' || baseName === '..' || baseName.indexOf('/') >= 0) return null;
+  if (!/^[A-Za-z0-9_.-]+$/.test(baseName)) return null;
+  var resolved = nodePath.resolve(docsDir, rel);
+  var relative = nodePath.relative(nodePath.resolve(docsDir), resolved);
+  if (relative === '..' || relative.startsWith('..' + nodePath.sep) || nodePath.isAbsolute(relative)) return null;
+  return resolved;
+}
+
+/** 引用 JSON 损坏 / 缺失时返回 null，由阅读器显示「载荷损坏」占位，不删清单条目。 */
+function _fs_readImportedDocumentDescriptor(referencePath) {
+  try {
+    var raw = _fs_readJsonFile(referencePath);
+    if (!_fs_isPlainObject(raw) || raw.schema !== TOPO_DOCUMENT_SCHEMAS.html) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+/** 导入型文档条目的引用 JSON + 载荷绝对路径（引用损坏时 payloadPath 为 null）。 */
+function _fs_topoDocumentImportedPayload(rootDir, cardPath, item) {
+  var referencePath = _fs_topoDocumentAbsolutePath(rootDir, cardPath, item);
+  var descriptor = nodeFs.existsSync(referencePath)
+    ? _fs_readImportedDocumentDescriptor(referencePath)
+    : null;
+  return {
+    referencePath: referencePath,
+    descriptor: descriptor,
+    payloadPath: descriptor
+      ? _fs_resolveImportedPayloadPath(_fs_topoDocumentsDir(rootDir, cardPath), descriptor)
+      : null,
+  };
+}
+
+/** 导出文件名按列表 title 生成，只在文件系统层面清洗；title 自带合法扩展名时不重复追加。 */
+function _fs_importedDocumentExportFileName(title, spec) {
+  var base = String(title || '').trim()
+    // eslint-disable-next-line no-control-regex -- 文件名清洗：有意过滤控制字符
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').replace(/[. ]+$/g, '').slice(0, 180) || '未命名文档';
+  var alreadyHasExt = spec.extensions.some(function(ext) {
+    return base.toLowerCase().endsWith(ext);
+  });
+  return alreadyHasExt ? base : base + spec.exportExtension;
 }
 
 function _fs_topoDocumentTitleFromFile(type, filePath, fileName) {
@@ -902,6 +989,19 @@ function _fs_createTopoDocumentInitialContent(type, title, timestamp) {
       metadata: { createdAt: timestamp, updatedAt: timestamp, editor: 'image' },
     };
   }
+  // 导入型文档绝不走新建接口；这里只是「引用 JSON 丢失」时给读盘链路的安全兜底，
+  // payload=null + missing=true 让阅读器显示损坏占位，而不是伪造一份正文。
+  if (type === 'html') {
+    return {
+      schema: TOPO_DOCUMENT_SCHEMAS.html,
+      version: 1,
+      kind: 'html',
+      title: title,
+      payload: null,
+      importedAt: timestamp,
+      missing: true,
+    };
+  }
   // compat：旧 flowchart 文档在文件缺失 / 回收站恢复时仍可生成兜底内容，
   // 但 _fs_createTopoDocument 已被 creatable 守卫拦住，不会再新建。
   if (type === 'flowchart') {
@@ -985,6 +1085,25 @@ function _fs_repairTopoDocuments(rootDir, cardPath) {
 
 function _fs_exportTopoDocument(rootDir, cardPath, documentId) {
   var found = _fs_findTopoDocument(rootDir, cardPath, documentId);
+  // 导入型文档导出的是载荷文件的原始字节，而不是引用 JSON / 结构化正文。
+  // contentBase64 保证非 UTF-8（如 GBK HTML）与未来二进制格式（PDF）字节级保真。
+  if (_fs_isImportedDocumentType(found.item.type)) {
+    var spec = TOPO_IMPORT_SPECS[found.item.type];
+    var imported = _fs_topoDocumentImportedPayload(rootDir, cardPath, found.item);
+    var payloadPath = imported.payloadPath;
+    var payloadStat = payloadPath && nodeFs.existsSync(payloadPath) ? nodeFs.lstatSync(payloadPath) : null;
+    if (!payloadStat || !payloadStat.isFile() || payloadStat.isSymbolicLink()) {
+      throw new Error('导入文档的源文件缺失，无法导出');
+    }
+    var buffer = nodeFs.readFileSync(payloadPath);
+    return {
+      fileName: _fs_importedDocumentExportFileName(found.item.title, spec),
+      type: found.item.type,
+      mimeType: spec.mimeType,
+      content: buffer.toString('utf8'),
+      contentBase64: buffer.toString('base64'),
+    };
+  }
   var filePath = _fs_topoDocumentAbsolutePath(rootDir, cardPath, found.item);
   var fileName = nodePath.basename(found.item.path);
   var body = nodeFs.existsSync(filePath)
@@ -1053,6 +1172,186 @@ function _fs_createTopoDocument(rootDir, cardPath, input) {
   return item;
 }
 
+/**
+ * 从本地导入文档：主进程按原始字节 copyFileSync 到 `_docs/_files/`，
+ * 顶层只写一份不含任何正文的引用 JSON。全程不读正文进 IPC / 渲染层内存，
+ * 不上传 COS；UTF-8 / GBK / 未来的 PDF 字节都由载荷文件自己承载。
+ *
+ * 先全量校验（类型 / 大小 / 数量 / 合计 / 父节点）再落盘，中途失败回滚已复制文件。
+ * sourcePaths 由主进程文件对话框提供；显式传入时跳过对话框（供自动化夹具调用）。
+ */
+async function _fs_importLocalDocuments(rootDir, cardPath, input) {
+  rootDir = _fs_requireValidWorkDir(rootDir);
+  var request = _fs_isPlainObject(input) ? input : {};
+  var type = String(request.type || '').trim();
+  if (!_fs_isImportedDocumentType(type)) throw new Error('不支持的导入文档类型: ' + type);
+  var spec = TOPO_IMPORT_SPECS[type];
+  // 源文件路径由主进程对话框提供，不经过渲染层；显式传 sourcePaths 时跳过对话框
+  // （自动化夹具 / 批量脚本用），仍然走完全相同的校验与落盘链路。
+  var sourcePaths = Array.isArray(request.sourcePaths) ? request.sourcePaths : null;
+  if (!sourcePaths) {
+    var selection = await dialog.showOpenDialog({
+      title: '导入' + type.toUpperCase() + ' 文档',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{
+        name: type.toUpperCase() + ' 文档',
+        extensions: spec.extensions.map(function(ext) { return ext.replace(/^\./, ''); }),
+      }],
+    });
+    if (selection.canceled || !selection.filePaths || selection.filePaths.length === 0) return [];
+    sourcePaths = selection.filePaths;
+  }
+  if (sourcePaths.length === 0) return [];
+  if (sourcePaths.length > TOPO_IMPORT_MAX_FILES) {
+    throw new Error('单次最多导入 ' + TOPO_IMPORT_MAX_FILES + ' 个文件');
+  }
+
+  var docsDir = _fs_topoDocumentsDir(rootDir, cardPath);
+  var payloadDir = _fs_topoDocumentPayloadDir(rootDir, cardPath);
+  var manifest = _fs_readTopoDocumentManifest(rootDir, cardPath);
+  var parentId = request.parentId ? String(request.parentId) : null;
+  if (parentId && !manifest.documents[parentId]) throw new Error('父文档不存在');
+
+  var prepared = [];
+  var totalBytes = 0;
+  sourcePaths.forEach(function(rawPath) {
+    var abs = String(rawPath || '').trim();
+    if (!abs || !nodePath.isAbsolute(abs)) throw new Error('导入文件路径不合法');
+    var resolved = nodePath.resolve(abs);
+    var extension = nodePath.extname(resolved).toLowerCase();
+    if (spec.extensions.indexOf(extension) < 0) {
+      throw new Error('不支持的文件类型: ' + (extension || '无扩展名'));
+    }
+    var stat;
+    try {
+      stat = nodeFs.lstatSync(resolved);
+    } catch {
+      throw new Error('源文件不存在: ' + nodePath.basename(resolved));
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error('源文件不是普通文件: ' + nodePath.basename(resolved));
+    }
+    if (stat.size > spec.maxFileBytes) {
+      throw new Error('文件超过 ' + Math.floor(spec.maxFileBytes / 1024 / 1024) + ' MB 上限: ' + nodePath.basename(resolved));
+    }
+    totalBytes += stat.size;
+    prepared.push({
+      sourcePath: resolved,
+      extension: extension,
+      sourceName: nodePath.basename(resolved),
+    });
+  });
+  if (totalBytes > TOPO_IMPORT_MAX_TOTAL_BYTES) {
+    throw new Error('本次导入文件合计超过 ' + Math.floor(TOPO_IMPORT_MAX_TOTAL_BYTES / 1024 / 1024) + ' MB 上限');
+  }
+
+  // 同名不静默覆盖：同级已有同名标题时自动追加 (2)(3)…；改的是显示名，不动磁盘文件。
+  var usedTitles = new Set();
+  Object.keys(manifest.documents).forEach(function(id) {
+    if (manifest.documents[id].parentId === parentId) usedTitles.add(manifest.documents[id].title);
+  });
+  prepared.forEach(function(entry) {
+    var baseTitle = entry.sourceName.slice(0, -entry.extension.length) || '未命名文档';
+    var title = baseTitle;
+    var suffix = 2;
+    while (usedTitles.has(title)) {
+      title = baseTitle + ' (' + suffix + ')';
+      suffix += 1;
+    }
+    usedTitles.add(title);
+    entry.title = title;
+  });
+
+  var maxSortOrder = 0;
+  Object.keys(manifest.documents).forEach(function(id) {
+    if (manifest.documents[id].sortOrder > maxSortOrder) maxSortOrder = manifest.documents[id].sortOrder;
+  });
+
+  _fs_ensureDir(docsDir);
+  _fs_ensureDir(payloadDir);
+  var created = [];
+  var writtenPaths = [];
+  try {
+    prepared.forEach(function(entry) {
+      var now = Date.now();
+      var id = newDocumentId();
+      var payloadName = id + entry.extension;
+      var payloadPath = nodePath.join(payloadDir, payloadName);
+      nodeFs.copyFileSync(entry.sourcePath, payloadPath);
+      writtenPaths.push(payloadPath);
+      var buffer = nodeFs.readFileSync(payloadPath);
+      var reference = {
+        schema: TOPO_DOCUMENT_SCHEMAS[type],
+        version: 1,
+        kind: type,
+        title: entry.title,
+        payload: {
+          path: TOPO_IMPORT_PAYLOAD_DIR + '/' + payloadName,
+          sourceName: entry.sourceName,
+          size: buffer.length,
+          sha256: createHash('sha256').update(buffer).digest('hex'),
+          mimeType: spec.mimeType,
+        },
+        importedAt: now,
+      };
+      var referencePath = nodePath.join(docsDir, id + TOPO_DOCUMENT_EXTENSIONS[type]);
+      _fs_writeJsonFile(referencePath, reference);
+      writtenPaths.push(referencePath);
+      var item = {
+        id: id,
+        type: type,
+        title: entry.title,
+        path: nodePath.basename(referencePath),
+        parentId: parentId,
+        sortOrder: ++maxSortOrder,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+      };
+      manifest.documents[id] = item;
+      created.push(item);
+    });
+    // 清单一次性提交：中途失败时磁盘上只有尚未被任何清单项引用的孤儿文件。
+    _fs_writeTopoDocumentManifest(rootDir, cardPath, manifest);
+  } catch (e) {
+    writtenPaths.forEach(function(filePath) {
+      try { nodeFs.rmSync(filePath, { force: true }); } catch { /* 忽略：回滚尽力而为 */ }
+    });
+    throw e;
+  }
+  return created;
+}
+
+/**
+ * 阅读器取视图数据：主进程校验引用 JSON 的 payload.path 与载荷文件后，
+ * 只返回一个 local-file:// URL 和少量元数据，正文不进 IPC、不进渲染层 JS。
+ * 载荷缺失 / 引用损坏返回 missing=true，由阅读器显示占位，绝不删清单条目。
+ */
+function _fs_readImportedDocument(rootDir, cardPath, documentId) {
+  rootDir = _fs_requireValidWorkDir(rootDir);
+  var found = _fs_findTopoDocument(rootDir, cardPath, documentId);
+  if (!_fs_isImportedDocumentType(found.item.type)) throw new Error('该文档不是导入型文档');
+  var spec = TOPO_IMPORT_SPECS[found.item.type];
+  var info = _fs_topoDocumentImportedPayload(rootDir, cardPath, found.item);
+  var payload = _fs_isPlainObject(info.descriptor && info.descriptor.payload) ? info.descriptor.payload : {};
+  var stat = info.payloadPath && nodeFs.existsSync(info.payloadPath)
+    ? nodeFs.lstatSync(info.payloadPath)
+    : null;
+  var available = Boolean(stat && stat.isFile() && !stat.isSymbolicLink());
+  return {
+    documentId: found.item.id,
+    type: found.item.type,
+    kind: String((info.descriptor && info.descriptor.kind) || found.item.type),
+    title: found.item.title,
+    sourceName: String(payload.sourceName || ''),
+    size: Number.isFinite(payload.size) ? payload.size : (stat ? stat.size : 0),
+    mimeType: String(payload.mimeType || spec.mimeType),
+    importedAt: Number.isFinite(info.descriptor && info.descriptor.importedAt) ? info.descriptor.importedAt : 0,
+    missing: !available,
+    url: available ? pathToFileURL(info.payloadPath).href.replace(/^file:\/\//i, 'local-file://') : '',
+  };
+}
+
 function _fs_readTopoDocument(rootDir, cardPath, documentId) {
   var found;
   try {
@@ -1076,6 +1375,11 @@ function _fs_readTopoDocument(rootDir, cardPath, documentId) {
 
 function _fs_writeTopoDocument(rootDir, cardPath, documentId, content) {
   var found = _fs_findTopoDocument(rootDir, cardPath, documentId);
+  // 双重写保护之一：导入型文档是只读的，任何编辑器 / AI / 外部链路都不能
+  // 把结构化正文灌进引用 JSON，否则 payload 指针会被覆盖、载荷变成孤儿。
+  if (_fs_isImportedDocumentType(found.item.type)) {
+    throw new Error('导入型文档为只读，不能写入文档正文');
+  }
   var filePath = _fs_topoDocumentAbsolutePath(rootDir, cardPath, found.item);
   _fs_writeTopoDocumentContent(filePath, found.item.type, content);
   var now = Date.now();
@@ -1163,9 +1467,25 @@ function _fs_deleteTopoDocument(rootDir, cardPath, documentId) {
   toDelete.forEach(function(id) {
     var item = found.manifest.documents[id];
     var filePath = _fs_topoDocumentAbsolutePath(rootDir, cardPath, item);
+    // 导入型文档的载荷必须与引用 JSON 成对进回收站：载荷单独放一个 category，
+    // 其 trashName 记在主 trash 项的 meta 里，恢复 / 清空时才不会留下孤儿文件。
+    var payloadTrashName = null;
+    if (_fs_isImportedDocumentType(item.type)) {
+      var imported = _fs_topoDocumentImportedPayload(rootDir, cardPath, item);
+      if (imported.payloadPath && nodeFs.existsSync(imported.payloadPath)) {
+        var payloadTarget = _fs_moveToTrash(
+          _fs_requireValidWorkDir(rootDir),
+          imported.payloadPath,
+          TOPO_IMPORT_PAYLOAD_TRASH_CATEGORY,
+          { cardPath: String(cardPath || ''), documentId: item.id }
+        );
+        if (payloadTarget) payloadTrashName = nodePath.basename(payloadTarget);
+      }
+    }
     _fs_moveToTrash(_fs_requireValidWorkDir(rootDir), filePath, 'topo-documents', {
       cardPath: String(cardPath || ''),
       topoDocumentItem: item,
+      ...(payloadTrashName ? { payloadTrashName: payloadTrashName } : {}),
     });
     delete found.manifest.documents[id];
   });
@@ -1244,6 +1564,27 @@ function _fs_restoreTrashTopoDocument(rootDir, cardPath, trashName) {
     var nextBody = withSelfDescribingDocumentId(restoredBody, target, Object.values(DOCUMENT_EXTENSIONS));
     if (nextBody !== restoredBody) _fs_writeJsonFile(target, nextBody);
   } catch { /* 忽略：元数据缺失时走兜底值 */ }
+  // 导入型文档：把载荷从专用回收站恢复到目标节点的 _docs/_files/，并按恢复后的
+  // 实际文件名重写引用 JSON 里的 payload.path（恢复时可能自动改名）。载荷缺失时
+  // 不阻断文档恢复，阅读器会显示「源文件缺失」占位。
+  var payloadTrashName = item.meta && item.meta.payloadTrashName ? String(item.meta.payloadTrashName) : '';
+  if (payloadTrashName) {
+    try {
+      var restoredPayloadPath = _fs_restoreTrashItem(
+        rootDir,
+        TOPO_IMPORT_PAYLOAD_TRASH_CATEGORY,
+        payloadTrashName,
+        _fs_topoDocumentPayloadDir(rootDir, cardPath)
+      );
+      if (restoredPayloadPath && nodeFs.existsSync(restoredPayloadPath)) {
+        var restoredDescriptor = _fs_readImportedDocumentDescriptor(target);
+        if (_fs_isPlainObject(restoredDescriptor) && _fs_isPlainObject(restoredDescriptor.payload)) {
+          restoredDescriptor.payload.path = TOPO_IMPORT_PAYLOAD_DIR + '/' + nodePath.basename(restoredPayloadPath);
+          _fs_writeJsonFile(target, restoredDescriptor);
+        }
+      }
+    } catch { /* 忽略：载荷恢复失败按缺失占位继续 */ }
+  }
   var restoredPath = nodePath.basename(target);
   var originalDocumentId = topoItem.id ? String(topoItem.id) : null;
   var originalParentId = topoItem.parentId ? String(topoItem.parentId) : null;
@@ -1383,6 +1724,52 @@ async function _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, target
   return refMap;
 }
 
+/**
+ * 跨节点移动导入型文档：不能走「读结构化正文 → 重写正文」的通用链路。
+ * 这里复制载荷字节 + 按新 id 重写那份小引用 JSON，正文始终不进 JS 内存。
+ */
+function _fs_copyImportedDocumentToCard(rootDir, sourceCardPath, item, targetCardPath, targetDocsDir, newId, newParentId, sortOrder) {
+  var spec = TOPO_IMPORT_SPECS[item.type];
+  var source = _fs_topoDocumentImportedPayload(rootDir, sourceCardPath, item);
+  var payloadDir = _fs_topoDocumentPayloadDir(rootDir, targetCardPath);
+  _fs_ensureDir(payloadDir);
+  var payloadExt = source.payloadPath ? nodePath.extname(source.payloadPath) : (spec.extensions[0] || '.bin');
+  var payloadName = newId + payloadExt;
+  var targetPayload = nodePath.join(payloadDir, payloadName);
+  if (source.payloadPath && nodeFs.existsSync(source.payloadPath)) {
+    var stat = nodeFs.lstatSync(source.payloadPath);
+    if (stat.isFile() && !stat.isSymbolicLink()) nodeFs.copyFileSync(source.payloadPath, targetPayload);
+  }
+  var descriptor = _fs_isPlainObject(source.descriptor)
+    ? JSON.parse(JSON.stringify(source.descriptor))
+    : {
+        schema: TOPO_DOCUMENT_SCHEMAS[item.type],
+        version: 1,
+        kind: item.type,
+        title: item.title,
+        importedAt: Date.now(),
+      };
+  if (!_fs_isPlainObject(descriptor.payload)) descriptor.payload = {};
+  descriptor.payload.path = TOPO_IMPORT_PAYLOAD_DIR + '/' + payloadName;
+  var referencePath = nodePath.join(targetDocsDir, newId + TOPO_DOCUMENT_EXTENSIONS[item.type]);
+  _fs_writeJsonFile(referencePath, descriptor);
+  var now = Date.now();
+  var newItem = {
+    id: newId,
+    type: item.type,
+    title: item.title,
+    path: nodePath.basename(referencePath),
+    parentId: newParentId,
+    sortOrder: sortOrder,
+    createdAt: item.createdAt || now,
+    updatedAt: now,
+    version: item.version || 1,
+  };
+  if (typeof item.icon === 'string' && item.icon) newItem.icon = item.icon;
+  if (typeof item.color === 'string' && item.color) newItem.color = item.color;
+  return newItem;
+}
+
 // 跨节点移动一篇文档及其全部子文档，并迁移对应附件。
 // 返回 { moved: [...], targetCardPath, movedCount, attachmentCount, attachmentCleaned }。
 // 策略：先把整棵子树（含附件）写入目标节点，再删除源（进回收站）。
@@ -1432,6 +1819,21 @@ async function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, t
 
   for (const oldId of subtreeIds) {
     var item = sourceManifest.documents[oldId];
+    // 根文档在目标节点置为顶层（parentId=null）；子文档的 parentId 指向
+    // 同子树中已被移动文档的新 id。
+    var newParentId = (oldId === sourceKey)
+      ? null
+      : (item.parentId ? (idRemap[item.parentId] || item.parentId) : null);
+    var newId = idRemap[oldId] || oldId;
+    if (_fs_isImportedDocumentType(item.type)) {
+      const importedItem = _fs_copyImportedDocumentToCard(
+        rootDir, sourceCardPath, item, targetCardPath, targetDocsDir,
+        newId, newParentId, ++maxSortOrder
+      );
+      targetManifest.documents[newId] = importedItem;
+      movedItems.push(importedItem);
+      continue;
+    }
     var content = _fs_readTopoDocument(rootDir, sourceCardPath, oldId);
     var refMap = await _fs_copyDocumentAttachmentsToCard(rootDir, sourceCardPath, targetCardPath, content);
     attachmentCount += Object.keys(refMap).length;
@@ -1439,12 +1841,6 @@ async function _fs_moveTopoDocumentToCard(rootDir, sourceCardPath, documentId, t
     if (Object.keys(refMap).length) {
       content = _fs_rewriteAttachmentRefsInContent(content, refMap);
     }
-    // 根文档在目标节点置为顶层（parentId=null）；子文档的 parentId 指向
-    // 同子树中已被移动文档的新 id。
-    var newParentId = (oldId === sourceKey)
-      ? null
-      : (item.parentId ? (idRemap[item.parentId] || item.parentId) : null);
-    var newId = idRemap[oldId] || oldId;
     var fileName = newId + TOPO_DOCUMENT_EXTENSIONS[item.type];
     var filePath = nodePath.join(targetDocsDir, fileName);
     _fs_writeTopoDocumentContent(filePath, item.type, content);
@@ -1854,17 +2250,30 @@ const attachmentService = createAttachmentService({
 const documentService = createDocumentService({
   clearTrashTopoDocuments: function(rootDir, cardPath) {
     rootDir = _fs_requireValidWorkDir(rootDir);
+    var cardKey = String(cardPath || '');
+    var payloadNames = new Set();
     trashService.listTrashItems(rootDir, 'topo-documents')
       .filter(function(item) {
-        return item.meta && item.meta.cardPath === String(cardPath || '');
+        return item.meta && item.meta.cardPath === cardKey;
       })
       .forEach(function(item) {
+        if (item.meta.payloadTrashName) payloadNames.add(String(item.meta.payloadTrashName));
         trashService.deleteTrashItem(rootDir, 'topo-documents', item.trashName);
+      });
+    // 载荷与引用同批清空；顺带按 cardPath 兜底清掉主项已消失的孤儿载荷。
+    trashService.listTrashItems(rootDir, TOPO_IMPORT_PAYLOAD_TRASH_CATEGORY)
+      .filter(function(item) {
+        return payloadNames.has(item.trashName) || (item.meta && item.meta.cardPath === cardKey);
+      })
+      .forEach(function(item) {
+        trashService.deleteTrashItem(rootDir, TOPO_IMPORT_PAYLOAD_TRASH_CATEGORY, item.trashName);
       });
   },
   createTopoDocument: _fs_createTopoDocument,
   deleteTopoDocument: _fs_deleteTopoDocument,
   exportTopoDocument: _fs_exportTopoDocument,
+  importLocalDocuments: _fs_importLocalDocuments,
+  readImportedDocument: _fs_readImportedDocument,
   listTopoDocuments: _fs_listTopoDocuments,
   listTrashTopoDocuments: _fs_listTrashTopoDocuments,
   moveTopoDocument: _fs_moveTopoDocument,
@@ -2133,6 +2542,14 @@ const fileService = {
       return documentService.createTopoDocument(rootDir, cardPath, input);
     },
 
+    importLocalDocuments: function(rootDir, cardPath, input) {
+      return documentService.importLocalDocuments(rootDir, cardPath, input);
+    },
+
+    readImportedDocument: function(rootDir, cardPath, documentId) {
+      return documentService.readImportedDocument(rootDir, cardPath, documentId);
+    },
+
     readTopoDocument: function(rootDir, cardPath, documentId) {
       return documentService.readTopoDocument(rootDir, cardPath, documentId);
     },
@@ -2301,6 +2718,7 @@ const fileService = {
       rootDir = _fs_requireValidWorkDir(rootDir);
       trashService.clearTrashItems(rootDir, 'kbs');
       trashService.clearTrashItems(rootDir, 'topo-documents');
+      trashService.clearTrashItems(rootDir, TOPO_IMPORT_PAYLOAD_TRASH_CATEGORY);
       trashService.clearTrashItems(rootDir, 'attachments');
     },
 

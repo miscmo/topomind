@@ -100,8 +100,9 @@ function normalizeNodeStyle(value: unknown): KnowledgeNodeStyle | undefined {
   if (typeof value.borderColor === 'string') style.borderColor = value.borderColor
   if (Number.isFinite(value.borderWidth)) style.borderWidth = value.borderWidth as number
   if (Number.isFinite(value.borderRadius)) style.borderRadius = value.borderRadius as number
-  // 标题显隐是节点级配置，随 nodeStyle 一起读写磁盘；漏放行会「画面生效、刷新即丢」。
+  // 标题显隐 / 排布方向是节点级配置，随 nodeStyle 一起读写磁盘；漏放行会「画面生效、刷新即丢」。
   if (typeof value.showNodeTitle === 'boolean') style.showNodeTitle = value.showNodeTitle
+  if (value.titleLayout === 'horizontal' || value.titleLayout === 'vertical') style.titleLayout = value.titleLayout
   return Object.keys(style).length > 0 ? style : undefined
 }
 

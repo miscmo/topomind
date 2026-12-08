@@ -15,6 +15,7 @@ import { toast } from '../../../shared/ui/Toaster/toastStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { subscribeTopoDocumentListChanges } from '../../documents/services/topoDocumentListChangeBus'
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../../core/storage'
+import type { TopoImportableDocumentType } from '../../../core/topoDocumentTypes'
 
 /**
  * 把主进程返回的更新项合并进本地列表：目标项换新对象，祖先链只换引用
@@ -216,6 +217,48 @@ export function useDetailDocuments({
   const handleCreateTopoDocument = useCallback(async (type: TopoDocumentType, name: string, parentId?: string | null) => {
     await createTopoDocumentByType(type, name, parentId)
   }, [createTopoDocumentByType])
+
+  /**
+   * 右键「导入」：主进程弹框选文件并按字节复制到节点 _docs/_files/，
+   * 渲染层只拿到新清单项。导入完成自动展开右栏、刷新列表、打开最后一篇。
+   * 取消选择返回空数组，不提示、不改激活项。
+   */
+  const handleImportDocuments = useCallback(async (type: TopoImportableDocumentType, parentId?: string | null) => {
+    if (!nodePath) return
+    setIsDocumentBusy(true)
+    try {
+      await flushDocumentSave()
+      const created = await storage.importLocalDocuments(nodePath, { type, parentId: parentId || null })
+      if (created.length === 0) return
+      // 【按需展开】无文档节点导入后右栏可能处于自动折叠态，这里保证结果立刻可见。
+      useRightPanelStore.getState().expandRightPanel()
+      useRightPanelStore.getState().setRightPanelTab('detail')
+      const nextDocs = await loadDocuments(nodePath)
+      for (const item of created) {
+        const documentKey = joinRefs(nodePath, topoDocumentPath(item.id))
+        clearDetailDraft(documentKey)
+        clearDetailContent(documentKey)
+      }
+      const last = created[created.length - 1]
+      if (nextDocs.some((item) => item.id === last.id)) {
+        setActiveDocumentPath(topoDocumentPath(last.id))
+      }
+      logAction('document.import', 'DetailPanel', {
+        nodePath, parentId: parentId || null, type,
+        documentIds: created.map((item) => item.id), count: created.length,
+      })
+      toast({
+        level: 'info',
+        title: '导入完成',
+        message: `已导入 ${created.length} 篇文档，可在文档列表中管理。`,
+      })
+    } catch (e) {
+      logger.catch('DetailPanel', `handleImportDocuments:${type}`, e)
+      toast({ level: 'error', title: '导入失败', message: (e as Error)?.message || String(e), duration: 6000 })
+    } finally {
+      setIsDocumentBusy(false)
+    }
+  }, [nodePath, flushDocumentSave, storage, loadDocuments, clearDetailDraft, clearDetailContent, setActiveDocumentPath])
 
   const handleRenameDocument = useCallback(async (documentPath: string, name: string) => {
     if (!nodePath || documentPath === '') return
@@ -435,7 +478,12 @@ export function useDetailDocuments({
         () => storage.exportTopoDocument(nodePath, documentId),
         { module: 'DetailPanel', params: { nodePath, documentId } },
       )
-      const blob = new Blob([payload.content], { type: payload.mimeType })
+      // 导入型文档走 contentBase64：按原始字节还原，非 UTF-8 编码与未来 PDF 都不失真。
+      // 结构化文档仍走 content 文本（JSON）。
+      const fileBytes = payload.contentBase64
+        ? Uint8Array.from(atob(payload.contentBase64), (char) => char.charCodeAt(0))
+        : new TextEncoder().encode(payload.content)
+      const blob = new Blob([fileBytes], { type: payload.mimeType })
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -481,6 +529,7 @@ export function useDetailDocuments({
     loadDocuments,
     handleSelectDocument,
     handleCreateTopoDocument,
+    handleImportDocuments,
     handleRenameDocument,
     handleDeleteDocument,
     handleMoveDocument,

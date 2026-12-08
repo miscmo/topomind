@@ -134,7 +134,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
     // 左侧节点树是 absolute 浮层，会盖住画布左侧节点；折叠后鼠标落点才在画布上。
     localStorage.setItem('topomind_node_tree_panel_v1', 'collapsed')
   }, WORKDIR)

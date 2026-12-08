@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../core/storage'
+import type { TopoImportableDocumentType } from '../../core/topoDocumentTypes'
 import { DocumentSidebar } from './DocumentSidebar'
 import { DocumentEditorHost } from './DocumentEditorHost'
 import type { DetailSidebarTab } from './types/workspaceTypes'
@@ -30,6 +31,7 @@ interface DocumentWorkspaceProps {
   /** 「被引用」侧栏页内容。 */
   backlinksTabContent?: ReactNode
   onCreateTopoDocument: (type: TopoDocumentType, name: string, parentId?: string | null) => void
+  onImportDocuments?: (type: TopoImportableDocumentType, parentId?: string | null) => void
   onExportTopoDocument: (documentPath: string) => void
   onRenameDocument: (documentPath: string, name: string) => void
   onDeleteDocument: (documentPath: string) => void
@@ -61,6 +63,7 @@ export function DocumentWorkspace({
   onOpenDocumentByDocId,
   backlinksTabContent,
   onCreateTopoDocument,
+  onImportDocuments,
   onExportTopoDocument,
   onRenameDocument,
   onDeleteDocument,
@@ -78,6 +81,7 @@ export function DocumentWorkspace({
       isBusy={isDocumentBusy}
       onSelectDocument={onSelectDocument}
       onCreateTopoDocument={onCreateTopoDocument}
+      onImportDocuments={onImportDocuments}
       onExportTopoDocument={onExportTopoDocument}
       onRenameDocument={onRenameDocument}
       onDeleteDocument={onDeleteDocument}
@@ -85,7 +89,7 @@ export function DocumentWorkspace({
       onMoveDocumentToCard={onMoveDocumentToCard}
       onUpdateDocumentMeta={onUpdateDocumentMeta}
     />
-  ), [documentsTabContent, nodeId, topoDocuments, activeDocumentPath, isDocumentBusy, onSelectDocument, onCreateTopoDocument, onExportTopoDocument, onRenameDocument, onDeleteDocument, onMoveDocument, onMoveDocumentToCard, onUpdateDocumentMeta])
+  ), [documentsTabContent, nodeId, topoDocuments, activeDocumentPath, isDocumentBusy, onSelectDocument, onCreateTopoDocument, onImportDocuments, onExportTopoDocument, onRenameDocument, onDeleteDocument, onMoveDocument, onMoveDocumentToCard, onUpdateDocumentMeta])
 
   return (
     <DocumentEditorHost

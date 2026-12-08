@@ -20,20 +20,24 @@ import {
   formatZoomPercent,
 } from '../../../../domain/graph/zoomScale'
 import type { CanvasReadOnlyState } from '../../../../domain/graph/canvasReadOnly'
+import { useCanvasZoom } from '../model/canvasZoomRuntime'
 
 interface CanvasReadOnlyBannerProps {
   state: CanvasReadOnlyState
-  /** 只用于展示当前百分比，判定一律走 state */
-  zoomLevel: number
 }
 
-export default memo(function CanvasReadOnlyBanner({ state, zoomLevel }: CanvasReadOnlyBannerProps) {
+/** 非只读态零订阅：只读提示条只在真正出现时才跟随镜头读数。 */
+export default memo(function CanvasReadOnlyBanner({ state }: CanvasReadOnlyBannerProps) {
+  if (!state.readOnly) return null
+  return <CanvasReadOnlyBannerBody state={state} />
+})
+
+function CanvasReadOnlyBannerBody({ state }: CanvasReadOnlyBannerProps) {
+  const zoomLevel = useCanvasZoom()
   const reactFlow = useReactFlow()
   const handleRestore = useCallback(() => {
     void reactFlow.zoomTo(ZOOM_REFERENCE, { duration: ZOOM_TRANSITION_MS })
   }, [reactFlow])
-
-  if (!state.readOnly) return null
 
   const reasonText = state.hiddenNodeCount > 0
     ? ` · ${state.hiddenNodeCount} 个节点已隐藏`
@@ -61,4 +65,4 @@ export default memo(function CanvasReadOnlyBanner({ state, zoomLevel }: CanvasRe
       </button>
     </div>
   )
-})
+}

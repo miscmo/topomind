@@ -148,7 +148,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
     // 每轮从干净偏好起步：Electron profile 是复用的，避免上一轮的三态 / 窄栏残留。
     localStorage.removeItem('topomind:ai-reasoning-mode')
     localStorage.removeItem('topomind:ai-reasoning-protocol')
@@ -164,7 +163,11 @@ async function openAgentPanel(page) {
   const onCanvas = await ensureCanvas(page)
   if (!onCanvas) return false
   if (await page.evaluate(() => !!document.querySelector('[data-tm-ai-agent-panel]'))) return true
-  await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="agent"]')?.click())
+  await page.evaluate(() => {
+    // 默认页已改为 AI Agent：点当前激活 tab 会折叠，先确认目标页是否已展开。
+    if (document.querySelector('[data-tm-node-tree-panel]')?.getAttribute('data-tm-left-dock-active-panel') === 'agent') return
+    document.querySelector('[data-tm-left-dock-tab="agent"]')?.click()
+  })
   return waitFor(page, () => !!document.querySelector('[data-tm-ai-agent-panel]'), 10000)
 }
 

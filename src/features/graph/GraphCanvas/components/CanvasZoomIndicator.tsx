@@ -15,6 +15,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { formatZoomPercent } from '../../../../domain/graph/zoomScale'
 import { TM_UI } from '../../../../shared/ui/controlStyles'
+import { useCanvasZoom } from '../model/canvasZoomRuntime'
 
 /** 停止缩放后比例读数继续停留的时间（ms）。滚轮每帧变化都会重置这个倒计时。 */
 export const ZOOM_INDICATOR_HOLD_MS = 900
@@ -22,7 +23,9 @@ export const ZOOM_INDICATOR_HOLD_MS = 900
 /** zoomLevel 的变化阈值：与模型层 setZoomLevel 的判定同量级，抖动的浮点尾数不算缩放。 */
 const ZOOM_EPSILON = 0.0005
 
-export default memo(function CanvasZoomIndicator({ zoomLevel }: { zoomLevel: number }) {
+export default memo(function CanvasZoomIndicator() {
+  // 高频读数走外部通道：镜头每帧变化只重渲染这一行文字，不碰画布主体。
+  const zoomLevel = useCanvasZoom()
   const [visible, setVisible] = useState(false)
   const lastZoomRef = useRef(zoomLevel)
   const timerRef = useRef<number | null>(null)

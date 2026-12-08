@@ -168,7 +168,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
     localStorage.setItem('topomind_detail_sidebar_collapsed', 'false')
   }, WORKDIR)
   await page.reload({ waitUntil: 'networkidle2' })

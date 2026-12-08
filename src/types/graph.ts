@@ -55,7 +55,7 @@ export interface GraphChild {
   emojis?: string[]
   /** 关联到别处已有文档（docId 为主键，cardRef 为定位缓存），最多 8 条 */
   linkedDocuments?: LinkedDocumentRef[]
-  /** 左侧节点树里的同级顺序；缺省 = 按遍历顺序追加尾部，不参与画布布局 */
+  /** 落盘同级顺序字段；缺省 = 未排序，不参与画布布局 */
   treeOrder?: number
 }
 
@@ -183,7 +183,7 @@ export interface KnowledgeNodeData {
   nodeStyle?: KnowledgeNodeStyle
   /** 外部请求进入标题编辑（创建节点后自动重命名用），由 nodeCrudOperations 写入 */
   titleEditRequested?: boolean
-  /** 左侧节点树里的同级顺序（持久化）；只影响列表，不参与画布布局 */
+  /** 落盘同级顺序字段（持久化）；不参与画布布局 */
   treeOrder?: number
   /** Index signature for React Flow Record<string, unknown> compatibility */
   [key: string]: unknown
@@ -201,6 +201,8 @@ export interface KnowledgeNodeStyle {
   borderRadius?: number
   /** 文档节点（primaryDocumentId 非空）是否展示卡片标题栏；缺省 = 不展示，只显示文档内容 */
   showNodeTitle?: boolean
+  /** 标题栏三段（链环+表情 / 标题 / 文档图标+徽章）的主轴；缺省 = horizontal（历史数据保持现状） */
+  titleLayout?: 'horizontal' | 'vertical'
 }
 
 /** 节点样式可写补丁：headerColor 传 null 表示清除自定义字体颜色、恢复默认

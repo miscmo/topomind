@@ -1,5 +1,5 @@
 /**
- * 面板内列表的唯一视觉语言（与左侧「节点结构」面板保持同一套语言）。
+ * 面板内列表的唯一视觉语言。
  *
  * 只提供 class 常量和一个操作按钮，不持有任何状态或业务数据：
  * 右侧「文档 / 关联文档 / 引用关系」列表共用，避免各自漂移。
@@ -31,7 +31,7 @@ export const PANEL_LIST = {
   badgeDanger: 'text-[var(--color-danger)]',
   icon: 'h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]',
   iconActive: 'h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]',
-  /** 底部一行轻量提示，与左侧节点树面板同款。 */
+  /** 底部一行轻量提示。 */
   footer: 'flex h-7 shrink-0 items-center gap-1 border-t border-[var(--color-border-light)] px-3 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]',
   empty: 'px-3 py-6 text-center text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]',
   /** 标题条右侧的主操作（添加 / 上传），保持可点面积 24px。 */

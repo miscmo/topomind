@@ -14,6 +14,7 @@ import { DocumentWorkspace } from '../../../../features/documents/DocumentWorksp
 import { tabStore, useGraphSession } from '../../../../stores/tabs/tabStore'
 import { useStorage } from '../../../../core/storage'
 import type { TopoDocumentMetaPatch, TopoDocumentType } from '../../../../core/storage'
+import type { TopoImportableDocumentType } from '../../../../core/topoDocumentTypes'
 import { joinRefs, resolveRoomChildRef } from '../../../../domain/graph/path-utils'
 import { topoDocumentPath, topoDocumentIdFromPath } from '../../../../features/documents/types/documentTypes'
 import { useDetailDocuments } from '../../model/useDetailDocuments'
@@ -216,6 +217,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
     loadDocuments,
     handleSelectDocument,
     handleCreateTopoDocument,
+    handleImportDocuments,
     handleRenameDocument,
     handleDeleteDocument,
     handleMoveDocument,
@@ -553,6 +555,13 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
     }
     void handleCreateTopoDocument(type, name, parentId)
   }, [detailView, handleCreateTopoDocument])
+  const importDocumentsForWorkspace = useCallback((type: TopoImportableDocumentType, parentId?: string | null) => {
+    if (detailView === 'linked') {
+      toast({ level: 'warn', title: '关联视图不导入文档', message: '请切换回「本节点文档」后导入' })
+      return
+    }
+    void handleImportDocuments(type, parentId)
+  }, [detailView, handleImportDocuments])
   const exportTopoDocumentForWorkspace = useCallback((documentPath: string) => {
     void handleExportTopoDocument(documentPath)
   }, [handleExportTopoDocument])
@@ -722,6 +731,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
           onSelectDocument={selectDocumentForWorkspace}
           onOpenDocumentByDocId={(docId: string) => { void openDocumentByDocId(docId) }}
           onCreateTopoDocument={createTopoDocumentForWorkspace}
+          onImportDocuments={importDocumentsForWorkspace}
           onExportTopoDocument={exportTopoDocumentForWorkspace}
           onRenameDocument={renameDocumentForWorkspace}
           onDeleteDocument={deleteDocumentForWorkspace}

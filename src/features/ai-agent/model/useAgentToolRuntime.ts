@@ -42,6 +42,18 @@ function summarizeDocument(raw: unknown): Record<string, unknown> {
   }
   if (!raw || typeof raw !== 'object') return { content: '', blockCount: 0, blocks: [] }
   const source = raw as Record<string, unknown>
+  // 导入型文档的落盘物只是「引用 JSON」：没有 blocks 正文，载荷也不该进 AI 上下文。
+  // 显式标记为只读，避免模型误判成空文档后发起写入（写盘侧还有主进程闸门兜底）。
+  if (source.schema === 'topomind.imported-document') {
+    return {
+      title: typeof source.title === 'string' ? source.title.slice(0, 200) : undefined,
+      content: '',
+      blockCount: 0,
+      blocks: [],
+      imported: true,
+      readOnly: true,
+    }
+  }
   const blocksRaw = Array.isArray(source.blocks) ? source.blocks : []
   // 摘要里的 id 必须与 AI 写入时的 base.blocks、编辑器内存里的 id 完全一致；
   // 旧档缺 id 时用同一套确定性补齐，保证模型拿到的 blockId 真的能定位到目标。

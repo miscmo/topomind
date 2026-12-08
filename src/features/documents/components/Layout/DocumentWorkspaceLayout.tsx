@@ -570,7 +570,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
             onMouseEnter={() => onSidebarHoverChange?.(true)}
             onMouseLeave={() => onSidebarHoverChange?.(false)}
           >
-            {/* 分区标题条由各列表组件自己提供（与左侧节点树面板同款 h-10 细边框），
+            {/* 分区标题条由各列表组件自己提供（h-10 细边框），
                 这里不再叠一层大标题，避免同一侧栏出现两条标题栏。 */}
             {showSidebarContent && (
               <>

@@ -1,5 +1,5 @@
 import type { TopoDocumentManifestItem, TopoDocumentType } from '../../../core/storage'
-import { isPanelDocumentType } from '../../../core/topoDocumentTypes'
+import { isImportableDocumentType, isPanelDocumentType } from '../../../core/topoDocumentTypes'
 import { getTopoDocumentTypeDefinition } from '../services/documentTypeRegistry'
 
 export const TOPO_DOCUMENT_PATH_PREFIX = '__topo__/'
@@ -34,9 +34,12 @@ export function topoDocumentTypeIcon(type: TopoDocumentType) {
  * 唯一例外是编辑器里新建的**流程图子文档**：它有 parentId，是当前智能文档的
  * 子项，必须能在树里看到 / 重命名 / 删除 / 打开，才有「独立文档便于管理」的意义。
  * 画布容器白板不带 parentId，因此不会被这条例外带出来。
+ * 导入型文档（html / 未来的 pdf）不是 panel 类型，但必须恒可见：它们就是靠
+ * 文档树来管理的，漏掉这条例外会导致「导入成功却看不见」。
  */
 export function isTreeVisibleDocument(doc: TopoDocumentManifestItem): boolean {
   if (isPanelDocumentType(doc.type)) return true
+  if (isImportableDocumentType(doc.type)) return true
   return doc.type === 'excalidraw' && Boolean(doc.parentId)
 }
 

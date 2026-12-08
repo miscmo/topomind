@@ -90,8 +90,9 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
             )}
           </div>
           <RightPanelContainer tabId={tabId} isActive={isActive} geometry={geometry} />
-          {/* 【左侧节点树 2026-11-13】同样是 absolute 浮层：
-              不参与 flex 两栏，展开/折叠不改变 #graph-panel 宽度、Panel 定位或缩略图视口框。 */}
+          {/* 【左侧 Dock 外壳】同样是 absolute 浮层：
+              不参与 flex 两栏，展开/折叠不改变 #graph-panel 宽度、Panel 定位或缩略图视口框。
+              2026-12-08 节点结构页已下线，外壳现在只承载 AI Agent / 画布设置两页。 */}
           <NodeTreePanel tabId={tabId} isActive={isActive} geometry={geometry} />
           {/* AI 设置窗口：只挂在活跃知识库标签页内，读本容器的 --tm-workspace-left-boundary
               贴住左栏对话页右缘；层级高于右栏文档面板，展开文档时也会被整片盖住。

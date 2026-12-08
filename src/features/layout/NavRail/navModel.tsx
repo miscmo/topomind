@@ -115,7 +115,7 @@ export const FALLBACK_ICONS = { FileText, ListTree } as const
  *  - 它们管「去哪里」，这三项管「当前画布左栏显示哪一页」，职责不同；
  *  - 不参与 Control+1..9 的下标排序，也不改变 GUI 阶段的 nav item id 白名单；
  *  - 渲染时使用独立的 data-tm-left-dock-tab 属性，不带 data-tm-nav-item；
- *  - 三页共用同一渲染分支，因此显隐条件天然一致（只随画布视图出现）。
+ *  - 两页共用同一渲染分支，因此显隐条件天然一致（只随画布视图出现）。
  *  - 「打开 / 切换知识库」不再占一个左栏页面：统一走标题栏 tab 尾部的「+」浮窗，
  *    左栏只管「当前画布的辅助面板」，职责不再混。
  */
@@ -125,9 +125,8 @@ export interface DockTabDescriptor {
   icon: LucideIcon
 }
 
-/** 知识库列表迁到标题栏「+」浮窗后，左栏固定三页，顺序即导航栏从上往下。 */
+/** 知识库列表迁到标题栏「+」浮窗、节点结构页 2026-12-08 下线后，左栏固定两页。 */
 export const HOST_DOCK_TABS: readonly DockTabDescriptor[] = [
   { id: 'agent', title: 'AI Agent', icon: Sparkles },
-  { id: 'tree', title: '节点结构', icon: ListTree },
   { id: 'canvasSettings', title: '画布设置', icon: SlidersHorizontal },
 ]

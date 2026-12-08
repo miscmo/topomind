@@ -7,7 +7,7 @@ import type { KBListItem } from '../../types'
 import type { DefaultEdgeStyle, DefaultEditorStyle } from '../../domain/style/styleTypes'
 import type { FSBTrashItem, FSBTrashTopoDocumentItem, FSBDocumentCandidate, UnifiedTreeLevel, FSBRoomNodeTarget, FSBNodeMoveOptions } from '../fs-backend'
 import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../../domain/graph/linkedDocuments'
-import type { TopoDocumentType } from '../topoDocumentTypes'
+import type { TopoDocumentType, TopoImportableDocumentType } from '../topoDocumentTypes'
 
 export interface VaultConfig {
   edgeDefaultsVersion?: number
@@ -102,6 +102,29 @@ export interface TopoDocumentExportPayload {
   type: TopoDocumentType
   mimeType: string
   content: string
+  /** 导入型文档：载荷原始字节（base64），用于 PDF / 非 UTF-8 内容的字节级保真导出。 */
+  contentBase64?: string
+}
+
+/** 导入本地文档：类型 + 落位父文档（null 表示根部）；源文件由主进程对话框选择。 */
+export interface TopoDocumentImportInput {
+  type: TopoImportableDocumentType
+  parentId?: string | null
+}
+
+/** 只读阅读器视图数据：主进程校验后返回的 local-file:// URL 与元数据，绝不含正文。 */
+export interface ImportedDocumentView {
+  documentId: string
+  type: TopoImportableDocumentType
+  kind: string
+  title: string
+  sourceName: string
+  size: number
+  mimeType: string
+  importedAt: number
+  /** 引用 JSON 损坏或载荷文件缺失时显示占位，不删清单条目 */
+  missing: boolean
+  url: string
 }
 
 /** 跨节点移动文档的返回结果（含子文档与附件统计）。 */
@@ -166,6 +189,10 @@ export interface CardStorageBackend {
 export interface TopoDocumentStorageBackend {
   listTopoDocuments: (cardPath: string) => Promise<TopoDocumentManifestItem[]>
   createTopoDocument: (cardPath: string, input: TopoDocumentCreateInput) => Promise<TopoDocumentManifestItem>
+  /** 本地文件导入（主进程弹框 + 字节复制），返回新建的清单项；取消返回空数组。 */
+  importLocalDocuments: (cardPath: string, input: TopoDocumentImportInput) => Promise<TopoDocumentManifestItem[]>
+  /** 导入型文档的只读视图（URL + 元数据，不含正文）。 */
+  readImportedDocument: (cardPath: string, documentId: string) => Promise<ImportedDocumentView>
   readTopoDocument: (cardPath: string, documentId: string) => Promise<unknown>
   writeTopoDocument: (cardPath: string, documentId: string, content: unknown) => Promise<void>
   renameTopoDocument: (cardPath: string, documentId: string, title: string) => Promise<TopoDocumentManifestItem>

@@ -16,9 +16,14 @@ import type { KnowledgeNodeData, KnowledgeNodeStyle } from '../../../../../../ty
  * 渲染与缓存失效同时生效，不可能再出现「只改渲染、忘了描述」。
  */
 
-/** KnowledgeCard.tsx: paddingLeft 8px / paddingRight 下限 8px */
-const TITLE_HORIZONTAL_PADDING = 8
-/** 标题 flex 容器 gap-[3px]：每个相邻装饰与标题之间各占一份 */
+/**
+ * 标题栏唯一的水平内边距：只留 2px 防止文字贴到节点描边，其余宽度全部交给内容。
+ * 历史上这里曾取 8px 并为右侧绝对槽位预留 paddingRight（trailingWidth），
+ * 装饰改成流内三段后这些预留都下线了；再加任何段间 gap / 预留都会让原本
+ * 放得下的标题被迫折行。渲染侧只消费这一个真源，禁止另写常量。
+ */
+const TITLE_HORIZONTAL_PADDING = 2
+/** 标题 flex 容器 gap-[3px]：仅用于装饰宽度估算，渲染侧不得再加段间 gap */
 const TITLE_ITEM_GAP = 3
 /** 链环 button px-[2px] × 2 */
 const LINK_CHIP_PADDING = 4

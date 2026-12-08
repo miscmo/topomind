@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useMemo, type CSSProperties } from 'react'
 import { Background, Panel, ReactFlow, type BackgroundVariant, type Edge, type Node, type NodeTypes } from '@xyflow/react'
 import { useGraphStore } from '../../../stores/graphStore'
 import { PaintRoller } from 'lucide-react'
@@ -18,13 +18,13 @@ import RoomBreadcrumb from './components/RoomBreadcrumb'
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
 import { useSemanticLod } from './model/useSemanticLod'
+import { bindCanvasZoomPercentHost } from './model/canvasZoomRuntime'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
 import { normalizeGraphProfileId } from '../../../domain/graph/graphProfiles'
 import {
   clampPendingWheelDelta,
   clampWheelDelta,
   wheelDeltaStep,
-  formatZoomPercent,
 } from '../../../domain/graph/zoomScale'
 import { CANVAS_EDITABLE_STATE } from '../../../domain/graph/canvasReadOnly'
 import {
@@ -47,6 +47,26 @@ const edgeTypes = {
   straight: FloatingEdge,
   curve: FloatingEdge,
 }
+
+/**
+ * 【缩放热路径 / 2026-12-08】React Flow 12 的 StoreUpdater 对 `snapGrid` 等
+ * ~60 个 props 做「引用相等」追踪：任何一个新建对象都会触发
+ * `store.setState({ [field]: value })`，进而把这次更新广播给**每一个**
+ * NodeWrapper / Handle / Edge / Panel 的 selector（O(N × 订阅数)）。
+ * 镜头每帧都在变，如果这些 props 是渲染期字面量，一次 O(1) 的 transform
+ * 更新就被放大成全图刷新（2000 节点实测缩放 p95 帧耗时 62ms）。
+ * 因此所有非响应式 props 一律提到模块级常量；随房间格子变化的两个数组
+ * 用 useMemo 固定在 [grid.width, grid.height] 上。
+ * 契约：这里只改引用稳定性，不改任何值 / 类型 / 渲染结构。
+ */
+const FLOW_STYLE: CSSProperties = {
+  width: '100%',
+  height: '100%',
+  background: 'var(--color-canvas-bg)',
+}
+const PRO_OPTIONS = { hideAttribution: true }
+/** panOnDrag 只放行左键（0），数组字面量同样会被 StoreUpdater 追踪。 */
+const PAN_ON_DRAG: [number] = [0]
 
 type GraphCanvasProps = UseGraphCanvasModelProps
 
@@ -73,7 +93,6 @@ export default memo(function GraphCanvas({
     nodes,
     edges,
     renderViewport,
-    zoomLevel,
     lodZoom,
     lodTier,
     zoomMode,
@@ -86,6 +105,11 @@ export default memo(function GraphCanvas({
   } = state
   // 房间级格子尺寸：运行时镜像由 loadRoom 从 _graph.json 灌入，缺省回落 30×24。
   const grid = useGraphUiStore((s) => s.roomGrids[roomPath] ?? DEFAULT_CANVAS_GRID_SIZE)
+  // 格子数组必须在 [width, height] 上稳定：snapGrid / Background.gap 的引用
+  // 每次渲染都变会让 xyflow 每帧回写 store（见文件头注释）。
+  const snapGrid = useMemo<[number, number]>(() => [grid.width, grid.height], [grid.width, grid.height])
+  const backgroundGap = useMemo<[number, number]>(() => [grid.width, grid.height], [grid.width, grid.height])
+  const backgroundOffset = useMemo<[number, number]>(() => [grid.width / 2, grid.height / 2], [grid.width, grid.height])
   // 节点连线手柄开关（工作区 _config.json，缺省开启）：关闭时画布整体禁连，
   // 卡片 / 容器也会收起右侧手柄，不留下「看得见却拖不动」的死入口。
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
@@ -117,6 +141,10 @@ export default memo(function GraphCanvas({
     deactivateActiveContainer()
     handlePaneClick(event)
   }, [handlePaneClick])
+
+  // 比例读数是高频数据：直接写容器属性，不进 React state（见 canvasZoomRuntime）。
+  // 该属性同时是 GUI 回归的唯一读数源与 __tmZoomTo 的宿主标记。
+  useEffect(() => bindCanvasZoomPercentHost(containerRef.current), [])
 
   // 纯几何等比缩放：语义视觉变量恒等，节点与文字只跟 viewport 一起缩放。
   // 远景字形补偿已下线——它曾让节点视觉壳按节点宽度放大，边框离开格线坐标。
@@ -280,7 +308,6 @@ export default memo(function GraphCanvas({
       data-tm-canvas-compact={compactZoom ? 'true' : 'false'}
       data-tm-canvas-zoom-mode={zoomMode}
       data-tm-canvas-wheel-sensitivity={wheelSensitivity.toFixed(3)}
-      data-tm-canvas-zoom-percent={formatZoomPercent(zoomLevel)}
       onMouseDown={actions.handleCanvasMouseDown}
       onContextMenu={actions.handleCanvasContextMenuFallback}
       onWheelCapture={handleWheelCapture}
@@ -374,12 +401,12 @@ export default memo(function GraphCanvas({
         defaultViewport={renderViewport}
         zoomOnDoubleClick={false}
         zoomOnScroll
-        panOnDrag={[0]}
+        panOnDrag={PAN_ON_DRAG}
 
-        proOptions={{ hideAttribution: true }}
+        proOptions={PRO_OPTIONS}
         
         snapToGrid={true}
-        snapGrid={[grid.width, grid.height]}
+        snapGrid={snapGrid}
 
         selectionOnDrag={false}
         selectionKeyCode="Shift"
@@ -391,25 +418,20 @@ export default memo(function GraphCanvas({
         nodesFocusable={!canvasReadOnly}
         elementsSelectable
         elevateNodesOnSelect
-        style={{ 
-          width: '100%', 
-          height: '100%', 
-          background: 'var(--color-canvas-bg)'
-        }}
+        style={FLOW_STYLE}
       >
         {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条与房间面包屑。
             「已选 N 个节点」浮层已整体下线：水平镜像翻转收进多选右键菜单，
             选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。 */}
         <Panel position="top-center" className="!m-3">
           <div className="pointer-events-none flex flex-col items-center gap-2">
-            <CanvasReadOnlyBanner state={readOnlyState} zoomLevel={zoomLevel} />
+            <CanvasReadOnlyBanner state={readOnlyState} />
             <RoomBreadcrumb tabId={tabId} />
           </div>
         </Panel>
         <CanvasDiagnostics
           visibility={lod.visibility}
           readOnlyState={readOnlyState}
-          zoomLevel={zoomLevel}
           effectiveMode={lod.effectiveMode}
           policySource={lod.policySource}
           profileId={lod.profileId}
@@ -421,21 +443,21 @@ export default memo(function GraphCanvas({
           <Background
             id={tabId}
             variant={'lines' as BackgroundVariant}
-            gap={[grid.width, grid.height]}
+            gap={backgroundGap}
             // 节点边框与格线「完美重合」的前提：格线中心必须落在格点上。
             // xyflow 的 lines pattern 把线画在 tile 中心 (scaledGap/2)，而 offset=0 时
             // scaledOffset 会走 `offset*zoom || 1 + scaledGap/2` 的兜底，把线推到
             // pattern.x - 1（屏幕像素），格线因此恒比格点（=节点边界）偏 1px。
             // 传 gap/2 让 scaledOffset = scaledGap/2，线正好回到 tile 起点 = 格点；
             // 与 zoom 无关，格子尺寸变化时跟着 gap 一起变。
-            offset={[grid.width / 2, grid.height / 2]}
+            offset={backgroundOffset}
             lineWidth={CANVAS_GRID_LINE_WIDTH}
             color="var(--color-canvas-grid)"
           />
         )}
       </ReactFlow>
       {/* 左下角瞬时缩放比例：不是 Panel、不常驻可见，缩放停止后自动淡出。 */}
-      <CanvasZoomIndicator zoomLevel={zoomLevel} />
+      <CanvasZoomIndicator />
     </div>
   )
 })

@@ -124,6 +124,9 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   // 普通节点常驻标题；带节点正文的文档节点默认只展示文档内容（像流程图一样），
   // 标题由选中后的浮动工具条按节点显式开启，配置随 nodeStyle 一起落盘。
   const showNodeTitle = !hasNodeBody || data.nodeStyle?.showNodeTitle === true
+  // 标题栏三段的主轴：历史数据无此字段，一律按横版渲染（外观逐像素不变）。
+  // 不做任何按宽高比 / 可用宽度的自动判定，方向只由用户在浮动工具条显式指定。
+  const titleLayout: 'horizontal' | 'vertical' = data.nodeStyle?.titleLayout === 'vertical' ? 'vertical' : 'horizontal'
   
   const cardPath = useMemo(() => {
     const parent = typeof data.parent === 'string' ? data.parent : ''
@@ -327,6 +330,11 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     await graph.updateNodeStyle(id, { showNodeTitle: !showNodeTitle })
   }, [graph, id, showNodeTitle])
 
+  const toggleTitleLayout = useCallback(async () => {
+    // 同一条写链路：updateNodeStyle → 白名单 → applyNodeStylePatch → saveLater。
+    await graph.updateNodeStyle(id, { titleLayout: titleLayout === 'vertical' ? 'horizontal' : 'vertical' })
+  }, [graph, id, titleLayout])
+
   const updateHeaderBackgroundColor = useCallback(async (value: string) => {
     await graph.updateNodeStyle(id, { headerBackgroundColor: value })
   }, [graph, id])
@@ -386,6 +394,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       grid,
       hasNodeBody,
       showNodeTitle,
+      titleLayout,
       nodeBadgeSize,
       cardPath,
       showQuickToolbar: showQuickToolbarForNode && !titleEditing && !isFormatPainterActive && !isConnecting && !canvasReadOnly,
@@ -401,6 +410,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       cancelTitleEdit,
       startTitleEdit,
       toggleNodeTitle,
+      toggleTitleLayout,
       updateHeaderBackgroundColor,
       updateHeaderColor,
       resetHeaderColor,
@@ -416,7 +426,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
           e.stopPropagation()
           
           // apply format painter style
-          const { headerBackgroundColor, headerFontSize, headerFontWeight, headerFontStyle, headerColor, borderColor, borderWidth, borderRadius } = uiStore.formatPainterStyle
+          const { headerBackgroundColor, headerFontSize, headerFontWeight, headerFontStyle, headerColor, borderColor, borderWidth, borderRadius, titleLayout: painterTitleLayout } = uiStore.formatPainterStyle
           const patch: KnowledgeNodeStyle = {}
           if (headerBackgroundColor !== undefined) patch.headerBackgroundColor = headerBackgroundColor
           if (headerFontSize !== undefined) patch.headerFontSize = headerFontSize
@@ -426,6 +436,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
           if (borderColor !== undefined) patch.borderColor = borderColor
           if (borderWidth !== undefined) patch.borderWidth = borderWidth
           if (borderRadius !== undefined) patch.borderRadius = borderRadius
+          // 排布方向随其它标题样式一起被格式刷复制（写入白名单已放行）。
+          if (painterTitleLayout !== undefined) patch.titleLayout = painterTitleLayout
 
           if (Object.keys(patch).length > 0) {
             void graph.updateNodeStyle(id, patch)

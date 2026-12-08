@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../../core/storage'
 import { topoDocumentIdFromPath, topoDocumentPath, buildDocumentTree } from '../types/documentTypes'
-import { isPanelDocumentType, TOPO_PANEL_DOCUMENT_TYPES } from '../../../core/topoDocumentTypes'
+import { isImportableDocumentType, isPanelDocumentType, TOPO_PANEL_DOCUMENT_TYPES, type TopoImportableDocumentType } from '../../../core/topoDocumentTypes'
 import { useGraphStore, useGraphStoreApi } from '../../../stores/graphStore'
 import { scrollChildIntoView } from '../SmartDocumentEditor/smartDocumentUtils'
 import { useConfirmStore } from '../../../shared/ui/ConfirmModal/confirmStore'
@@ -38,6 +38,8 @@ export interface UseDocumentSidebarModelProps {
   isBusy?: boolean
   onSelectDocument: (documentPath: string) => void
   onCreateTopoDocument: (type: TopoDocumentType, name: string, parentId?: string | null) => void
+  /** 右键「导入」子菜单：parentId 为落位父文档，null 表示根部。 */
+  onImportDocuments?: (type: TopoImportableDocumentType, parentId?: string | null) => void
   onExportTopoDocument: (documentPath: string) => void
   onRenameDocument: (documentPath: string, name: string) => void
   onDeleteDocument: (documentPath: string) => void
@@ -63,6 +65,7 @@ export function useDocumentSidebarModel({
   isBusy,
   onSelectDocument,
   onCreateTopoDocument,
+  onImportDocuments,
   onExportTopoDocument,
   onRenameDocument,
   onDeleteDocument,
@@ -396,6 +399,12 @@ export function useDocumentSidebarModel({
       onExportTopoDocument(topoDocumentPath(targetId))
     } else if (action === 'move-to-node' && targetId) {
       if (onMoveDocumentToCard) onMoveDocumentToCard(targetId)
+    } else if (action.startsWith('import:')) {
+      const importType = action.slice('import:'.length)
+      if (!isImportableDocumentType(importType) || !onImportDocuments) return
+      // 导入为子文档时先把父节点展开：导入是异步的，等列表刷新后新子项才可见。
+      if (targetId) updateExpandedNodes(prev => new Set(prev).add(targetId))
+      onImportDocuments(importType, targetId || null)
     } else if (action.startsWith('create:')) {
       const createType = action.slice('create:'.length) as TopoDocumentType
       if (!isPanelDocumentType(createType)) return
@@ -413,7 +422,7 @@ export function useDocumentSidebarModel({
         updateExpandedNodes(prev => new Set(prev).add(targetId))
       }
     }
-  }, [contextMenu, onDeleteDocument, onExportTopoDocument, onMoveDocumentToCard, nodeId, startRename, updateExpandedNodes])
+  }, [contextMenu, onDeleteDocument, onExportTopoDocument, onMoveDocumentToCard, onImportDocuments, nodeId, startRename, updateExpandedNodes])
 
   const openIconPicker = useCallback((targetId: string, x: number, y: number) => {
     if (isBusy || !onUpdateDocumentMeta) return

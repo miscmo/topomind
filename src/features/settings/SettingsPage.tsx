@@ -110,7 +110,7 @@ export default memo(function SettingsPage() {
           <div className={ROW}>
             <div>
               <div className={LABEL}>入口位置</div>
-              <div className={DESC}>打开任意知识库 → 左侧竖排页面按钮 → 节点结构下方的「画布设置」</div>
+              <div className={DESC}>打开任意知识库 → 左侧竖排页面按钮 → 「画布设置」</div>
             </div>
             <span className={tmUI(TM_UI.hint, 'shrink-0')}>画布页左栏</span>
           </div>

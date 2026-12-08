@@ -168,7 +168,7 @@ export const PERFORMANCE_METRIC_SPECS: readonly PerformanceMetricSpec[] = [
   {
     id: PERFORMANCE_METRICS.canvasQuery, label: '画布查询与定位', shortLabel: '定位',
     category: 'canvas', thresholdMs: 300, sampleRate: 1, minIntervalMs: 100,
-    description: '画布内搜索、节点树展开、点击结果定位到镜头稳定的耗时，动作看 params.operation',
+    description: '画布内搜索、点击结果定位到镜头稳定的耗时，动作看 params.operation',
   },
   {
     id: PERFORMANCE_METRICS.canvasLod, label: 'LOD 可见集合重算', shortLabel: 'LOD',
@@ -198,14 +198,12 @@ export const CANVAS_OPERATIONS = {
   metaFlush: 'meta_flush',
   search: 'search',
   locate: 'locate',
-  treeExpand: 'tree_expand',
   lodRecompute: 'lod_recompute',
   edgeDelete: 'edge_delete',
   anchorAdjust: 'anchor_adjust',
   batchStyle: 'batch_style',
   mirror: 'mirror',
   subtreeSelect: 'subtree_select',
-  treeOrder: 'tree_order',
   /** React Flow 的 select change：单击/Shift 点选，一次派发一条样本 */
   select: 'select',
   /** Shift 拖框：每帧选中集合变化都会派发一次，是多选卡顿的关键基线 */
@@ -228,14 +226,12 @@ export const CANVAS_OPERATION_THRESHOLDS: Record<CanvasOperationId, number> = {
   meta_flush: 500,
   search: 120,
   locate: 300,
-  tree_expand: 400,
   lod_recompute: 120,
   edge_delete: 150,
   anchor_adjust: 150,
   batch_style: 200,
   mirror: 250,
   subtree_select: 150,
-  tree_order: 150,
   select: 30,
   box_select: 50,
 }
@@ -253,14 +249,12 @@ export const CANVAS_OPERATION_LABELS: Record<CanvasOperationId, string> = {
   meta_flush: '写盘',
   search: '画布搜索',
   locate: '搜索定位',
-  tree_expand: '节点树展开',
   lod_recompute: 'LOD 重算',
   edge_delete: '删除连线',
   anchor_adjust: '调整锚点',
   batch_style: '批量样式',
   mirror: '水平镜像',
   subtree_select: '选中子树',
-  tree_order: '树排序',
   select: '选中节点',
   box_select: '框选节点',
 }
@@ -284,7 +278,7 @@ export function canvasOperationThreshold(operation: string): number | null {
  * 统计层无需知道「阈值是怎么来的」，存量样本与回归夹具也不受影响。
  */
 export const SCALE_ADJUSTED_OPERATIONS: readonly CanvasOperationId[] = [
-  'delete_batch', 'search', 'tree_expand', 'batch_style', 'subtree_select',
+  'delete_batch', 'search', 'batch_style', 'subtree_select',
 ]
 
 export function thresholdForScale(base: number, nodeCount: number, operation?: string): number {

@@ -4,11 +4,13 @@ export function createDocumentService(deps) {
     createTopoDocument,
     deleteTopoDocument,
     exportTopoDocument,
+    importLocalDocuments,
     listTopoDocuments,
     listTrashTopoDocuments,
     moveTopoDocument,
     moveTopoDocumentToCard,
     openTopoDocumentFolder,
+    readImportedDocument,
     readTopoDocument,
     renameTopoDocument,
     updateTopoDocumentMeta,
@@ -24,6 +26,14 @@ export function createDocumentService(deps) {
 
     createTopoDocument(rootDir, cardPath, input) {
       return createTopoDocument(rootDir, cardPath, input);
+    },
+
+    importLocalDocuments(rootDir, cardPath, input) {
+      return importLocalDocuments(rootDir, cardPath, input);
+    },
+
+    readImportedDocument(rootDir, cardPath, documentId) {
+      return readImportedDocument(rootDir, cardPath, documentId);
     },
 
     readTopoDocument(rootDir, cardPath, documentId) {

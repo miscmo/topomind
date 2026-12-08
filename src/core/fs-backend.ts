@@ -5,7 +5,7 @@
 import { logger } from './logger'
 import type { ElectronAPI } from '../types/electron-api'
 import type { EdgeRelation, EdgeWeight, GraphNodeKind, ContainerRef } from '../types'
-import type { TopoDocumentCreateInput, TopoDocumentExportPayload, TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentRepairResult, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './storage/service'
+import type { TopoDocumentCreateInput, TopoDocumentExportPayload, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentRepairResult, ImportedDocumentView, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './storage/service'
 import type { TopoDocumentType } from './topoDocumentTypes'
 import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../domain/graph/linkedDocuments'
 
@@ -58,7 +58,7 @@ export interface FSBGraphMeta {
     style?: unknown
     /** 关联到别处已有文档，写盘时由 convertGraphToFSB 的 map 本体带入 */
     linkedDocuments?: LinkedDocumentRef[]
-    /** 左侧节点树同级顺序，写盘时由 convertGraphToFSB 的 map 本体带入 */
+    /** 落盘同级顺序字段，写盘时由 convertGraphToFSB 的 map 本体带入 */
     treeOrder?: number
   }> | undefined
   edges?: Array<{
@@ -191,6 +191,8 @@ export interface FSB {
   writeGraphMeta: (rootDir: string, roomPath: string, meta: FSBGraphMeta) => Promise<unknown>
   listTopoDocuments: (rootDir: string, cardPath: string) => Promise<TopoDocumentManifestItem[]>
   createTopoDocument: (rootDir: string, cardPath: string, input: TopoDocumentCreateInput) => Promise<TopoDocumentManifestItem>
+  importLocalDocuments: (rootDir: string, cardPath: string, input: TopoDocumentImportInput) => Promise<TopoDocumentManifestItem[]>
+  readImportedDocument: (rootDir: string, cardPath: string, documentId: string) => Promise<ImportedDocumentView>
   readTopoDocument: (rootDir: string, cardPath: string, documentId: string) => Promise<unknown>
   writeTopoDocument: (rootDir: string, cardPath: string, documentId: string, content: unknown) => Promise<void>
   renameTopoDocument: (rootDir: string, cardPath: string, documentId: string, title: string) => Promise<TopoDocumentManifestItem>
@@ -267,6 +269,10 @@ const FSBImpl: FSB = {
     _call('fs:listTopoDocuments', rootDir, cardPath) as Promise<TopoDocumentManifestItem[]>,
   createTopoDocument: (rootDir, cardPath, input) =>
     _call('fs:createTopoDocument', rootDir, cardPath, input) as Promise<TopoDocumentManifestItem>,
+  importLocalDocuments: (rootDir, cardPath, input) =>
+    _call('fs:importLocalDocuments', rootDir, cardPath, input) as Promise<TopoDocumentManifestItem[]>,
+  readImportedDocument: (rootDir, cardPath, documentId) =>
+    _call('fs:readImportedDocument', rootDir, cardPath, documentId) as Promise<ImportedDocumentView>,
   readTopoDocument: (rootDir, cardPath, documentId) =>
     _call('fs:readTopoDocument', rootDir, cardPath, documentId),
   writeTopoDocument: (rootDir, cardPath, documentId, content) =>

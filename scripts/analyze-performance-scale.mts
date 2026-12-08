@@ -184,7 +184,6 @@ const SYNTHETIC_GROWTH: Record<string, number> = {
   meta_flush: 0.85,
   search: 0.8,
   batch_style: 0.7,
-  tree_expand: 0.55,
   lod_recompute: 0.3,   // 增长慢于阈值 → 大图应判「过松」
 }
 const SYNTHETIC_INTERACTIVE = ['create', 'drag'] // 固定阈值，耗时不随规模变化

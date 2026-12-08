@@ -61,8 +61,12 @@ function setupWorkDir() {
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
   fs.mkdirSync(KB_DIR, { recursive: true })
   fs.writeFileSync(GRAPH_FILE, JSON.stringify({
-    // 4 列 × 3 行 = 120 × 72（缺省格子 30 × 24），夹具本身就是整格节点。
-    children: { [NODE_ID]: { name: '正文节点', kind: 'knowledge', x: 0, y: 0, width: 120, height: 72 } },
+    // 4 列 × 10 行 = 120 × 240（缺省格子 30 × 24），竖长节点，贴近真实使用场景。
+    // 带多表情，用来断言竖版里「多个装饰沿主轴竖排」与宽松/紧张策略。
+    children: { [NODE_ID]: {
+      name: '正文节点', kind: 'knowledge', x: 0, y: 0, width: 120, height: 240,
+      emojis: ['🧭', '⭐', '🚀'],
+    } },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
   // 空 manifest：节点没有任何文档，强制走「新建主文档」分支而非复用分支。
@@ -209,7 +213,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
     // 文档列表侧栏产品默认折叠；本用例要断言「节点正文」徽标，夹具里显式展开。
     localStorage.setItem('topomind_detail_sidebar_collapsed', 'false')
   }, WORKDIR)
@@ -267,6 +270,163 @@ async function main() {
     check('普通节点（无正文）可直接拖动', plainDragged && !!plainBefore && plainBefore !== plainAfter,
       JSON.stringify({ plainBefore, plainAfter, plainProbe }))
     await dragNodeBy(page, NODE_ID, -110, -70)
+
+    // --- 标题栏横竖排布（titleLayout）：只由浮动工具条手动指定，历史数据缺省横版 ---
+    // 这一段放在「添加节点正文」之前，测的是只有 header 的普通节点：无高度钳制、h-full。
+    const layoutCenter = await page.evaluate((id) => {
+      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      if (!n) return null
+      const r = n.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, NODE_ID)
+    if (layoutCenter) await page.mouse.click(layoutCenter.x, layoutCenter.y)
+    const layoutToggleReady = await waitFor(page, () =>
+      !!document.querySelector('[data-tm-node-layout-toggle]'), 8000)
+    const readLayout = () => page.evaluate(() => {
+      const root = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-card-anchor]')
+      const title = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]')
+      return {
+        layout: root?.getAttribute('data-tm-node-layout') ?? '',
+        direction: title ? getComputedStyle(title).flexDirection : '',
+      }
+    })
+    // 三段布局的真实几何：用来断言文本居中、多表情/多徽章沿主轴排、装饰段可伸缩。
+    const readTitleGeometry = () => page.evaluate(() => {
+      const q = (sel) => document.querySelector(`.react-flow__node[data-id="body-node"] ${sel}`)
+      const rect = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 }
+      }
+      const group = q('[data-tm-node-title-group]')
+      const leading = q('[data-tm-node-title-leading]')
+      const trailing = q('[data-tm-node-title-trailing]')
+      const emojis = q('[data-tm-node-title-emojis]')
+      return {
+        group: rect(group), label: rect(q('[data-tm-node-title-label]')),
+        emojiDirection: emojis ? getComputedStyle(emojis).flexDirection : '',
+        emojiRects: emojis ? [...emojis.children].map(rect) : [],
+        leadingDirection: leading ? getComputedStyle(leading).flexDirection : '',
+        leadingFlex: leading ? { grow: getComputedStyle(leading).flexGrow, basis: getComputedStyle(leading).flexBasis } : null,
+        trailingDirection: trailing ? getComputedStyle(trailing).flexDirection : '',
+        trailingFlex: trailing ? { grow: getComputedStyle(trailing).flexGrow, basis: getComputedStyle(trailing).flexBasis } : null,
+        trailingRects: trailing ? [...trailing.children].map(rect) : [],
+      }
+    })
+    const horizontalBaseline = await readLayout()
+    check('历史节点缺省横版，标题栏主轴为 row',
+      layoutToggleReady && horizontalBaseline.layout === 'horizontal'
+        && horizontalBaseline.direction === 'row',
+      JSON.stringify({ layoutToggleReady, horizontalBaseline }))
+
+    const hGeo = await readTitleGeometry()
+    check('横版：多个表情横排、两侧装饰段可等分余量、标题水平居中',
+      hGeo.emojiDirection === 'row' && hGeo.leadingDirection === 'row'
+        && hGeo.trailingDirection === 'row' && hGeo.emojiRects.length === 3
+        && hGeo.emojiRects.every(r => Math.abs(r.y - hGeo.emojiRects[0].y) < 2)
+        && hGeo.leadingFlex?.grow === '1' && hGeo.trailingFlex?.grow === '1'
+        && hGeo.group && hGeo.label
+        && Math.abs(hGeo.label.cx - hGeo.group.cx) < hGeo.group.w * 0.3,
+      JSON.stringify(hGeo))
+
+    // 零多余留白：宽度的每一像素都必须交给文字或装饰，不能被 gap / 预留位偷走。
+    // 用超长临时文本把标题段压到可用宽度上限，再核算宽度账（同步恢复原文）。
+    const spaceProbe = await page.evaluate(() => {
+      const q = (sel) => document.querySelector(`.react-flow__node[data-id="body-node"] ${sel}`)
+      const group = q('[data-tm-node-title-group]')
+      const label = q('[data-tm-node-title-label]')
+      const leading = q('[data-tm-node-title-leading]')
+      const trailing = q('[data-tm-node-title-trailing]')
+      if (!group || !label || !leading || !trailing) return null
+      const original = label.textContent
+      label.textContent = '标题宽度压力测试'.repeat(16)
+      const cs = getComputedStyle(group)
+      const w = (el) => el.getBoundingClientRect().width
+      const out = {
+        padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight),
+        colGap: parseFloat(cs.columnGap), rowGap: parseFloat(cs.rowGap),
+        groupW: w(group), labelW: w(label), leadingW: w(leading), trailingW: w(trailing),
+      }
+      label.textContent = original
+      return out
+    })
+    const wasted = spaceProbe && spaceProbe.groupW - spaceProbe.padL - spaceProbe.padR
+      - spaceProbe.labelW - spaceProbe.leadingW - spaceProbe.trailingW
+    check('标题栏零多余留白：仅 2px 内边距、无段间 gap，宽度全给文字与装饰',
+      !!spaceProbe && spaceProbe.padL <= 2 && spaceProbe.padR <= 2
+        && spaceProbe.colGap === 0 && spaceProbe.rowGap === 0
+        && Math.abs(wasted) < 2,
+      JSON.stringify({ spaceProbe, wasted }))
+
+    await page.evaluate(() => document.querySelector('[data-tm-node-layout-toggle]')?.click())
+    const verticalDom = await waitFor(page, () => {
+      const root = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-card-anchor]')
+      const title = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]')
+      return root?.getAttribute('data-tm-node-layout') === 'vertical'
+        && !!title && getComputedStyle(title).flexDirection === 'column'
+    }, 8000)
+    const verticalDisk = await waitForGraph(() =>
+      readGraph().children[NODE_ID]?.style?.titleLayout === 'vertical')
+    check('切换竖版后主轴为 column 且配置落盘', verticalDom && verticalDisk,
+      JSON.stringify({ verticalDom, verticalDisk }))
+
+    const vGeo = await readTitleGeometry()
+    const emojiStacked = vGeo.emojiRects.length === 3
+      && vGeo.emojiRects.every((r, i) => i === 0 || r.y > vGeo.emojiRects[i - 1].y + 1)
+      && vGeo.emojiRects.every(r => Math.abs(r.x - vGeo.emojiRects[0].x) < 2)
+    // 夹具此刻还没有任何文档，「徽章段」可能为空；此时只断言容器主轴与
+    // 多个表情的真实堆叠，容器方向为 column 即可保证多个徽章同样竖排。
+    check('竖版：多个表情竖直堆叠，两侧装饰段主轴同为 column（多徽章同规则）',
+      vGeo.emojiDirection === 'column' && emojiStacked
+        && vGeo.leadingDirection === 'column' && vGeo.trailingDirection === 'column',
+      JSON.stringify({ emojiStacked, trailingCount: vGeo.trailingRects.length, vGeo }))
+    check('竖版：文本上下居中（标题段中心贴合标题栏中心）',
+      !!vGeo.group && !!vGeo.label
+        && Math.abs(vGeo.label.cy - vGeo.group.cy) < vGeo.group.h * 0.25,
+      JSON.stringify({ groupCy: vGeo.group?.cy, labelCy: vGeo.label?.cy, groupH: vGeo.group?.h }))
+    const zeroBasis = (v) => v === '0px' || v === '0%' || v === '0'
+    check('宽松/紧张策略由两侧等分弹性段承担（纯 flex，无 JS 测量）',
+      vGeo.leadingFlex?.grow === '1' && vGeo.trailingFlex?.grow === '1'
+        && zeroBasis(vGeo.leadingFlex?.basis) && zeroBasis(vGeo.trailingFlex?.basis),
+      JSON.stringify({ leading: vGeo.leadingFlex, trailing: vGeo.trailingFlex }))
+    // 夹具此刻徽章段为空，直接往真实容器塞两个探针元素，量它们的排布方向。
+    // 下一次 enterWorkspace 会 reload，探针自然消失，不影响后续断言。
+    const badgeProbe = await page.evaluate(() => {
+      const trailing = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title-trailing]')
+      if (!trailing) return null
+      const make = (text) => {
+        const d = document.createElement('div')
+        d.textContent = text
+        d.style.cssText = 'width:14px;height:14px;font-size:9px;display:flex;align-items:center;justify-content:center;'
+        trailing.appendChild(d)
+        return d.getBoundingClientRect()
+      }
+      const a = make('1')
+      const b = make('2')
+      return { dy: b.y - a.y, dx: Math.abs(b.x - a.x) }
+    })
+    check('竖版：多个徽章在真实徽章段里竖直堆叠（不再并列横排）',
+      !!badgeProbe && badgeProbe.dy > 5 && badgeProbe.dx < 2, JSON.stringify(badgeProbe))
+
+    check('reload 后重新进入工作空间', await enterWorkspace(page))
+    const layoutAfterReload = await readLayout()
+    check('reload 后竖版不丢（读盘白名单放行 titleLayout）',
+      layoutAfterReload.layout === 'vertical' && layoutAfterReload.direction === 'column',
+      JSON.stringify(layoutAfterReload))
+
+    // 还原横版，避免污染后续「文档节点默认只显示正文」等断言。
+    const restoreCenter = await page.evaluate((id) => {
+      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      if (!n) return null
+      const r = n.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, NODE_ID)
+    if (restoreCenter) await page.mouse.click(restoreCenter.x, restoreCenter.y)
+    await waitFor(page, () => !!document.querySelector('[data-tm-node-layout-toggle]'), 8000)
+    await page.evaluate(() => document.querySelector('[data-tm-node-layout-toggle]')?.click())
+    const restored = await waitForGraph(() =>
+      readGraph().children[NODE_ID]?.style?.titleLayout === 'horizontal')
+    check('可切回横版并落盘', restored)
 
     await openNodeMenu(page)
     const labels = await page.evaluate(() =>

@@ -1,5 +1,5 @@
 import { memo, useState, useRef, useEffect } from 'react'
-import { Bold, Italic, ChevronDown, Type, PaintBucket, PaintRoller, Heading1, Baseline, RotateCcw } from 'lucide-react'
+import { Bold, Italic, ChevronDown, Type, PaintBucket, PaintRoller, Heading1, Baseline, RotateCcw, ArrowLeftRight, ArrowUpDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { EDGE_COLOR_PRESETS, STYLE_CONFIG_DEFAULTS } from '@/domain/style/styleDefaults'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
@@ -15,7 +15,10 @@ interface QuickNodeToolbarProps {
   /** 只有带节点正文的文档节点才需要「显示标题」这一项 */
   hasNodeBody: boolean
   showNodeTitle: boolean
+  /** 标题栏三段的主轴；只由用户在这里手动指定，不做任何自动判定 */
+  titleLayout: 'horizontal' | 'vertical'
   onToggleNodeTitle: () => void
+  onToggleTitleLayout: () => void
   onBackgroundColorChange: (value: string) => void
   onFontColorChange: (value: string) => void
   onFontColorReset: () => void
@@ -38,7 +41,9 @@ function QuickNodeToolbar({
   isFormatPainterActive,
   hasNodeBody,
   showNodeTitle,
+  titleLayout,
   onToggleNodeTitle,
+  onToggleTitleLayout,
   onBackgroundColorChange,
   onFontColorChange,
   onFontColorReset,
@@ -284,6 +289,27 @@ function QuickNodeToolbar({
         title={isFormatPainterActive ? "取消格式刷 (Esc)" : "格式刷"}
       >
         <PaintRoller className="h-4 w-4" strokeWidth={isFormatPainterActive ? 2.5 : 2} />
+      </button>
+
+      <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
+
+      <button
+        type="button"
+        data-tm-node-layout-toggle=""
+        data-tm-node-layout={titleLayout}
+        aria-label="切换标题栏排布方向"
+        className={cn(
+          "flex h-7 w-7 items-center justify-center rounded-xl transition-all duration-200",
+          titleLayout === 'vertical'
+            ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] shadow-sm"
+            : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
+        )}
+        onClick={onToggleTitleLayout}
+        title={titleLayout === 'vertical' ? '当前竖向排布 · 点击切换为横向' : '当前横向排布 · 点击切换为竖向'}
+      >
+        {titleLayout === 'vertical'
+          ? <ArrowUpDown className="h-4 w-4" strokeWidth={2} />
+          : <ArrowLeftRight className="h-4 w-4" strokeWidth={2} />}
       </button>
 
       {hasNodeBody && (

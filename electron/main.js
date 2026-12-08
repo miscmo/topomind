@@ -236,6 +236,9 @@ function isAllowedLocalFilePath(workDir, targetPath) {
   const parts = relativePath.split(nodePath.sep).filter(Boolean);
   const attachIndex = parts.indexOf('_attach');
   if (attachIndex >= 0 && attachIndex < parts.length - 1) return true;
+  // 导入型文档载荷：<card>/_docs/_files/<file>。与 assets 同级、同样只放行
+  // 直接子目录中的单个文件；tree.json / 引用 JSON / 文档正文都不在暴露面内。
+  if (isImportedPayloadParts(parts)) return true;
   // 容器媒体资源（CardSpec 组件、图片容器）：<card>/_docs/assets/<file>。
   // 只放行 _docs 的直接 assets 子目录里的单个文件，绝不通读 tree.json / 文档正文，
   // 也不允许 assets/ 下的子目录，保持 local-file 协议的最小暴露面。
@@ -243,6 +246,33 @@ function isAllowedLocalFilePath(workDir, targetPath) {
   return docsIndex >= 0
     && parts[docsIndex + 1] === 'assets'
     && docsIndex + 2 === parts.length - 1;
+}
+
+/** 工作目录相对路径段是否命中 `<card>/_docs/_files/<file>`。 */
+function isImportedPayloadParts(parts) {
+  const docsIndex = parts.indexOf('_docs');
+  return docsIndex >= 0
+    && parts[docsIndex + 1] === '_files'
+    && docsIndex + 2 === parts.length - 1;
+}
+
+/** 载荷文件的 Content-Type；HTML 故意不带 charset，让文档自己的 <meta charset> 生效。 */
+function importedPayloadMimeType(filePath) {
+  const ext = nodePath.extname(filePath).toLowerCase();
+  if (ext === '.html' || ext === '.htm') return 'text/html';
+  const map = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.css': 'text/css',
+    '.js': 'text/javascript',
+    '.json': 'application/json',
+  };
+  return map[ext] || 'application/octet-stream';
 }
 
 function isTrustedAppUrl(rawUrl) {
@@ -417,6 +447,15 @@ function registerIPC() {
   });
   ipcMain.handle('fs:createTopoDocument', function(e, rootDir, cardPath, input) {
     return fileService.createTopoDocument(requireActiveWorkDir(rootDir), cardPath, input);
+  });
+  // 本地文档导入：主进程自己弹文件选择框并复制字节，渲染层只拿新清单项，
+  // 正文与源文件绝对路径都不经过 IPC。取消选择返回空数组。
+  ipcMain.handle('fs:importLocalDocuments', function(e, rootDir, cardPath, input) {
+    return fileService.importLocalDocuments(requireActiveWorkDir(rootDir), cardPath, input);
+  });
+  // 只读阅读器取 local-file:// URL 与少量元数据（不含正文）。
+  ipcMain.handle('fs:readImportedDocument', function(e, rootDir, cardPath, documentId) {
+    return fileService.readImportedDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
   });
   ipcMain.handle('fs:moveTopoDocument', function(e, rootDir, cardPath, documentId, newParentId, newSortOrder) {
     return fileService.moveTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, newParentId, newSortOrder);
@@ -1220,6 +1259,19 @@ function createWindow() {
       void openExternalSafely(target);
     }
   });
+  // 导入型 HTML 阅读器是 iframe：sandbox 已禁掉顶层导航与弹窗，但 iframe 内部的
+  // <a> / location.href / 表单提交仍会把外部页面塞进阅读区。这里只拦截「来自
+  // local-file://.../_docs/_files/ 的 frame」对外链 http(s) 的导航，改用系统浏览器打开。
+  // 远程 <img>/<script>/<link>/fetch 属于子资源请求，不触发本事件，照常联网加载。
+  win.webContents.on('will-frame-navigate', function(event, details) {
+    if (details.isMainFrame) return;
+    var target = sanitizeExternalUrl(details.url);
+    if (!target) return;
+    var frameUrl = details.frame && details.frame.url ? String(details.frame.url) : '';
+    if (!/^local-file:\/\//i.test(frameUrl) || frameUrl.indexOf('/_docs/_files/') < 0) return;
+    event.preventDefault();
+    void openExternalSafely(target);
+  });
   win.once('ready-to-show', function() {
     if (win && !win.isDestroyed()) {
       win.show();
@@ -1474,6 +1526,17 @@ app.whenReady().then(function() {
       const currentWorkDir = LogService.getCurrentWorkDir();
       if (currentWorkDir && isAllowedLocalFilePath(currentWorkDir, filePath)) {
         try {
+          // 导入型文档载荷走显式 Content-Type：net.fetch(file:) 的 mime 不稳定，
+          // HTML 若带 charset=utf-8 会覆盖 GBK 文档的 <meta charset>，且未来 PDF
+          // 需要 application/pdf 才能被 iframe/PDF viewer 正确识别。
+          const relativeParts = nodePath.relative(nodePath.resolve(currentWorkDir), nodePath.resolve(filePath))
+            .split(nodePath.sep).filter(Boolean);
+          if (isImportedPayloadParts(relativeParts)) {
+            return new Response(nodeFs.readFileSync(filePath), {
+              status: 200,
+              headers: { 'content-type': importedPayloadMimeType(filePath) },
+            });
+          }
           const res = await net.fetch(pathToFileURL(filePath).href);
           return res;
         } catch (fetchErr) {

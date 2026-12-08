@@ -160,7 +160,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
     }
     const onPointerDown = (event: PointerEvent) => {
       // 只补 focusout 覆盖不到的场景：焦点在右栏里，用户点了不可聚焦的画布区域。
-      // 点标题栏 / 导航 / 节点树 / 浮层都不算「回到工作对象」，不能顺手收掉右栏。
+      // 点标题栏 / 导航 / 左栏 / 浮层都不算「回到工作对象」，不能顺手收掉右栏。
       if (!hadFocusRef.current || pinned || maximized) return
       if (event.target instanceof Node && container.contains(event.target)) return
       if (isOverlayTarget(event.target)) return

@@ -51,6 +51,7 @@ export type EventId =
   | "ui.view"
   | "ui.tab"
   | "document.create"
+  | "document.import"
   | "document.save"
   | "document.save_failed"
   | "document.rename"
@@ -159,6 +160,7 @@ export const EVENT_IDS: readonly EventId[] = [
   "ui.view",
   "ui.tab",
   "document.create",
+  "document.import",
   "document.save",
   "document.save_failed",
   "document.rename",
@@ -269,6 +271,7 @@ export const EVENT_LABELS: Record<EventId, string> = {
   "ui.view": "视图操作",
   "ui.tab": "标签页切换",
   "document.create": "创建文档",
+  "document.import": "导入文档",
   "document.save": "保存文档",
   "document.save_failed": "保存文档失败",
   "document.rename": "重命名文档",
@@ -378,6 +381,7 @@ export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
   "ui.view": "user",
   "ui.tab": "user",
   "document.create": "user",
+  "document.import": "user",
   "document.save": "user",
   "document.save_failed": "error",
   "document.rename": "user",
@@ -488,6 +492,7 @@ export const EVENT_RETENTION_DAYS_BY_ID: Record<EventId, number> = {
   "ui.view": 30,
   "ui.tab": 30,
   "document.create": 30,
+  "document.import": 30,
   "document.save": 30,
   "document.save_failed": 90,
   "document.rename": 30,

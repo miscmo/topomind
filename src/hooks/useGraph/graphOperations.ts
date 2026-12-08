@@ -9,7 +9,6 @@ import { PERFORMANCE_METRICS, startPerformanceSpan } from '../../core/performanc
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import { readCanvasScale } from './canvasPerformanceContext'
 import { buildMetaFromNodesEdges } from './graphBuilder'
-import { buildNodeTreeOperations } from './nodeTreeOperations'
 import { buildGridOperations } from './gridOperations'
 import { buildNodeCrudOperations } from './nodeCrudOperations'
 import { buildEdgeOperations } from './edgeOperations'
@@ -179,14 +178,6 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     storeApi,
   })
 
-  // ===== 左侧节点树拖动排序（写闸门在 useGraph 统一包住） =====
-
-  const nodeTreeOps = buildNodeTreeOperations({
-    getActiveGraphSession,
-    saveLater,
-    storeApi,
-  })
-
   return {
     // Node CRUD
     ...nodeCrudOps,
@@ -200,8 +191,6 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     ...selectionMirrorOps,
     // Select whole subtree(s) rooted at the selected nodes
     ...selectionSubtreeOps,
-    // 左侧节点树排序（只写 data.treeOrder）
-    ...nodeTreeOps,
     // 房间格子尺寸
     ...gridOps,
     updateNodeEmojis: nodeCrudOps.updateNodeEmojis,

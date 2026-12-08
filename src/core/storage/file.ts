@@ -1,6 +1,6 @@
 import { FSB } from '../fs-backend'
 import type { FSBDocumentCandidate, UnifiedTreeLevel, FSBRoomNodeTarget, FSBNodeMoveOptions } from '../fs-backend'
-import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './service'
+import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './service'
 import type { CardInfo, GraphMeta } from '../../domain/graph/model'
 import type { EdgeRelation, EdgeWeight, EdgeArrowShape, EdgeArrowPosition, KnowledgeNodeStyle, EdgeAnchor, GraphNodeKind, ContainerRef } from '../../types'
 import { normalizeContainerRef } from '../../domain/graph/containerRef'
@@ -28,7 +28,7 @@ interface FSBGraphChild {
   emojis?: string[]
   /** 关联到别处已有文档；docId 为全库主键 */
   linkedDocuments?: LinkedDocumentRef[]
-  /** 左侧节点树同级顺序；只影响列表排列 */
+  /** 落盘同级顺序字段 */
   treeOrder?: number
   /** 节点正文文档（全库 docId）；必须写在双向 map 本体里，否则重开丢失 */
   primaryDocumentId?: string
@@ -388,6 +388,14 @@ export function createFileStorageBackend(getRootDir: () => string | null): Stora
 
     createTopoDocument: async (cardPath: string, input: TopoDocumentCreateInput): Promise<TopoDocumentManifestItem> => {
       return FSB.createTopoDocument(requireRootDir(), cardPath, input)
+    },
+
+    importLocalDocuments: async (cardPath: string, input: TopoDocumentImportInput): Promise<TopoDocumentManifestItem[]> => {
+      return FSB.importLocalDocuments(requireRootDir(), cardPath, input)
+    },
+
+    readImportedDocument: async (cardPath: string, documentId: string): Promise<ImportedDocumentView> => {
+      return FSB.readImportedDocument(requireRootDir(), cardPath, documentId)
     },
 
     readTopoDocument: async (cardPath: string, documentId: string): Promise<unknown> => {

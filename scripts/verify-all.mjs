@@ -21,6 +21,7 @@ const STEPS = [
   ['npm', ['run', 'verify:contracts']],
   ['npm', ['run', 'verify:ai:sessions']],
   ['npm', ['run', 'verify:document:session:flush']],
+  ['npm', ['run', 'verify:html:import']],
   ['npm', ['run', 'verify:lod:hotpath']],
   ['npm', ['run', 'verify:plugins']],
   ['npm', ['run', 'verify:logging']],

@@ -10,9 +10,9 @@ import type { GraphMeta } from '../../domain/graph/model'
 import { SaveCoordinator } from '../../domain/persistence/saveCoordinator'
 import { normalizeGraphMeta } from '../../domain/graph/normalizeGraphMeta'
 import { normalizeLinkedDocuments } from '../../domain/graph/linkedDocuments'
-import { isTopoDocumentType, type TopoDocumentType } from '../topoDocumentTypes'
+import { isImportableDocumentType, isTopoDocumentType, type TopoDocumentType } from '../topoDocumentTypes'
 import { normalizeConfig } from './normalizeConfig'
-import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentMetaPatch, VaultConfig } from './types'
+import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, VaultConfig } from './types'
 export type {
   AttachmentItem,
   AttachmentStorageBackend,
@@ -24,6 +24,8 @@ export type {
   StorageBackend,
   TopoDocumentCreateInput,
   TopoDocumentExportPayload,
+  TopoDocumentImportInput,
+  ImportedDocumentView,
   TopoDocumentManifest,
   TopoDocumentManifestItem,
   TopoDocumentMetaPatch,
@@ -191,7 +193,17 @@ export function createStore(backend: StorageBackend) {
     async createTopoDocument(cardPath: string, input: TopoDocumentCreateInput) {
       const safeTitle = ensureValidName(input?.title, '文档名称')
       const type = ensureValidTopoDocumentType(input?.type)
+      // 双重写保护之一（渲染层）：导入型文档只能由 importLocalDocuments 产生，
+      // 走「新建」接口会写出一份没有载荷的空引用卡片。
+      if (isImportableDocumentType(type)) throw new Error('导入型文档请通过「导入」入口添加')
       try { return await backend.createTopoDocument(cardPath, { type, title: safeTitle, parentId: input?.parentId || null }) } catch (e) { logger.catch('Store.createTopoDocument', `创建多类型文档失败: ${cardPath}/${safeTitle}`, e); throw e }
+    },
+    async importLocalDocuments(cardPath: string, input: TopoDocumentImportInput): Promise<TopoDocumentManifestItem[]> {
+      if (!isImportableDocumentType(input?.type)) throw new Error(`不支持的导入文档类型: ${String(input?.type || '')}`)
+      try { return await backend.importLocalDocuments(cardPath, { type: input.type, parentId: input.parentId || null }) } catch (e) { logger.catch('Store.importLocalDocuments', `导入本地文档失败: ${cardPath}`, e); throw e }
+    },
+    async readImportedDocument(cardPath: string, documentId: string): Promise<ImportedDocumentView> {
+      try { return await backend.readImportedDocument(cardPath, documentId) } catch (e) { logger.catch('Store.readImportedDocument', `读取导入文档视图失败: ${cardPath}/${documentId}`, e); throw e }
     },
     async readTopoDocument(cardPath: string, documentId: string) {
       try { return await backend.readTopoDocument(cardPath, documentId) } catch (e) { logger.catch('Store.readTopoDocument', `读取多类型文档失败: ${cardPath}/${documentId}`, e); throw e }

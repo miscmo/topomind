@@ -21,6 +21,7 @@ import {
   type LodVisibility,
 } from '../../../../domain/graph/lod'
 import type { CanvasReadOnlyState } from '../../../../domain/graph/canvasReadOnly'
+import { useCanvasZoom } from '../model/canvasZoomRuntime'
 import {
   type ConcreteGraphProfileId,
   type GraphProfileId,
@@ -29,7 +30,6 @@ import {
 interface CanvasDiagnosticsProps {
   visibility: LodVisibility
   readOnlyState: CanvasReadOnlyState
-  zoomLevel: number
   effectiveMode: LodMode
   policySource: 'user' | 'profile'
   profileId: GraphProfileId
@@ -39,19 +39,20 @@ interface CanvasDiagnosticsProps {
 export default function CanvasDiagnostics({
   visibility,
   readOnlyState,
-  zoomLevel,
   effectiveMode,
   policySource,
   profileId,
   effectiveProfileId,
 }: CanvasDiagnosticsProps) {
+  // 隐藏宿主只需这一个高频读数；画布主体不再因镜头变化重渲染。
+  const zoomLevel = useCanvasZoom()
   const compactZoom = isCompactZoom(zoomLevel)
   const stepSensitivity = zoomStepSensitivityForGraph(
     visibility.totalNodeCount,
     visibility.treeMaxDepth,
   )
 
-  // top-left Panel 仍保留：它是 GUI 阶段 AB「左栏展开/折叠让位」的几何锚点，
+  // top-left Panel 仍保留：它是 GUI「左栏展开/折叠让位」的几何锚点，
   // 但内容全隐藏，画布上不再有任何状态抽屉、分区、按钮或文字。
   return (
     <Panel position="top-left" className="!m-3">

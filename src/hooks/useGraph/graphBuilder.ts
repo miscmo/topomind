@@ -104,7 +104,7 @@ export function buildMetaFromNodesEdges(
       emojis: node.data.emojis,
       // 关联文档必须随节点一起写回 _graph.json；只放在 node.data 里会在刷新后丢失。
       linkedDocuments: normalizeLinkedDocuments(node.data.linkedDocuments),
-      // 节点树排序同样随节点一起写回；只放在列表状态里会在刷新后丢失。
+      // 顺序字段同样随节点一起写回；只放在运行时状态里会在刷新后丢失。
       treeOrder: normalizeTreeOrder(node.data.treeOrder),
       // 节点正文文档指针必须随节点写回 _graph.json；只放在 node.data 里刷新后会丢。
       primaryDocumentId: node.data.primaryDocumentId,
@@ -303,28 +303,6 @@ export function clearNodeStyles(nodes: KnowledgeNode[], nodeIds: string[]): Know
     changed = true
     const { nodeStyle: _nodeStyle, ...nextData } = node.data
     return { ...node, data: nextData }
-  })
-  return changed ? next : null
-}
-
-/**
- * 左侧节点树拖动排序：一次遍历写完同一父下所有兄弟的 treeOrder，
- * 未变更节点保持引用；无变化返回 null（连一次 setNodes 都不发）。
- * 只改 data.treeOrder，position / 尺寸 / data 其余字段一律不动，画布布局零影响。
- */
-export function applyTreeOrderPatch(
-  nodes: KnowledgeNode[],
-  updates: ReadonlyArray<{ id: string; treeOrder: number }>,
-): KnowledgeNode[] | null {
-  if (updates.length === 0) return null
-  const nextOrder = new Map(updates.map((item) => [item.id, normalizeTreeOrder(item.treeOrder)]))
-  let changed = false
-  const next = nodes.map((node) => {
-    if (!nextOrder.has(node.id)) return node
-    const value = nextOrder.get(node.id)
-    if (node.data.treeOrder === value) return node
-    changed = true
-    return { ...node, data: { ...node.data, treeOrder: value } }
   })
   return changed ? next : null
 }

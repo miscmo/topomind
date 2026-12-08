@@ -1,8 +1,12 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
-import { FilePlus, Download, PenLine, Trash2, ChevronRight, Smile, Palette, FolderInput } from 'lucide-react'
+import { ChevronRight, Download, FilePlus, FileUp, PenLine, Trash2, Smile, Palette, FolderInput } from 'lucide-react'
 import type { DocumentContextMenuState } from '../model/useDocumentSidebarModel'
 import { getTopoDocumentTypeDefinition, getPanelDocumentTypes } from '../services/documentTypeRegistry'
+import { getImportableDocumentDefinitions } from '../services/documentImportRegistry'
+
+/** 两个子菜单共用同一份浮层类名：避免重复登记 z-[1200] 这类存量视觉值。 */
+const SUBMENU_CLASS = 'absolute left-[calc(100%-4px)] top-[-6px] min-w-[160px] p-1.5 bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] z-[1200] backdrop-blur-xl tm-popover-enter'
 
 interface DocumentContextMenuProps {
   contextMenu: DocumentContextMenuState | null
@@ -26,7 +30,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
   if (!contextMenu) return null
 
   const adjustedX = Math.max(0, Math.min(contextMenu.x, window.innerWidth - 180))
-  const adjustedY = Math.max(0, Math.min(contextMenu.y, window.innerHeight - 200))
+  const adjustedY = Math.max(0, Math.min(contextMenu.y, window.innerHeight - 240))
 
   return createPortal(
     <div
@@ -53,7 +57,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
           </span>
         </button>
         {activeSubmenu === 'create' && (
-          <div className="absolute left-[calc(100%-4px)] top-[-6px] min-w-[160px] p-1.5 bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] z-[1200] backdrop-blur-xl tm-popover-enter">
+          <div className={SUBMENU_CLASS}>
             {getPanelDocumentTypes().map((type) => {
               const definition = getTopoDocumentTypeDefinition(type)
               return (
@@ -69,6 +73,44 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
                 </button>
               )
             })}
+          </div>
+        )}
+      </div>
+      {/* 「导入」子菜单由注册表生成：以后加 PDF 只加一条 definition，菜单结构不用改。 */}
+      <div
+        className="relative"
+        onMouseEnter={() => onMouseEnterSubmenu('import')}
+        onMouseLeave={onMouseLeaveSubmenu}
+      >
+        <button
+          type="button"
+          className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none text-[var(--color-text-primary)] ${activeSubmenu === 'import' ? 'bg-[var(--color-hover-bg)]' : 'bg-transparent'}`}
+        >
+          <span className="flex items-center justify-center text-[var(--color-text-muted)]">
+            <FileUp className="w-4 h-4" />
+          </span>
+          <span className="flex-1">导入</span>
+          <span className="flex items-center justify-center text-[var(--color-text-muted)]">
+            <ChevronRight className="w-4 h-4" />
+          </span>
+        </button>
+        {activeSubmenu === 'import' && (
+          <div className={SUBMENU_CLASS}>
+            {getImportableDocumentDefinitions().map((definition) => (
+              <button
+                key={definition.type}
+                type="button"
+                data-tm-doc-import-item={definition.type}
+                className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+                onClick={() => onAction(`import:${definition.type}`)}
+                disabled={isBusy}
+              >
+                <span className="flex items-center justify-center text-[var(--color-text-muted)]">
+                  {getTopoDocumentTypeDefinition(definition.type).icon}
+                </span>
+                {definition.label}
+              </button>
+            ))}
           </div>
         )}
       </div>

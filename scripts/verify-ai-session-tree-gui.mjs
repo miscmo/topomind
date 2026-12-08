@@ -207,7 +207,11 @@ async function enterWorkspace(page) {
 async function openAgentPanel(page) {
   if (!await ensureCanvas(page)) return false
   if (await page.evaluate(() => !!document.querySelector('[data-tm-ai-agent-panel]'))) return true
-  await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="agent"]')?.click())
+  await page.evaluate(() => {
+    // 默认页已改为 AI Agent：点当前激活 tab 会折叠，先确认目标页是否已展开。
+    if (document.querySelector('[data-tm-node-tree-panel]')?.getAttribute('data-tm-left-dock-active-panel') === 'agent') return
+    document.querySelector('[data-tm-left-dock-tab="agent"]')?.click()
+  })
   return waitFor(page, () => !!document.querySelector('[data-tm-ai-agent-panel]'), 10000)
 }
 

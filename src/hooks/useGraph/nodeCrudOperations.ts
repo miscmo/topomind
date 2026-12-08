@@ -61,6 +61,7 @@ function normalizeNodeStylePatch(style: NodeStylePatch): NodeStylePatch {
   if (Number.isFinite(style.borderRadius)) next.borderRadius = clampNumber(style.borderRadius as number, NODE_STYLE_NUMBER_LIMITS.borderRadius.min, NODE_STYLE_NUMBER_LIMITS.borderRadius.max)
   // updateNodeStyle 的入参也是白名单：不放行会让浮动工具条的开关改不动内存。
   if (typeof style.showNodeTitle === 'boolean') next.showNodeTitle = style.showNodeTitle
+  if (style.titleLayout === 'horizontal' || style.titleLayout === 'vertical') next.titleLayout = style.titleLayout
   return next
 }
 

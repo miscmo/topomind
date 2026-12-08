@@ -231,7 +231,7 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
         style={{ borderRadius: 0 } as CSSProperties}
       >
         {/* 【2026-11-23】容器节点默认不渲染 28px 标题栏，整块区域只放内容预览：
-            节点名由外层 title / aria-label 与节点树承载，全屏编辑态由
+            节点名由外层 title / aria-label 承载，全屏编辑态由
             data-tm-container-active 暴露（GUI 回归与无障碍仍可识别），
             不再吃掉流程图的可视高度。 */}
         <div className="relative h-full w-full">

@@ -8,6 +8,8 @@ export {
   type TopoDocumentManifestItem,
   type TopoDocumentManifest,
   type TopoDocumentCreateInput,
+  type TopoDocumentImportInput,
+  type ImportedDocumentView,
   type TopoDocumentMetaPatch,
   type TopoDocumentRepairResult,
   type TopoDocumentExportPayload,

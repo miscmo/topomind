@@ -139,15 +139,19 @@ async function enterWorkspace(page, width = 280) {
 
 async function openDockTab(page, id) {
   if (!await ensureCanvas(page)) return false
-  await page.evaluate((tab) => document.querySelector(`[data-tm-left-dock-tab="${tab}"]`)?.click(), id)
+  await page.evaluate((tab) => {
+    // 默认页已改为 AI Agent：点当前激活 tab 会折叠，先确认目标页是否已展开。
+    if (document.querySelector('[data-tm-node-tree-panel]')?.getAttribute('data-tm-left-dock-active-panel') === tab) return
+    document.querySelector(`[data-tm-left-dock-tab="${tab}"]`)?.click()
+  }, id)
   return waitFor(page, () => !!document.querySelector('[data-tm-node-tree-panel]'), 8000)
 }
 
 /**
  * 读取左栏「新标题栏」的形态。
- * 三页 DOM 深度不同：节点结构页的工具行是外壳直接子元素，另外两页先包一层
- * flex 内容容器（画布设置页还多一层滚动区 + section）。按高度向下找到第一条
- * ≤48px 的行，避免把整个内容容器误当成标题行。
+ * 两页 DOM 深度不同，各页第一行先包一层 flex 内容容器（画布设置页还多一层
+ * 滚动区 + section）。按高度向下找到第一条 ≤48px 的行，避免把整个内容容器
+ * 误当成标题行。
  */
 async function firstRowMetrics(page) {
   return page.evaluate(() => {
@@ -176,9 +180,6 @@ async function firstRowMetrics(page) {
       collapseRight: collapse ? Math.round(collapse.getBoundingClientRect().right) : -1,
       maxRight,
       buttons: rects.map((r) => r.label),
-      hasSearch: !!row.querySelector('[data-tm-node-tree-search]'),
-      hasExpandAll: !!row.querySelector('[data-tm-node-tree-expand-all]'),
-      hasCollapseAll: !!row.querySelector('[data-tm-node-tree-collapse-all]'),
       overflow: root.scrollWidth - root.clientWidth,
     }
   })
@@ -194,7 +195,7 @@ async function main() {
   try {
     check('进入工作空间并渲染节点', await enterWorkspace(page))
 
-    for (const id of ['agent', 'tree', 'canvasSettings']) {
+    for (const id of ['agent', 'canvasSettings']) {
       const opened = await openDockTab(page, id)
       const m = opened ? await firstRowMetrics(page) : null
       check(`打开左栏「${id}」页`, opened, JSON.stringify(m?.rowText))
@@ -205,11 +206,6 @@ async function main() {
         && m.collapseRight > 0 && m.rowHeight <= 48,
         JSON.stringify({ rowHeight: m?.rowHeight, collapseCount: m?.collapseCount, collapseRight: m?.collapseRight, maxRight: m?.maxRight, buttons: m?.buttons }))
       check(`「${id}」页无横向溢出`, !!m && m.overflow <= 2, JSON.stringify(m?.overflow))
-      if (id === 'tree') {
-        check('节点结构页展开/收起按钮已下移到搜索行',
-          !!m && m.hasSearch && m.hasExpandAll && m.hasCollapseAll,
-          JSON.stringify({ hasSearch: m?.hasSearch, hasExpandAll: m?.hasExpandAll, hasCollapseAll: m?.hasCollapseAll }))
-      }
     }
 
     // 左栏折叠按钮真的写 collapsed：面板整体消失，再点竖 tab 能回来。
@@ -220,9 +216,9 @@ async function main() {
     const reopened = await openDockTab(page, 'agent')
     check('再点 NavRail 竖 tab 可重新展开左栏', reopened)
 
-    // 240 窄栏：三页第一行都不能把面板撑出横向滚动。
+    // 240 窄栏：两页第一行都不能把面板撑出横向滚动。
     check('240 窄栏重载成功', await enterWorkspace(page, 240))
-    for (const id of ['agent', 'tree', 'canvasSettings']) {
+    for (const id of ['agent', 'canvasSettings']) {
       const opened = await openDockTab(page, id)
       const m = opened ? await firstRowMetrics(page) : null
       check(`240 窄栏「${id}」页无横向溢出且折叠按钮仍可见`,

@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useReactFlow, type Viewport, type NodeChange, type Node, type Edge } from '@xyflow/react'
 import { getRoomGrid, useGraphUiStore } from '../../../../stores/graphUiStore'
 import { useRightPanelStore } from '../../../../stores/rightPanelStore'
@@ -31,6 +31,7 @@ import {
 import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
+import { publishCanvasZoom } from './canvasZoomRuntime'
 
 export interface UseGraphCanvasModelProps {
   tabId: string
@@ -71,8 +72,8 @@ export function useGraphCanvasModel({
   const roomKey = roomPath || tabId
   const zoomMode = useGraphUiStore((s) => normalizeZoomMode(s.roomZoomModes[roomKey]))
 
-  // zoomLevel 是 raw 变换系数（缩略图算可见框用），显示百分比由 zoomScale 统一换算。
-  const [zoomLevel, setZoomLevel] = useState(ZOOM_REFERENCE)
+  // zoomLevel 不再是 React state：镜头每帧变化只写外部运行时通道，
+  // 展示比例的小组件各自订阅，画布主体在整个手势期间零重渲染。
   const zoomLevelRef = useRef(ZOOM_REFERENCE)
   // LOD 吃量化后的连续 zoom：滚轮每帧变，但只有跨 2% 显示比台阶才 setState。
   const [lodZoom, setLodZoom] = useState(() => quantizeLodZoom(ZOOM_REFERENCE))
@@ -251,7 +252,7 @@ export function useGraphCanvasModel({
     }
     if (Math.abs(zoomLevelRef.current - nextZoom) <= 0.001) return
     zoomLevelRef.current = nextZoom
-    setZoomLevel(nextZoom)
+    publishCanvasZoom(nextZoom)
   }, [])
 
   // 区分"缩放"和"平移"：只有缩放会让大批节点进出视口，需要降级渲染。
@@ -624,9 +625,6 @@ export function useGraphCanvasModel({
 
   const isFormatPainterActive = useGraphUiStore((s) => s.formatPainterStyle !== null)
   const isEdgeFormatPainterActive = useGraphUiStore((s) => s.edgeFormatPainterStyle !== null)
-  // 缩放时 zoom 每帧都在变，而 zoomLevel 只喂给缩略图（算可见框 + 显示百分比）。
-  // 用 deferred 值把缩略图的更新降级为可中断渲染，主画布不必等它画完。
-  const deferredZoomLevel = useDeferredValue(zoomLevel)
 
   const handleCanvasMouseEnter = useCallback((e: React.MouseEvent) => {
     setIsMouseOverCanvas(true)
@@ -695,7 +693,6 @@ export function useGraphCanvasModel({
       edges,
       storedViewport,
       renderViewport,
-      zoomLevel: deferredZoomLevel,
       lodZoom,
       lodTier,
       zoomMode,

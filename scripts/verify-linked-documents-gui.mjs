@@ -116,7 +116,7 @@ function setupWorkDir() {
   // 免得影响阶段 K 的 LOD 覆盖率与深度断言）。
   writeDocs('lod-root', [{ id: 'doc_lod_root', title: 'LOD 树根文档' }])
   writeDocs('lod-g1', [{ id: 'doc_lod_leaf', title: 'LOD 三级文档' }])
-  // 阶段 AB：让 node-a 同时是一个可进入的子房间。只加一份自己的 _graph.json，
+  // 让 node-a 同时是一个可进入的子房间。只加一份自己的 _graph.json，
   // 不改顶层节点数 / edges，阶段 K 的 LOD 覆盖率与深度断言不受影响。
   fs.writeFileSync(path.join(KB_DIR, 'node-a', '_graph.json'), JSON.stringify({
     children: { aa: { name: 'AA' }, ab: { name: 'AB' }, af: { name: 'AF' } },
@@ -203,14 +203,14 @@ async function setRightPanelCollapsed(page, want) {
 }
 
 /**
- * 左侧节点树是 absolute 浮层，默认展开会遮住画布左侧节点的真实点击。
- * 除阶段 AB（专门验证面板）外一律折叠；偏好写 localStorage，reload 后仍生效，
+ * 左侧 Dock 是 absolute 浮层，默认展开会遮住画布左侧节点的真实点击，
+ * 因此除读写控件的那一小段外一律折叠；偏好写 localStorage，reload 后仍生效，
  * 但脚本仍在每次重载后显式校正一次，避免复用到旧 profile 的展开态。
  *
  * 左栏只有一个开关：NavRail 的竖 tab（点当前激活页 = 折叠，折叠后再点 = 展开）。
  * 折叠态面板完全不渲染，所以「没有 [data-tm-node-tree-panel]」就是折叠态。
  */
-async function setNodeTreeCollapsed(page, want) {
+async function setLeftDockCollapsed(page, want) {
   // 竖 tab 挂在全局导航栏里，被隐藏时先恢复（产品里已有的开关，不是左栏新入口）。
   await page.evaluate(() => {
     const rail = document.querySelector('[data-tm-nav-rail-root]')
@@ -237,7 +237,7 @@ async function setNodeTreeCollapsed(page, want) {
 /**
  * 【2026-11-25】图型 / 永久层数 / LOD 模式 / 置顶等视图控件已迁入左栏「画布设置」页。
  * 左栏是 absolute 浮层，长时间展开会盖住画布左侧节点，因此只在读写控件的那一小段
- * 打开，用完立刻切回节点结构页并收起：activePanelId 不漂移，画布几何与其它阶段不变。
+ * 打开，用完立刻收起：activePanelId 不漂移，画布几何与其它阶段不变。
  */
 async function openCanvasSettings(page) {
   await page.evaluate(() => {
@@ -256,10 +256,8 @@ async function openCanvasSettings(page) {
 }
 
 async function closeCanvasSettings(page) {
-  // 先换页到节点结构（换页会自动展开），再按唯一开关收起。
-  await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="tree"]')?.click())
-  await waitFor(page, () => !!document.querySelector('[data-tm-left-dock-panel="tree"]'))
-  await setNodeTreeCollapsed(page, true)
+  // 直接按唯一开关收起：点当前激活页的竖 tab 即折叠，无需先切到别的页面。
+  await setLeftDockCollapsed(page, true)
 }
 
 async function withCanvasSettings(page, fn) {
@@ -356,8 +354,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    // Electron profile 固定复用，清掉上一轮留下的节点树展开态，保证「默认全部折叠」可测。
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
   }, WORKDIR)
   // 【阶段 W】reload 会重走一遍启动：setup 视图下 currentWorkDir 仍为 null，
   // 自动恢复是异步 IPC。常驻的全局弹窗若此时就加载统一树 root 层，logger 会打
@@ -386,7 +382,7 @@ async function enterWorkspace(page) {
   }, KB_NAME)
   const workspaceReady = await waitFor(page, () =>
     !!document.querySelector('.react-flow__node[data-id="node-a"]'), 10000)
-  await setNodeTreeCollapsed(page, true)
+  await setLeftDockCollapsed(page, true)
   return workspaceReady
 }
 
@@ -427,251 +423,9 @@ async function main() {
     check('隔离测试库构造完成', fs.existsSync(DOC_A) && fs.existsSync(DOC_B))
     check('进入工作空间并渲染两个节点', await enterWorkspace(page))
 
-    // ===== 阶段 AB：左侧节点树（浮层 / 结构 / 搜索 / 拖动排序 / 子房间按需加载） =====
-    await setNodeTreeCollapsed(page, false)
-    const panelAB = await page.evaluate(() => {
-      const el = document.querySelector('[data-tm-node-tree-panel]')
-      if (!el) return null
-      return {
-        collapsed: el.getAttribute('data-tm-node-tree-collapsed'),
-        total: Number(el.getAttribute('data-tm-node-tree-total') || '0'),
-        loadedRooms: Number(el.getAttribute('data-tm-node-tree-loaded-rooms') || '0'),
-        position: getComputedStyle(el).position,
-        background: getComputedStyle(el).backgroundColor,
-        expandedCount: Number(el.getAttribute('data-tm-node-tree-expanded-count') || '0'),
-        width: Number(el.getAttribute('data-tm-node-tree-width') || '0'),
-      }
-    })
-    const opaqueAB = (color) => !!color && color !== 'transparent'
-      && !/rgba\([^)]*,\s*0\s*\)$/.test(color)
-    check('【阶段 AB】absolute 浮层 / 背景不透明 / 默认不加载子房间',
-      panelAB?.collapsed === 'false' && panelAB?.position === 'absolute'
-      && panelAB?.total === 8 && panelAB?.loadedRooms === 0
-      && opaqueAB(panelAB?.background) && panelAB?.width === 280,
-      JSON.stringify(panelAB))
-
-    const readRowsAB = () => page.evaluate(() =>
-      [...document.querySelectorAll('[data-tm-node-tree-row]')].map((el) => ({
-        id: el.getAttribute('data-tm-node-tree-id') || '',
-        origin: el.getAttribute('data-tm-node-tree-origin') || '',
-        sortable: el.getAttribute('data-tm-node-tree-sortable'),
-        hasRoom: el.getAttribute('data-tm-node-tree-has-room'),
-        roomLoaded: el.getAttribute('data-tm-node-tree-room-loaded'),
-        hasChildren: el.getAttribute('data-tm-node-tree-has-children'),
-        expanded: el.getAttribute('data-tm-node-tree-expanded'),
-        lazy: el.getAttribute('data-tm-node-tree-lazy'),
-        depth: Number(el.getAttribute('data-tm-node-tree-depth') || '0'),
-      })))
-    let rowsAB = await readRowsAB()
-    const rowOfAB = (id) => rowsAB.find((row) => row.id === id)
-    check('【阶段 AB】默认全部折叠：只显示房间根第一层，子节点未入 DOM',
-      rowsAB[0]?.origin === 'room-root' && rowsAB[0]?.expanded === 'true'
-      && rowsAB.every((row) => row.depth <= 1)
-      && rowOfAB('lod-root')?.hasChildren === 'true'
-      && rowOfAB('lod-root')?.expanded === 'false'
-      && rowOfAB('lod-root')?.lazy === 'true'
-      && !rowOfAB('lod-c1') && !rowOfAB('lod-g1')
-      && panelAB?.expandedCount === 1,
-      JSON.stringify({ rows: rowsAB, expandedCount: panelAB?.expandedCount }))
-
-    // 逐层懒加载：只展开 lod-root，长出 c1/c2，三级 g1 仍不构造。
-    await page.evaluate(() => {
-      const row = [...document.querySelectorAll('[data-tm-node-tree-row]')]
-        .find((el) => el.getAttribute('data-tm-node-tree-id') === 'lod-root')
-      row?.querySelector('[data-tm-node-tree-chevron]')
-        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    })
-    rowsAB = await readRowsAB()
-    check('【阶段 AB】单层展开只长出直接子节点，更深一层仍懒加载',
-      !!rowOfAB('lod-c1') && !!rowOfAB('lod-c2') && !rowOfAB('lod-g1')
-      && rowOfAB('lod-root')?.expanded === 'true'
-      && rowOfAB('lod-c1')?.expanded === 'false',
-      JSON.stringify(rowsAB.slice(0, 8)))
-
-    // 结构与拖动断言需要完整视图：用面板自带的「展开全部」。
-    await page.evaluate(() => {
-      document.querySelector('[data-tm-node-tree-expand-all]')?.click()
-    })
-    await waitFor(page, () =>
-      !!document.querySelector('[data-tm-node-tree-row][data-tm-node-tree-id="lod-g1"]'), 6000)
-    rowsAB = await readRowsAB()
-    check('【阶段 AB】顶层是房间虚拟根，从属树按深度逐层展开',
-      rowsAB[0]?.origin === 'room-root'
-      && rowOfAB('lod-root')?.origin === 'subordinate'
-      && rowOfAB('lod-c1')?.depth === 2 && rowOfAB('lod-c2')?.depth === 2
-      && rowOfAB('lod-g1')?.depth === 3,
-      JSON.stringify(rowsAB.slice(0, 8)))
-    const freeIdsAB = rowsAB.filter((row) => row.origin === 'free').map((row) => row.id)
-    const tailIdsAB = rowsAB.slice(-4).map((row) => row.id)
-    check('【阶段 AB】游离节点恒在末尾、带标记且不可自定义排序',
-      freeIdsAB.length === 4
-      && freeIdsAB.every((id) => rowOfAB(id)?.sortable === 'false')
-      && freeIdsAB.every((id) => tailIdsAB.includes(id)),
-      JSON.stringify({ freeIdsAB, tailIdsAB }))
-    check('【阶段 AB】可进入房间的节点默认折叠（还没读子房间 meta）',
-      rowOfAB('node-a')?.hasRoom === 'true' && rowOfAB('node-a')?.roomLoaded === 'false',
-      JSON.stringify(rowOfAB('node-a')))
-
-    const canvasRectAB = () => page.evaluate(() => {
-      const r = document.querySelector('#graph-panel')?.getBoundingClientRect()
-      const s = document.querySelector('.react-flow__panel.top.left')?.getBoundingClientRect()
-      return {
-        rect: r ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } : null,
-        status: s ? { left: Math.round(s.left), width: Math.round(s.width) } : null,
-      }
-    })
-    // 左栏展开时状态抽屉通过 CSS 变量让位；折叠后回到原位。
-    await waitFor(page, () => {
-      const s = document.querySelector('.react-flow__panel.top.left')?.getBoundingClientRect()
-      return !!s && s.left >= 280
-    }, 6000)
-    const layoutOpenAB = await canvasRectAB()
-    await setNodeTreeCollapsed(page, true)
-    // 导航栏现在全局常驻（48px），折叠后 top-left 控件回到「rail 让位基线」，
-    // 不再是旧版的 12px 原点；位置本身仍由 CSS 变量驱动，画布几何不变。
-    await waitFor(page, () => {
-      const s = document.querySelector('.react-flow__panel.top.left')?.getBoundingClientRect()
-      return !!s && s.left >= 48 && s.left < 80
-    }, 6000)
-    const layoutFoldedAB = await canvasRectAB()
-    // 折叠态面板完全不渲染；唯一开关是全局导航栏里激活的竖 tab。
-    const foldedEntryAB = await page.evaluate(() => {
-      const tab = document.querySelector('[data-tm-left-dock-active="true"]')
-      return {
-        panelExists: !!document.querySelector('[data-tm-node-tree-panel]'),
-        tabVisible: !!tab && tab.getBoundingClientRect().width > 0,
-      }
-    })
-    check('【阶段 AB】折叠态不渲染面板，唯一开关是全局导航栏 tab',
-      !foldedEntryAB.panelExists && foldedEntryAB.tabVisible,
-      JSON.stringify(foldedEntryAB))
-
-    // 走真实用户路径：点同一个 tab 从折叠态重新展开。
-    await setNodeTreeCollapsed(page, false)
-    await waitFor(page, () => {
-      const s = document.querySelector('.react-flow__panel.top.left')?.getBoundingClientRect()
-      return !!s && s.left >= 280
-    }, 6000)
-    check('【阶段 AB】竖 tab 能从折叠态重新展开节点树',
-      await waitFor(page, () => document.querySelector('[data-tm-node-tree-panel]')
-        ?.getAttribute('data-tm-node-tree-collapsed') === 'false', 6000))
-    const layoutReopenAB = await canvasRectAB()
-    const rectOpenAB = layoutOpenAB.rect
-    const rectFoldedAB = layoutFoldedAB.rect
-    const rectReopenAB = layoutReopenAB.rect
-    check('【阶段 AB】展开/折叠对画布尺寸完全无感知',
-      !!rectOpenAB && JSON.stringify(rectOpenAB) === JSON.stringify(rectFoldedAB)
-      && JSON.stringify(rectOpenAB) === JSON.stringify(rectReopenAB),
-      JSON.stringify({ rectOpenAB, rectFoldedAB, rectReopenAB }))
-    check('【阶段 AB】面板展开时状态抽屉挤到右侧，折叠后回原位且宽度不变',
-      !!layoutOpenAB.status && layoutOpenAB.status.left >= 280
-      && !!layoutFoldedAB.status && layoutFoldedAB.status.left >= 48 && layoutFoldedAB.status.left < 80
-      && layoutReopenAB.status?.left === layoutOpenAB.status.left
-      && layoutOpenAB.status.width === layoutFoldedAB.status?.width,
-      JSON.stringify({ open: layoutOpenAB.status, folded: layoutFoldedAB.status, reopen: layoutReopenAB.status }))
-    rowsAB = await readRowsAB()
-
-    const typeSearchAB = (value) => page.evaluate((v) => {
-      const input = document.querySelector('[data-tm-node-tree-search]')
-      if (!input) return
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
-      setter?.call(input, v)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    }, value)
-    await typeSearchAB('LOD 三级')
-    check('【阶段 AB】搜索命中时切成平铺结果', await waitFor(page, () =>
-      [...document.querySelectorAll('[data-tm-node-tree-hit]')]
-        .some((el) => (el.getAttribute('data-tm-node-tree-key') || '').includes(':lod-g1')), 6000))
-    await typeSearchAB('')
-    check('【阶段 AB】清空搜索后恢复整棵树', await waitFor(page, () =>
-      !document.querySelector('[data-tm-node-tree-hit]')
-      && !!document.querySelector('[data-tm-node-tree-row]'), 6000))
-
-    const roomChevronAB = await page.evaluate(() => {
-      const row = [...document.querySelectorAll('[data-tm-node-tree-row]')]
-        .find((el) => el.getAttribute('data-tm-node-tree-id') === 'node-a')
-      const btn = row?.querySelector('[data-tm-node-tree-chevron]')
-      if (!btn) return false
-      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-      return true
-    })
-    check('【阶段 AB】点击房间箭头才按需加载子房间', roomChevronAB
-      && await waitFor(page, () => Number(document.querySelector('[data-tm-node-tree-panel]')
-        ?.getAttribute('data-tm-node-tree-loaded-rooms') || '0') >= 1, 8000))
-    // 子房间刚加载，其节点默认折叠（懒加载）；再点「展开全部」才能验房间子层级。
-    await page.evaluate(() => {
-      document.querySelector('[data-tm-node-tree-expand-all]')?.click()
-    })
-    await waitFor(page, () =>
-      !!document.querySelector('[data-tm-node-tree-row][data-tm-node-tree-id="ab"]'), 6000)
-    rowsAB = await readRowsAB()
-    const nodeAIndexAB = rowsAB.findIndex((row) => row.id === 'node-a')
-    check('【阶段 AB】房间子节点默认第一、AA 的子节点挂 AA 下、房间游离在末尾',
-      rowsAB[nodeAIndexAB + 1]?.id === 'aa'
-      && rowsAB[nodeAIndexAB + 1]?.origin === 'room-child'
-      && rowsAB[nodeAIndexAB + 2]?.id === 'ab'
-      && rowsAB[nodeAIndexAB + 2]?.sortable === 'false'
-      && rowsAB[nodeAIndexAB + 3]?.id === 'af'
-      && rowsAB[nodeAIndexAB + 3]?.origin === 'free',
-      JSON.stringify(rowsAB.slice(nodeAIndexAB, nodeAIndexAB + 5)))
-
-    const coordsBeforeAB = readGraph().children || {}
-    await page.evaluate(() => {
-      const dt = new DataTransfer()
-      const rows = [...document.querySelectorAll('[data-tm-node-tree-row]')]
-      const src = rows.find((el) => el.getAttribute('data-tm-node-tree-id') === 'lod-c1')
-      const dst = rows.find((el) => el.getAttribute('data-tm-node-tree-id') === 'lod-c2')
-      if (!src || !dst) return
-      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }))
-      dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
-      dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
-      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
-    })
-    let orderWrittenAB = false
-    for (let i = 0; i < 30 && !orderWrittenAB; i += 1) {
-      const children = readGraph().children || {}
-      orderWrittenAB = children['lod-c2']?.treeOrder === 0 && children['lod-c1']?.treeOrder === 1
-      if (!orderWrittenAB) await sleep(150)
-    }
-    check('【阶段 AB】同父拖动排序写入 treeOrder 并后台落盘', orderWrittenAB,
-      JSON.stringify({ c1: readGraph().children?.['lod-c1'], c2: readGraph().children?.['lod-c2'] }))
-    const coordsAfterAB = readGraph().children || {}
-    check('【阶段 AB】排序只写 treeOrder，绝不改画布坐标',
-      coordsBeforeAB['lod-c1']?.x === coordsAfterAB['lod-c1']?.x
-      && coordsBeforeAB['lod-c1']?.y === coordsAfterAB['lod-c1']?.y
-      && coordsBeforeAB['lod-c2']?.x === coordsAfterAB['lod-c2']?.x
-      && coordsBeforeAB['lod-c2']?.y === coordsAfterAB['lod-c2']?.y,
-      JSON.stringify({ before: [coordsBeforeAB['lod-c1'], coordsBeforeAB['lod-c2']],
-        after: [coordsAfterAB['lod-c1'], coordsAfterAB['lod-c2']] }))
-    // 展开态记忆：折叠 lod-root → 收起/重开面板 → 仍折叠，且已按房间写进 localStorage。
-    await page.evaluate(() => {
-      const row = [...document.querySelectorAll('[data-tm-node-tree-row]')]
-        .find((el) => el.getAttribute('data-tm-node-tree-id') === 'lod-root')
-      row?.querySelector('[data-tm-node-tree-chevron]')
-        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    })
-    await setNodeTreeCollapsed(page, true)
-    await setNodeTreeCollapsed(page, false)
-    const persistedAB = await page.evaluate(() => {
-      let keys = []
-      try { keys = Object.values(JSON.parse(localStorage.getItem('topomind_node_tree_expanded_v2') || '{}')).flat() } catch { /* 忽略脏值 */ }
-      return {
-        expanded: [...document.querySelectorAll('[data-tm-node-tree-row]')]
-          .find((el) => el.getAttribute('data-tm-node-tree-id') === 'lod-root')
-          ?.getAttribute('data-tm-node-tree-expanded'),
-        rootKey: document.querySelector('[data-tm-node-tree-panel]')
-          ?.getAttribute('data-tm-node-tree-root-key') || '',
-        keys: keys.map(String),
-      }
-    })
-    check('【阶段 AB】展开状态按房间记忆（重开面板仍保留并写入 localStorage）',
-      persistedAB.expanded === 'false'
-      && persistedAB.keys.includes(persistedAB.rootKey)
-      && !persistedAB.keys.some((key) => key.endsWith(':lod-root')),
-      JSON.stringify(persistedAB))
-
+    // 【2026-12-08】节点结构页已下线，原「阶段 AB」整组 GUI 断言随之删除。
     // 后续阶段要真实点击画布左侧节点，左栏保持折叠（画布无感知，尺寸已验证不变）。
-    await setNodeTreeCollapsed(page, true)
+    await setLeftDockCollapsed(page, true)
 
     // ===== 阶段 Z：双击关联连线编辑自定义关系名（轻量浮层贴在双击处） =====
     // 直接在 lod-e4 的 SVG 组上派发 dblclick，避开视口/LOD 命中误差；验浮层锚点、
@@ -1642,7 +1396,7 @@ async function main() {
       if (!labelToggleWritten) await sleep(200)
     }
     check('关系标签显隐开关写进工作区 _config.json', labelToggleWritten)
-    // 用完立刻切回节点结构页并收起左栏，避免 absolute 浮层盖住后续 LOD 阶段的画布节点。
+    // 用完立刻收起左栏，避免 absolute 浮层盖住后续 LOD 阶段的画布节点。
     await closeCanvasSettings(page)
 
     // ===== 阶段 K / N（2026-12-06 重写）：单一普通缩放模式 =====
@@ -2632,7 +2386,7 @@ async function main() {
       JSON.stringify({ items: trashItemsY.slice(0, 4), labels: trashMetaY.map((m) => m.label) }))
 
     // ===== 阶段 Z：块编辑菜单缩进 / 对齐平铺为一级按钮（不再进二级菜单） =====
-    await setNodeTreeCollapsed(page, true)
+    await setLeftDockCollapsed(page, true)
     await setRightPanelCollapsed(page, true)
     // 右栏现在只由文档图标显式展开，单击节点不再触发。
     const iconClickedZ = await page.evaluate(() => {
@@ -2850,7 +2604,7 @@ async function main() {
     }, KB_NAME)
     const workspaceReadyAD = await waitFor(page, () =>
       !!document.querySelector('.react-flow__node[data-id="node-a"]'), 12000)
-    await setNodeTreeCollapsed(page, true)
+    await setLeftDockCollapsed(page, true)
     // 点文档图标显式展开右栏并打开本节点文档
     await page.evaluate(() => {
       const icon = document.querySelector('.react-flow__node[data-id="node-a"] [data-tm-doc-icon]')

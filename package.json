@@ -65,6 +65,8 @@
     "verify:ai:session:tree:lane": "node scripts/verify-ai-session-tree-lane.mjs",
     "verify:ai:session:tree:gui": "node scripts/verify-ai-session-tree-gui.mjs",
     "verify:document:session:flush": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-document-session-flush.mts",
+    "verify:html:import": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-html-import.mts",
+    "verify:html:import:gui": "node scripts/verify-html-import-gui.mjs",
     "verify:lod:hotpath": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-lod-hotpath.mts",
     "verify:ai:sessions:gui": "node scripts/verify-ai-sessions-gui.mjs",
     "verify:ai:settings:window:gui": "node scripts/verify-ai-settings-window-gui.mjs",

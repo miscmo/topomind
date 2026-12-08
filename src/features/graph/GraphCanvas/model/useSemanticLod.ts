@@ -286,13 +286,27 @@ export function useSemanticLod(options: UseSemanticLodOptions) {
     [fadeState.edgeOut, fadeState.edgeIn],
   )
 
+  /**
+   * 【LOD 恒 off 的零成本短路】单一普通缩放模式下 lodModeForZoomMode() 恒 'off'，
+   * 可见集合永远为空。旧链路仍会在每个 store 更新（拖动 / 选中 / 尺寸测量每帧）
+   * 对全部 nodes + edges 各跑一趟 applyLod*：逐节点查 Set、查 fade 样式键、
+   * 维持一个 slice 缓冲，2000 节点 / 4000 边规模下是纯浪费的 O(N+E) 分配与遍历。
+   * 完全没有 hidden / fade 时直接复用 store 原数组，引用也保持不变 —— React Flow
+   * 的受控 nodes/edges props 因此不会在这些帧里变化。
+   */
+  const lodInert = effectiveLodMode === 'off'
+    && visibility.hiddenNodeIds.size === 0
+    && visibility.hiddenEdgeIds.size === 0
+    && nodeFade.out.size === 0 && nodeFade.in.size === 0
+    && edgeFade.out.size === 0 && edgeFade.in.size === 0
+
   const visibleNodes = useMemo(
-    () => applyLodNodeHidden(nodes, visibility, nodeFade),
-    [nodes, visibility, nodeFade],
+    () => lodInert ? nodes : applyLodNodeHidden(nodes, visibility, nodeFade),
+    [nodes, visibility, nodeFade, lodInert],
   )
   const visibleEdges = useMemo(
-    () => applyLodEdgeHidden(edges, visibility, edgeFade),
-    [edges, visibility, edgeFade],
+    () => lodInert ? edges : applyLodEdgeHidden(edges, visibility, edgeFade),
+    [edges, visibility, edgeFade, lodInert],
   )
 
   // 剪枝只在用户点击置顶时做，避免拖动时每帧构造有效 id 集合。

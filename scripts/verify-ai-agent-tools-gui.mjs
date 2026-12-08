@@ -641,7 +641,6 @@ async function enterWorkspace(page) {
   await page.evaluate((dir) => {
     localStorage.setItem('topomind_last_workspace', dir)
     localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
-    localStorage.removeItem('topomind_node_tree_expanded_v2')
     localStorage.removeItem('topomind_left_dock_width_v1')
     localStorage.removeItem('topomind:ai-reasoning-mode')
     localStorage.removeItem('topomind:ai-reasoning-protocol')
@@ -677,7 +676,11 @@ async function openAgentPanel(page) {
   // DockTab 是 toggle：面板已激活时再点一次会把它收起。设置页返回画布时
   // agent 面板本来就还开着，这里必须先判存在，避免把已打开的面板点关。
   if (await page.evaluate(() => !!document.querySelector('[data-tm-ai-agent-panel]'))) return true
-  await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="agent"]')?.click())
+  await page.evaluate(() => {
+    // 默认页已改为 AI Agent：点当前激活 tab 会折叠，先确认目标页是否已展开。
+    if (document.querySelector('[data-tm-node-tree-panel]')?.getAttribute('data-tm-left-dock-active-panel') === 'agent') return
+    document.querySelector('[data-tm-left-dock-tab="agent"]')?.click()
+  })
   return waitFor(page, () => !!document.querySelector('[data-tm-ai-agent-panel]'), 10000)
 }
 

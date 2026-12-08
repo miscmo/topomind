@@ -128,7 +128,7 @@ a[href]:focus-visible,
    所以任何写在这一层的 accent outline 都会变成「点一下输入框就多一个主题色矩形框」，
    且 !important 让组件里的 outline-none 完全压不住。2026-11-26 曾把 2px/offset 2px
    收敛成 1px/offset 0 并只豁免 .tm-* 契约控件，但没走契约的裸输入框（画布节点搜索、
-   节点结构搜索、双击重命名、各类对话框搜索等）仍画着那圈框，看起来像在定位输入框。
+   双击重命名、各类对话框搜索等）仍画着那圈框，看起来像在定位输入框。
 
    收敛口径：**焦点反馈的唯一真源是边框色**。
    1) 契约控件由 controls.css 的 .tm-input:focus / .tm-select:focus /
@@ -207,7 +207,7 @@ select:focus-visible {
   pointer-events: none !important;
 }
 
-/* 【左侧节点树让位 2026-11-13】左栏是 absolute 浮层，展开时会盖住画布左上角的
+/* 【左栏让位 2026-11-13】左栏是 absolute 浮层，展开时会盖住画布左上角的
    状态抽屉。用户要求状态抽屉「挤压到面板右侧」：这里只改 top-left Panel 的
    margin-left，由面板写到 :root 的 --tm-node-tree-offset 驱动（纯 CSS）。
    画布容器宽度、React Flow viewport、其它 Panel 一律不变；

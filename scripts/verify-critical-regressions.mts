@@ -4442,6 +4442,72 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   for (const field of ['data.linkedDocuments', 'data.emojis', 'data.hasDetail', 'data.childCount']) {
     assert.ok(decorationsSource.includes(field), `装饰单一事实来源必须读取 ${field}`)
   }
+
+  // --- 标题栏横竖排布（titleLayout，2026-12-08）---
+  // 带正文节点的「固定标题栏高度 + 正文吃剩余」是正常逻辑，只作用于
+  // hasNodeBody && showNodeTitle；header-only 节点仍是 h-full、不受任何高度钳制。
+  // 这两个断言钉死它，防止后续把竖向排布误当成「删固定高度」的理由。
+  assert.ok(cardSource.includes('titleHeaderHeight'), '带正文节点的标题栏固定高度逻辑必须保留')
+  assert.ok(cardSource.includes('NODE_BODY_MIN_HEIGHT'), '正文区最小高度逻辑必须保留')
+
+  const graphTypesSource = await readFile(new URL('../src/types/graph.ts', import.meta.url), 'utf-8')
+  const crudSource = await readFile(new URL('../src/hooks/useGraph/nodeCrudOperations.ts', import.meta.url), 'utf-8')
+  const normalizeSource = await readFile(new URL('../src/domain/graph/normalizeGraphMeta.ts', import.meta.url), 'utf-8')
+  const toolbarSource = await readFile(new URL(`${modelPath}../QuickNodeToolbar.tsx`, import.meta.url), 'utf-8')
+  assert.ok(graphTypesSource.includes("titleLayout?: 'horizontal' | 'vertical'"), '节点样式类型必须声明 titleLayout')
+  assert.ok(crudSource.includes('titleLayout'), '写入白名单必须放行 titleLayout（否则工具条点了没反应）')
+  assert.ok(normalizeSource.includes('titleLayout'), '读盘白名单必须放行 titleLayout（否则刷新即丢）')
+  assert.ok(modelSource.includes('toggleTitleLayout'), '模型必须提供走 updateNodeStyle 的切换 action')
+  assert.ok(toolbarSource.includes('data-tm-node-layout-toggle'), '浮动工具条必须提供横竖切换开关')
+  assert.ok(cardSource.includes('data-tm-node-layout'), '卡片根节点必须暴露排布方向供 GUI 断言')
+  assert.ok(cardSource.includes('titleLayout'), '渲染必须消费 titleLayout')
+  // 横版 header 外壳仍保持原有 class；内部改成横竖共用的「spacer + 三段」布局。
+  assert.ok(cardSource.includes('relative flex w-full items-center justify-center shrink-0 min-h-0'),
+    '横版标题栏外壳 class 不得改动')
+  assert.ok(!cardSource.includes('absolute right-[6px] top-1/2'),
+    '右槽位不得再绝对定位：否则宽松态无法整体居中')
+  // 只翻主轴：文字仍水平书写自动折行，不竖排、不截断、不隐藏装饰。
+  assert.ok(!cardSource.includes('writing-mode'), '标题不得改成竖排文字')
+  assert.ok(cardSource.includes('whitespace-pre-wrap'), '标题必须保持水平书写自动折行')
+  assert.ok(!cardSource.includes('line-clamp'), '标题不得截断为单行')
+
+  // --- 「宽松居中 / 紧张靠边」策略（2026-12-08 第二轮）---
+  // 两侧装饰段 flex:1 1 0 等分余量、段内装饰朝标题靠拢（宽松态）；紧张时它们
+  // 被压回内容尺寸、自然贴边，标题段是唯一可收缩项。纯 flex，不做 JS 测量。
+  assert.equal((cardSource.match(/style=\{\{ flex: '1 1 0' \}\}/g) || []).length, 2,
+    '两侧装饰段必须恰好各一份等分弹性空间（标题才能精确居中）')
+  assert.ok(cardSource.includes("flex: '0 1 auto'"), '标题段必须是唯一可收缩项、不抢占余量')
+  assert.ok(cardSource.includes('justify-end') && cardSource.includes('justify-start'),
+    '宽松态装饰必须朝标题靠拢，而不是各自贴边')
+  assert.ok(cardSource.includes("justifyContent: 'flex-start'"),
+    '居中只能由两侧等分段承担，不能用 justify-content:center（溢出会首尾同裁）')
+  assert.ok(cardSource.includes('data-tm-node-title-group'), '三段内容必须有统一宿主供 GUI 量测')
+  assert.ok(cardSource.includes('data-tm-node-title-label'), '标题段必须有稳定契约')
+  assert.ok(cardSource.includes('segmentAxis'), '三段内部主轴必须跟随横竖方向')
+  assert.ok(cardSource.includes('data-tm-node-title-emojis'), '多表情容器必须有稳定契约')
+  assert.ok(!cardSource.includes('data-tm-node-title-spacer'), '不得回灌空 spacer 占位元素')
+  assert.ok(!cardSource.includes('ResizeObserver') && !cardSource.includes('calculateKnowledgeCardAutoSize'),
+    '布局策略不得回灌 JS 尺寸测量')
+  assert.ok(!cardSource.includes('trailingWidth'),
+    '渲染侧不得再按绝对槽位预留宽度（装饰已进流内，宽度由 flex 自然决定）')
+
+  // --- 「标题栏零多余留白」防回灌（2026-12-08 第三轮）---
+  // 曾在三段宿主上写 gap:3px（两个间隙偷走 6px）+ 保留 8px×2 padding，
+  // 结果原本单行放得下的标题被迫折行。标题可用宽度必须 = 节点宽 - 2×2px
+  // - 装饰真实宽度，不得再有段间 gap / 预留位 / 额外内边距。
+  assert.ok(cardSource.includes('gap: 0'), '三段宿主必须显式声明零段间 gap')
+  assert.ok(!cardSource.includes("gap: '3px'") && !cardSource.includes("gap: '2px'"),
+    '标题栏宿主不得再有任何段间 gap（每 1px 都直接扣掉标题宽度）')
+  assert.ok(decorationsSource.includes('const TITLE_HORIZONTAL_PADDING = 2'),
+    '标题栏水平内边距唯一真源必须保持 2px（仅防贴描边）')
+  const titlePaddings = cardSource.match(/padding(?:Left|Right|Top|Bottom):/g) || []
+  assert.equal(titlePaddings.length, 2,
+    '标题栏只允许左右各一处由 decorations.horizontalPadding 决定的内边距，不得再多写')
+  assert.ok((cardSource.match(/paddingLeft: `\$\{horizontalPadding\}px`/g) || []).length === 1
+    && (cardSource.match(/paddingRight: `\$\{horizontalPadding\}px`/g) || []).length === 1,
+  '渲染侧不得写死任何内边距数值，只能消费 decorations.horizontalPadding')
+  assert.ok(!cardSource.includes('paddingTop') && !cardSource.includes('paddingBottom'),
+    '标题栏不得新增垂直内边距（竖版高度同样要全部交给内容）')
 }
 
 // --- 语义缩放：字形尺寸上下限 + 连续细节（P0，2026-11-09）---
@@ -5154,10 +5220,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(modelSource.includes('quantizeLodZoom(nextZoom)') && modelSource.includes('setLodZoom(nextLodZoom)'), '【P0】必须把连续 zoom 量化后再喂给 LOD，不能每帧重算')
   assert.ok(modelSource.includes("rebaseViewportForMode('normal', storedViewport)")
     && !modelSource.includes('rebaseViewport(storedViewport)'), '【P0】落盘 viewport 只钳制、不重定基')
-  assert.ok(canvasSource.includes('data-tm-canvas-zoom-percent={formatZoomPercent(zoomLevel)}')
-    && canvasSource.includes('formatZoomPercent,')
+  assert.ok(canvasSource.includes('bindCanvasZoomPercentHost')
+    && !canvasSource.includes('data-tm-canvas-zoom-percent={')
     && !canvasSource.includes('Math.round(zoomLevel * 100)'),
-    '【P0】比例读数必须走唯一换算，且只是画布容器的语义属性、不产生可见 UI')
+    '【P0】比例读数走外部通道直写容器语义属性，不进 React state、不产生可见 UI')
   assert.ok(!controlSource.includes('data-tm-zoom-control')
     && !controlSource.includes('data-tm-canvas-status-zoom')
     && controlSource.includes('data-tm-lod-wheel-sensitivity='),
@@ -6064,7 +6130,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !canvasSource17.includes('<ZoomResetButton') && !canvasSource17.includes('<Toolbar')
     && !canvasSource17.includes('canvasSize=') && !canvasSource17.includes('ResizeObserver'),
     '【左下角下线】缩略图 / 比例尺 / 步进 / 复位按钮及 canvasSize 派生不得再挂载')
-  assert.ok(canvasSource17.includes('data-tm-canvas-zoom-percent={formatZoomPercent(zoomLevel)}'),
+  assert.ok(canvasSource17.includes('bindCanvasZoomPercentHost')
+    && !canvasSource17.includes('data-tm-canvas-zoom-percent={'),
     '【左下角下线】比例读数退化为画布容器的纯语义属性，不产生任何可见 UI')
   assert.ok(!controlSource17.includes('data-tm-zoom-control')
     && !controlSource17.includes('reactFlow.zoomTo('),
@@ -7156,7 +7223,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && banner26.includes('reactFlow.zoomTo(ZOOM_REFERENCE, { duration: ZOOM_TRANSITION_MS })'),
     '【缩放条下线】只读条不再挂滑块，只保留唯一的恢复 100% 入口')
   const canvas26 = await readSrc26('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-  assert.ok(canvas26.includes('<CanvasReadOnlyBanner state={readOnlyState} zoomLevel={zoomLevel} />')
+  assert.ok(canvas26.includes('<CanvasReadOnlyBanner state={readOnlyState} />')
     && canvas26.includes('<RoomBreadcrumb tabId={tabId} />')
     && canvas26.indexOf('<CanvasReadOnlyBanner') < canvas26.indexOf('<RoomBreadcrumb')
     && !canvas26.includes('CanvasZoomSlider'),
@@ -7975,15 +8042,15 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【P0】不得回灌固定 zIndex: 10（下拉菜单会继续被锚点穿透）')
 }
 
-// --- 第 35 组：左侧节点树（房间根 / 房间子节点 / 游离 / 同级顺序 / 浮层） ---
-// 铁律：treeOrder 必须真的贯通 7 处字段白名单（只加类型不算），排序规则唯一在
-// domain/graph/nodeTree.ts；面板是 absolute 浮层，画布对展开折叠完全无感知。
+// --- 第 35 组：节点结构页已下线（2026-12-08）/ treeOrder 落盘数据契约保留 ---
+// 铁律：节点树 UI、树数据源、展开态持久化、搜索与拖动排序整条链路必须不存在；
+// 但 treeOrder 是 _graph.json.children 上的持久化字段（老档兼容、AI 的
+// node.tree_order 补丁仍在读写），7 处字段白名单与写盘往返不许顺手删掉。
 {
   const read35 = async (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
   const [
     types35, model35, mapper35, normalize35, storage35, backend35, builder35,
-    treeSource35, treeOrder35, panel35, hook35, page35, useGraph35, context35, ops35,
-    graphOps35, store35,
+    treeOrder35, panel35, store35, navModel35, useGraph35, context35, graphOps35,
   ] = await Promise.all([
     read35('../src/types/graph.ts'),
     read35('../src/domain/graph/model.ts'),
@@ -7992,20 +8059,17 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     read35('../src/core/storage/file.ts'),
     read35('../src/core/fs-backend.ts'),
     read35('../src/hooks/useGraph/graphBuilder.ts'),
-    read35('../src/domain/graph/nodeTree.ts'),
     read35('../src/domain/graph/treeOrder.ts'),
     read35('../src/features/graph/GraphPage/components/NodeTreePanel.tsx'),
-    read35('../src/features/graph/GraphPage/model/useNodeTree.ts'),
-    read35('../src/features/graph/GraphPage/GraphPage.tsx'),
+    read35('../src/stores/nodeTreePanelStore.ts'),
+    read35('../src/features/layout/NavRail/navModel.tsx'),
     read35('../src/hooks/useGraph.ts'),
     read35('../src/contexts/GraphContext.tsx'),
-    read35('../src/hooks/useGraph/nodeTreeOperations.ts'),
     read35('../src/hooks/useGraph/graphOperations.ts'),
-    read35('../src/stores/nodeTreePanelStore.ts'),
   ])
   const count35 = (text: string, needle: string) => text.split(needle).length - 1
 
-  // 1) 字段白名单：7 处都要有「写在 map 本体里」的赋值，不能只在类型里出现
+  // 1) 数据契约：字段白名单仍贯通格式层，供老档与 AI 重排补丁使用。
   assert.ok(count35(types35, 'treeOrder?: number') >= 2, '【P0】GraphChild + KnowledgeNodeData 都要有 treeOrder')
   assert.ok(count35(model35, 'treeOrder?: number') >= 2, '【P0】KBNode + RoomGraphNode 都要有 treeOrder')
   assert.ok(count35(mapper35, 'treeOrder: normalizeTreeOrder') >= 2, '【P0】graphMapper 双向都要写 treeOrder')
@@ -8015,357 +8079,79 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【P0】convertFSBToGraph / convertGraphToFSB 两处 map 本体都要写 treeOrder')
   assert.ok(backend35.includes('treeOrder?: number'), '【P0】fs-backend 顶层 children 类型要放行 treeOrder')
   assert.ok(builder35.includes('treeOrder: normalizeTreeOrder(node.data.treeOrder)')
-    && builder35.includes('treeOrder: roomNode.treeOrder')
-    && builder35.includes('export function applyTreeOrderPatch'),
-  '【P0】graphBuilder 写盘 + 回读 + 批量排序纯函数都要带 treeOrder')
-  assert.ok(treeOrder35.includes('export function normalizeTreeOrder')
-    && treeSource35.includes("from './treeOrder.ts'"),
-  '【P0】归一化规则源唯一在 treeOrder.ts，格式层不得依赖 nodeTree.ts')
+    && builder35.includes('treeOrder: roomNode.treeOrder'),
+  '【P0】graphBuilder 写盘 + 回读都要带 treeOrder')
+  assert.ok(treeOrder35.includes('export function normalizeTreeOrder'),
+    '【P0】归一化规则源唯一在 treeOrder.ts')
+  assert.ok(!builder35.includes('applyTreeOrderPatch'),
+    '【P0】节点树拖动排序纯函数已随功能下线')
 
-  // 2) 浮层布局：不参与 flex 两栏、画布对面板状态无感知
+  // 2) 功能下线：专用源文件、导航入口、store 展开态与写入链路全部清除。
+  for (const removed of [
+    '../src/domain/graph/nodeTree.ts',
+    '../src/features/graph/GraphPage/model/useNodeTree.ts',
+    '../src/hooks/useGraph/nodeTreeOperations.ts',
+  ]) {
+    let exists = true
+    try { await read35(removed) } catch { exists = false }
+    assert.equal(exists, false, `【P0】节点树专用源文件必须删除：${removed}`)
+  }
+  assert.ok(store35.includes("export type LeftDockPanelId = 'agent' | 'canvasSettings'")
+    && !store35.includes('expandedByRoom') && !store35.includes("'tree' |"),
+  '【P0】左栏只保留 AI Agent / 画布设置两页，展开态持久化已删除')
+  assert.ok(navModel35.includes('export const HOST_DOCK_TABS')
+    && navModel35.includes("{ id: 'agent'") && navModel35.includes("{ id: 'canvasSettings'")
+    && !navModel35.includes("{ id: 'tree'"),
+  '【P0】导航栏不再有「节点结构」入口')
+  assert.ok(!useGraph35.includes('setNodeTreeOrder') && !context35.includes('setNodeTreeOrder')
+    && !graphOps35.includes('buildNodeTreeOperations'),
+  '【P0】排序写入链路必须随功能一起下线')
+  for (const selector of ['data-tm-node-tree-search', 'data-tm-node-tree-row',
+    'data-tm-node-tree-expand-all', 'data-tm-node-tree-collapse-all',
+    'data-tm-node-tree-chevron', 'data-tm-node-tree-expanded-count']) {
+    assert.ok(!panel35.includes(selector), `【P0】左栏外壳不得残留节点树 UI：${selector}`)
+  }
+
+  // 3) 左栏外壳仍是 absolute 浮层，折叠态不渲染，两页共用且画布无感知。
   assert.ok(panel35.includes('absolute inset-y-0 left-0 z-30')
     && panel35.includes('data-tm-node-tree-collapsed="false"')
-    && panel35.includes('if (!isActive || collapsed) return null'),
-  '【P0】左侧节点树必须是可折叠的 absolute 浮层（折叠态不渲染任何 DOM）')
-  assert.ok(page35.includes('<NodeTreePanel tabId={tabId} isActive={isActive} geometry={geometry} />')
-    && page35.includes('id="app-layout" className="relative w-full h-full"'),
-  '【P0】节点树挂在 #app-layout 内，且 #app-layout 不得变成 flex 两栏')
-  assert.ok(store35.includes('useNodeTreePanelStore') && !panel35.includes('rightPanel'),
-  '【P0】画布不得订阅节点树面板状态，面板也不得读右栏状态')
-  assert.ok(hook35.includes('useGraphStore((state) => state.nodes)')
-    && hook35.includes('useGraphStore((state) => state.edges)'),
-  '【P0】树必须与根节点新增/修改（store nodes/edges）同步')
-  assert.ok(hook35.includes('storage.readLayout(targetRoomPath)')
-    && hook35.includes('readRoomNodeSummaries')
-    && hook35.includes('setRooms({})'),
-  '【P0】子房间按需读一次 meta + 摘要，换房间清缓存')
-  assert.ok(panel35.includes('data-tm-node-tree-chevron=""')
-    && panel35.includes('void loadChildRoom(node.childRoomPath)'),
-  '【P0】默认全部折叠，点箭头才加载子房间')
-  assert.ok(panel35.includes('reorderSiblings') && panel35.includes('flattenTreeForSearch')
-    && panel35.includes('data-tm-node-tree-search=""')
-    && panel35.includes('data-tm-node-tree-origin={node.origin}'),
-  '【P0】搜索 / 拖动排序 / 来源标记都要接线')
+    && panel35.includes('if (!isActive || collapsed) return null')
+    && panel35.includes('<AgentPlaceholder />')
+    && panel35.includes('<CanvasSettingsPanel tabId={tabId} />')
+    && !panel35.includes('rightPanel'),
+  '【P0】左栏仍是 absolute 浮层，折叠态不渲染，两页共用外壳')
 
-  // 3) 写操作：唯一写闸门 + 一次 setNodes + 后台合并落盘
-  assert.ok(ops35.includes('applyTreeOrderPatch') && ops35.includes('void saveLater')
-    && ops35.includes('state.setNodes(nextNodes)'),
-  '【P0】排序写入只做一次 setNodes + saveLater，绝不重载整房间')
-  assert.ok(graphOps35.includes('buildNodeTreeOperations') && graphOps35.includes('...nodeTreeOps'),
-  '【P0】排序操作必须接进 graphOperations 返回')
-  assert.ok(useGraph35.includes('setNodeTreeOrder: edit(ops.setNodeTreeOrder, noResult)'),
-  '【P0】排序写入必须过 useGraph 的唯一写闸门')
-  assert.ok(context35.includes('setNodeTreeOrder: graph.setNodeTreeOrder'),
-  '【P0】排序写入必须由 GraphContext 暴露给面板')
-  assert.equal(treeSource35.includes("if (!q) return []"), true,
-  '【P0】空查询不得遍历整棵树（与统一文档树同款硬约束）')
-
-  // 4) esbuild 真跑纯函数：树结构 / 排序 / 拖动 / 搜索 + 写盘往返
+  // 4) esbuild 真跑：归一化规则 + treeOrder 写盘往返（保护数据兼容）。
   const { build: build35 } = await import('esbuild')
-  const { fileURLToPath } = await import('node:url')
+  const { fileURLToPath: toPath35 } = await import('node:url')
   const bundle35 = async (relative: string) => {
     const result = await build35({
-      entryPoints: [fileURLToPath(new URL(relative, import.meta.url))],
+      entryPoints: [toPath35(new URL(relative, import.meta.url))],
       bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
     })
     return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
   }
-  const treeMod = await bundle35('../src/domain/graph/nodeTree.ts') as {
-    buildNodeTree: (input: unknown) => any
-    toNodeTreeRoom: (input: unknown) => unknown
-    reorderSiblings: (siblings: readonly any[], from: string, to: string) => Array<{ id: string; treeOrder: number }> | null
-    flattenTreeForSearch: (root: any, query: string) => Array<{ id: string; path: string[] }>
-    normalizeTreeOrder: (value: unknown) => number | undefined
-  }
-  const builderMod = await bundle35('../src/hooks/useGraph/graphBuilder.ts') as {
-    applyTreeOrderPatch: (nodes: any[], updates: Array<{ id: string; treeOrder: number }>) => any[] | null
+  const builderMod35 = await bundle35('../src/hooks/useGraph/graphBuilder.ts') as {
     buildMetaFromNodesEdges: (nodes: any[], edges: any[], viewport?: unknown) => unknown
   }
-  const storageMod = await bundle35('../src/core/storage/file.ts') as {
+  const storageMod35 = await bundle35('../src/core/storage/file.ts') as {
     convertGraphToFSB: (meta: unknown) => { children?: Record<string, Record<string, unknown>> }
     convertFSBToGraph: (raw: unknown) => { nodes: Record<string, Record<string, unknown>> }
   }
-
-  const root35 = treeMod.toNodeTreeRoom({
-    roomPath: 'kb', roomName: 'KB',
-    nodes: [
-      { id: 'A', label: 'A', childCount: 1 },
-      { id: 'B', label: 'B' }, { id: 'C', label: 'C' },
-      { id: 'R', label: 'R' }, { id: 'D', label: 'D' },
-      { id: 'F1', label: '游离 1' }, { id: 'F2', label: '游离 2' },
-    ],
-    edges: [
-      { id: 'e1', source: 'A', target: 'B', relation: 'subordinate' },
-      { id: 'e2', source: 'A', target: 'C', relation: 'subordinate' },
-      { id: 'e3', source: 'R', target: 'D', relation: 'subordinate' },
-      { id: 'e4', source: 'F1', target: 'F2', relation: 'related' },
-    ],
-  })
-  const childRoom35 = treeMod.toNodeTreeRoom({
-    roomPath: 'kb/A', roomName: 'A',
-    nodes: [{ id: 'AA', label: 'AA' }, { id: 'AB', label: 'AB' }, { id: 'AF', label: 'AF' }],
-    edges: [{ id: 'ce1', source: 'AA', target: 'AB', relation: 'subordinate' }],
-  })
-
-  // 未加载时：A 只有普通子节点，带可展开标记但不长房间子节点
-  const folded35 = treeMod.buildNodeTree({ root: root35, rooms: {}, resolveChildRoomPath: (r: string, id: string) => `${r}/${id}` })
-  const foldedA35 = folded35.children.find((node: any) => node.id === 'A')
-  assert.equal(folded35.origin, 'room-root', '【P0】顶层是当前房间虚拟根')
-  assert.deepEqual(folded35.children.map((node: any) => node.id), ['A', 'R', 'F1', 'F2'],
-    '【P0】从属树根按遍历顺序在前，游离节点恒末尾')
-  assert.equal(foldedA35.hasChildRoom, true, '【P0】childCount>0 的节点要标记为可进入房间')
-  assert.equal(foldedA35.roomLoaded, false, '【P0】子房间默认全部折叠')
-  assert.deepEqual(foldedA35.children.map((node: any) => node.id), ['B', 'C'],
-    '【P0】折叠时不长出房间子节点')
-
-  // 加载后：AA 直接挂在 A 下、与 B/C 同级、默认第一；AF 作为房间游离挂末尾
-  const loaded35 = treeMod.buildNodeTree({
-    root: root35, rooms: { 'kb/A': childRoom35 },
-    resolveChildRoomPath: (r: string, id: string) => `${r}/${id}`,
-  })
-  const a35 = loaded35.children.find((node: any) => node.id === 'A')
-  assert.equal(a35.roomLoaded, true, '【P0】加载后标记已加载')
-  assert.deepEqual(a35.children.map((node: any) => node.id), ['AA', 'B', 'C', 'AF'],
-    '【P0】房间子节点默认第一，普通子节点居中，游离恒末尾')
-  assert.equal(a35.children[0].origin, 'room-child', '【P0】房间子节点必须带来源标记')
-  assert.equal(a35.depth, 1, '【P0】从属树根深度 1')
-  assert.equal(a35.children.find((node: any) => node.id === 'B')?.depth, 2,
-    '【P0】从属子节点深度必须逐级递增，不能整棵树塌成 1')
-  assert.equal(a35.children[0].children[0]?.depth, 3,
-    '【P0】房间子节点下的从属子节点深度继续递增')
-  assert.equal(loaded35.children.find((node: any) => node.id === 'F1')?.depth, 1,
-    '【P0】游离节点属于房间第一层')
-  assert.equal(a35.children[3].origin, 'free', '【P0】房间游离节点必须带游离标记')
-  assert.deepEqual(a35.children[0].children.map((node: any) => node.id), ['AB'],
-    '【P0】AA 的子节点挂在 AA 下')
-  assert.ok(a35.children.filter((node: any) => node.origin === 'subordinate').every((node: any) => node.sortable),
-    '【P0】当前房间从属节点可拖动排序')
-  assert.ok(a35.children.filter((node: any) => node.origin !== 'subordinate').every((node: any) => !node.sortable),
-    '【P0】房间子节点 / 游离节点不可自定义排序')
-  assert.ok(loaded35.children.filter((node: any) => node.origin === 'free').every((node: any) => !node.sortable),
-    '【P0】当前房间游离节点不可自定义排序')
-
-  // 游离节点也可能同时是可进入房间（无边但有子房间目录），房间子节点不能漏挂
-  const freeRoomRoot35 = treeMod.toNodeTreeRoom({
-    roomPath: 'kb2', roomName: 'KB2',
-    nodes: [{ id: 'FR', label: '游离房间', childCount: 1 }, { id: 'X', label: 'X' }],
-    edges: [],
-  })
-  const freeChildRoom35 = treeMod.toNodeTreeRoom({
-    roomPath: 'kb2/FR', roomName: 'FR',
-    nodes: [{ id: 'RR', label: 'RR' }, { id: 'RS', label: 'RS' }],
-    edges: [{ id: 'fr-e1', source: 'RR', target: 'RS', relation: 'subordinate' }],
-  })
-  const freeLoaded35 = treeMod.buildNodeTree({
-    root: freeRoomRoot35, rooms: { 'kb2/FR': freeChildRoom35 },
-    resolveChildRoomPath: (r: string, id: string) => `${r}/${id}`,
-  })
-  const fr35 = freeLoaded35.children.find((node: any) => node.id === 'FR')
-  assert.equal(fr35?.origin, 'free', '【P0】无边节点仍是游离节点')
-  assert.equal(fr35?.children[0]?.origin, 'room-child',
-    '【P0】游离房间节点也必须挂出子房间的房间子节点')
-  assert.deepEqual(fr35?.children[0]?.children.map((node: any) => node.id), ['RS'],
-    '【P0】游离房间里的从属树子节点仍逐层挂载')
-
-  // 显式 treeOrder：升序在前，未写过的新节点按遍历顺序追加尾部
-  const orderedRoot35 = treeMod.toNodeTreeRoom({
-    roomPath: 'kb', roomName: 'KB',
-    nodes: [
-      { id: 'A', label: 'A' }, { id: 'B', label: 'B', treeOrder: 1 },
-      { id: 'C', label: 'C', treeOrder: 0 }, { id: 'N', label: '新增' },
-    ],
-    edges: ['B', 'C', 'N'].map((id: string, index: number) => ({
-      id: `o${index}`, source: 'A', target: id, relation: 'subordinate',
-    })),
-  })
-  const ordered35 = treeMod.buildNodeTree({ root: orderedRoot35, rooms: {} })
-  assert.deepEqual(ordered35.children[0].children.map((node: any) => node.id), ['C', 'B', 'N'],
-    '【P0】treeOrder 升序 + 新节点追加尾部（存量按遍历顺序初始化）')
-
-  const keyOf35 = (id: string) => `kb:${id}`
-  const updates35 = treeMod.reorderSiblings(ordered35.children[0].children, keyOf35('C'), keyOf35('N'))
-  assert.deepEqual(updates35, [
-    { id: 'B', treeOrder: 0 }, { id: 'N', treeOrder: 1 }, { id: 'C', treeOrder: 2 },
-  ], '【P0】拖动排序要给同父所有可排序兄弟重排 treeOrder')
-  assert.equal(treeMod.reorderSiblings(a35.children, a35.children[0].key, keyOf35('B')), null,
-    '【P0】房间子节点不可作为拖动源')
-  assert.equal(treeMod.reorderSiblings(a35.children, keyOf35('B'), a35.children[3].key), null,
-    '【P0】游离节点不可作为拖放目标')
-  assert.deepEqual(treeMod.flattenTreeForSearch(loaded35, ''), [], '【P0】空查询直接返回空')
-  assert.equal(treeMod.flattenTreeForSearch(loaded35, 'aa').some((hit) => hit.id === 'AA'), true,
-    '【P0】搜索要能命中已加载的子房间节点')
-  assert.equal(treeMod.normalizeTreeOrder(Number.NaN), undefined, '【P0】脏值视为未排序')
-
-  // 拖动写入只改 data.treeOrder，坐标 / 尺寸 / 未变更节点引用全部不变
-  const patchNodes35 = [
-    { id: 'B', position: { x: 11, y: 22 }, width: 120, data: { label: 'B' } },
-    { id: 'C', position: { x: 33, y: 44 }, data: { label: 'C' } },
-  ]
-  const patched35 = builderMod.applyTreeOrderPatch(patchNodes35, [{ id: 'B', treeOrder: 0 }])!
-  assert.ok(patched35, '【P0】排序补丁要有变化')
-  assert.notEqual(patched35[0], patchNodes35[0], '【P0】被排序节点要换成新引用')
-  assert.equal(patched35[1], patchNodes35[1], '【P0】未变更节点保持引用')
-  assert.deepEqual(patched35[0].position, { x: 11, y: 22 }, '【P0】顺序绝不改画布坐标')
-  assert.equal(patched35[0].data.treeOrder, 0)
-  assert.equal(builderMod.applyTreeOrderPatch(patched35, [{ id: 'B', treeOrder: 0 }]), null,
-    '【P0】无变化时连一次 setNodes 都不发')
-
-  // 写盘往返：treeOrder 真的进 _graph.json.children，老档缺字段不凭空生成
-  const meta35 = builderMod.buildMetaFromNodesEdges(
+  const treeOrderMod35 = await bundle35('../src/domain/graph/treeOrder.ts') as {
+    normalizeTreeOrder: (value: unknown) => number | undefined
+  }
+  assert.equal(treeOrderMod35.normalizeTreeOrder(Number.NaN), undefined, '【P0】脏值视为未排序')
+  const meta35 = builderMod35.buildMetaFromNodesEdges(
     [{ id: 'B', position: { x: 0, y: 0 }, width: 120, height: 52, data: { label: 'B', treeOrder: 3 } },
       { id: 'C', position: { x: 1, y: 1 }, width: 120, height: 52, data: { label: 'C' } }],
     [], { zoom: 1, pan: { x: 0, y: 0 } },
   )
-  const written35 = JSON.parse(JSON.stringify(storageMod.convertGraphToFSB(meta35)))
+  const written35 = JSON.parse(JSON.stringify(storageMod35.convertGraphToFSB(meta35)))
   assert.equal(written35.children?.B?.treeOrder, 3, '【P0】treeOrder 必须真的写进磁盘 JSON')
   assert.equal(written35.children?.C?.treeOrder, undefined, '【P0】老档无字段时不凭空生成')
-  assert.equal(storageMod.convertFSBToGraph(written35).nodes.B.treeOrder, 3,
+  assert.equal(storageMod35.convertFSBToGraph(written35).nodes.B.treeOrder, 3,
     '【P0】写盘往返后 treeOrder 不能丢')
-}
-
-// --- 第 36 组：节点树默认折叠 / 展开态记忆 / 子树懒加载 / 不透明背景 / 状态抽屉让位 / 语义图标 ---
-{
-  const read36 = async (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
-  const [panel36, store36, tree36, hook36, css36, page36] = await Promise.all([
-    read36('../src/features/graph/GraphPage/components/NodeTreePanel.tsx'),
-    read36('../src/stores/nodeTreePanelStore.ts'),
-    read36('../src/domain/graph/nodeTree.ts'),
-    read36('../src/features/graph/GraphPage/model/useNodeTree.ts'),
-    read36('../src/styles/base.css'),
-    read36('../src/features/graph/GraphPage/GraphPage.tsx'),
-  ])
-  const has36 = (text: string, needle: string) => text.includes(needle)
-
-  // 1) 背景：--color-background-primary 在 tokens.css 里从未定义，用到就是透明。
-  assert.ok(!has36(panel36, '--color-background-primary')
-    && has36(panel36, 'bg-[var(--color-surface)]')
-    && !has36(page36, '<RoomOverview'),
-  '【P0】面板背景必须用已定义的 --color-surface，且总览覆盖层已从图谱页移除')
-
-  // 2) 默认折叠 + 按房间记忆：状态在 store / localStorage，不在组件本地 state。
-  assert.ok(has36(store36, "const EXPANDED_KEY = 'topomind_node_tree_expanded_v2'")
-    && has36(store36, 'expandedByRoom: readExpandedByRoom()')
-    && has36(store36, 'writeExpandedByRoom(next)')
-    && has36(store36, 'defaultExpandedKeys(rootKey)')
-    && has36(store36, 'toggleExpandedKeys(keysFor(roomPath, rootKey), key)')
-    && has36(store36, 'ensureExpandedKeys(current, key)'),
-  '【P0】展开态按房间持久化，缺省只展开房间虚拟根')
-  assert.ok(has36(panel36, 'defaultExpandedKeys(rootKey)')
-    && has36(panel36, 'data-tm-node-tree-expanded-count')
-    && has36(panel36, 'data-tm-node-tree-expand-all')
-    && has36(panel36, 'data-tm-node-tree-collapse-all')
-    && has36(panel36, 'expandNode(roomPath, rootKey, node.key)')
-    && !has36(panel36, 'useState<Set<string>>'),
-  '【P0】默认折叠 / 展开全部 / 收起全部 / 房间加载只展开都接线，禁回灌本地展开 state')
-
-  // 3) 懒加载：折叠分支不构造子树，箭头只认 hasChildren；搜索仍走完整树。
-  assert.ok(has36(tree36, 'expandedKeys?: ReadonlySet<string>')
-    && has36(tree36, 'if (expandedKeys && !expandedKeys.has(makeNodeTreeKey(room.roomPath, id))) return []')
-    && has36(tree36, 'hasChildren: (hierarchy.children.get(id)?.length ?? 0) > 0 || !!childRoomPath')
-    && has36(tree36, 'children: rootOpen')
-    && has36(tree36, 'export function collectNodeTreeKeys')
-    && has36(tree36, 'export function makeNodeTreeKey')
-    && has36(tree36, 'export function makeRoomRootKey'),
-  '【P0】树规则源必须支持展开集合、hasChildren 与 tree key 唯一编码')
-  assert.ok(has36(hook36, 'const fullTree = useMemo(() => buildNodeTree({')
-    && has36(hook36, 'const visibleTree = useMemo(() => buildNodeTree({')
-    && has36(hook36, 'expandedKeys,')
-    && has36(hook36, 'collectNodeTreeKeys(fullTree)'),
-  '【P0】完整树供搜索/计数/展开全部，懒加载树供列表渲染')
-  assert.ok(has36(panel36, 'renderLevel([visibleTree], 0)')
-    && has36(panel36, 'const showChevron = node.hasChildren || roomPending')
-    && has36(panel36, 'data-tm-node-tree-lazy=')
-    && has36(panel36, 'if (isExpanded && node.children.length > 0)'),
-  '【P0】列表只渲染展开路径，折叠分支零 DOM')
-
-  // 4) 状态抽屉让位：纯 CSS 变量，只动 top-left Panel 的 margin-left。
-  assert.ok(has36(css36, '#app-layout .react-flow__panel.top.left')
-    && has36(css36, 'margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important'),
-  '【P0】只让 top-left 画布状态抽屉横向让位')
-  assert.ok(has36(panel36, "'--tm-node-tree-offset'")
-    && has36(panel36, 'NODE_TREE_PANEL_WIDTH')
-    && has36(page36, 'id="app-layout" className="relative w-full h-full"'),
-  '【P0】让位由 CSS 变量驱动，#app-layout 不得改 flex 两栏')
-
-  // 5) 语义化图标：房间 / 可进入房间 / 分支 / 游离 / 普通卡片逐级区分。
-  // ListTree 已退役：分支语义由 FolderTree 承担，originIcon 不再有 ListTree 分支。
-  for (const icon36 of ['Layers3', 'FolderOpen', 'FolderTree', 'FileText', 'CircleDashed']) {
-    assert.ok(has36(panel36, icon36), `【P1】语义图标 ${icon36} 必须在面板里`)
-  }
-  assert.ok(!has36(panel36, 'GitBranch') && !has36(panel36, 'ListTree') && !/<Circle\s/.test(panel36),
-    '【P1】不得回灌 GitBranch / ListTree / 通用 Circle 图标')
-
-  // 6) esbuild 真跑纯函数：默认折叠集合 / 懒加载层级 / 展开全部 / 搜索用完整树。
-  const { build: build36 } = await import('esbuild')
-  const { fileURLToPath: toPath36 } = await import('node:url')
-  const bundle36 = async (relative: string) => {
-    const res = await build36({
-      entryPoints: [toPath36(new URL(relative, import.meta.url))],
-      bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
-    })
-    return import(`data:text/javascript;base64,${Buffer.from(res.outputFiles[0].text).toString('base64')}`)
-  }
-  const nt36 = await bundle36('../src/domain/graph/nodeTree.ts') as {
-    toNodeTreeRoom: (input: unknown) => unknown
-    buildNodeTree: (input: unknown) => any
-    makeRoomRootKey: (roomPath: string) => string
-    defaultExpandedKeys: (rootKey: string) => Set<string>
-    toggleExpandedKeys: (keys: ReadonlySet<string>, key: string) => Set<string>
-    ensureExpandedKeys: (keys: ReadonlySet<string>, key: string) => Set<string>
-    collectNodeTreeKeys: (root: any) => string[]
-    flattenTreeForSearch: (root: any, query: string) => Array<{ id: string }>
-  }
-  const room36 = nt36.toNodeTreeRoom({
-    roomPath: 'kb', roomName: 'KB',
-    nodes: [
-      { id: 'A', label: 'A', childCount: 1 }, { id: 'B', label: 'B' },
-      { id: 'C', label: 'C' }, { id: 'F', label: 'F' },
-    ],
-    edges: [
-      { id: 'e1', source: 'A', target: 'B', relation: 'subordinate' },
-      { id: 'e2', source: 'B', target: 'C', relation: 'subordinate' },
-    ],
-  })
-  const resolve36 = (r: string, id: string) => `${r}/${id}`
-  const rootKey36 = nt36.makeRoomRootKey('kb')
-  assert.equal(rootKey36, 'room-root:kb', '【P0】房间虚拟根 key 编码唯一')
-  const def36 = nt36.defaultExpandedKeys(rootKey36)
-  assert.deepEqual([...def36], [rootKey36], '【P0】默认展开集合只有房间根，其余全部折叠')
-
-  const lazy36 = nt36.buildNodeTree({
-    root: room36, rooms: {}, resolveChildRoomPath: resolve36, expandedKeys: def36,
-  })
-  assert.equal(lazy36.origin, 'room-root', '【P0】懒加载树顶层仍是房间虚拟根')
-  assert.deepEqual(lazy36.children.map((n: any) => n.id), ['A', 'F'],
-    '【P0】默认仍能看到房间第一层')
-  const aLazy36 = lazy36.children.find((n: any) => n.id === 'A')
-  assert.deepEqual(aLazy36.children, [], '【P0】折叠节点一行子树都不构造')
-  assert.equal(aLazy36.hasChildren, true, '【P0】折叠节点仍要能显示展开箭头')
-  assert.equal(aLazy36.hasChildRoom, true, '【P0】可进入房间标记与懒加载无关')
-  assert.equal(aLazy36.roomLoaded, false, '【P0】未展开绝不读子房间')
-
-  const one36 = nt36.buildNodeTree({
-    root: room36, rooms: {}, resolveChildRoomPath: resolve36,
-    expandedKeys: nt36.toggleExpandedKeys(def36, 'kb:A'),
-  })
-  const aOne36 = one36.children.find((n: any) => n.id === 'A')
-  assert.deepEqual(aOne36.children.map((n: any) => n.id), ['B'],
-    '【P0】展开 A 只构建它的直接子节点')
-  assert.equal(aOne36.children[0].hasChildren, true, '【P0】B 有子节点仍显示箭头')
-  assert.deepEqual(aOne36.children[0].children, [], '【P0】B 未展开，C 不构造')
-  assert.equal(nt36.ensureExpandedKeys(def36, rootKey36).size, 1,
-    '【P0】加载子房间时重复展开必须幂等')
-
-  const full36 = nt36.buildNodeTree({ root: room36, rooms: {}, resolveChildRoomPath: resolve36 })
-  assert.deepEqual(full36.children[0].children[0].children.map((n: any) => n.id), ['C'],
-    '【P0】不传 expandedKeys 仍构建完整树（第 35 组契约不变）')
-  const keys36 = nt36.collectNodeTreeKeys(full36)
-  assert.ok(keys36.includes('kb:C') && keys36.includes(rootKey36),
-    '【P0】展开全部必须基于完整树收集全部 key')
-  assert.deepEqual(nt36.flattenTreeForSearch(lazy36, 'c'), [],
-    '【P0】懒加载树里确实没有折叠分支')
-  assert.ok(nt36.flattenTreeForSearch(full36, 'c').some((hit) => hit.id === 'C'),
-    '【P0】搜索走完整树，默认折叠下仍能命中深层节点')
 }
 
 // --- 第 37 组：右侧列表统一视觉语言（2026-11-13，与左侧节点树同款） ---
@@ -8912,13 +8698,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     semanticLod: '../src/features/graph/GraphCanvas/model/useSemanticLod.ts',
     searchBox: '../src/features/graph/GraphCanvas/components/NodeSearchBox.tsx',
     canvasModel: '../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts',
-    useNodeTree: '../src/features/graph/GraphPage/model/useNodeTree.ts',
-    treePanel: '../src/features/graph/GraphPage/components/NodeTreePanel.tsx',
     edgeOps: '../src/hooks/useGraph/edgeOperations.ts',
     nodeCrud: '../src/hooks/useGraph/nodeCrudOperations.ts',
     mirror: '../src/hooks/useGraph/selectionMirrorOperations.ts',
     subtree: '../src/hooks/useGraph/selectionSubtreeOperations.ts',
-    treeOrder: '../src/hooks/useGraph/nodeTreeOperations.ts',
     toolbar: '../src/plugins/builtin/monitor/performance/PerformanceToolbar.tsx',
     overview: '../src/plugins/builtin/monitor/performance/PerformanceOverview.tsx',
     tab: '../src/plugins/builtin/monitor/PerformanceTab.tsx',
@@ -8931,7 +8714,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 1) 契约：查询 / LOD 两个新指标、10 个新动作维度、动态阈值纯函数。
   for (const needle of [
-    'canvasQuery:', 'canvasLod:', "lodRecompute: 'lod_recompute'", "treeExpand: 'tree_expand'",
+    'canvasQuery:', 'canvasLod:', "lodRecompute: 'lod_recompute'",
     "search: 'search'", "locate: 'locate'", "edgeDelete: 'edge_delete'",
     'export const SCALE_ADJUSTED_OPERATIONS', 'export function thresholdForScale',
   ]) {
@@ -8950,15 +8733,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['searchBox', 'CANVAS_OPERATIONS.search'],
     ['searchBox', 'resultCount: result.length'],
     ['canvasModel', 'CANVAS_OPERATIONS.locate'],
-    ['treePanel', "trigger: 'node-tree'"],
-    ['useNodeTree', 'CANVAS_OPERATIONS.treeExpand'],
-    ['useNodeTree', 'perfSpan.fail(error)'],
     ['edgeOps', 'CANVAS_OPERATIONS.edgeDelete'],
     ['edgeOps', 'CANVAS_OPERATIONS.anchorAdjust'],
     ['nodeCrud', 'CANVAS_OPERATIONS.batchStyle'],
     ['mirror', 'CANVAS_OPERATIONS.mirror'],
     ['subtree', 'CANVAS_OPERATIONS.subtreeSelect'],
-    ['treeOrder', 'CANVAS_OPERATIONS.treeOrder'],
   ] as Array<[keyof typeof files40, string]>) {
     assert.ok(has40(key, needle), `【P0】${key} 缺少画布埋点 ${needle}`)
   }
@@ -9436,8 +9215,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     assert.ok(!has44(key, 'canvasGesture, performance.now() -'),
       `【P0】${key} 不得再把手势总时长直接上报为耗时`)
   }
-  assert.ok(has44('contract', "'delete_batch', 'search', 'tree_expand', 'batch_style', 'subtree_select'"),
-    '【P0】动态放宽清单必须只保留实测线性增长的批量动作')
+  assert.ok(has44('contract', "'delete_batch', 'search', 'batch_style', 'subtree_select'"),
+    '【P0】动态放宽清单必须只保留实测线性增长的批量动作（节点树展开已随功能下线）')
   assert.ok(!has44('contract', "'meta_build', 'meta_flush', 'delete_batch', 'lod_recompute'"),
     '【P0】meta_build / meta_flush / lod_recompute 必须移出动态放宽清单')
   assert.ok(has44('contract', 'category: \'document\', thresholdMs: 300, sampleRate: 0.2'),
@@ -9476,8 +9255,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   }) !== null, '【P0】缩放 / 平移的单帧交互仍要保留样本')
 
   const contract44 = await loadBundled44(files44.contract)
-  assert.equal(contract44.SCALE_ADJUSTED_OPERATIONS.length, 5,
-    '【P0】动态放宽清单必须收敛到 5 项')
+  assert.equal(contract44.SCALE_ADJUSTED_OPERATIONS.length, 4,
+    '【P0】动态放宽清单必须收敛到 4 项（节点树展开已随功能下线）')
   for (const [operation, base] of [['meta_build', 100], ['meta_flush', 500], ['lod_recompute', 120]] as const) {
     assert.equal(contract44.thresholdForScale(base, 1469, operation), base,
       `【P0】${operation} 实测不随规模增长，不得再放宽阈值`)
@@ -9539,12 +9318,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   })
   const store45 = await import(`data:text/javascript;base64,${Buffer.from(result45.outputFiles[0].text).toString('base64')}`)
   const state45 = store45.useNodeTreePanelStore
-  assert.equal(state45.getState().collapsed, false, '【P0】默认仍展开节点结构页')
-  state45.getState().setActivePanel('tree')
+  assert.equal(state45.getState().collapsed, false, '【P0】默认仍展开 AI Agent 页')
+  state45.getState().setActivePanel('agent')
   assert.equal(state45.getState().collapsed, true, '【P0】点当前页必须先折叠')
-  state45.getState().setActivePanel('tree')
+  state45.getState().setActivePanel('agent')
   assert.equal(state45.getState().collapsed, false, '【P0】折叠态再点竖 tab 必须重新展开')
-  assert.equal(state45.getState().activePanelId, 'tree', '【P0】重新展开仍停在节点结构页')
+  assert.equal(state45.getState().activePanelId, 'agent', '【P0】重新展开仍停在 AI Agent 页')
 }
 
 // --- 第 46 组：多选链路埋点 + 选中态热路径优化（2026-11-15） ---
@@ -11009,7 +10788,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   }
 
   assert.match(canvas63, /snapToGrid=\{true\}/, '【格子对齐】React Flow 拖拽层仍按房间格点吸附')
-  assert.match(canvas63, /snapGrid=\{\[grid\.width, grid\.height\]\}/, '【格子对齐】吸附间距读房间格子')
+  assert.match(canvas63, /snapGrid=\{snapGrid\}/, '【格子对齐】吸附间距使用按房间格子缓存的稳定引用')
+  assert.match(canvas63, /\[grid\.width, grid\.height\]/, '【格子对齐】吸附间距读房间格子')
+  assert.doesNotMatch(canvas63, /snapGrid=\{\[/, '【格子对齐】吸附数组不得是渲染期字面量（会让 StoreUpdater 每帧广播全图）')
   assert.match(model63, /applyCanvasGridSnap\(changes, getRoomGrid\(roomPath\)\)/,
     '【格子对齐】手动交互在落盘前统一吸附到房间格子，不再经过任何 intercept 中间层')
   assert.doesNotMatch(gridScript63, /applyCanvasGridSnap\(nextChanges/, '【格子对齐】格子验证脚本已改为直读 changes，不再经过 intercept 中间层')
@@ -12121,7 +11902,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【容器尺寸】图片容器 GUI 命令必须挂 npm 入口')
 }
 
-// --- 第 72 组：单一 Left Dock（多页面左栏 / 竖 tab / 不破坏节点树 GUI 契约） ---
+// --- 第 72 组：单一 Left Dock（两页左栏 / 竖 tab / 节点结构页已下线） ---
 {
   const [store72, rail72, model72, panel72, agent72, css72] = await Promise.all([
     readFile(new URL('../src/stores/nodeTreePanelStore.ts', import.meta.url), 'utf-8'),
@@ -12133,31 +11914,30 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   ])
 
   // 1) 单一真源：一个 activePanelId + 一个 collapsed，都只由竖 tab 驱动。
-  //    页面态不落盘（刷新回到节点结构），否则 GUI 阶段 AB 会跑在占位页上；
-  //    点当前页折叠、点别页换页，永远只显示一个页面。
-  assert.ok(store72.includes("export type LeftDockPanelId = 'tree' | 'agent' | 'canvasSettings'")
-    && !store72.includes("'kbList'")
+  //    页面态不落盘（刷新回到 AI Agent）；点当前页折叠、点别页换页，永远只显示一个页面。
+  assert.ok(store72.includes("export type LeftDockPanelId = 'agent' | 'canvasSettings'")
+    && !store72.includes('expandedByRoom')
     && store72.includes('activePanelId: LEFT_DOCK_DEFAULT_PANEL')
     && store72.includes('setActivePanel: (id) => set((state) => {')
     && store72.includes('state.activePanelId === id && !state.collapsed')
     && !store72.includes('writeActivePanel'),
-  '【Left Dock】页面态必须由单一 store 管理且不持久化，避免刷新后 GUI 跑在占位页')
+  '【Left Dock】页面态必须由单一 store 管理且不持久化，节点结构页已下线')
   assert.ok(store72.includes('export const NODE_TREE_PANEL_WIDTH = 280')
     && store72.includes('collapseLeftDock: () => {')
     && (store72.match(/writeCollapsed\(/g) ?? []).length === 3,
   '【Left Dock】280px 宽度契约保留，collapsed 只允许 setActivePanel / collapseLeftDock 两处写入')
   assert.ok(store72.includes('leftDockWidth') && store72.includes('resetLeftDockWidth')
     && !store72.includes('CANVAS_SETTINGS_PANEL_WIDTH') && !store72.includes('leftDockPanelWidth'),
-  '【Left Dock】三页共用一个可拖宽度偏好，按页 280/360 派生已退役')
+  '【Left Dock】两页共用一个可拖宽度偏好')
 
   // 2) 竖 tab 在既有 48px rail 内分组，不新增第三条竖条、不混入全局导航白名单。
   const tabPos72 = (id: string) => model72.indexOf(`{ id: '${id}'`)
   assert.ok(model72.includes('export const HOST_DOCK_TABS')
-    && model72.includes("{ id: 'tree'") && model72.includes("{ id: 'agent'")
-    && model72.includes("{ id: 'canvasSettings'") && !model72.includes("{ id: 'kbList'")
-    && tabPos72('agent') >= 0 && tabPos72('agent') < tabPos72('tree')
-    && tabPos72('tree') < tabPos72('canvasSettings'),
-  '【Left Dock】宿主 tab 固定三页，顶部顺序 AI Agent → 节点结构 → 画布设置；知识库列表已迁到标题栏「+」浮窗')
+    && model72.includes("{ id: 'agent'")
+    && model72.includes("{ id: 'canvasSettings'")
+    && !model72.includes("{ id: 'tree'") && !model72.includes("{ id: 'kbList'")
+    && tabPos72('agent') >= 0 && tabPos72('agent') < tabPos72('canvasSettings'),
+  '【Left Dock】宿主 tab 固定两页，顺序 AI Agent → 画布设置；节点结构页已下线')
   assert.ok(rail72.includes('absolute inset-y-0 left-0 z-40') && !rail72.includes('flex-1')
     && rail72.includes('data-tm-left-dock-tab={tab.id}')
     && rail72.includes('{isCanvasView && (')
@@ -12171,23 +11951,23 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(panel72.includes('absolute inset-y-0 left-0 z-30')
     && panel72.includes('data-tm-node-tree-panel=""')
     && panel72.includes('data-tm-node-tree-collapsed="false"')
-    && panel72.includes('data-tm-node-tree-expand-all=""')
+    && !panel72.includes('data-tm-node-tree-expand-all')
+    && !panel72.includes('data-tm-node-tree-search')
     && panel72.includes('data-tm-node-tree-width={NODE_TREE_PANEL_WIDTH}')
     && panel72.includes("'--tm-node-tree-offset'")
     && panel72.includes('data-tm-left-dock-panel={activePanelId}')
     && panel72.includes('<AgentPlaceholder />')
-    && !panel72.includes('KnowledgeBaseListPanel')
-    && !panel72.includes("'kbList'")
     && panel72.includes('<CanvasSettingsPanel tabId={tabId} />')
+    && !panel72.includes('KnowledgeBaseListPanel')
     && panel72.includes("style={{ width: 'var(--tm-left-dock-width, 280px)' }}")
     && panel72.includes('data-tm-left-dock-resize=""')
     && panel72.includes('useResizePanel')
     && panel72.includes('data-tm-left-dock-width={panelWidth}'),
-  '【Left Dock】三页面共用外壳与可拖宽度，节点树 GUI 稳定选择器与让位变量不变')
+  '【Left Dock】两页共用外壳与可拖宽度，节点树 UI 已移除而布局选择器不变')
   assert.ok(panel72.includes('if (!isActive || collapsed) return null')
     && !panel72.includes('data-tm-node-tree-collapsed="true"'),
   '【Left Dock】折叠态不渲染面板，唯一开关是竖 tab')
-  assert.ok(panel72.includes("activePanelId === 'tree' ? ("),
+  assert.ok(panel72.includes("activePanelId === 'agent'"),
   '【Left Dock】同一时刻只渲染一个页面')
   assert.ok(!panel72.includes('rightPanel'),
   '【Left Dock】左栏不得耦合右栏状态')
@@ -12198,7 +11978,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !agent72.includes('fetch(')
     && !agent72.includes('window.electronAPI'),
   '【Left Dock】AI Agent 由 host feature 提供，入口页只做转发且不得直连网络')
-  // 与 verify-design-system 同口径：先剥离注释，注释里解释禁令的文字不算违规。
   const cssClean72 = css72.replace(/\/\*[\s\S]*?\*\//g, '')
   assert.ok(cssClean72.includes('.tm-left-dock-tab--connected::after')
     && cssClean72.includes('.tm-left-dock-indicator')
@@ -12214,18 +11993,18 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   })
   const dockState72 = await import(`data:text/javascript;base64,${Buffer.from(result72.outputFiles[0].text).toString('base64')}`)
   const dockStore72 = dockState72.useNodeTreePanelStore
-  assert.equal(dockStore72.getState().activePanelId, 'tree',
-    '【Left Dock】默认必须回到节点结构页，刷新后 GUI 阶段 AB 才有稳定目标')
-  dockStore72.getState().setActivePanel('agent')
-  assert.equal(dockStore72.getState().activePanelId, 'agent')
+  assert.equal(dockStore72.getState().activePanelId, 'agent',
+    '【Left Dock】默认必须回到 AI Agent 页')
+  dockStore72.getState().setActivePanel('canvasSettings')
+  assert.equal(dockStore72.getState().activePanelId, 'canvasSettings')
   assert.equal(dockStore72.getState().collapsed, false,
     '【Left Dock】点其它页必须直接换页并展开，不能叠出第二个面板')
-  dockStore72.getState().setActivePanel('agent')
-  assert.equal(dockStore72.getState().activePanelId, 'agent')
+  dockStore72.getState().setActivePanel('canvasSettings')
+  assert.equal(dockStore72.getState().activePanelId, 'canvasSettings')
   assert.equal(dockStore72.getState().collapsed, true,
     '【Left Dock】再点当前激活页必须折叠')
-  dockStore72.getState().setActivePanel('tree')
-  assert.equal(dockStore72.getState().activePanelId, 'tree')
+  dockStore72.getState().setActivePanel('agent')
+  assert.equal(dockStore72.getState().activePanelId, 'agent')
   assert.equal(dockStore72.getState().collapsed, false,
     '【Left Dock】折叠态点其它页必须一步换页并展开')
 }
@@ -12295,8 +12074,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && model74.includes('order: 80') && rail74.includes('.sort((a, b) => a.order - b.order'),
   '【布局】学习记录 / 日志与性能 / 设置同组且保持 25 → 30 → 80 的原顺序')
 
-  // 3) 知识库列表入口只在标题栏「+」浮窗；左栏只保留三页，旧面板 / 页签不再回灌。
-  assert.ok(store74.includes("'tree' | 'agent' | 'canvasSettings'")
+  // 3) 知识库列表入口只在标题栏「+」浮窗；左栏只保留两页，旧面板 / 页签不再回灌。
+  assert.ok(store74.includes("'agent' | 'canvasSettings'")
     && rail74.includes('HOST_DOCK_TABS.map((tab) =>')
     && !panel74.includes('KnowledgeBaseListPanel')
     && !model74.includes("{ id: 'kbList'")

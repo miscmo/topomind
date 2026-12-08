@@ -1,6 +1,7 @@
-import { ChevronRight, FileText, FolderTree, Palette, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, FileCode2, FileText, FolderTree, Palette, Plus, Trash2 } from 'lucide-react'
 import React from 'react'
 import type { TopoDocumentManifestItem } from '../../../core/storage'
+import { isImportableDocumentType } from '../../../core/topoDocumentTypes'
 import { PANEL_LIST, PanelListAction } from '../../../shared/ui/panelList'
 import { TM_UI, tmUI } from '../../../shared/ui/controlStyles'
 import { EmojiGlyph } from '../../../shared/ui/emoji/EmojiGlyph'
@@ -256,11 +257,14 @@ function DocumentNodeView({
                 }
               }}
             >
-              {/* 自定义 emoji 保留；缺省改用语义图标：分支 / 单篇文档，颜色随选中态。 */}
+              {/* 自定义 emoji 优先（右键「更换图标」保留）；导入型文档恒用专属类型图标，
+                  即使它挂了子文档也要与智能文档 / 思维导图区分开；其余按分支 / 单篇显示。 */}
               {node.icon ? <EmojiGlyph char={node.icon} size={12} /> : (
-                hasChildren
-                  ? <FolderTree className={isActive ? PANEL_LIST.iconActive : PANEL_LIST.icon} />
-                  : <FileText className={isActive ? PANEL_LIST.iconActive : PANEL_LIST.icon} />
+                isImportableDocumentType(node.type)
+                  ? <FileCode2 className={isActive ? PANEL_LIST.iconActive : PANEL_LIST.icon} />
+                  : hasChildren
+                    ? <FolderTree className={isActive ? PANEL_LIST.iconActive : PANEL_LIST.icon} />
+                    : <FileText className={isActive ? PANEL_LIST.iconActive : PANEL_LIST.icon} />
               )}
             </span>
           </span>

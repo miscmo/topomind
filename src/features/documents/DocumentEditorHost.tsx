@@ -2,6 +2,7 @@ import React from 'react'
 import { DocumentWorkspaceLayout } from './components/Layout/DocumentWorkspaceLayout'
 import type { DetailSidebarTab, TocItem } from './types/workspaceTypes'
 import type { TopoDocumentManifestItem, TopoDocumentType } from '../../core/storage'
+import { isImportableDocumentType } from '../../core/topoDocumentTypes'
 import { topoDocumentIdFromPath } from './types/documentTypes'
 import { getTopoDocumentTypeDefinition, getPanelDocumentTypes } from './services/documentTypeRegistry'
 import { getDocumentEditorAdapter } from './services/documentEditorRegistry'
@@ -9,6 +10,9 @@ import { DocumentStatusBar } from './components/Layout/DocumentStatusBar'
 import { useGraphStoreApi } from '../../stores/graphStore'
 import { FilePlus } from 'lucide-react'
 import { EmptyState } from '../../shared/ui/EmptyState'
+
+/** 只读导入型文档不接任何写入回调；模块级常量保证引用稳定。 */
+const NOOP = () => undefined
 
 interface DocumentEditorHostProps {
   value: unknown
@@ -65,6 +69,10 @@ export function DocumentEditorHost({
     ? topoDocuments.find((item) => item.id === activeTopoDocumentId)
     : undefined
   const shouldRenderNoDocument = !activeTopoDocument
+  // 导入型文档只读：隐藏保存状态 / 字数 / 目录等编辑器专属元素，也不参与自动保存。
+  const isImportedDocument = activeTopoDocument
+    ? isImportableDocumentType(activeTopoDocument.type)
+    : false
   const [smartTocItems, setSmartTocItems] = React.useState<TocItem[]>([])
   const [smartTocItemClick, setSmartTocItemClick] = React.useState<((item: TocItem) => void) | null>(null)
   const [smartActiveTocId, setSmartActiveTocId] = React.useState<string | null>(null)
@@ -175,9 +183,9 @@ export function DocumentEditorHost({
 
   return (
     <DocumentWorkspaceLayout
-      isDirty={isDirty}
-      onChange={onChange}
-      onSave={onSave}
+      isDirty={isImportedDocument ? false : isDirty}
+      onChange={isImportedDocument ? NOOP : onChange}
+      onSave={isImportedDocument ? NOOP : onSave}
       documentType="detail"
       detailSidebarCollapsed={detailSidebarCollapsed}
       detailSidebarFloating={detailSidebarFloating}
@@ -193,7 +201,7 @@ export function DocumentEditorHost({
       onTocItemClick={adapter?.hasToc ? smartTocItemClick ?? undefined : undefined}
       activeTocId={adapter?.hasToc ? smartActiveTocId : undefined}
       editorContent={editorContent}
-      renderStatusBar={({ saveStatus, lastSavedAt, saveError }) => (
+      renderStatusBar={isImportedDocument ? undefined : ({ saveStatus, lastSavedAt, saveError }) => (
         <DocumentStatusBar
           stats={adapter?.hasStats ? documentStats : null}
           blockLastModified={adapter?.hasStats ? blockLastModified : null}
