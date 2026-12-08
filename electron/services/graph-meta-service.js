@@ -152,9 +152,19 @@ export function createGraphMetaService(deps) {
     // 索引是格式开关，最后写。除 children/edges/version 外的顶层字段（zoom/pan/未来扩展）都留这里。
     const nextIndex = {}
     Object.keys(meta).forEach((key) => {
-      if (key !== 'children' && key !== 'edges' && key !== 'version') nextIndex[key] = meta[key]
+      // tmSummary 是写侧独占的派生字段，不接受外部传入的脏值。
+      if (key !== 'children' && key !== 'edges' && key !== 'version' && key !== 'tmSummary') {
+        nextIndex[key] = meta[key]
+      }
     })
     nextIndex.version = GRAPH_FORMAT_VERSION
+    // 【加载性能 P2】把子节点数冗余进索引：readRoomNodeSummaries 过去为了算
+    // childCount 要对每个物化节点目录读 16 个 nodes-*.json 分片，4000 节点房间
+    // 实测 1.5 万次主进程同步 IO / 1.7s，占 room_load 的 read 阶段 99%。
+    // 这里在写侧从 children 直接算出，零额外 IO；纯派生、可随时重建。
+    // 读侧 readGraphMeta 会剥离它，绝不进入逻辑 meta —— 因此
+    // graphMetaComparisonKey / 落盘字段白名单 / AI 补丁全部不受影响。
+    nextIndex.tmSummary = { childCount: Object.keys(children).length }
     const indexPath = graphFilePath(dir)
     const prevIndex = readJsonFile(indexPath)
     if (stringify(prevIndex) !== stringify(nextIndex)) writeJsonFile(indexPath, nextIndex)
@@ -176,11 +186,12 @@ export function createGraphMetaService(deps) {
       const edgePart = readJsonFile(shardFilePath(dir, 'edges', i))
       if (Array.isArray(edgePart)) edges = edges.concat(edgePart)
     }
-    // 不把 version 透给渲染层：convertFSBToGraph 只认 children/edges/zoom/pan，
-    // 写回时格式由磁盘索引决定，避免出现「渲染层携带版本号」这条隐式契约。
+    // 不把 version / tmSummary 透给渲染层：convertFSBToGraph 只认
+    // children/edges/zoom/pan，写回时格式由磁盘索引决定，避免出现
+    // 「渲染层携带版本号 / 派生摘要」这条隐式契约。
     const meta = {}
     Object.keys(index).forEach((key) => {
-      if (key !== 'version') meta[key] = index[key]
+      if (key !== 'version' && key !== 'tmSummary') meta[key] = index[key]
     })
     meta.children = children
     meta.edges = edges

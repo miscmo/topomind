@@ -166,7 +166,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 【P1】X6 flowchart 退场 + Excalidraw 容器载荷接入。
   // 旧的 flowchartCellSync / normalizeFlowchartDocumentContent 断言随编辑器目录一并删除，
   // 改为守住「旧数据零丢失 + 容器载荷零暴露」这两条新的回归红线。
-  assert.deepEqual([...TOPO_DOCUMENT_TYPES], ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image'],
+  // 【2026-12-08】html 已作为正式落盘类型接入（TOPO_DOCUMENT_TYPES 现为 6 项），
+  // 这条断言曾停留在 5 项白名单，使 verify:critical 长期在入口处失败、后半段断言全跑不到。
+  assert.deepEqual([...TOPO_DOCUMENT_TYPES], ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html'],
     '【P1】落盘类型全集必须包含 excalidraw / cardspec / image，移除 flowchart')
   assert.deepEqual([...TOPO_PANEL_DOCUMENT_TYPES], ['smart', 'mindmap'],
     '【P1】右栏 surface 只能有智能文档与思维导图')
@@ -2849,7 +2851,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   fsBlank.deps.writeJsonFile(blankIndex, {})
   assert.equal(fsBlank.store.detectVersion('/kb', 'blank'), 0, '{} 空档必须被识别为 version=0')
   assert.equal(fsBlank.store.migrateRoom('/kb', 'blank'), true, '空档必须也能显式升级')
-  assert.deepEqual(JSON.parse(fsBlank.files.get(blankIndex) as string), { version: 2 }, '空档升级后索引只留 version')
+  // 【P2 2026-12-08】索引新增纯派生字段 tmSummary.childCount（写侧从 children 重算，
+  // readGraphMeta 会剥离，绝不进入逻辑 meta）；空档固定为 0，仍不是分片文件。
+  assert.deepEqual(JSON.parse(fsBlank.files.get(blankIndex) as string), { version: 2, tmSummary: { childCount: 0 } }, '空档升级后索引只留 version + 派生摘要')
   assert.equal([...fsBlank.files.keys()].some((p) => p.includes('nodes-') || p.includes('edges-')), false, '空档不得产生任何分片文件')
   assert.deepEqual(fsBlank.store.readGraphMeta('/kb', 'blank'), { children: {}, edges: [] }, '空档升级后逻辑读仍须是空图')
   assert.equal(fsBlank.store.detectVersion('/kb', 'blank'), 2, '升级后必须能被识别为 v2')
@@ -2862,8 +2866,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(fsViewport.store.migrateRoom('/kb', 'viewport'), true, '带 viewport 的空档也应升级')
   assert.deepEqual(
     JSON.parse(fsViewport.files.get(viewportIndex) as string),
-    { zoom: 0.8, pan: { x: 3, y: 4 }, version: 2 },
-    '空档升级不得丢 zoom/pan'
+    { zoom: 0.8, pan: { x: 3, y: 4 }, version: 2, tmSummary: { childCount: 0 } },
+    '空档升级不得丢 zoom/pan（并带上 P2 派生摘要）'
   )
   assert.equal(graphMetaComparisonKey(fsViewport.store.readGraphMeta('/kb', 'viewport')), graphMetaComparisonKey({
     zoom: 0.8, pan: { x: 3, y: 4 }, children: {}, edges: [],
@@ -5202,7 +5206,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && canvasSource.includes('ZOOM_MODE_BOUNDS[zoomMode]'), '【P0】画布缩放边界必须来自唯一规则源（按模式分流）')
   assert.ok(canvasSource.includes('defaultViewport={renderViewport}'), '【P0】落盘旧默认必须经重定基后才交给 ReactFlow')
   assert.ok(canvasSource.includes('onWheelCapture={handleWheelCapture}') && canvasSource.includes('clampWheelDelta(native.deltaY)'), '【P0】滚轮必须阻尼，否则一格跳过多个 LOD 台阶')
-  assert.ok(canvasSource.includes('wheelDeltaStep(anim.remaining, dt)') && canvasSource.includes('requestAnimationFrame'),
+  // 【P0 2026-12-08】wheelDeltaStep 新增按房间规模分级的 tau 参数，仍是逐帧缓动派发；
+  // 断言改为匹配调用前缀，避免把「多传一个参数」误判成「一格跳到终值」。
+  assert.ok(canvasSource.includes('wheelDeltaStep(anim.remaining, dt') && canvasSource.includes('requestAnimationFrame'),
     '【P0】滚轮必须逐帧缓动派发，不能一格直接跳到终值')
   assert.ok(canvasSource.includes('clampPendingWheelDelta') && canvasSource.includes('anim.pane.dispatchEvent(normalized)'),
     '【P0】连续滚轮必须追加剩余增量并派发到 pane（保留朝光标缩放）')
@@ -9754,10 +9760,19 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   for (const needle of ['readdirNames', 'namesCache', 'nodes-${i}.json', 'documentExtensions']) {
     assert.ok(src48.summaryService.includes(needle), `【P0】轻量层缺少 ${needle}`)
   }
-  assert.ok(!src48.summaryService.includes('writeJsonFile')
-    && !src48.summaryService.includes('statSync')
-    && !src48.summaryService.includes('edges-'),
-  '【P0】只读摘要层禁止回写、禁止逐文件 stat、禁止读 edges 分片')
+  // 2026-12-08 P2：老库首次打开需要把派生 childCount 惰性回填进索引，
+  // 因此本层从「绝对只读」放宽为「只允许通过可选注入的 writeJsonFile + schedule
+  // 在本次读取返回之后回写」。严禁直接引入 fs / 逐文件 stat / 读 edges 分片；
+  // 两个 dep 都不注入时门禁内存文件系统仍是纯只读（下方动态夹具未注入）。
+  assert.ok(!src48.summaryService.includes('statSync')
+    && !src48.summaryService.includes('edges-')
+    && !src48.summaryService.includes("from 'fs'")
+    && !src48.summaryService.includes('nodeFs'),
+  '【P0】摘要层禁止逐文件 stat / 读 edges 分片 / 直接引入 fs')
+  assert.ok(src48.summaryService.includes('writeJsonFile')
+    && src48.summaryService.includes('schedule')
+    && src48.summaryService.includes('readJson(task.indexPath)'),
+  '【P2】惰性回填必须走可选 IO 注入 + 重读最新索引，且返回前不得写盘')
 
   // 2) 静态：加载链路的三次重复全量工作必须消失。
   const replaceBody48 = src48.graphStore.slice(
@@ -11718,7 +11733,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【图片容器】storage 契约与 service 必须透传选图')
 
   // 2) 落盘类型：扩展名 / schema / 可新建 / 初始空载荷 / 全库扫描正则同步。
-  assert.ok(topoTypes70.includes("'image']") && topoTypes70.includes("['smart', 'mindmap'] as const")
+  // 【2026-12-08】落盘全集末尾已加入 html，'image'] 这个字符串不再存在；
+  // 这里要守的是「image 在落盘全集里」，不是「image 是最后一项」。
+  assert.ok(topoTypes70.includes("'image'") && topoTypes70.includes("['smart', 'mindmap'] as const")
     && docRegistry70.includes("type: 'image'") && docRegistry70.includes("surface: 'container-only'"),
   '【图片容器】image 必须进落盘全集但绝不能进右栏新建菜单 / 文档树')
   assert.ok(fs70.includes("image: '.timg.json'") && fs70.includes("image: 'topomind.image-document'")

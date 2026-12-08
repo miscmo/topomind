@@ -2133,9 +2133,14 @@ const linkedDocumentWriter = createLinkedDocumentWriter({
   writeGraphMeta: graphMetaService.writeGraphMeta,
 });
 
-// 【加载性能】节点摘要走轻量只读层：一次父目录 readdir 替代 N 次 existsSync，
+// 【加载性能】节点摘要走轻量层：一次父目录 readdir 替代 N 次 existsSync，
 // v2 只数 nodes-* 分片的 key、不读 edges-*、不合并完整 meta，hasDetail 只看
 // _docs 是否有文档文件，绝不扫描对账或回写 tree.json。IO 全注入，便于门禁真跑。
+// 老库（索引无 tmSummary.childCount）首次打开时：本次读取仍按分片统计，但
+// 把算出的 childCount 排入后台惰性回填，主进程空闲分批写回索引，之后加载
+// 就只需 1 次索引 IO；回填走原子写且重读最新索引，绝不覆盖并发保存、绝不
+// 阻塞本次 IPC，并按「每批数量 + 6ms 时间预算」让出事件循环，避免慢盘上
+// 连续 fsync 卡帧。不注入这两个 dep 的宿主仍是纯只读。
 const roomSummaryService = createRoomSummaryService({
   readdirNames: (absDir) => nodeFs.readdirSync(absDir),
   readJson: _fs_readJsonFile,
@@ -2145,6 +2150,8 @@ const roomSummaryService = createRoomSummaryService({
   resolveKbsPath: _fs_resolveKbsPath,
   documentExtensions: Object.values(TOPO_DOCUMENT_EXTENSIONS),
   shardCount: GRAPH_SHARD_COUNT,
+  writeJsonFile: _fs_writeJsonFile,
+  schedule: (fn) => { setImmediate(fn); },
 });
 
 // A 阶段：docId 全库解析 / 关联记录规范化。关系索引是派生缓存，靠文件签名自愈，

@@ -25,6 +25,8 @@ import {
   clampPendingWheelDelta,
   clampWheelDelta,
   wheelDeltaStep,
+  wheelSmoothTauForGraph,
+  WHEEL_SMOOTH_TAU_MS,
 } from '../../../domain/graph/zoomScale'
 import { CANVAS_EDITABLE_STATE } from '../../../domain/graph/canvasReadOnly'
 import {
@@ -222,6 +224,13 @@ export default memo(function GraphCanvas({
     deltaMode: number
   } | null>(null)
 
+  // 【P0 镜头节流】缓动时间常数按房间节点数分级：小图维持 62ms 顺滑手感，
+  // 大图收紧到 22ms，让一次滚轮手势的 viewport 更新次数降到约 1/3。
+  // 刻意用 ref 而不是 useCallback 依赖：动画链正在跑时若因 tau 变化重建回调，
+  // 旧 rAF 仍持有旧引用，会和新事件派发的链分裂成两条；ref 让每帧读到当前值。
+  const wheelTauRef = useRef(WHEEL_SMOOTH_TAU_MS)
+  wheelTauRef.current = wheelSmoothTauForGraph(nodes.length)
+
   const dispatchWheelStep = useCallback((deltaY: number) => {
     const anim = wheelAnimRef.current
     if (!anim || !anim.pane || Math.abs(deltaY) < 0.3) return
@@ -244,7 +253,7 @@ export default memo(function GraphCanvas({
     // 首帧（或新一格滚轮追加后）按 16ms 计算，避免 dt=0 卡住动画。
     const dt = anim.lastTime === 0 ? 16 : now - anim.lastTime
     anim.lastTime = now
-    const step = wheelDeltaStep(anim.remaining, dt)
+    const step = wheelDeltaStep(anim.remaining, dt, wheelTauRef.current)
     anim.remaining -= step
     dispatchWheelStep(step)
     if (Math.abs(anim.remaining) > 0.3) {

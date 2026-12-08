@@ -95,6 +95,29 @@ export const ZOOM_TRANSITION_MS = 240
  * transition 那样让画面落后于命中坐标）。连续滚轮事件只需往剩余量里追加。
  */
 export const WHEEL_SMOOTH_TAU_MS = 62
+/**
+ * 【2026-12-08 P0 镜头节流】大房间的紧凑缓动时间常数。
+ *
+ * 缩放慢帧的成本不在 JS，而在每次 viewport transform 变化后 Blink 对可见节点
+ * 做 style recalc / layout / Layerize（实测关绘制无效、`visibility:hidden` 无效、
+ * 退出布局树的 `display:none` 才减半）。因此**一次手势触发多少次镜头更新**是
+ * 唯一可直接压缩的自变量：把 62ms 收到 22ms，同一格滚轮的总缩放量完全不变
+ * （`2^(-deltaY*0.002)` 可乘），但逐帧派发在约 1/3 的帧数内收敛，慢帧数随之下降。
+ *
+ * 小图保持 62ms 的顺滑手感，节点数在区间内线性收紧；600 以下零行为变化。
+ */
+export const WHEEL_SMOOTH_TAU_COMPACT_MS = 22
+export const WHEEL_SMOOTH_TAU_RAMP_FROM = 600
+export const WHEEL_SMOOTH_TAU_RAMP_TO = 1600
+
+/** 按房间节点数给出滚轮缓动时间常数（ms）；非有限值一律回退到默认手感。 */
+export function wheelSmoothTauForGraph(nodeCount: number): number {
+  const n = Number.isFinite(nodeCount) ? Math.max(0, nodeCount) : 0
+  if (n <= WHEEL_SMOOTH_TAU_RAMP_FROM) return WHEEL_SMOOTH_TAU_MS
+  const span = WHEEL_SMOOTH_TAU_RAMP_TO - WHEEL_SMOOTH_TAU_RAMP_FROM
+  const t = Math.min(1, (n - WHEEL_SMOOTH_TAU_RAMP_FROM) / span)
+  return WHEEL_SMOOTH_TAU_MS + (WHEEL_SMOOTH_TAU_COMPACT_MS - WHEEL_SMOOTH_TAU_MS) * t
+}
 
 export function clampWheelDelta(deltaY: number): number {
   const value = Number.isFinite(deltaY) ? deltaY : 0
@@ -103,14 +126,16 @@ export function clampWheelDelta(deltaY: number): number {
 
 /**
  * 单个动画帧该派发多少 deltaY（指数衰减，天然支持连续滚轮事件追加）。
+ * `tauMs` 由 `wheelSmoothTauForGraph()` 按房间规模给出；省略时保持历史默认手感。
  * 返回值的符号与 remaining 一致，且绝对值严格小于 remaining，不会过冲。
  */
-export function wheelDeltaStep(remaining: number, elapsedMs: number): number {
+export function wheelDeltaStep(remaining: number, elapsedMs: number, tauMs = WHEEL_SMOOTH_TAU_MS): number {
   const value = Number.isFinite(remaining) ? remaining : 0
   if (value === 0) return 0
   const dt = Math.min(48, Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0))
   if (dt === 0) return 0
-  return value * (1 - Math.exp(-dt / WHEEL_SMOOTH_TAU_MS))
+  const tau = Number.isFinite(tauMs) && tauMs > 0 ? tauMs : WHEEL_SMOOTH_TAU_MS
+  return value * (1 - Math.exp(-dt / tau))
 }
 
 export function clampPendingWheelDelta(deltaY: number): number {

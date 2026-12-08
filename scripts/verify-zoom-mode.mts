@@ -187,4 +187,51 @@ assert.ok(!cardSrc.includes('HOVER_FEEDBACK_Z_INDEX')
 assert.ok(!containerSrc.includes('PREVIEW_MIN_DISPLAY_PERCENT')
   && !edgeSrc.includes('ARROW_MIN_ZOOM'), '远景细节降级必须下线')
 
+// 【2026-12-08 P0 镜头节流】滚轮缓动按房间规模分级的纯函数与接线契约。
+// 慢帧瓶颈是每次 viewport 变化后的 Blink style/layout/Layerize，所以「一次手势
+// 触发多少次镜头更新」是可压缩自变量；但总缩放量必须严格守恒，小图手感不得变化。
+const {
+  WHEEL_SMOOTH_TAU_MS, WHEEL_SMOOTH_TAU_COMPACT_MS,
+  wheelSmoothTauForGraph, wheelDeltaStep,
+} = await loadBundled('../src/domain/graph/zoomScale.ts')
+
+let prevTau = Infinity
+for (const count of [0, 1, 100, 300, 600, 800, 1200, 1600, 2000, 4000, 10000]) {
+  const tau = wheelSmoothTauForGraph(count)
+  assert.ok(Number.isFinite(tau) && tau >= WHEEL_SMOOTH_TAU_COMPACT_MS && tau <= WHEEL_SMOOTH_TAU_MS,
+    `节点数 ${count} 的缓动常数必须落在 [${WHEEL_SMOOTH_TAU_COMPACT_MS}, ${WHEEL_SMOOTH_TAU_MS}]`)
+  assert.ok(tau <= prevTau, `缓动常数必须随节点数单调不增（${count}）`)
+  prevTau = tau
+}
+assert.equal(wheelSmoothTauForGraph(600), WHEEL_SMOOTH_TAU_MS, '600 节点以下必须保持历史手感')
+assert.equal(wheelSmoothTauForGraph(1600), WHEEL_SMOOTH_TAU_COMPACT_MS, '1600 节点以上必须全量收紧')
+assert.equal(wheelSmoothTauForGraph(4000), WHEEL_SMOOTH_TAU_COMPACT_MS, '4000 节点仍在紧凑档')
+assert.equal(wheelSmoothTauForGraph(Number.NaN), WHEEL_SMOOTH_TAU_MS, '非有限节点数回退默认手感')
+assert.equal(wheelDeltaStep(80, 16), wheelDeltaStep(80, 16, WHEEL_SMOOTH_TAU_MS),
+  '省略 tau 时行为必须与历史默认完全一致')
+
+// 指数衰减拆分是可乘的：无论 tau 取哪一档，累计派发的 deltaY 都必须收敛到原始增量。
+function simulateGesture(tau: number) {
+  let remaining = 80
+  let total = 0
+  let frames = 0
+  while (Math.abs(remaining) > 0.3 && frames < 500) {
+    const step = wheelDeltaStep(remaining, 16, tau)
+    remaining -= step
+    total += step
+    frames += 1
+  }
+  return { total, frames }
+}
+const smallGesture = simulateGesture(WHEEL_SMOOTH_TAU_MS)
+const largeGesture = simulateGesture(WHEEL_SMOOTH_TAU_COMPACT_MS)
+assert.ok(Math.abs(smallGesture.total - 80) < 0.5 && Math.abs(largeGesture.total - 80) < 0.5,
+  '两档缓动的总缩放量都必须守恒（不改变一格滚轮的缩放幅度）')
+assert.ok(largeGesture.frames * 2 < smallGesture.frames,
+  `大图手势帧数必须不到小图的一半（小 ${smallGesture.frames} / 大 ${largeGesture.frames}）`)
+assert.ok(canvasSrc.includes('wheelSmoothTauForGraph(nodes.length)')
+  && canvasSrc.includes('wheelDeltaStep(anim.remaining, dt, wheelTauRef.current)')
+  && canvasSrc.includes('wheelTauRef.current = wheelSmoothTauForGraph'),
+  '画布必须按房间规模接线分级缓动，且用 ref 避免动画链分裂')
+
 console.log('ZOOM_MODE_VERIFIED')
