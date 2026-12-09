@@ -658,13 +658,21 @@ async function main() {
     check('切回自由画布：滚动外壳 / 常驻控件消失，瞬时读数回来',
       back.panMode === 'free' && !back.hasHost && !back.hasZoomControl && back.hasZoomIndicator,
       JSON.stringify({ panMode: back.panMode, hasHost: back.hasHost, hasZoomControl: back.hasZoomControl }))
-    const freePan = readGraph().pan || { x: 0, y: 0 }
-    check('切回自由画布恢复落盘的自由视口（含迁移补偿，不被固定模式 x/y 覆盖）',
+    const freeGraph = readGraph()
+    const freePan = freeGraph.pan || { x: 0, y: 0 }
+    const freeZoom = Number(freeGraph.zoom)
+    // 【2026-12-09 比例按房间持久化】旧断言硬编码 zoom===1，那是因为 fixed 模式
+    // 的比例从不写回/落盘；现在 Ctrl+滚轮设的倍率会存下来，切模式应原样保留。
+    // 契约核心仍是 x/y：固定模式由滚动条派生的位置绝不能覆盖自由画布那份视口。
+    check('切回自由画布恢复落盘的自由视口（x/y 不被固定模式覆盖，比例沿用落盘 zoom）',
       !!back.viewport
       && Math.abs(back.viewport.x - Number(freePan.x)) < 2
       && Math.abs(back.viewport.y - Number(freePan.y)) < 2
-      && Math.abs(back.viewport.zoom - 1) < 0.02,
-      JSON.stringify({ viewport: back.viewport, pan: freePan }))
+      && Math.abs(back.viewport.zoom - freeZoom) < 0.02,
+      JSON.stringify({ viewport: back.viewport, pan: freePan, zoom: freeZoom }))
+    check('固定模式调过的比例切回自由画布不回弹到 100%',
+      Math.abs(freeZoom - 1) > 0.02 && Math.abs(back.viewport.zoom - freeZoom) < 0.02,
+      JSON.stringify({ zoom: freeZoom, viewport: back.viewport }))
     const cfgFree = readConfig()
     check('切回自由画布也真写盘',
       !!cfgFree.roomCanvasPanModes && !Object.values(cfgFree.roomCanvasPanModes).includes('fixed'),

@@ -43,6 +43,19 @@ export function publishCanvasZoom(nextZoom: number): void {
   notify()
 }
 
+/**
+ * 【按房间独立 2026-12-09】读数通道是模块级单例，而 App 的所有 tab 常驻挂载、
+ * 只有活跃 tab 才渲染 GraphCanvas。切到另一个房间时会整块重新挂载画布，若新房间的
+ * 落盘倍率恰好等于运行时默认 100%，updateZoomLevel 的「值没变就跳过」会让全局
+ * currentZoom 仍停在上一个房间的倍率，左下角读数 / data 属性显示成别的房间的值。
+ * 挂载时强制对齐一次（带 notify，顺带刷新所有已绑定的语义宿主）。
+ */
+export function resetCanvasZoom(nextZoom: number): void {
+  if (!Number.isFinite(nextZoom)) return
+  currentZoom = nextZoom
+  notify()
+}
+
 export function getCanvasZoom(): number {
   return currentZoom
 }

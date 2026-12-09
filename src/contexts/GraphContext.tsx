@@ -71,6 +71,8 @@ export interface GraphContextValue {
 
   // Persistence
   flushCurrentRoomSave: () => Promise<void>
+  /** 相机（缩放比例 / 平移）变化后排一次 debounced 落盘，写的是当前房间自己的 _graph.json */
+  scheduleCurrentRoomSave: () => Promise<void>
 }
 
 // A graph context without its provider is a programming error. Keep the
@@ -117,6 +119,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     updateEdgeAnchor: graph.updateEdgeAnchor,
     deleteEdge: graph.deleteEdge,
     flushCurrentRoomSave: graph.flushCurrentRoomSave,
+    scheduleCurrentRoomSave: graph.scheduleCurrentRoomSave,
   }
 }
 

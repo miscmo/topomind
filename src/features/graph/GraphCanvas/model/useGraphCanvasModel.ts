@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useReactFlow, type Viewport, type NodeChange, type Node, type Edge } from '@xyflow/react'
+import { useReactFlow, useStoreApi, type Viewport, type NodeChange, type Node, type Edge } from '@xyflow/react'
 import { getRoomGrid, useGraphUiStore } from '../../../../stores/graphUiStore'
 import { useRightPanelStore } from '../../../../stores/rightPanelStore'
 import { getActiveCanvasReadOnly, isCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
@@ -29,10 +29,11 @@ import {
   rebaseViewportForMode,
 } from '../../../../domain/graph/zoomModes'
 import { resolveCanvasPanMode } from '../../../../domain/graph/canvasPan'
+import { planPersistedViewport } from '../../../../domain/graph/canvasViewportPersistence'
 import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
-import { publishCanvasZoom } from './canvasZoomRuntime'
+import { publishCanvasZoom, resetCanvasZoom } from './canvasZoomRuntime'
 import { applyFixedViewport } from './canvasPanRuntime'
 
 export interface UseGraphCanvasModelProps {
@@ -155,6 +156,7 @@ export function useGraphCanvasModel({
   }, [])
 
   const reactFlow = useReactFlow()
+  const xyflowStore = useStoreApi()
   const graph = useGraphContext()
   const snapCandidateIndex = useMemo(() => {
     if (!connectingSourceId) return null
@@ -370,15 +372,40 @@ export function useGraphCanvasModel({
   const handleMoveEnd = useCallback((_: unknown, viewport: Viewport) => {
     updateZoomLevel(viewport.zoom)
     endZooming()
-    const viewportChanged =
-      Math.abs(viewport.x - storedViewport.x) > 0.5 ||
-      Math.abs(viewport.y - storedViewport.y) > 0.5 ||
-      Math.abs(viewport.zoom - storedViewport.zoom) > 0.001
-    // 固定左上角模式的 x/y 由 scrollLeft/Top 派生，不写回 _graph.json：
-    // 否则切回自由画布时那份自由视口就丢了（两种位置互不覆盖）。
-    if (panMode === 'free' && viewportChanged) setStoredViewport(viewport)
+    /**
+     * 【比例按房间持久化 2026-12-09】旧实现只在自由画布下写回 viewport，且从不落盘：
+     * 固定模式的缩放完全不进内存视口（切 tab 重新挂载就读回旧比例），自由画布也
+     * 只有节点 / 边编辑时才顺带把 zoom 写进 _graph.json（关闭重开就丢）。
+     * 现在两种模式统一由纯函数判定：fixed 只同步 zoom、x/y 恒不写；free 写全量。
+     * 拿到结果后必须同时写回 graphStore + 排一次 debounced 落盘，房间各自的
+     * _graph.json 各存各的 zoom/pan，互不串味。
+     */
+    const next = planPersistedViewport(panMode, storedViewport, viewport)
+    if (next) {
+      setStoredViewport(next)
+      void graph.scheduleCurrentRoomSave()
+    }
     finishViewportGesture()
-  }, [finishViewportGesture, panMode, setStoredViewport, storedViewport, updateZoomLevel])
+  }, [endZooming, finishViewportGesture, graph, panMode, setStoredViewport, storedViewport, updateZoomLevel])
+
+  /**
+   * 卸载兜底：切 tab / 关 tab 会整块卸载 GraphCanvas（App.tsx 只渲染活跃 tab 的
+   * 画布），若最后一次手势的 onMoveEnd 尚未派发，卸载前按 xyflow 里真实的
+   * transform 补写一次，否则「调完比例立刻切走」仍会丢。依赖只含稳定的 store，
+   * 保证 cleanup 不在缩放重渲染中途误触发。
+   */
+  const panModeRef = useRef(panMode)
+  const scheduleRoomSaveRef = useRef(graph.scheduleCurrentRoomSave)
+  useEffect(() => { panModeRef.current = panMode }, [panMode])
+  useEffect(() => { scheduleRoomSaveRef.current = graph.scheduleCurrentRoomSave }, [graph.scheduleCurrentRoomSave])
+  useEffect(() => () => {
+    const [x, y, zoom] = xyflowStore.getState().transform
+    const stored = graphStoreApi.getState().viewport
+    const next = planPersistedViewport(panModeRef.current, stored, { x, y, zoom })
+    if (!next) return
+    graphStoreApi.getState().setViewport(next)
+    void scheduleRoomSaveRef.current()
+  }, [graphStoreApi, xyflowStore])
 
   useShortcut(['Control+f', 'Meta+f'], (event) => {
     if (activeTabId !== tabId) return
@@ -402,6 +429,16 @@ export function useGraphCanvasModel({
   useEffect(() => {
     updateZoomLevel(renderViewport.zoom)
   }, [renderViewport.zoom, updateZoomLevel])
+
+  /**
+   * 切 tab 会重新挂载 GraphCanvas：全局比例读数通道必须对齐到**本房间**的落盘倍率，
+   * 否则新房间默认 100% 时 updateZoomLevel 的等值短路会让读数残留上一个房间的 140%。
+   * 只在挂载执行一次；后续手势仍由 updateZoomLevel / publishCanvasZoom 常规链路驱动。
+   */
+  const initialRoomZoomRef = useRef(renderViewport.zoom)
+  useEffect(() => {
+    resetCanvasZoom(initialRoomZoomRef.current)
+  }, [])
 
   useShortcut(['Control+z', 'Meta+z'], (event) => {
     if (activeTabId !== tabId) return

@@ -52,6 +52,8 @@
     "verify:zoom:mode": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-zoom-mode.mts",
     "verify:canvas:pan": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-pan-mode.mts",
     "verify:canvas:pan:gui": "node scripts/verify-canvas-pan-mode-gui.mjs",
+    "verify:canvas:zoom:persistence": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-zoom-persistence.mts",
+    "verify:canvas:zoom:persistence:gui": "node scripts/verify-canvas-zoom-persistence-gui.mjs",
     "verify:canvas:ruler": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-ruler.mts",
     "verify:logging": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-logging.mts",
     "gen:events": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/gen-event-types.mts",

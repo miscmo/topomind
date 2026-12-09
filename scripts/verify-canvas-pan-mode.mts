@@ -213,7 +213,7 @@ assert.ok(viewSrc.includes('data-tm-canvas-pan-mode-fixed')
 
 // ---- 8) 源码接线契约：手势 / 滚动 / 视口回落 / 控件 ----
 const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, verifyAllSrc,
-  runtimeSrc, returnSrc, bannerSrc, cardModelSrc] = await Promise.all([
+  runtimeSrc, returnSrc, bannerSrc, cardModelSrc, persistSrc] = await Promise.all([
   readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx'),
   readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
   readSrc('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx'),
@@ -226,6 +226,7 @@ const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, 
   readSrc('src/features/graph/GraphCanvas/components/ViewportReturnButton.tsx'),
   readSrc('src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx'),
   readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts'),
+  readSrc('src/domain/graph/canvasViewportPersistence.ts'),
 ])
 assert.ok(canvasSrc.includes('data-tm-canvas-pan-mode={panMode}'), '画布根容器必须暴露模式语义属性')
 assert.ok(canvasSrc.includes('<CanvasScrollFrame')
@@ -240,7 +241,15 @@ assert.ok(canvasSrc.includes('zoomOnScroll={!fixedPan}') && canvasSrc.includes('
   '固定模式普通滚轮必须放行给原生滚动容器')
 assert.ok(canvasSrc.includes('if (fixedPan) return'), '固定模式必须跳过自由画布的滚轮缩放阻尼')
 assert.ok(canvasSrc.includes('{!fixedPan && <CanvasZoomIndicator />}'), '固定模式不渲染瞬时读数')
-assert.ok(modelSrc.includes("if (panMode === 'free' && viewportChanged) setStoredViewport(viewport)"),
+// 【2026-12-09 比例按房间持久化】旧断言写死「fixed 一律不写回」，导致固定模式的
+// 缩放比例永远不进落盘视口：切 tab 重挂载 / 关闭重开都会复位。新契约由纯函数承担：
+// fixed 只同步 zoom、x/y 恒原样保留，free 才写全量；写回后必须排一次 debounced 落盘。
+assert.ok(modelSrc.includes('planPersistedViewport(panMode, storedViewport, viewport)')
+  && modelSrc.includes('setStoredViewport(next)')
+  && modelSrc.includes('graph.scheduleCurrentRoomSave()'),
+  '视口写回必须走唯一纯函数，且写回后必须落盘')
+assert.ok(persistSrc.includes("if (panMode === 'fixed')")
+  && persistSrc.includes('return zoomChanged ? { ...stored, zoom: current.zoom } : null'),
   '固定模式的 x/y 绝不能覆盖自由画布那份落盘视口')
 assert.ok(modelSrc.includes("if (panMode === 'fixed') return"),
   '固定模式镜头完全交给滚动外壳；切回自由模式才恢复旧视口')

@@ -111,9 +111,10 @@ export function useGraph(tabId: string) {
     [tabId, getActiveGraphSession, ops.captureSaveSnapshot, ops.saveSnapshot, loadRoom, storeApi]
   )
 
-  const { flushCurrentRoomSave, hasPendingCurrentRoomSave } = useGraphPersistence({
+  const { flushCurrentRoomSave, scheduleCurrentRoomSave, hasPendingCurrentRoomSave } = useGraphPersistence({
     getActiveGraphSession,
     saveNow: ops.saveNow,
+    saveLater: ops.saveLater,
     hasPendingSave: storageApi.hasPendingGraphSave,
   })
 
@@ -201,6 +202,7 @@ export function useGraph(tabId: string) {
     updateEdgeAnchor: edit(ops.updateEdgeAnchor, noAsync),
     deleteEdge: edit(ops.deleteEdge, noResult),
     flushCurrentRoomSave,
+    scheduleCurrentRoomSave,
     hasPendingCurrentRoomSave,
     isCreatingRef,
     }
@@ -240,6 +242,7 @@ export function useGraph(tabId: string) {
     ops.updateEdgeAnchor,
     ops.deleteEdge,
     flushCurrentRoomSave,
+    scheduleCurrentRoomSave,
     hasPendingCurrentRoomSave,
   ])
 }
