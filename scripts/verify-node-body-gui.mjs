@@ -10,8 +10,9 @@
  *     最容易断掉的链路（懒创建的入口不能藏在只有创建后才出现的正文区里）。
  *
  * 覆盖：初始无正文区 → 右键常驻入口 → 懒创建并写回 _graph.json → 文档节点
- *       默认只展示只读正文（无标题栏 /「节点正文」文字 / 编辑按钮）→ 选中后的
- *       浮动工具条切换标题显隐并落盘 → 右栏保存后镜像刷新 → reload 后恢复 →
+ *       默认只展示只读正文（无标题栏 /「节点正文」文字 / 编辑按钮）→ 左栏画布设置
+ *       「选中节点」分区切换标题显隐 / 标题栏横竖排布并落盘 → 右栏保存后镜像刷新 →
+ *       reload 后恢复 →
  *       节点尺寸按格子整数倍落盘、重开知识库尺寸保持（auto 自适应已下线）→
  *       普通节点与文档节点正文区都能按住直接拖动、位置落盘且重开保持 →
  *       右键「移除节点正文」清指针但不删文档、卡片回退为只有 header 的普通节点，
@@ -240,6 +241,70 @@ async function openNodeMenu(page) {
   await sleep(450)
 }
 
+/**
+ * 幂等打开左栏「画布设置」。P4 后节点排版（标题显隐 / 横竖排布）的唯一入口是
+ * 这里的「选中节点」分区，节点上方的浮动工具条已整体下线。打开前必须先判断
+ * 目标页是否已展开，否则二次点击会把面板收起来。
+ */
+async function openCanvasSettings(page) {
+  await page.evaluate(() => {
+    const rail = document.querySelector('[data-tm-nav-rail-root]')
+    if (rail?.getAttribute('data-tm-nav-rail-visible') === 'false') {
+      document.querySelector('button[aria-label="展开全局导航栏"]')?.click()
+    }
+  })
+  const tabReady = await waitFor(page,
+    () => !!document.querySelector('[data-tm-left-dock-tab="canvasSettings"]'), 8000)
+  if (!tabReady) return false
+  await page.evaluate(() => {
+    if (!document.querySelector('[data-tm-left-dock-panel="canvasSettings"]')) {
+      document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
+    }
+  })
+  return waitFor(page, () => !!document.querySelector('[data-tm-selected-node-settings]'), 8000)
+}
+
+/** 收起画布设置，避免浮层挡住后面用真实鼠标操作节点的断言。 */
+async function closeCanvasSettings(page) {
+  await page.evaluate(() => {
+    if (document.querySelector('[data-tm-left-dock-panel="canvasSettings"]')) {
+      document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
+    }
+  })
+  return waitFor(page, () => !document.querySelector('[data-tm-left-dock-panel="canvasSettings"]'), 4000)
+}
+
+/** 让「选中节点」分区拿到选中集合：真实单击优先，被浮层挡住时用合成事件兜底。 */
+async function selectNodeInSettings(page) {
+  const center = await page.evaluate((id) => {
+    const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+    if (!n) return null
+    const r = n.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  }, NODE_ID)
+  if (center) {
+    await page.mouse.click(center.x, center.y)
+    await sleep(300)
+  }
+  if (await waitFor(page, () => document.querySelector('[data-tm-selected-node-settings]')
+    ?.getAttribute('data-tm-selected-node-count') === '1', 4000)) return true
+  await page.evaluate((id) => {
+    const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+    n?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    n?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  }, NODE_ID)
+  return waitFor(page, () => document.querySelector('[data-tm-selected-node-settings]')
+    ?.getAttribute('data-tm-selected-node-count') === '1', 6000)
+}
+
+/** 只读模式 / 未选中时按钮会 disabled，点不动要让断言如实失败而不是静默跳过。 */
+const clickSettingsButton = (page, sel) => page.evaluate((s) => {
+  const btn = document.querySelector(s)
+  if (!btn || btn.disabled) return false
+  btn.click()
+  return true
+}, sel)
+
 async function main() {
   setupWorkDir()
   const { spawned } = await connectOrLaunch()
@@ -271,17 +336,13 @@ async function main() {
       JSON.stringify({ plainBefore, plainAfter, plainProbe }))
     await dragNodeBy(page, NODE_ID, -110, -70)
 
-    // --- 标题栏横竖排布（titleLayout）：只由浮动工具条手动指定，历史数据缺省横版 ---
+    // --- 标题栏横竖排布（titleLayout）：由左栏「画布设置 → 选中节点」手动指定，历史数据缺省横版 ---
     // 这一段放在「添加节点正文」之前，测的是只有 header 的普通节点：无高度钳制、h-full。
-    const layoutCenter = await page.evaluate((id) => {
-      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
-      if (!n) return null
-      const r = n.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    }, NODE_ID)
-    if (layoutCenter) await page.mouse.click(layoutCenter.x, layoutCenter.y)
-    const layoutToggleReady = await waitFor(page, () =>
-      !!document.querySelector('[data-tm-node-layout-toggle]'), 8000)
+    const settingsReady = await openCanvasSettings(page)
+    const nodeSelected = settingsReady && await selectNodeInSettings(page)
+    const layoutControlsReady = nodeSelected && await waitFor(page, () =>
+      !!document.querySelector('[data-tm-selected-node-layout-horizontal]')
+      && !!document.querySelector('[data-tm-selected-node-layout-vertical]'), 8000)
     const readLayout = () => page.evaluate(() => {
       const root = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-card-anchor]')
       const title = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]')
@@ -315,9 +376,9 @@ async function main() {
     })
     const horizontalBaseline = await readLayout()
     check('历史节点缺省横版，标题栏主轴为 row',
-      layoutToggleReady && horizontalBaseline.layout === 'horizontal'
+      layoutControlsReady && horizontalBaseline.layout === 'horizontal'
         && horizontalBaseline.direction === 'row',
-      JSON.stringify({ layoutToggleReady, horizontalBaseline }))
+      JSON.stringify({ layoutControlsReady, horizontalBaseline }))
 
     const hGeo = await readTitleGeometry()
     check('横版：多个表情横排、两侧装饰段可等分余量、标题水平居中',
@@ -358,7 +419,7 @@ async function main() {
         && Math.abs(wasted) < 2,
       JSON.stringify({ spaceProbe, wasted }))
 
-    await page.evaluate(() => document.querySelector('[data-tm-node-layout-toggle]')?.click())
+    const verticalClicked = await clickSettingsButton(page, '[data-tm-selected-node-layout-vertical]')
     const verticalDom = await waitFor(page, () => {
       const root = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-card-anchor]')
       const title = document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]')
@@ -367,8 +428,8 @@ async function main() {
     }, 8000)
     const verticalDisk = await waitForGraph(() =>
       readGraph().children[NODE_ID]?.style?.titleLayout === 'vertical')
-    check('切换竖版后主轴为 column 且配置落盘', verticalDom && verticalDisk,
-      JSON.stringify({ verticalDom, verticalDisk }))
+    check('切换竖版后主轴为 column 且配置落盘', verticalClicked && verticalDom && verticalDisk,
+      JSON.stringify({ verticalClicked, verticalDom, verticalDisk }))
 
     const vGeo = await readTitleGeometry()
     const emojiStacked = vGeo.emojiRects.length === 3
@@ -415,18 +476,17 @@ async function main() {
       JSON.stringify(layoutAfterReload))
 
     // 还原横版，避免污染后续「文档节点默认只显示正文」等断言。
-    const restoreCenter = await page.evaluate((id) => {
-      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
-      if (!n) return null
-      const r = n.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    }, NODE_ID)
-    if (restoreCenter) await page.mouse.click(restoreCenter.x, restoreCenter.y)
-    await waitFor(page, () => !!document.querySelector('[data-tm-node-layout-toggle]'), 8000)
-    await page.evaluate(() => document.querySelector('[data-tm-node-layout-toggle]')?.click())
+    // reload 后左栏回到默认页，必须重新打开画布设置并重新选中节点。
+    const restoreReady = await openCanvasSettings(page)
+    const restoreSelected = restoreReady && await selectNodeInSettings(page)
+    const restoredClicked = restoreSelected
+      && await clickSettingsButton(page, '[data-tm-selected-node-layout-horizontal]')
     const restored = await waitForGraph(() =>
       readGraph().children[NODE_ID]?.style?.titleLayout === 'horizontal')
-    check('可切回横版并落盘', restored)
+    check('可切回横版并落盘', restoredClicked && restored,
+      JSON.stringify({ restoreReady, restoreSelected, restoredClicked, restored }))
+    // 后面「添加节点正文」到拖动都用真实鼠标，先把设置浮层收起来。
+    await closeCanvasSettings(page)
 
     await openNodeMenu(page)
     const labels = await page.evaluate(() =>
@@ -470,25 +530,16 @@ async function main() {
         && defaultChrome.titleVisible === 'false',
       JSON.stringify(defaultChrome))
 
-    // 选中节点后出现浮在节点上方的工具条，开关只对该文档节点生效并写回 _graph.json。
-    const nodeCenter = await page.evaluate((id) => {
-      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
-      if (!n) return null
-      const r = n.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    }, NODE_ID)
-    if (nodeCenter) await page.mouse.click(nodeCenter.x, nodeCenter.y)
-    const toggleReady = await waitFor(page, () => !!document.querySelector('[data-tm-node-title-toggle]'), 8000)
-    const toggleInitial = await page.evaluate(() =>
-      document.querySelector('[data-tm-node-title-toggle]')?.getAttribute('data-tm-node-title-visible'))
-    check('选中文档节点后浮动工具条出现「显示标题」开关', toggleReady,
-      JSON.stringify({ nodeCenter, toggleInitial }))
-    const toggledOn = await page.evaluate(() => {
-      const btn = document.querySelector('[data-tm-node-title-toggle]')
-      if (!btn) return false
-      btn.click()
-      return true
-    })
+    // 标题显隐同样由左栏「画布设置 → 选中节点」承接：只对该文档节点生效并写回
+    // _graph.json；P4 后节点上方不再有浮动工具条。
+    const titleSettingsReady = await openCanvasSettings(page)
+    const titleNodeSelected = titleSettingsReady && await selectNodeInSettings(page)
+    const titleControlsReady = titleNodeSelected && await waitFor(page, () =>
+      !!document.querySelector('[data-tm-selected-node-show-title-on]')
+      && !!document.querySelector('[data-tm-selected-node-show-title-off]'), 8000)
+    check('选中文档节点后「选中节点」分区提供「显示标题」开关', titleControlsReady,
+      JSON.stringify({ titleSettingsReady, titleNodeSelected, titleControlsReady }))
+    const toggledOn = await clickSettingsButton(page, '[data-tm-selected-node-show-title-on]')
     const titleShown = await waitFor(page, () =>
       !!document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'), 8000)
     const styleShown = await waitForGraph(() =>
@@ -496,13 +547,14 @@ async function main() {
     check('开关打开后标题出现且配置落盘（nodeStyle.showNodeTitle）',
       toggledOn && titleShown && styleShown,
       JSON.stringify({ toggledOn, titleShown, styleShown }))
-    await page.evaluate(() => document.querySelector('[data-tm-node-title-toggle]')?.click())
+    const toggledOff = await clickSettingsButton(page, '[data-tm-selected-node-show-title-off]')
     const titleHidden = await waitFor(page, () =>
       !document.querySelector('.react-flow__node[data-id="body-node"] [data-tm-node-title]'), 8000)
     const styleHidden = await waitForGraph(() =>
       readGraph().children[NODE_ID]?.style?.showNodeTitle === false)
-    check('开关可再次关闭，恢复只显示正文', titleHidden && styleHidden,
-      JSON.stringify({ titleHidden, styleHidden }))
+    check('开关可再次关闭，恢复只显示正文', toggledOff && titleHidden && styleHidden,
+      JSON.stringify({ toggledOff, titleHidden, styleHidden }))
+    await closeCanvasSettings(page)
 
     // 首次创建后、尚未在右栏输入任何内容时，只读预览也必须结束加载态。
     // 只读内容靠 storage.readTopoDocument 主动拉取，不能只等右栏 autosave 救场。
@@ -685,7 +737,8 @@ async function main() {
 
     // ---- 节点尺寸：一律按格子整数倍落盘，刷新后保持（auto 自适应已下线）----
     // 历史实现按标题文字自算尺寸，还有「取消自适应宽高」开关写 widthMode/heightMode。
-    // 现在尺寸只由「占几格 × 房间格子尺寸」决定，浮动工具条不再有自适应开关。
+    // 现在尺寸只由「占几格 × 房间格子尺寸」决定；P4 后节点上方浮动工具条整体
+    // 下线，外观由模板管理，排版入口改在左栏「画布设置 → 选中节点」。
     const GRID_W = 30
     const GRID_H = 24
     const isWholeCells = (w, h) => Number.isFinite(w) && Number.isFinite(h)
@@ -696,9 +749,17 @@ async function main() {
     check('节点尺寸是格子的整数倍，且不小于 1 格',
       isWholeCells(diskSizeBefore?.width, diskSizeBefore?.height),
       JSON.stringify(diskSizeBefore))
-    const noAutoToggle = await page.evaluate(() => ![...document.querySelectorAll('button')]
-      .some((b) => /自适应宽高/.test(b.getAttribute('title') || '')))
-    check('浮动工具条不再提供自适应宽高开关', noAutoToggle)
+    const legacyChrome = await page.evaluate(() => ({
+      autoToggle: [...document.querySelectorAll('button')]
+        .some((b) => /自适应宽高/.test(b.getAttribute('title') || '')),
+      layoutToggle: !!document.querySelector('[data-tm-node-layout-toggle]'),
+      titleToggle: !!document.querySelector('[data-tm-node-title-toggle]'),
+      nodeStyleApply: !!document.querySelector('[data-tm-canvas-node-style-apply]'),
+    }))
+    check('P4 旧入口已下线：浮动工具条 / 按节点批量外观不再渲染',
+      !legacyChrome.autoToggle && !legacyChrome.layoutToggle
+      && !legacyChrome.titleToggle && !legacyChrome.nodeStyleApply,
+      JSON.stringify(legacyChrome))
 
     await enterWorkspace(page)
     await waitFor(page, () => !!document.querySelector('[data-tm-node-body]'), 10000)

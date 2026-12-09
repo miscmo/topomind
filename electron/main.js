@@ -454,6 +454,11 @@ function registerIPC() {
   ipcMain.handle('fs:importLocalDocuments', function(e, rootDir, cardPath, input) {
     return fileService.importLocalDocuments(requireActiveWorkDir(rootDir), cardPath, input);
   });
+  // Markdown → 智能文档导入：主进程只弹框选文件并返回 UTF-8 正文，不落盘；
+  // 渲染层做格式校验 / 转换后自行创建 smart 文档并写 blocks（与 HTML 只读导入不同）。
+  ipcMain.handle('fs:readLocalMarkdownFiles', function(e, rootDir, cardPath, input) {
+    return fileService.readLocalMarkdownFiles(requireActiveWorkDir(rootDir), cardPath, input);
+  });
   // 只读阅读器取 local-file:// URL 与少量元数据（不含正文）。
   ipcMain.handle('fs:readImportedDocument', function(e, rootDir, cardPath, documentId) {
     return fileService.readImportedDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
@@ -623,6 +628,10 @@ function registerIPC() {
   });
   ipcMain.handle('fs:writeAppConfig', function(e, rootDir, content) {
     return fileService.writeAppConfig(requireActiveWorkDir(rootDir), content);
+  });
+  // 渲染层写自己负责的字段时走合并写入，避免整文件覆盖抹掉主进程独占的 storage 段。
+  ipcMain.handle('fs:patchAppConfig', function(e, rootDir, patch) {
+    return fileService.patchAppConfig(requireActiveWorkDir(rootDir), patch);
   });
   ipcMain.handle('fs:readLearningStatsData', function(e, rootDir, dateStr) {
     return fileService.readLearningStatsData(requireActiveWorkDir(rootDir), dateStr);

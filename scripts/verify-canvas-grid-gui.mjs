@@ -262,8 +262,8 @@ async function readZoomIndicatorGeometry(page) {
   })
 }
 
-/** 打开左栏画布设置页，等「当前画布节点」分区真正挂载。 */
-async function openCanvasNodeStyleSettings(page) {
+/** 打开左栏画布设置页，等「格子」分区真正挂载（旧「当前画布节点」分区已下线）。 */
+async function openCanvasSettings(page) {
   await page.evaluate(() => {
     const rail = document.querySelector('[data-tm-nav-rail-root]')
     if (rail?.getAttribute('data-tm-nav-rail-visible') === 'false') {
@@ -278,7 +278,7 @@ async function openCanvasNodeStyleSettings(page) {
       document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
     }
   })
-  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-node-style]'), 8000)
+  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-grid-settings]'), 8000)
 }
 
 /** React 受控输入必须用原生 setter + input 事件，直接赋值不会触发 onChange。 */
@@ -501,26 +501,19 @@ async function main() {
       await waitFor(page, () => !document.querySelector('[data-tm-resize-label]'), 4000),
       JSON.stringify({ dragging: handle?.dragging }))
 
-    // ---- 画布设置：批量覆盖当前画布所有节点的外观 ----
-    const settingsOpened = await openCanvasNodeStyleSettings(page)
-    check('左栏画布设置能打开「当前画布节点」分区', settingsOpened)
-    if (settingsOpened) {
-      await setReactInput(page, '[data-tm-canvas-node-style-radius]', '16')
-      await page.evaluate(() => document.querySelector('[data-tm-canvas-node-style-apply]')?.click())
-      const styled = await waitForGraph(() => {
-        const s = readGraph().children?.[NODE_ID]?.style
-        return s?.borderRadius === 16 && Number.isFinite(s?.borderWidth) && typeof s?.borderColor === 'string'
-      }, 15000)
-      check('批量应用把圆角 / 边框 / 颜色写进当前画布节点并落盘',
-        styled, JSON.stringify(readGraph().children?.[NODE_ID]?.style ?? null))
-      const applied = await page.evaluate(() => Number(
-        document.querySelector('[data-tm-canvas-node-style-status]')
-          ?.getAttribute('data-tm-canvas-node-style-applied') ?? 0))
-      check('批量应用状态反馈显示已处理 1 个节点', applied === 1, String(applied))
-    }
+    // ---- 旧「当前画布节点」分区已下线：节点外观统一由模板管理 ----
+    const settingsOpened = await openCanvasSettings(page)
+    check('左栏画布设置页能打开', settingsOpened)
+    const noLegacyNodeStyle = await page.evaluate(() =>
+      !document.querySelector('[data-tm-canvas-node-style]')
+      && !document.querySelector('[data-tm-canvas-node-style-radius]')
+      && !document.querySelector('[data-tm-canvas-node-style-apply]')
+      && !document.querySelector('[data-tm-canvas-settings-section="nodes"]'))
+    check('P4 已下线：不再有「当前画布节点」批量外观入口（外观只由模板管理）',
+      settingsOpened && noLegacyNodeStyle, JSON.stringify({ settingsOpened, noLegacyNodeStyle }))
 
     // ---- 连线手柄开关：默认开启，关闭后节点无「+」手柄且画布禁连 ----
-    const connectPanelReady = await openCanvasNodeStyleSettings(page)
+    const connectPanelReady = await openCanvasSettings(page)
     const connectPanel = connectPanelReady && await waitFor(page, () =>
       !!document.querySelector('[data-tm-canvas-connect-handles]'), 8000)
     const nodeCenter = await page.evaluate(() => {
@@ -605,7 +598,7 @@ async function main() {
       !!cellsBefore && cellsBefore.cols >= 1 && cellsBefore.rows >= 1,
       JSON.stringify({ gridBefore, cellsBefore }))
 
-    const gridPanelOpened = await openCanvasNodeStyleSettings(page)
+    const gridPanelOpened = await openCanvasSettings(page)
     const gridPanelReady = gridPanelOpened && await waitFor(page,
       () => !!document.querySelector('[data-tm-canvas-grid-settings]'), 8000)
     check('左栏画布设置能打开「格子」分区', !!gridPanelReady)

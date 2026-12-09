@@ -1,10 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
 import { useNodeActions } from './useNodeActions'
 import { useNodeMoveToRoom } from './useNodeMoveToRoom'
 import { logAction } from '../../../../core/log-backend'
 import { recordStep } from '../../../../core/traceBuffer'
-import type { ContextMenuState } from '../../../../types/uiStoreTypes'
+import type { ContextMenuStoreApi, ContextMenuActions } from './contextMenuStore'
 import type { GraphContextValue } from '../../../../contexts/GraphContext'
 import { normalizeRef, resolveRoomChildRef } from '../../../../domain/graph/path-utils'
 import { tabStore } from '../../../../stores/tabs/tabStore'
@@ -24,40 +24,23 @@ import { planToGridPlacements, type PasteImportPlan } from './pasteImportParser'
 interface UseGraphPageActionsOptions {
   graph: GraphContextValue
   tabId: string
+  /** per-tab 覆盖层状态源；由 GraphPage 用 useRef 持有，引用恒定 */
+  contextMenuStore: ContextMenuStoreApi
 }
 
 /**
- * 打开菜单时冻结一次选中快照：菜单可见期间不需要订阅 store，避免框选热路径重渲染。
+ * 打开菜单时冻结一次选中快照：菜单可见期间不需要订阅 graphStore，避免框选热路径重渲染。
+ * 快照与动作都写进 per-tab 的覆盖层状态源（contextMenuStore），GraphPage 不订阅它，
+ * 所以「开关菜单」不会让画布 / 三边栏 / AI 窗口参与 reconciliation。
  * selectedIds 同时是「批量移动」的唯一集合来源 —— 节点 / 画布空白 / 多选选区包围盒
  * 三种右键共用它，点击菜单项时不再回读 store，右键期间选中态的任何变化都不会
  * 让整批移动退化成单节点移动。
  */
-interface PageContextMenuState extends ContextMenuState {
-  selectedIds: string[]
-  selectedCount: number
-  targetInSelection: boolean
-  /** 右键落在 xyflow 的多选选区包围盒上：渲染多选专用菜单 */
-  selectionMenu: boolean
-}
-
-const CLOSED_MENU: PageContextMenuState = {
-  visible: false,
-  x: 0,
-  y: 0,
-  type: null,
-  targetId: null,
-  selectedIds: [],
-  selectedCount: 0,
-  targetInSelection: false,
-  selectionMenu: false,
-}
-
-export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions) {
+export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraphPageActionsOptions) {
   const { screenToFlowPosition } = useReactFlow()
   const graphStoreApi = useGraphStoreApi()
   const storage = useStorage()
   const grid = useActiveRoomGrid()
-  const [contextMenu, setContextMenu] = useState<PageContextMenuState>(CLOSED_MENU)
   // 粘贴导入的落点：打开菜单时就冻结成画布整格坐标，弹窗期间视口不会变，
   // 确认时直接用它当整块表格的左上角，不必再回读鼠标位置。
   const [pasteImportOrigin, setPasteImportOrigin] = useState<{ x: number; y: number } | null>(null)
@@ -156,12 +139,11 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     graph.clearNodeBodyDocumentId(nodeId), [graph])
 
   const closeContextMenu = useCallback(() => {
-    setContextMenu((current) => {
-      if (!current.visible) return current
-      logAction('ui.context_menu', 'GraphPage', {})
-      return { ...current, visible: false }
-    })
-  }, [])
+    const store = contextMenuStore.getState()
+    if (!store.menu.visible) return
+    logAction('ui.context_menu', 'GraphPage', {})
+    store.close()
+  }, [contextMenuStore])
 
   /** 多选水平镜像的唯一入口：右键菜单。写闸门与撤销历史都在 graph operation 里。 */
   const flipSelection = useCallback(async () => {
@@ -210,7 +192,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     event.stopPropagation()
     logAction('ui.context_menu', 'GraphPage', { type: 'node', nodeId, x: event.clientX, y: event.clientY })
     const selectedIds = readSelectionSnapshot()
-    setContextMenu({
+    contextMenuStore.getState().open({
       visible: true,
       x: event.clientX,
       y: event.clientY,
@@ -221,14 +203,14 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       targetInSelection: selectedIds.includes(normalizeRef(nodeId)),
       selectionMenu: false,
     })
-  }, [readSelectionSnapshot])
+  }, [readSelectionSnapshot, contextMenuStore])
 
   const openEdgeMenu = useCallback((edgeId: string, event: MouseEvent | React.MouseEvent) => {
     event.preventDefault()
     event.stopPropagation()
     logAction('ui.context_menu', 'GraphPage', { type: 'edge', edgeId, x: event.clientX, y: event.clientY })
     const selectedIds = readSelectionSnapshot()
-    setContextMenu({
+    contextMenuStore.getState().open({
       visible: true,
       x: event.clientX,
       y: event.clientY,
@@ -239,12 +221,12 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       targetInSelection: false,
       selectionMenu: false,
     })
-  }, [readSelectionSnapshot])
+  }, [readSelectionSnapshot, contextMenuStore])
 
   const openPaneMenu = useCallback((x: number, y: number) => {
     logAction('ui.context_menu', 'GraphPage', { type: 'pane', x, y })
     const selectedIds = readSelectionSnapshot()
-    setContextMenu({
+    contextMenuStore.getState().open({
       visible: true,
       x,
       y,
@@ -255,7 +237,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       targetInSelection: false,
       selectionMenu: false,
     })
-  }, [readSelectionSnapshot])
+  }, [readSelectionSnapshot, contextMenuStore])
 
   /**
    * 选区包围盒右键：xyflow 的 .react-flow__nodesselection-rect 会吞掉事件，
@@ -272,7 +254,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     const selectedIds = snapshot.length > 0 ? snapshot : selectedNodes.map(normalizeRef).filter(Boolean)
     const singleId = selectedIds.length === 1 ? selectedIds[0] : ''
     logAction('ui.context_menu', 'GraphPage', { type: 'selection', x, y, count: selectedIds.length })
-    setContextMenu({
+    contextMenuStore.getState().open({
       visible: true,
       x,
       y,
@@ -283,7 +265,7 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
       targetInSelection: Boolean(singleId),
       selectionMenu: !singleId,
     })
-  }, [readSelectionSnapshot])
+  }, [readSelectionSnapshot, contextMenuStore])
 
   const handleContextMenuNewChild = useCallback((position?: { x: number; y: number }) => {
     const flowPosition = position ? screenToFlowPosition(position) : undefined
@@ -309,55 +291,68 @@ export function useGraphPageActions({ graph, tabId }: UseGraphPageActionsOptions
     openEdgeMenu(edgeId, event)
   }, [openEdgeMenu])
 
+  /**
+   * 覆盖层动作：构造一次并注册进 per-tab 状态源，菜单组件自行订阅。
+   * 这里刻意不再作为 contextMenuProps 返回 —— 那会让 GraphPage 每次渲染都生成
+   * 一串新字面量对象与内联箭头函数，memo(GraphCanvas) 形同虚设，菜单开关也会
+   * 牵动整页 reconciliation。批量入口读取打开菜单时冻结的 selectedIds，不回读实时选中态。
+   */
+  const contextMenuActions = useMemo<ContextMenuActions>(() => ({
+    onNewChild: handleContextMenuNewChild,
+    onNewContainerChild: handleContextMenuNewContainerChild,
+    onNewCardSpecContainerChild: handleContextMenuNewCardSpecContainerChild,
+    onNewImageContainerChild: handleContextMenuNewImageContainerChild,
+    onEnterNode: handleEnterNode,
+    onSelectSubtree: (nodeId: string) => {
+      // 右键指定了明确的根：即使画布当前选中了别的节点，也只选中这一棵子树。
+      graph.selectSubtree([nodeId])
+    },
+    onDelete: handleDelete,
+    // 批量删除同样用打开菜单时冻结的 selectedIds，不回读 store。
+    onDeleteSelection: () => handleDeleteSelection(contextMenuStore.getState().menu.selectedIds),
+    onEdgeDelete: handleEdgeDelete,
+    onEdgeStyle: handleEdgeStyle,
+    onAddEmoji: (nodeId: string, position: { x: number, y: number }) => {
+      // We use setTimeout to ensure the menu close event doesn't immediately dismiss the picker
+      setTimeout(() => {
+        document.dispatchEvent(new CustomEvent('topomind:add-emoji', { detail: { nodeId, position } }))
+      }, 50)
+    },
+    // 批量入口一律使用打开菜单时冻结的 selectedIds，不回读 store。
+    onMoveToRoom: (nodeId: string) => openMoveToRoom(nodeId, contextMenuStore.getState().menu.selectedIds),
+    onMoveSelectionToRoom: () => openMoveIdsToRoom(contextMenuStore.getState().menu.selectedIds),
+    onClearSelection: () => graph.deselectNode(),
+    onOpenNodeDocument: openNodeDocument,
+    onEditNodeBody: editNodeBody,
+    onRemoveNodeBody: removeNodeBody,
+    onLinkDocument: openLinkDocument,
+    onFlipSelection: flipSelection,
+    onPasteImport: openPasteImport,
+    onClose: closeContextMenu,
+  }), [
+    handleContextMenuNewChild, handleContextMenuNewContainerChild,
+    handleContextMenuNewCardSpecContainerChild, handleContextMenuNewImageContainerChild,
+    handleEnterNode, graph, handleDelete, handleDeleteSelection,
+    handleEdgeDelete, handleEdgeStyle, openMoveToRoom, openMoveIdsToRoom,
+    openNodeDocument, editNodeBody, removeNodeBody, openLinkDocument,
+    flipSelection, openPasteImport, closeContextMenu, contextMenuStore,
+  ])
+
+  useEffect(() => {
+    contextMenuStore.getState().setActions(contextMenuActions)
+  }, [contextMenuStore, contextMenuActions])
+
+  // 引用恒定的画布回调：memo(GraphCanvas) 才真正生效，开关菜单不再让画布重渲染。
+  const canvasProps = useMemo(() => ({
+    onNodeContextMenu: openNodeMenu,
+    onEdgeContextMenu: handleCanvasEdgeContextMenu,
+    onPaneContextMenu: openPaneMenu,
+    onSelectionContextMenu: openSelectionMenu,
+    onCloseContextMenu: closeContextMenu,
+  }), [openNodeMenu, handleCanvasEdgeContextMenu, openPaneMenu, openSelectionMenu, closeContextMenu])
+
   return {
-    canvasProps: {
-      onNodeContextMenu: openNodeMenu,
-      onEdgeContextMenu: handleCanvasEdgeContextMenu,
-      onPaneContextMenu: openPaneMenu,
-      onSelectionContextMenu: openSelectionMenu,
-      onCloseContextMenu: closeContextMenu,
-    },
-    contextMenuProps: {
-      visible: contextMenu.visible,
-      x: contextMenu.x,
-      y: contextMenu.y,
-      type: contextMenu.type,
-      targetId: contextMenu.targetId,
-      selectedCount: contextMenu.selectedCount,
-      targetInSelection: contextMenu.targetInSelection,
-      selectionMenu: contextMenu.selectionMenu,
-      onNewChild: handleContextMenuNewChild,
-      onNewContainerChild: handleContextMenuNewContainerChild,
-      onNewCardSpecContainerChild: handleContextMenuNewCardSpecContainerChild,
-      onNewImageContainerChild: handleContextMenuNewImageContainerChild,
-      onEnterNode: handleEnterNode,
-      onSelectSubtree: (nodeId: string) => {
-        // 右键指定了明确的根：即使画布当前选中了别的节点，也只选中这一棵子树。
-        graph.selectSubtree([nodeId])
-      },
-      onDelete: handleDelete,
-      // 批量删除同样用打开菜单时冻结的 selectedIds，不回读 store。
-      onDeleteSelection: () => handleDeleteSelection(contextMenu.selectedIds),
-      onEdgeDelete: handleEdgeDelete,
-      onEdgeStyle: handleEdgeStyle,
-      onAddEmoji: (nodeId: string, position: { x: number, y: number }) => {
-        // We use setTimeout to ensure the menu close event doesn't immediately dismiss the picker
-        setTimeout(() => {
-          document.dispatchEvent(new CustomEvent('topomind:add-emoji', { detail: { nodeId, position } }))
-        }, 50)
-      },
-      // 批量入口一律使用打开菜单时冻结的 selectedIds，不回读 store。
-      onMoveToRoom: (nodeId: string) => openMoveToRoom(nodeId, contextMenu.selectedIds),
-      onMoveSelectionToRoom: () => openMoveIdsToRoom(contextMenu.selectedIds),
-      onClearSelection: () => graph.deselectNode(),
-      onOpenNodeDocument: openNodeDocument,
-      onEditNodeBody: editNodeBody,
-      onRemoveNodeBody: removeNodeBody,
-      onLinkDocument: openLinkDocument,
-      onFlipSelection: flipSelection,
-      onPasteImport: openPasteImport,
-      onClose: closeContextMenu,
-    },
+    canvasProps,
     moveDialogProps: { moveState, closeMoveToRoom, handleMoveNodesToRoom },
     pasteImportProps: {
       origin: pasteImportOrigin,

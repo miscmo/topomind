@@ -15,6 +15,8 @@ import { NodeMoveToRoomDialog } from './components/NodeMoveToRoomDialog'
 import { PasteImportDialog } from './components/PasteImportDialog'
 import { useGraphPageController } from './model/useGraphPageController'
 import { useGraphPageActions } from './model/useGraphPageActions'
+import { createContextMenuStore, type ContextMenuStoreApi } from './model/contextMenuStore'
+import { settleStartupLayout } from './model/startupLayoutSettlement'
 import { useShortcut } from '../../../hooks/useShortcut'
 import { useTabStore } from '../../../stores/tabs/tabStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
@@ -29,13 +31,33 @@ interface GraphPageProps {
 
 export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProps) {
   const { graph } = useGraphPageController({ tabId })
-  const { canvasProps, contextMenuProps, moveDialogProps, pasteImportProps } = useGraphPageActions({ graph, tabId })
+  // 每个标签页一份覆盖层状态源：GraphPage 只持有引用，从不订阅菜单状态。
+  // 开关菜单因此不会触发本组件重渲染，画布 / 三边栏 / AI 窗口都不参与 reconciliation。
+  const contextMenuStoreRef = useRef<ContextMenuStoreApi | null>(null)
+  if (!contextMenuStoreRef.current) contextMenuStoreRef.current = createContextMenuStore()
+  const contextMenuStore = contextMenuStoreRef.current
+  const { canvasProps, moveDialogProps, pasteImportProps } = useGraphPageActions({ graph, tabId, contextMenuStore })
   const selectedNodeId = useSelectedNodeId()
   const graphStoreApi = useGraphStoreApi()
   // 【三边栏水平互斥 2026-11-25】几何由本标签页自己的 #app-layout 实测；
   // CSS 变量也只写这个容器，常驻挂载的其它知识库标签页互不影响。
   const layoutRef = useRef<HTMLDivElement>(null)
   const geometry = useWorkspaceGeometry({ containerRef: layoutRef, isActive })
+
+  // 【启动归位】首帧之后把渲染管线的冷态一次性结算放进启动阶段。
+  // 不做这一步，那笔成本就会一直悬着，直到用户第一次打开覆盖层时由交互同步买单。
+  // settleStartupLayout 内部有全局一次性标记 + 超时兜底，多标签页/StrictMode 都安全。
+  useEffect(() => {
+    if (!isActive) return
+    let cancelled = false
+    const frame = requestAnimationFrame(() => {
+      if (!cancelled) void settleStartupLayout(contextMenuStore)
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [isActive, contextMenuStore])
 
   // 关联对话框挂在 App 根（全局唯一实例），保存后需要把结果广播回各标签页的画布内存。
   useEffect(() => registerGraphApi(graphStoreApi), [graphStoreApi])
@@ -102,7 +124,7 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
               读本容器的 --tm-workspace-left-boundary 贴住左栏对话页右缘。 */}
           {isActive && <SessionTreeWindow />}
         </div>
-        <GraphPageContextMenu {...contextMenuProps} />
+        <GraphPageContextMenu store={contextMenuStore} isActive={isActive} />
         {moveDialogProps.moveState && (
           <NodeMoveToRoomDialog
             nodeIds={moveDialogProps.moveState.nodeIds}

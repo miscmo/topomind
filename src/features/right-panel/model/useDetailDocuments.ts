@@ -14,6 +14,15 @@ import { useDetailPanelStore } from './detailPanelStore'
 import { toast } from '../../../shared/ui/Toaster/toastStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { subscribeTopoDocumentListChanges } from '../../documents/services/topoDocumentListChangeBus'
+import { convertMarkdownToSmartBlocks } from '../../documents/services/markdownToSmartBlocks'
+import {
+  collectFatalIssues,
+  formatMarkdownImportIssues,
+  MarkdownImportError,
+  validateMarkdownSource,
+} from '../../documents/services/markdownImportValidation'
+import { MARKDOWN_SMART_IMPORT_ACTION } from '../../documents/services/documentImportRegistry'
+import { normalizeSmartDocumentContent } from '../../documents/SmartDocumentEditor/smartDocumentTypes'
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../../core/storage'
 import type { TopoImportableDocumentType } from '../../../core/topoDocumentTypes'
 
@@ -255,6 +264,119 @@ export function useDetailDocuments({
     } catch (e) {
       logger.catch('DetailPanel', `handleImportDocuments:${type}`, e)
       toast({ level: 'error', title: '导入失败', message: (e as Error)?.message || String(e), duration: 6000 })
+    } finally {
+      setIsDocumentBusy(false)
+    }
+  }, [nodePath, flushDocumentSave, storage, loadDocuments, clearDetailDraft, clearDetailContent, setActiveDocumentPath])
+
+  /**
+   * 右键「导入 → Markdown 转智能文档」。
+   *
+   * 与 HTML 导入完全不同：HTML 是原样字节复制成只读引用卡片，这里要把 md 源码
+   * 转成软件认可的 smart 文档（BlockNote blocks），导入后可直接编辑、自动保存。
+   * 三段式保证「出错就一篇都不写」：
+   *   1) 读完全部文件后整批校验，任一文件有致命格式错误立即停止并逐条报错；
+   *   2) 全量转换（复用粘贴链路）完成后才开始落盘，避免半截状态；
+   *   3) 逐个 createTopoDocument('smart') + writeTopoDocument 写入 blocks。
+   */
+  const handleImportMarkdownDocuments = useCallback(async (parentId?: string | null) => {
+    if (!nodePath) return
+    setIsDocumentBusy(true)
+    try {
+      await flushDocumentSave()
+      // 与 HTML 导入主进程的 sourcePaths 夹具约定一致：原生文件选择框在 CDP 下
+      // 不可操作，GUI 回归可通过这个只读覆写指定源文件，校验 / 转换 / 落盘链路不变。
+      const fixturePaths = (window as unknown as Record<string, unknown>).__tmMarkdownImportSourcePaths
+      const sourcePaths = Array.isArray(fixturePaths) ? fixturePaths.map(String) : undefined
+      const selection = await storage.readLocalMarkdownFiles(nodePath, {
+        parentId: parentId || null,
+        ...(sourcePaths ? { sourcePaths } : {}),
+      })
+      const files = Array.isArray(selection?.files) ? selection.files : []
+      if (files.length === 0) return
+
+      // ---- 1. 校验：致命错误中止整批，一篇文档都不创建 ----
+      const validations = files.map((file) => validateMarkdownSource(file.text, file.fileName))
+      const fatalIssues = collectFatalIssues(validations)
+      if (fatalIssues.length > 0) {
+        toast({
+          level: 'error',
+          title: `已停止导入：发现 ${fatalIssues.length} 处致命格式错误`,
+          message: formatMarkdownImportIssues(fatalIssues),
+          duration: 12000,
+        })
+        return
+      }
+
+      // ---- 2. 转换：与「新建智能文档后粘贴 md 源码」走同一套解析器 ----
+      const converted = validations.map((validation, index) => ({
+        title: files[index].title,
+        blocks: convertMarkdownToSmartBlocks(validation.markdown, validation.fileName),
+      }))
+
+      // ---- 3. 落盘：同名自动加后缀，产物就是普通 smart 文档 ----
+      const usedTitles = new Set(
+        topoDocumentsRef.current
+          .filter((item) => (item.parentId || null) === (parentId || null))
+          .map((item) => item.title),
+      )
+      const uniqueTitle = (base: string) => {
+        let title = base.trim() || '未命名文档'
+        let suffix = 2
+        while (usedTitles.has(title)) {
+          title = `${base.trim() || '未命名文档'} (${suffix})`
+          suffix += 1
+        }
+        usedTitles.add(title)
+        return title
+      }
+
+      const created: TopoDocumentManifestItem[] = []
+      for (const item of converted) {
+        const title = uniqueTitle(item.title)
+        const document = await storage.createTopoDocument(nodePath, {
+          type: 'smart', title, parentId: parentId || null,
+        })
+        const content = normalizeSmartDocumentContent({ title, blocks: item.blocks }, title)
+        await storage.writeTopoDocument(nodePath, document.id, content)
+        created.push(document)
+      }
+
+      useRightPanelStore.getState().expandRightPanel()
+      useRightPanelStore.getState().setRightPanelTab('detail')
+      const nextDocs = await loadDocuments(nodePath)
+      for (const item of created) {
+        const documentKey = joinRefs(nodePath, topoDocumentPath(item.id))
+        clearDetailDraft(documentKey)
+        clearDetailContent(documentKey)
+      }
+      const last = created[created.length - 1]
+      if (last && nextDocs.some((item) => item.id === last.id)) {
+        setActiveDocumentPath(topoDocumentPath(last.id))
+      }
+      logAction('document.import', 'DetailPanel', {
+        nodePath, parentId: parentId || null, type: MARKDOWN_SMART_IMPORT_ACTION,
+        documentIds: created.map((item) => item.id), count: created.length,
+      })
+      const warningCount = validations.reduce((sum, item) => sum + item.warnings.length, 0)
+      toast({
+        level: 'info',
+        title: '导入完成',
+        message: `已将 ${created.length} 个 Markdown 文件转换为智能文档，可直接编辑并保存。`
+          + (warningCount > 0 ? `\n已自动兼容 ${warningCount} 处格式写法。` : ''),
+        duration: 7000,
+      })
+    } catch (e) {
+      const issue = e instanceof MarkdownImportError ? e : null
+      logger.catch('DetailPanel', 'handleImportMarkdownDocuments', e)
+      toast({
+        level: 'error',
+        title: issue ? '格式转换失败，已停止导入' : '导入失败',
+        message: issue
+          ? `${issue.fileName}${issue.line ? ` 第 ${issue.line} 行` : ''}：${issue.message}`
+          : ((e as Error)?.message || String(e)),
+        duration: 12000,
+      })
     } finally {
       setIsDocumentBusy(false)
     }
@@ -530,6 +652,7 @@ export function useDetailDocuments({
     handleSelectDocument,
     handleCreateTopoDocument,
     handleImportDocuments,
+    handleImportMarkdownDocuments,
     handleRenameDocument,
     handleDeleteDocument,
     handleMoveDocument,

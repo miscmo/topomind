@@ -1,4 +1,6 @@
 import type { TopoImportableDocumentType } from '../../../core/topoDocumentTypes'
+// Node 直跑 .ts 的门禁脚本会加载本文件，值导入必须带 .ts 后缀。
+import { MARKDOWN_IMPORT_LIMITS } from './markdownImportValidation.ts'
 
 /**
  * 本地文档导入的渲染层注册表（唯一扩展点）。
@@ -50,6 +52,39 @@ export function getImportableDocumentDefinitions(): readonly ImportableDocumentD
 
 export function getImportableDocumentDefinition(type: TopoImportableDocumentType): ImportableDocumentDefinition {
   return DOCUMENT_IMPORT_REGISTRY[type]
+}
+
+/**
+ * 「Markdown 转智能文档」是**导入动作**，不是新的文档类型：
+ * HTML 项会创建 html 类型的只读引用卡片，这一项会创建 smart 类型的可编辑文档。
+ * 因此它不进 TOPO_IMPORTABLE_DOCUMENT_TYPES / DOCUMENT_IMPORT_REGISTRY，
+ * 只作为「导入」子菜单里的一条独立动作登记，点下去走另一条回调链。
+ */
+export const MARKDOWN_SMART_IMPORT_ACTION = 'markdown' as const
+
+export interface MarkdownSmartImportDefinition {
+  action: typeof MARKDOWN_SMART_IMPORT_ACTION
+  label: string
+  /** 产物类型：智能文档，导入后可自由编辑保存 */
+  targetType: 'smart'
+  extensions: readonly string[]
+  maxFileBytes: number
+  maxFilesPerImport: number
+  maxTotalBytesPerImport: number
+}
+
+export const MARKDOWN_SMART_IMPORT_DEFINITION: MarkdownSmartImportDefinition = {
+  action: MARKDOWN_SMART_IMPORT_ACTION,
+  label: 'Markdown 转智能文档',
+  targetType: 'smart',
+  extensions: MARKDOWN_IMPORT_LIMITS.extensions,
+  maxFileBytes: MARKDOWN_IMPORT_LIMITS.maxFileBytes,
+  maxFilesPerImport: MARKDOWN_IMPORT_LIMITS.maxFiles,
+  maxTotalBytesPerImport: MARKDOWN_IMPORT_LIMITS.maxTotalBytes,
+}
+
+export function getMarkdownSmartImportDefinition(): MarkdownSmartImportDefinition {
+  return MARKDOWN_SMART_IMPORT_DEFINITION
 }
 
 /**

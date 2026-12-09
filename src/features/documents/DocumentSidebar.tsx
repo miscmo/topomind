@@ -21,6 +21,7 @@ export interface DocumentSidebarProps {
   onSelectDocument: (documentPath: string) => void
   onCreateTopoDocument: (type: TopoDocumentType, name: string, parentId?: string | null) => void
   onImportDocuments?: (type: TopoImportableDocumentType, parentId?: string | null) => void
+  onImportMarkdownDocuments?: (parentId?: string | null) => void
   onExportTopoDocument: (documentPath: string) => void
   onRenameDocument: (documentPath: string, name: string) => void
   onDeleteDocument: (documentPath: string) => void
@@ -37,6 +38,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
   onSelectDocument,
   onCreateTopoDocument,
   onImportDocuments,
+  onImportMarkdownDocuments,
   onExportTopoDocument,
   onRenameDocument,
   onDeleteDocument,
@@ -51,6 +53,7 @@ export const DocumentSidebar = memo(function DocumentSidebar({
     onSelectDocument,
     onCreateTopoDocument,
     onImportDocuments,
+    onImportMarkdownDocuments,
     onExportTopoDocument,
     onRenameDocument,
     onDeleteDocument,

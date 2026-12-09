@@ -35,7 +35,7 @@ function ToastCard({ item }: { item: ToastItem }) {
           {LEVEL_LABEL[item.level]}：{item.title}
         </div>
         {item.message && (
-          <div className="mt-1 break-words text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-secondary)]">
+          <div className="mt-1 whitespace-pre-line break-words text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-secondary)]">
             {item.message}
           </div>
         )}

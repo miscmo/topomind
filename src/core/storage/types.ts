@@ -119,6 +119,28 @@ export interface TopoDocumentImportInput {
   parentId?: string | null
 }
 
+/**
+ * Markdown → 智能文档导入：主进程只读源文件文本，不落盘、不建清单项。
+ * 渲染层负责校验、转 BlockNote blocks，再创建 smart 文档并写入。
+ */
+export interface LocalMarkdownFile {
+  fileName: string
+  title: string
+  text: string
+  sizeBytes: number
+}
+
+export interface ReadLocalMarkdownFilesInput {
+  /** 自动化夹具显式指定源文件路径；不传则弹原生文件选择框。 */
+  sourcePaths?: string[]
+  parentId?: string | null
+}
+
+export interface LocalMarkdownFileSelection {
+  /** 取消选择时为空数组。 */
+  files: LocalMarkdownFile[]
+}
+
 /** 只读阅读器视图数据：主进程校验后返回的 local-file:// URL 与元数据，绝不含正文。 */
 export interface ImportedDocumentView {
   documentId: string
@@ -200,6 +222,8 @@ export interface TopoDocumentStorageBackend {
   importLocalDocuments: (cardPath: string, input: TopoDocumentImportInput) => Promise<TopoDocumentManifestItem[]>
   /** 导入型文档的只读视图（URL + 元数据，不含正文）。 */
   readImportedDocument: (cardPath: string, documentId: string) => Promise<ImportedDocumentView>
+  /** Markdown 导入取文件：返回源文本，落盘由渲染层转换后完成。 */
+  readLocalMarkdownFiles: (cardPath: string, input: ReadLocalMarkdownFilesInput) => Promise<LocalMarkdownFileSelection>
   readTopoDocument: (cardPath: string, documentId: string) => Promise<unknown>
   writeTopoDocument: (cardPath: string, documentId: string, content: unknown) => Promise<void>
   renameTopoDocument: (cardPath: string, documentId: string, title: string) => Promise<TopoDocumentManifestItem>
@@ -281,6 +305,7 @@ export interface NodeMoveStorageBackend {
 
 export interface ConfigStorageBackend {
   readConfig: () => Promise<unknown>
+  /** 只按字段合并写入：_config.json 里还有主进程独占的 storage / windowState 段，禁止整文件覆盖。 */
   writeConfig: (content: unknown) => Promise<void>
 }
 

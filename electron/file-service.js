@@ -30,6 +30,11 @@ import { createCardService } from './services/card-service.js';
 import { createGraphMetaService, GRAPH_SHARD_COUNT } from './services/graph-meta-service.js';
 import { createRoomSummaryService } from './services/room-summary-service.js';
 import { createAttachmentService } from './services/attachment-service.js';
+import {
+  readAppConfigFile,
+  writeAppConfigFile,
+  patchAppConfigFile,
+} from './services/workspace-config-io.js';
 import { configureStorageRuntime, getStorageFacade } from './services/storage/storage-runtime.js';
 import { cardAssetStorageKey } from './services/storage/storage-key.js';
 import { createDocumentService } from './services/document-service.js';
@@ -48,7 +53,6 @@ import { childRect, planRoomPlacement } from './services/room-placement-service.
 
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_APP_CONFIG_BYTES = 256 * 1024;
 const ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 15000;
 const BLOCKED_OPEN_ATTACHMENT_EXTENSIONS = new Set([
   '.app',
@@ -602,6 +606,22 @@ const TOPO_IMPORT_SPECS = {
 const TOPO_IMPORT_MAX_FILES = 20;
 const TOPO_IMPORT_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 const TOPO_IMPORTABLE_DOCUMENT_TYPES = Object.freeze(Object.keys(TOPO_IMPORT_SPECS));
+
+/**
+ * Markdown → 智能文档导入的「取文件」规格。
+ *
+ * 与上面的 TOPO_IMPORT_SPECS 刻意分开：HTML 导入是「原样字节复制 + 只读引用卡片」，
+ * 这里的 md 正文必须进渲染层，经校验 / 转换后写成 smart 文档的 BlockNote blocks。
+ * 因此 md 不是新的「导入型文档类型」，也不会出现在 TOPO_IMPORTABLE_DOCUMENT_TYPES 里。
+ * 渲染层 documentImportRegistry.ts 的 MARKDOWN_IMPORT_LIMITS 与这里由
+ * scripts/verify-markdown-import.mts 断言一致。
+ */
+const TOPO_MARKDOWN_IMPORT = {
+  extensions: ['.md', '.markdown', '.mdown', '.mkd'],
+  maxFileBytes: 8 * 1024 * 1024,
+  maxFiles: 20,
+  maxTotalBytes: 40 * 1024 * 1024,
+};
 
 function _fs_isPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value);
@@ -1170,6 +1190,78 @@ function _fs_createTopoDocument(rootDir, cardPath, input) {
   manifest.documents[id] = item;
   _fs_writeTopoDocumentManifest(rootDir, cardPath, manifest);
   return item;
+}
+
+/**
+ * Markdown → 智能文档导入的取文件阶段：只弹框选文件 + 读 UTF-8 文本，
+ * **不落盘、不建清单项**。渲染层负责格式校验、转成 BlockNote blocks、
+ * 再调用 createTopoDocument('smart') + writeTopoDocument 落盘。
+ *
+ * 与 _fs_importLocalDocuments 的区别：那边把原始字节复制到 _files/ 供只读阅读器
+ * 使用，正文绝不进 IPC；这边必须把文本交给渲染层，否则无法转成可编辑的智能文档。
+ * sourcePaths 显式传入时跳过原生对话框（自动化夹具用），校验链路完全相同。
+ */
+async function _fs_readLocalMarkdownFiles(rootDir, cardPath, input) {
+  rootDir = _fs_requireValidWorkDir(rootDir);
+  // 只做 cardPath 的越界校验：本函数不读写 cardPath 下的任何文件，但拒绝
+  // 让导入动作挂在一个非法路径上，避免后续 create/write 才炸。
+  _fs_resolveKbsPath(rootDir, cardPath);
+  var request = _fs_isPlainObject(input) ? input : {};
+  var sourcePaths = Array.isArray(request.sourcePaths) ? request.sourcePaths : null;
+  if (!sourcePaths) {
+    var selection = await dialog.showOpenDialog({
+      title: '导入 Markdown 文档（转换为智能文档）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{
+        name: 'Markdown 文档',
+        extensions: TOPO_MARKDOWN_IMPORT.extensions.map(function(ext) { return ext.slice(1); }),
+      }],
+    });
+    if (selection.canceled || !selection.filePaths || selection.filePaths.length === 0) return { files: [] };
+    sourcePaths = selection.filePaths;
+  }
+  if (sourcePaths.length === 0) return { files: [] };
+  if (sourcePaths.length > TOPO_MARKDOWN_IMPORT.maxFiles) {
+    throw new Error('单次最多导入 ' + TOPO_MARKDOWN_IMPORT.maxFiles + ' 个 Markdown 文件');
+  }
+
+  var totalBytes = 0;
+  var files = [];
+  sourcePaths.forEach(function(rawPath) {
+    var abs = String(rawPath || '').trim();
+    if (!abs || !nodePath.isAbsolute(abs)) throw new Error('导入文件路径不合法');
+    var resolved = nodePath.resolve(abs);
+    var extension = nodePath.extname(resolved).toLowerCase();
+    if (TOPO_MARKDOWN_IMPORT.extensions.indexOf(extension) < 0) {
+      throw new Error('不支持的文件类型: ' + (extension || '无扩展名'));
+    }
+    var stat;
+    try {
+      stat = nodeFs.lstatSync(resolved);
+    } catch {
+      throw new Error('源文件不存在: ' + nodePath.basename(resolved));
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error('源文件不是普通文件: ' + nodePath.basename(resolved));
+    }
+    if (stat.size > TOPO_MARKDOWN_IMPORT.maxFileBytes) {
+      throw new Error('文件超过 ' + Math.floor(TOPO_MARKDOWN_IMPORT.maxFileBytes / 1024 / 1024)
+        + ' MB 上限: ' + nodePath.basename(resolved));
+    }
+    totalBytes += stat.size;
+    var text = nodeFs.readFileSync(resolved, 'utf8');
+    files.push({
+      fileName: nodePath.basename(resolved),
+      title: nodePath.basename(resolved, extension) || '未命名文档',
+      text: text,
+      sizeBytes: stat.size,
+    });
+  });
+  if (totalBytes > TOPO_MARKDOWN_IMPORT.maxTotalBytes) {
+    throw new Error('本次导入文件合计超过 '
+      + Math.floor(TOPO_MARKDOWN_IMPORT.maxTotalBytes / 1024 / 1024) + ' MB 上限');
+  }
+  return { files: files };
 }
 
 /**
@@ -2376,25 +2468,36 @@ const fileService = {
      */
     readAppConfig: function(rootDir) {
       rootDir = _fs_requireValidWorkDir(rootDir);
-      return _fs_readJsonFile(_fs_appConfigPath(rootDir));
+      return readAppConfigFile(rootDir);
     },
 
     /**
-     * @description 写入工作目录应用配置，支持对象或 JSON 字符串
+     * @description 写入工作目录应用配置（整文件覆盖，storage 段有归属保护）
      * @param { string } rootDir: 工作目录路径
-     * @param { Object | string } content: 配置内容
+     * @param { Object } content: 配置内容
      * @returns { Object } 最终写入的配置对象
+     *
+     * 归属保护：渲染层 VaultConfig 是字段白名单，整文件覆盖会抹掉主进程独占的
+     * storage 段（COS 桶/地域），表现为「每次重开软件 COS 配置丢失」。
+     * 读写真源见 services/workspace-config-io.js。
      */
     writeAppConfig: function(rootDir, content) {
       rootDir = _fs_requireValidWorkDir(rootDir);
-      var data = _fs_requirePlainObject(content, '配置内容');
-      var serialized = JSON.stringify(data);
-      if (Buffer.byteLength(serialized, 'utf-8') > MAX_APP_CONFIG_BYTES) {
-        throw new Error('配置内容过大，拒绝写入');
-      }
-      _fs_ensureDir(rootDir);
-      _fs_writeJsonFile(_fs_appConfigPath(rootDir), data);
-      return data;
+      return writeAppConfigFile(rootDir, _fs_requirePlainObject(content, '配置内容'));
+    },
+
+    /**
+     * @description 按字段合并写入应用配置（渲染层写自己负责的字段走这条）
+     * @param { string } rootDir: 工作目录路径
+     * @param { Object } patch: 需要覆盖的字段
+     * @returns { Object } 最终写入的配置对象
+     *
+     * 主进程内按最新文件读-改-写，避免渲染层 30s 陈旧缓存把主进程刚保存的
+     * storage / windowState 等其它所有者字段冲掉。
+     */
+    patchAppConfig: function(rootDir, patch) {
+      rootDir = _fs_requireValidWorkDir(rootDir);
+      return patchAppConfigFile(rootDir, _fs_requirePlainObject(patch, '配置补丁'));
     },
 
     /**
@@ -2595,6 +2698,11 @@ const fileService = {
 
     readImportedDocument: function(rootDir, cardPath, documentId) {
       return documentService.readImportedDocument(rootDir, cardPath, documentId);
+    },
+
+    /** Markdown 导入：只读源文件文本，落盘由渲染层转换成 smart 文档后自行完成。 */
+    readLocalMarkdownFiles: function(rootDir, cardPath, input) {
+      return _fs_readLocalMarkdownFiles(rootDir, cardPath, input);
     },
 
     readTopoDocument: function(rootDir, cardPath, documentId) {

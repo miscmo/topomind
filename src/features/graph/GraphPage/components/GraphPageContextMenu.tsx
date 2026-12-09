@@ -1,4 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useStore } from 'zustand'
+import {
+  NOOP_CONTEXT_MENU_ACTIONS,
+  type ContextMenuActions,
+  type ContextMenuStoreApi,
+  type ContextMenuViewState,
+} from '../model/contextMenuStore'
+import { useOverlayGeometry } from '@/shared/ui/overlayGeometry'
 import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste, FileMinus2 } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
@@ -28,46 +36,20 @@ interface MenuSeparator {
 
 type MenuEntry = MenuItem | MenuSeparator
 
-interface GraphPageContextMenuProps {
-  visible: boolean
-  x: number
-  y: number
-  type: 'node' | 'edge' | 'pane' | null
-  targetId: string | null
-  onNewChild: (position?: { x: number; y: number }) => void
-  onNewContainerChild: (position?: { x: number; y: number }) => void
-  onNewCardSpecContainerChild: (position?: { x: number; y: number }) => void
-  onNewImageContainerChild: (position?: { x: number; y: number }) => void
-  /** 粘贴表格纯文本导入：记下右键屏幕坐标，弹窗确认后整块表格落在该点 */
-  onPasteImport: (position: { x: number; y: number }) => void
-  onEnterNode: (nodeId: string) => void
-  onSelectSubtree: (nodeId: string) => void
-  onDelete: (nodeId: string) => void
-  /** 多选菜单的批量删除：确认与整批删除都由页面层承接 */
-  onDeleteSelection: () => void | Promise<void>
-  onEdgeDelete: (edgeId: string) => void
-  onEdgeStyle: (edgeId: string) => void
-  onAddEmoji: (nodeId: string, position: { x: number, y: number }) => void
-  onMoveToRoom: (nodeId: string) => void
-  /** 打开菜单时的选中快照，用于多选批量移动入口 */
-  selectedCount: number
-  targetInSelection: boolean
-  /** 右键落在 xyflow 多选选区包围盒上：渲染批量操作菜单 */
-  selectionMenu: boolean
-  onMoveSelectionToRoom: () => void
-  onClearSelection: () => void
-  onOpenNodeDocument: (nodeId: string) => void
-  /** 节点正文的常驻入口：无主文档时懒创建，已有则直接按 docId 打开右栏 */
-  onEditNodeBody: (nodeId: string) => void
-  /** 移除节点正文：只清主文档指针，文档保留，节点回退为只显示标题的普通节点 */
-  onRemoveNodeBody: (nodeId: string) => void | Promise<void>
-  onLinkDocument: (nodeId: string) => void
-  /** 多选水平镜像：唯一入口是右键菜单（顶部浮动菜单已整体下线） */
-  onFlipSelection: () => Promise<void>
-  onClose: () => void
+/**
+ * 菜单本体的 props = 冻结视图状态 + 已注册动作。
+ * 两者都由覆盖层状态源提供；这里只做纯渲染与定位，不再持有 React state。
+ */
+type GraphPageContextMenuProps = ContextMenuViewState & ContextMenuActions & {
+  /** 启动归位的静默结算：完整挂载并测量，但不接事件、不暴露交互选择器。 */
+  settlement?: boolean
 }
 
-export default memo(function GraphPageContextMenu({
+/**
+ * 菜单本体：实现保持纯函数式，作用域只到菜单自己。
+ * 外层 ContextMenuHost 是唯一的订阅者，GraphPage 不订阅、不重渲染。
+ */
+const ContextMenuBody = memo(function ContextMenuBody({
   visible,
   x,
   y,
@@ -97,15 +79,15 @@ export default memo(function GraphPageContextMenu({
   onLinkDocument,
   onFlipSelection,
   onClose,
+  settlement = false,
 }: GraphPageContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
-  const [menuGeom, setMenuGeom] = useState({
-    width: 200,
-    height: 0,
-    left: 0,
-    top: 0,
-    right: window.innerWidth,
-    bottom: window.innerHeight,
+  // 尺寸与可用边界由统一几何服务在 rAF 合帧里订阅，交互路径不读 DOM 布局。
+  // 首帧沿用原来的 200px 宽度估算，避免贴到右边缘；真实尺寸下一帧到位。
+  const menuGeom = useOverlayGeometry(menuRef, {
+    active: visible,
+    boundarySelector: '.tm-window-content',
+    fallback: { width: 200 },
   })
   const [focusedIndex, setFocusedIndex] = useState(-1)
   // 「让 AI 修改」需要把选中节点 id 原样交给 AI；标题只用于 chip 展示。
@@ -415,49 +397,23 @@ export default memo(function GraphPageContextMenu({
     setFocusedIndex(-1)
   }, [visible, navigableItems.length])
 
-  // 钳制依赖真实尺寸与可用边界。每次渲染后同步测量：菜单可见期间右键切换类型
-  // （空白菜单 → 节点菜单）visible 不变、DOM 复用，只靠 [visible] 或
-  // ResizeObserver 都会拿到旧高度（RO 通知依赖渲染帧，节流窗口里不派发），
-  // 底部菜单项会伸出窗口外点不到。等值守卫避免测量触发多余重渲染。
-  const measureMenu = () => {
+  /**
+   * 【启动归位专用】整个应用唯一允许在 React commit 阶段触发 forced layout 的地方。
+   * 正常交互的尺寸与边界全部由 useOverlayGeometry 在 rAF 合帧里订阅，事件路径上
+   * 不再有 getBoundingClientRect 栅栏；这里则刻意在结算时同步读一次布局，
+   * 把渲染引擎的冷态一次性初始化钉在启动阶段（实测首次右键 4014ms → 15ms）。
+   * 不要把这个分支删掉或复用到交互路径：那是「第一次右键特别慢」的原始成因。
+   */
+  useLayoutEffect(() => {
+    if (!settlement) return
     const el = menuRef.current
     if (!el) return
-    const rect = el.getBoundingClientRect()
-    // 可用边界是衬边内缘（.tm-window-content），不是裸窗口：钳到窗口边缘
-    // 会被右/下 chrome 衬边盖住。衬边宽度变化时这里自动让位。
-    const content = el.closest('.tm-window-content')?.getBoundingClientRect()
-    const next = {
-      width: rect.width,
-      height: rect.height,
-      left: content?.left ?? 0,
-      top: content?.top ?? 0,
-      right: content?.right ?? window.innerWidth,
-      bottom: content?.bottom ?? window.innerHeight,
-    }
-    setMenuGeom((prev) =>
-      prev.width === next.width && prev.height === next.height
-      && prev.left === next.left && prev.top === next.top
-      && prev.right === next.right && prev.bottom === next.bottom
-        ? prev
-        : next,
-    )
-  }
-
-  useLayoutEffect(() => {
-    if (visible) measureMenu()
-  })
-
-  // 兜底：非 React 渲染引起的尺寸变化（如字体异步加载完成）。
-  useEffect(() => {
-    const el = menuRef.current
-    if (!el || !visible) return
-    const observer = new ResizeObserver(measureMenu)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [visible])
+    void el.getBoundingClientRect()
+    void el.closest('.tm-window-content')?.getBoundingClientRect()
+  }, [settlement])
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || settlement) return
     const handler = (e: MouseEvent) => {
       // Don't close if clicking inside the unified emoji picker (portal-mounted)
       const target = e.target as Element
@@ -481,10 +437,10 @@ export default memo(function GraphPageContextMenu({
       document.removeEventListener('mousedown', handler, true)
       document.removeEventListener('contextmenu', blockMenu)
     }
-  }, [visible, onClose])
+  }, [visible, settlement, onClose])
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || settlement) return
     const handler = () => onClose()
     window.addEventListener('scroll', handler, true)
     window.addEventListener('resize', handler)
@@ -492,10 +448,10 @@ export default memo(function GraphPageContextMenu({
       window.removeEventListener('scroll', handler, true)
       window.removeEventListener('resize', handler)
     }
-  }, [visible, onClose])
+  }, [visible, settlement, onClose])
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || settlement) return
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -523,7 +479,7 @@ export default memo(function GraphPageContextMenu({
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [visible, onClose, navigableItems, focusedIndex])
+  }, [visible, settlement, onClose, navigableItems, focusedIndex])
 
   const adjustedX = Math.max(menuGeom.left, Math.min(x, menuGeom.right - menuGeom.width))
   const adjustedY = Math.max(menuGeom.top, Math.min(y, menuGeom.bottom - menuGeom.height))
@@ -536,7 +492,13 @@ export default memo(function GraphPageContextMenu({
     <div
       ref={menuRef}
       className="fixed z-[50] min-w-[200px] bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] p-1.5 overflow-y-auto backdrop-blur-xl tm-popover-enter"
-      style={{ left: adjustedX, top: adjustedY, maxHeight: Math.max(0, menuGeom.bottom - menuGeom.top - 8) }}
+      style={{
+        // 结算态与真实菜单走完全相同的布局结构，只是不可见、不接事件。
+        left: settlement ? -100000 : adjustedX,
+        top: settlement ? -100000 : adjustedY,
+        maxHeight: Math.max(0, menuGeom.bottom - menuGeom.top - 8),
+        ...(settlement ? { opacity: 0, pointerEvents: 'none' as const } : {}),
+      }}
       onMouseLeave={() => setFocusedIndex(-1)}
     >
       {items.map((item, i) => {
@@ -561,7 +523,8 @@ export default memo(function GraphPageContextMenu({
         return (
           <button
             key={i}
-            data-context-menu-item="true"
+            data-context-menu-item={settlement ? undefined : 'true'}
+            data-tm-startup-settlement-item={settlement ? 'true' : undefined}
             data-tm-context-menu-label={item.label}
             className={`flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none disabled:opacity-40 disabled:cursor-not-allowed ${bgColor} ${textColor}`}
             onClick={async () => { await item.action() }}
@@ -583,5 +546,42 @@ export default memo(function GraphPageContextMenu({
         )
       })}
     </div>
+  )
+})
+
+/**
+ * 覆盖层渲染域入口：整个应用里唯一订阅菜单状态源的组件。
+ *
+ * GraphPage 只持有 store 引用（useRef，永不变），所以打开 / 关闭菜单时
+ * 重渲染范围止步于此：GraphCanvas、三边栏、AI 窗口都不参与 reconciliation。
+ * 这是「一次右键不该让整页重新协调」的硬边界，不要把它改回 props 透传。
+ */
+export default memo(function GraphPageContextMenu({
+  store,
+  isActive = true,
+}: {
+  store: ContextMenuStoreApi
+  isActive?: boolean
+}) {
+  const menu = useStore(store, (s) => s.menu)
+  const actions = useStore(store, (s) => s.actions)
+  // 非活跃标签页常驻挂载，但不能把它自己的菜单 DOM 留在文档里。
+  if (!isActive) return null
+  // 启动归位可能早于 useGraphPageActions 的 effect 注册：结算只需要真实 DOM 与测量，
+  // 用不参与交互的占位动作兜底即可；真实交互若尚未注册好则不渲染菜单。
+  if (!actions && !menu.settlement) return null
+  return (
+    <ContextMenuBody
+      visible={menu.visible}
+      x={menu.x}
+      y={menu.y}
+      type={menu.type}
+      targetId={menu.targetId}
+      selectedCount={menu.selectedCount}
+      targetInSelection={menu.targetInSelection}
+      selectionMenu={menu.selectionMenu}
+      settlement={menu.settlement}
+      {...(actions ?? NOOP_CONTEXT_MENU_ACTIONS)}
+    />
   )
 })

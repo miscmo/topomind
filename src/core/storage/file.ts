@@ -1,6 +1,6 @@
 import { FSB } from '../fs-backend'
 import type { FSBDocumentCandidate, UnifiedTreeLevel, FSBRoomNodeTarget, FSBNodeMoveOptions } from '../fs-backend'
-import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './service'
+import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, LocalMarkdownFileSelection, ReadLocalMarkdownFilesInput, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './service'
 import type { CardInfo, GraphMeta } from '../../domain/graph/model'
 import type { EdgeRelation, EdgeWeight, EdgeArrowShape, EdgeArrowPosition, KnowledgeNodeStyle, EdgeAnchor, GraphNodeKind, ContainerRef } from '../../types'
 import { normalizeContainerRef } from '../../domain/graph/containerRef'
@@ -408,6 +408,10 @@ export function createFileStorageBackend(getRootDir: () => string | null): Stora
       return FSB.readImportedDocument(requireRootDir(), cardPath, documentId)
     },
 
+    readLocalMarkdownFiles: async (cardPath: string, input: ReadLocalMarkdownFilesInput): Promise<LocalMarkdownFileSelection> => {
+      return FSB.readLocalMarkdownFiles(requireRootDir(), cardPath, input)
+    },
+
     readTopoDocument: async (cardPath: string, documentId: string): Promise<unknown> => {
       return FSB.readTopoDocument(requireRootDir(), cardPath, documentId)
     },
@@ -533,7 +537,10 @@ export function createFileStorageBackend(getRootDir: () => string | null): Stora
     },
 
     writeConfig: async (content: unknown) => {
-      await FSB.writeAppConfig(requireRootDir(), content)
+      // 必须走主进程合并写入：normalizeConfig 只认识渲染层自己的字段白名单，
+      // 整体覆盖会把主进程独占的 storage 段（COS 桶/地域等）从 _config.json 抹掉，
+      // 表现为每次重启后 COS 配置丢失。合并写入还能避开 30s 陈旧缓存的回写竞态。
+      await FSB.patchAppConfig(requireRootDir(), content)
     },
   }
 }

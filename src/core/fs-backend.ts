@@ -5,7 +5,7 @@
 import { logger } from './logger'
 import type { ElectronAPI } from '../types/electron-api'
 import type { EdgeRelation, EdgeWeight, GraphNodeKind, ContainerRef } from '../types'
-import type { TopoDocumentCreateInput, TopoDocumentExportPayload, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentRepairResult, ImportedDocumentView, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './storage/service'
+import type { TopoDocumentCreateInput, TopoDocumentExportPayload, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentRepairResult, ImportedDocumentView, LocalMarkdownFileSelection, ReadLocalMarkdownFilesInput, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './storage/service'
 import type { TopoDocumentType } from './topoDocumentTypes'
 import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../domain/graph/linkedDocuments'
 
@@ -195,6 +195,7 @@ export interface FSB {
   createTopoDocument: (rootDir: string, cardPath: string, input: TopoDocumentCreateInput) => Promise<TopoDocumentManifestItem>
   importLocalDocuments: (rootDir: string, cardPath: string, input: TopoDocumentImportInput) => Promise<TopoDocumentManifestItem[]>
   readImportedDocument: (rootDir: string, cardPath: string, documentId: string) => Promise<ImportedDocumentView>
+  readLocalMarkdownFiles: (rootDir: string, cardPath: string, input: ReadLocalMarkdownFilesInput) => Promise<LocalMarkdownFileSelection>
   readTopoDocument: (rootDir: string, cardPath: string, documentId: string) => Promise<unknown>
   writeTopoDocument: (rootDir: string, cardPath: string, documentId: string, content: unknown) => Promise<void>
   renameTopoDocument: (rootDir: string, cardPath: string, documentId: string, title: string) => Promise<TopoDocumentManifestItem>
@@ -238,6 +239,8 @@ export interface FSB {
   readAttachmentDataUrl: (rootDir: string, cardPath: string, attachmentRef: string) => Promise<string>
   readAppConfig: (rootDir: string) => Promise<unknown>
   writeAppConfig: (rootDir: string, content: unknown) => Promise<unknown>
+  /** 按字段合并写入，保留主进程独占的 storage / windowState 段。 */
+  patchAppConfig: (rootDir: string, patch: unknown) => Promise<unknown>
   readLearningStatsData: (rootDir: string, dateStr?: string) => Promise<unknown>
   readAllLearningStatsData: (rootDir: string) => Promise<Record<string, unknown>>
   readLearningStatsSummary: (rootDir: string, days: number) => Promise<Record<string, number>>
@@ -276,6 +279,8 @@ const FSBImpl: FSB = {
     _call('fs:importLocalDocuments', rootDir, cardPath, input) as Promise<TopoDocumentManifestItem[]>,
   readImportedDocument: (rootDir, cardPath, documentId) =>
     _call('fs:readImportedDocument', rootDir, cardPath, documentId) as Promise<ImportedDocumentView>,
+  readLocalMarkdownFiles: (rootDir, cardPath, input) =>
+    _call('fs:readLocalMarkdownFiles', rootDir, cardPath, input) as Promise<LocalMarkdownFileSelection>,
   readTopoDocument: (rootDir, cardPath, documentId) =>
     _call('fs:readTopoDocument', rootDir, cardPath, documentId),
   writeTopoDocument: (rootDir, cardPath, documentId, content) =>
@@ -354,6 +359,7 @@ const FSBImpl: FSB = {
     _call('fs:readAttachmentDataUrl', rootDir, cardPath, attachmentRef) as Promise<string>,
   readAppConfig: (rootDir) => _call('fs:readAppConfig', rootDir),
   writeAppConfig: (rootDir, content) => _call('fs:writeAppConfig', rootDir, content),
+  patchAppConfig: (rootDir, patch) => _call('fs:patchAppConfig', rootDir, patch),
   readLearningStatsData: (rootDir, dateStr) => _call('fs:readLearningStatsData', rootDir, dateStr),
   readAllLearningStatsData: (rootDir) => _call('fs:readAllLearningStatsData', rootDir) as Promise<Record<string, unknown>>,
   readLearningStatsSummary: (rootDir, days) => _call('fs:readLearningStatsSummary', rootDir, days) as Promise<Record<string, number>>,

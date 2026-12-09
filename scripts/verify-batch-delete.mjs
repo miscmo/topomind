@@ -241,8 +241,8 @@ assert.ok(nodeItems.includes('...(targetInSelection && selectedCount > 1')
 'Shift 点选后右键选区内节点也要有整批删除，且保留只删右键那一个的单删项')
 
 const pageActions = read('src/features/graph/GraphPage/model/useGraphPageActions.ts')
-assert.ok(pageActions.includes('onDeleteSelection: () => handleDeleteSelection(contextMenu.selectedIds)'),
-  '批量删除必须用打开菜单时冻结的选中快照')
+assert.ok(pageActions.includes('onDeleteSelection: () => handleDeleteSelection(contextMenuStore.getState().menu.selectedIds)'),
+  '批量删除必须用打开菜单时冻结在覆盖层状态源里的选中快照')
 const nodeActions = read('src/features/graph/GraphPage/model/useNodeActions.ts')
 assert.ok(nodeActions.includes("title: '删除选中节点'") && nodeActions.includes('await confirm({'),
   '删除前必须走唯一确认弹窗')

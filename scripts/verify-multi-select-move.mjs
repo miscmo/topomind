@@ -519,11 +519,12 @@ try {
   assert.ok(canvasModel.includes('isCanvasReadOnly(tabId)'),
     '右键回调必须遵守画布只读闸门')
 
+  const menuStore = read('src/features/graph/GraphPage/model/contextMenuStore.ts')
   assert.ok(actions.includes('onSelectionContextMenu: openSelectionMenu'), '选区右键必须接到页面层')
-  assert.ok(actions.includes('selectedIds: string[]'), '菜单状态必须冻结选中集合快照')
-  assert.ok(actions.includes('openMoveToRoom(nodeId, contextMenu.selectedIds)'),
+  assert.ok(menuStore.includes('selectedIds: string[]'), '覆盖层状态源必须冻结选中集合快照')
+  assert.ok(actions.includes('openMoveToRoom(nodeId, contextMenuStore.getState().menu.selectedIds)'),
     '节点右键必须用冻结快照，不能回读 store')
-  assert.ok(actions.includes('openMoveIdsToRoom(contextMenu.selectedIds)'),
+  assert.ok(actions.includes('openMoveIdsToRoom(contextMenuStore.getState().menu.selectedIds)'),
     '空白 / 选区右键必须用冻结快照整批移动')
   assert.ok(actions.includes('const singleId = selectedIds.length === 1'),
     '选区层在单选时必须回落到完整节点菜单，不能让菜单项变少')

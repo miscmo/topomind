@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../../core/storage'
 import { topoDocumentIdFromPath, topoDocumentPath, buildDocumentTree } from '../types/documentTypes'
 import { isImportableDocumentType, isPanelDocumentType, TOPO_PANEL_DOCUMENT_TYPES, type TopoImportableDocumentType } from '../../../core/topoDocumentTypes'
+import { MARKDOWN_SMART_IMPORT_ACTION } from '../services/documentImportRegistry'
 import { useGraphStore, useGraphStoreApi } from '../../../stores/graphStore'
 import { scrollChildIntoView } from '../SmartDocumentEditor/smartDocumentUtils'
 import { useConfirmStore } from '../../../shared/ui/ConfirmModal/confirmStore'
@@ -40,6 +41,8 @@ export interface UseDocumentSidebarModelProps {
   onCreateTopoDocument: (type: TopoDocumentType, name: string, parentId?: string | null) => void
   /** 右键「导入」子菜单：parentId 为落位父文档，null 表示根部。 */
   onImportDocuments?: (type: TopoImportableDocumentType, parentId?: string | null) => void
+  /** 「Markdown 转智能文档」是独立动作：产物是 smart 文档，不走只读导入链路。 */
+  onImportMarkdownDocuments?: (parentId?: string | null) => void
   onExportTopoDocument: (documentPath: string) => void
   onRenameDocument: (documentPath: string, name: string) => void
   onDeleteDocument: (documentPath: string) => void
@@ -66,6 +69,7 @@ export function useDocumentSidebarModel({
   onSelectDocument,
   onCreateTopoDocument,
   onImportDocuments,
+  onImportMarkdownDocuments,
   onExportTopoDocument,
   onRenameDocument,
   onDeleteDocument,
@@ -401,6 +405,14 @@ export function useDocumentSidebarModel({
       if (onMoveDocumentToCard) onMoveDocumentToCard(targetId)
     } else if (action.startsWith('import:')) {
       const importType = action.slice('import:'.length)
+      // Markdown 导入不是「导入型文档类型」：它会在右栏创建 smart 文档，
+      // 因此不能经过 isImportableDocumentType / importLocalDocuments 那条只读链路。
+      if (importType === MARKDOWN_SMART_IMPORT_ACTION) {
+        if (!onImportMarkdownDocuments) return
+        if (targetId) updateExpandedNodes(prev => new Set(prev).add(targetId))
+        onImportMarkdownDocuments(targetId || null)
+        return
+      }
       if (!isImportableDocumentType(importType) || !onImportDocuments) return
       // 导入为子文档时先把父节点展开：导入是异步的，等列表刷新后新子项才可见。
       if (targetId) updateExpandedNodes(prev => new Set(prev).add(targetId))
@@ -422,7 +434,7 @@ export function useDocumentSidebarModel({
         updateExpandedNodes(prev => new Set(prev).add(targetId))
       }
     }
-  }, [contextMenu, onDeleteDocument, onExportTopoDocument, onMoveDocumentToCard, onImportDocuments, nodeId, startRename, updateExpandedNodes])
+  }, [contextMenu, onDeleteDocument, onExportTopoDocument, onMoveDocumentToCard, onImportDocuments, onImportMarkdownDocuments, nodeId, startRename, updateExpandedNodes])
 
   const openIconPicker = useCallback((targetId: string, x: number, y: number) => {
     if (isBusy || !onUpdateDocumentMeta) return

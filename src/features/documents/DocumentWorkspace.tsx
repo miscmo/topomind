@@ -32,6 +32,7 @@ interface DocumentWorkspaceProps {
   backlinksTabContent?: ReactNode
   onCreateTopoDocument: (type: TopoDocumentType, name: string, parentId?: string | null) => void
   onImportDocuments?: (type: TopoImportableDocumentType, parentId?: string | null) => void
+  onImportMarkdownDocuments?: (parentId?: string | null) => void
   onExportTopoDocument: (documentPath: string) => void
   onRenameDocument: (documentPath: string, name: string) => void
   onDeleteDocument: (documentPath: string) => void
@@ -64,6 +65,7 @@ export function DocumentWorkspace({
   backlinksTabContent,
   onCreateTopoDocument,
   onImportDocuments,
+  onImportMarkdownDocuments,
   onExportTopoDocument,
   onRenameDocument,
   onDeleteDocument,
@@ -82,6 +84,7 @@ export function DocumentWorkspace({
       onSelectDocument={onSelectDocument}
       onCreateTopoDocument={onCreateTopoDocument}
       onImportDocuments={onImportDocuments}
+      onImportMarkdownDocuments={onImportMarkdownDocuments}
       onExportTopoDocument={onExportTopoDocument}
       onRenameDocument={onRenameDocument}
       onDeleteDocument={onDeleteDocument}
@@ -89,7 +92,7 @@ export function DocumentWorkspace({
       onMoveDocumentToCard={onMoveDocumentToCard}
       onUpdateDocumentMeta={onUpdateDocumentMeta}
     />
-  ), [documentsTabContent, nodeId, topoDocuments, activeDocumentPath, isDocumentBusy, onSelectDocument, onCreateTopoDocument, onImportDocuments, onExportTopoDocument, onRenameDocument, onDeleteDocument, onMoveDocument, onMoveDocumentToCard, onUpdateDocumentMeta])
+  ), [documentsTabContent, nodeId, topoDocuments, activeDocumentPath, isDocumentBusy, onSelectDocument, onCreateTopoDocument, onImportDocuments, onImportMarkdownDocuments, onExportTopoDocument, onRenameDocument, onDeleteDocument, onMoveDocument, onMoveDocumentToCard, onUpdateDocumentMeta])
 
   return (
     <DocumentEditorHost

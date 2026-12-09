@@ -218,6 +218,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
     handleSelectDocument,
     handleCreateTopoDocument,
     handleImportDocuments,
+    handleImportMarkdownDocuments,
     handleRenameDocument,
     handleDeleteDocument,
     handleMoveDocument,
@@ -562,6 +563,13 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
     }
     void handleImportDocuments(type, parentId)
   }, [detailView, handleImportDocuments])
+  const importMarkdownForWorkspace = useCallback((parentId?: string | null) => {
+    if (detailView === 'linked') {
+      toast({ level: 'warn', title: '关联视图不导入文档', message: '请切换回「本节点文档」后导入' })
+      return
+    }
+    void handleImportMarkdownDocuments(parentId)
+  }, [detailView, handleImportMarkdownDocuments])
   const exportTopoDocumentForWorkspace = useCallback((documentPath: string) => {
     void handleExportTopoDocument(documentPath)
   }, [handleExportTopoDocument])
@@ -732,6 +740,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
           onOpenDocumentByDocId={(docId: string) => { void openDocumentByDocId(docId) }}
           onCreateTopoDocument={createTopoDocumentForWorkspace}
           onImportDocuments={importDocumentsForWorkspace}
+          onImportMarkdownDocuments={importMarkdownForWorkspace}
           onExportTopoDocument={exportTopoDocumentForWorkspace}
           onRenameDocument={renameDocumentForWorkspace}
           onDeleteDocument={deleteDocumentForWorkspace}

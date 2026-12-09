@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronRight, Download, FilePlus, FileUp, PenLine, Trash2, Smile, Palette, FolderInput } from 'lucide-react'
 import type { DocumentContextMenuState } from '../model/useDocumentSidebarModel'
 import { getTopoDocumentTypeDefinition, getPanelDocumentTypes } from '../services/documentTypeRegistry'
-import { getImportableDocumentDefinitions } from '../services/documentImportRegistry'
+import { getImportableDocumentDefinitions, getMarkdownSmartImportDefinition } from '../services/documentImportRegistry'
 
 /** 两个子菜单共用同一份浮层类名：避免重复登记 z-[1200] 这类存量视觉值。 */
 const SUBMENU_CLASS = 'absolute left-[calc(100%-4px)] top-[-6px] min-w-[160px] p-1.5 bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] z-[1200] backdrop-blur-xl tm-popover-enter'
@@ -111,6 +111,26 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
                 {definition.label}
               </button>
             ))}
+            {/* Markdown 不是「导入型只读文档」：它要转成 smart 文档，走独立动作与回调链。 */}
+            <div className="h-px bg-[var(--color-border-subtle)] mx-1 my-1" />
+            {(() => {
+              const markdownImport = getMarkdownSmartImportDefinition()
+              return (
+                <button
+                  type="button"
+                  data-tm-doc-import-item={markdownImport.action}
+                  title={`选择 ${markdownImport.extensions.map((ext) => '.' + ext).join(' / ')} 文件，校验后转换为可编辑的智能文档`}
+                  className="flex items-center gap-2.5 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium transition-colors outline-none bg-transparent hover:bg-[var(--color-hover-bg)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  onClick={() => onAction(`import:${markdownImport.action}`)}
+                  disabled={isBusy}
+                >
+                  <span className="flex items-center justify-center text-[var(--color-text-muted)]">
+                    {getTopoDocumentTypeDefinition(markdownImport.targetType).icon}
+                  </span>
+                  {markdownImport.label}
+                </button>
+              )
+            })()}
           </div>
         )}
       </div>
