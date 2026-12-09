@@ -332,6 +332,12 @@ export const LOG_ACTIONS = {
   edgeValidationReject: 'edge.validation_reject',
   roomLoad: 'room.load',
   roomLoadDiscard: 'room.load_discard',
+  /** 世界原点硬边界：老房间负坐标带备份整体平移归位 / 备份失败中止。 */
+  roomCanvasOriginMigrate: 'room.canvas_origin_migrate',
+  roomCanvasOriginMigrateAborted: 'room.canvas_origin_migrate_aborted',
+  /** 节点样式模板化：老档散装 nodeStyle 去重转模板 / 备份或写盘失败中止。 */
+  roomNodeTemplateMigrate: 'room.node_template_migrate',
+  roomNodeTemplateMigrateAborted: 'room.node_template_migrate_aborted',
   roomNavigate: 'room.navigate',
   graphPageEnter: 'graph.page_enter',
   uiContextMenu: 'ui.context_menu',
@@ -448,6 +454,10 @@ export const LOG_ACTION_META: Record<LogActionId, ActionMeta> = {
   'edge.validation_reject': { label: '连线校验拒绝', module: 'graph', level: 'WARN' },
   'room.load': { label: '加载房间', module: 'graph', level: 'INFO' },
   'room.load_discard': { label: '房间加载丢弃', module: 'graph', level: 'DEBUG' },
+  'room.canvas_origin_migrate': { label: '画布坐标归位', module: 'graph', level: 'INFO' },
+  'room.canvas_origin_migrate_aborted': { label: '画布坐标归位中止', module: 'graph', level: 'ERROR' },
+  'room.node_template_migrate': { label: '节点样式模板迁移', module: 'graph', level: 'INFO' },
+  'room.node_template_migrate_aborted': { label: '节点样式模板迁移中止', module: 'graph', level: 'ERROR' },
   'room.navigate': { label: '房间导航', module: 'graph', level: 'INFO' },
   'graph.page_enter': { label: '进入图谱页', module: 'graph', level: 'INFO' },
   'ui.context_menu': { label: '右键菜单', module: 'ui', level: 'DEBUG' },

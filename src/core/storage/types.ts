@@ -3,8 +3,10 @@ import type { CardInfo } from '../../domain/graph/model'
 import type { EdgeRelationDefinition } from '../../domain/graph/edgeRelations'
 import type { GraphProfileId } from '../../domain/graph/graphProfiles'
 import type { ZoomMode } from '../../domain/graph/zoomModes'
+import type { CanvasPanMode } from '../../domain/graph/canvasPan'
 import type { KBListItem } from '../../types'
 import type { DefaultEdgeStyle, DefaultEditorStyle } from '../../domain/style/styleTypes'
+import type { NodeStyleTemplateLibrary } from '../../domain/style/nodeStyleTemplate'
 import type { FSBTrashItem, FSBTrashTopoDocumentItem, FSBDocumentCandidate, UnifiedTreeLevel, FSBRoomNodeTarget, FSBNodeMoveOptions } from '../fs-backend'
 import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../../domain/graph/linkedDocuments'
 import type { TopoDocumentType, TopoImportableDocumentType } from '../topoDocumentTypes'
@@ -25,9 +27,10 @@ export interface VaultConfig {
     borderRadius?: number
   }
   defaultNodeSize?: { width?: number; height?: number }
+  /** 全局节点样式模板库（跨房间 / 知识库共用）；节点只存 templateId 引用 */
+  nodeStyleTemplates?: NodeStyleTemplateLibrary
   /** 与运行时共享同一份定义：新增编辑器样式字段（如内容宽度比例）时无需再同步这里 */
   defaultEditorStyle?: Partial<DefaultEditorStyle>
-  nodeBadgeSize?: number
   /** 连线关系定义（内置 4 种 + 用户自定义），全局工作区共用 */
   edgeRelations?: EdgeRelationDefinition[]
   /** 是否在连线上显示关系名小标签 */
@@ -38,6 +41,10 @@ export interface VaultConfig {
   roomProfiles?: Record<string, GraphProfileId>
   /** 房间级画布缩放模式（roomPath → far/normal），缺省/旧档一律为远景 */
   roomZoomModes?: Record<string, ZoomMode>
+  /** 房间级画布平移模式（roomPath → free/fixed），缺省/旧档一律为自由画布 */
+  roomCanvasPanModes?: Record<string, CanvasPanMode>
+  /** 房间级行列标头开关（roomPath → boolean），缺省/旧档一律开启；仅固定模式生效 */
+  roomCanvasRulers?: Record<string, boolean>
   kbCovers?: Record<string, string>
   kbCoverOffsets?: Record<string, number>
   kbOrder?: string[]
@@ -256,6 +263,8 @@ export interface GraphLayoutStorageBackend {
   readLayout: (roomPath: string) => Promise<GraphMeta>
   readRoomNodeSummaries: (roomPaths: string[]) => Promise<Record<string, RoomNodeSummary>>
   writeLayout: (roomPath: string, meta: GraphMeta) => Promise<void>
+  /** 画布原点迁移前的文件级备份；失败必须抛错，调用方据此中止迁移。 */
+  backupRoomGraph: (roomPath: string) => Promise<string>
 }
 
 /** 跨房间移动节点（批量），由后端原子操作完成物理 relocate 与连线重分配。 */

@@ -44,6 +44,10 @@ export type EventId =
   | "edge.validation_reject"
   | "room.load"
   | "room.load_discard"
+  | "room.canvas_origin_migrate"
+  | "room.canvas_origin_migrate_aborted"
+  | "room.node_template_migrate"
+  | "room.node_template_migrate_aborted"
   | "room.navigate"
   | "graph.page_enter"
   | "ui.context_menu"
@@ -153,6 +157,10 @@ export const EVENT_IDS: readonly EventId[] = [
   "edge.validation_reject",
   "room.load",
   "room.load_discard",
+  "room.canvas_origin_migrate",
+  "room.canvas_origin_migrate_aborted",
+  "room.node_template_migrate",
+  "room.node_template_migrate_aborted",
   "room.navigate",
   "graph.page_enter",
   "ui.context_menu",
@@ -264,6 +272,10 @@ export const EVENT_LABELS: Record<EventId, string> = {
   "edge.validation_reject": "连线校验拒绝",
   "room.load": "加载房间",
   "room.load_discard": "房间加载丢弃",
+  "room.canvas_origin_migrate": "画布坐标归位",
+  "room.canvas_origin_migrate_aborted": "画布坐标归位中止",
+  "room.node_template_migrate": "节点样式模板迁移",
+  "room.node_template_migrate_aborted": "节点样式模板迁移中止",
   "room.navigate": "房间导航",
   "graph.page_enter": "进入图谱页",
   "ui.context_menu": "右键菜单",
@@ -374,6 +386,10 @@ export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
   "edge.validation_reject": "error",
   "room.load": "internal",
   "room.load_discard": "internal",
+  "room.canvas_origin_migrate": "internal",
+  "room.canvas_origin_migrate_aborted": "error",
+  "room.node_template_migrate": "internal",
+  "room.node_template_migrate_aborted": "error",
   "room.navigate": "user",
   "graph.page_enter": "user",
   "ui.context_menu": "user",
@@ -485,6 +501,10 @@ export const EVENT_RETENTION_DAYS_BY_ID: Record<EventId, number> = {
   "edge.validation_reject": 90,
   "room.load": 14,
   "room.load_discard": 14,
+  "room.canvas_origin_migrate": 14,
+  "room.canvas_origin_migrate_aborted": 90,
+  "room.node_template_migrate": 14,
+  "room.node_template_migrate_aborted": 90,
   "room.navigate": 30,
   "graph.page_enter": 30,
   "ui.context_menu": 30,

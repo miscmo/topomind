@@ -6,7 +6,7 @@
  * - Build React Flow edges from graph metadata
  * - Serialize nodes+edges to _graph.json format
  */
-import type { KnowledgeNode, KnowledgeEdge, KnowledgeNodeStyle, NodeStylePatch } from '../../types'
+import type { KnowledgeNode, KnowledgeEdge, KnowledgeNodeStyle } from '../../types'
 import type { GraphMeta } from '../../core/storage'
 import { basenameRef, resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { graphMetaToRoomGraph, roomGraphToGraphMeta } from '../../domain/graph/graphMapper'
@@ -101,6 +101,8 @@ export function buildMetaFromNodesEdges(
       heightMode: node.data.heightMode,
       color: node.data.domainColor,
       style: node.data.nodeStyle,
+      // 模板引用必须随节点写回 _graph.json；只放在 node.data 里会在刷新后丢失。
+      templateId: node.data.templateId,
       emojis: node.data.emojis,
       // 关联文档必须随节点一起写回 _graph.json；只放在 node.data 里会在刷新后丢失。
       linkedDocuments: normalizeLinkedDocuments(node.data.linkedDocuments),
@@ -159,6 +161,8 @@ export function buildCreatedKnowledgeNode(options: {
   fallbackIndex?: number
   /** 目标房间的格子尺寸；缺省按 30×24。新建节点的位置与尺寸都必须是整格。 */
   grid?: CanvasGridSize
+  /** 新建节点继承的模板（= 模板库当前默认模板），由调用方从 store 注入，保持本函数零 IO。 */
+  templateId?: string
 }): KnowledgeNode {
   const { roomPath, kbPath, cardId, name, size, editTitle, fallbackIndex = 0 } = options
   const grid = options.grid ?? DEFAULT_CANVAS_GRID_SIZE
@@ -195,7 +199,12 @@ export function buildCreatedKnowledgeNode(options: {
   return {
     ...node,
     selected: true,
-    data: editTitle ? { ...node.data, titleEditRequested: true } : { ...node.data },
+    data: {
+      ...(editTitle ? { ...node.data, titleEditRequested: true } : { ...node.data }),
+      // 模板引用必须随乐观插入的节点一起进内存，否则后台写盘时新建节点会退回
+      // 「无 templateId → 旧默认样式」的兼容分支，和模板库的默认模板不一致。
+      ...(options.templateId ? { templateId: options.templateId } : {}),
+    },
   }
 }
 
@@ -250,6 +259,7 @@ export function buildNodes(
         hasDetail,
         primaryDocumentId: roomNode.primaryDocumentId,
         nodeStyle: roomNode.style,
+        templateId: roomNode.templateId,
         widthMode: roomNode.widthMode,
         heightMode: roomNode.heightMode,
         emojis: roomNode.emojis,
@@ -261,47 +271,40 @@ export function buildNodes(
 }
 
 /** Build React Flow edges from graph metadata */
+/** 节点级可写补丁：模板引用 + 不属于模板的排版配置（显示标题 / 横竖向）。 */
+export interface NodeTemplatePatch {
+  templateId?: string
+  showNodeTitle?: boolean
+  titleLayout?: 'horizontal' | 'vertical'
+}
+
 /**
- * 批量样式纯函数：一次遍历完成，未变更节点保持原引用；无实质变化返回 null，
- * 让调用方连一次 setNodes 都不发。旧实现在 forEach 里逐个 updateNode，
- * 每个节点都会触发一次「全量 map + new Map + 全量 selection 扫描」的 store 更新，
- * 选中 K 个节点就是 O(K·N)，万级图批量改样式会明显卡顿。
+ * 模板化改造 P2：批量切模板 / 改节点级排版，一次遍历一次 setNodes。
+ * 只碰 templateId 与 nodeStyle 里的两个排版键，旧档残留的外观快照原样保留
+ * （P4 才会惰性清理），绝不在这里写散装外观。
  */
-export function applyNodeStylePatch(
+export function applyNodeTemplatePatch(
   nodes: KnowledgeNode[],
   nodeIds: string[],
-  patch: NodeStylePatch,
+  patch: NodeTemplatePatch,
 ): KnowledgeNode[] | null {
   const ids = new Set(nodeIds)
-  // null = 清除该键（恢复默认）。比较与合并前统一折算成 undefined，
-  // 「清除一个本就没设置的键」才能正确判为无变化，不发多余的 setNodes。
-  const patchEntries = Object.entries(patch).map(
-    ([key, value]) => [key, value === null ? undefined : value] as const,
-  )
   let changed = false
   const next = nodes.map((node) => {
     if (!ids.has(node.id)) return node
-    const current = node.data.nodeStyle ?? {}
-    if (!patchEntries.some(([key, value]) => current[key as keyof KnowledgeNodeStyle] !== value)) return node
-    changed = true
-    const merged: Record<string, unknown> = { ...current }
-    for (const [key, value] of patchEntries) {
-      if (value === undefined) delete merged[key]
-      else merged[key] = value
+    const data = node.data
+    let nextData = data
+    if (patch.templateId !== undefined && data.templateId !== patch.templateId) {
+      nextData = { ...nextData, templateId: patch.templateId }
     }
-    return { ...node, data: { ...node.data, nodeStyle: merged as KnowledgeNodeStyle } }
-  })
-  return changed ? next : null
-}
-
-/** 批量清除自有样式：与 applyNodeStylePatch 同口径，一次 setNodes 即可。 */
-export function clearNodeStyles(nodes: KnowledgeNode[], nodeIds: string[]): KnowledgeNode[] | null {
-  const ids = new Set(nodeIds)
-  let changed = false
-  const next = nodes.map((node) => {
-    if (!ids.has(node.id) || !node.data.nodeStyle) return node
+    if (patch.showNodeTitle !== undefined || patch.titleLayout !== undefined) {
+      const style: KnowledgeNodeStyle = { ...(data.nodeStyle ?? {}) }
+      if (patch.showNodeTitle !== undefined) style.showNodeTitle = patch.showNodeTitle
+      if (patch.titleLayout !== undefined) style.titleLayout = patch.titleLayout
+      nextData = { ...nextData, nodeStyle: style }
+    }
+    if (nextData === data) return node
     changed = true
-    const { nodeStyle: _nodeStyle, ...nextData } = node.data
     return { ...node, data: nextData }
   })
   return changed ? next : null

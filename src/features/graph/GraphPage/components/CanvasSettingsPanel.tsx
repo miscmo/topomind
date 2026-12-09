@@ -11,8 +11,10 @@
  *    新增配置项只需再加一个 SettingsSection，不必改外壳或导航；
  *  - 各分区的数据源互不重叠：视图 = lodPreferences + roomProfiles，
  *    画布编辑 = 工作区 _config.json 的连线手柄配置，
- *    当前画布节点 = graphStore 节点 + 工作区默认样式，
- *    节点与连线样式 = 工作区 _config.json（StyleSection）。
+ *    节点样式模板 / 选中节点 = 全局模板库（P2），
+ *    连线样式与关系 = 工作区 _config.json（StyleSection 的连线两个 Tab）。
+ *  - 【P4】节点外观不再有任何逐节点 / 批量覆盖入口，统一由模板管理；
+ *    连线样式与连线关系保持原位不动。
  */
 import { memo, useState, type ReactNode } from 'react'
 import { ChevronRight, Crosshair, Eye, Layers3, LayoutGrid, Palette, Square, type LucideIcon } from 'lucide-react'
@@ -21,10 +23,11 @@ import { useStorage } from '@/core/storage'
 import LeftDockCollapseButton from '@/features/layout/LeftDockCollapseButton'
 import StyleSection from '@/features/right-panel/components/StyleTab/StyleSection'
 import CanvasViewSettings from './CanvasViewSettings'
-import CanvasNodeStyleSettings from './CanvasNodeStyleSettings'
+import CanvasNodeTemplateSettings from './CanvasNodeTemplateSettings'
+import CanvasSelectedNodeSettings from './CanvasSelectedNodeSettings'
 import CanvasGridSettings from './CanvasGridSettings'
 
-type SectionId = 'view' | 'editing' | 'grid' | 'nodes' | 'style'
+type SectionId = 'view' | 'templates' | 'selectedNodes' | 'editing' | 'grid' | 'style'
 
 interface SettingsSectionProps {
   id: SectionId
@@ -138,9 +141,10 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
   // 默认全展开：一页内能看到全部已迁入项；分区状态只在本页生命周期内有效，不落盘。
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
     view: true,
+    templates: true,
+    selectedNodes: true,
     editing: true,
     grid: true,
-    nodes: true,
     style: true,
   })
   const toggle = (id: SectionId) => () => setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -158,6 +162,28 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
           trailing={<LeftDockCollapseButton />}
         >
           <CanvasViewSettings tabId={tabId} />
+        </SettingsSection>
+
+        <SettingsSection
+          id="templates"
+          title="节点样式模板"
+          icon={Palette}
+          hint="命名 / 预设 / 全部外观"
+          open={openSections.templates}
+          onToggle={toggle('templates')}
+        >
+          <CanvasNodeTemplateSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="selectedNodes"
+          title="选中节点"
+          icon={Square}
+          hint="模板 / 尺寸 / 排版"
+          open={openSections.selectedNodes}
+          onToggle={toggle('selectedNodes')}
+        >
+          <CanvasSelectedNodeSettings />
         </SettingsSection>
 
         <SettingsSection
@@ -183,33 +209,21 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
         </SettingsSection>
 
         <SettingsSection
-          id="nodes"
-          title="当前画布节点"
-          icon={Square}
-          hint="圆角 / 边框 / 颜色"
-          open={openSections.nodes}
-          onToggle={toggle('nodes')}
-        >
-          <CanvasNodeStyleSettings />
-        </SettingsSection>
-
-        <SettingsSection
           id="style"
-          title="节点与连线样式"
+          title="连线样式与关系"
           icon={Palette}
           hint="全局默认"
           open={openSections.style}
           onToggle={toggle('style')}
         >
           <p className="tm-hint mb-2 leading-relaxed">
-            全局默认样式与连线关系保存在工作区配置中，对所有知识库生效；节点尺寸按「列数 / 行数」填，实际大小由各房间自己的格子决定。
+            连线默认样式与连线关系保存在工作区配置中，对所有知识库生效；节点外观由上方「节点样式模板」统一管理。
           </p>
           <div
             data-tm-canvas-settings-style=""
             className="h-[440px] overflow-hidden rounded-lg border border-[var(--color-border-light)]"
           >
-            {/* 与全局设置页原本完全一致：active=false 只编辑工作区全局默认样式，
-                不会跟随画布选中节点（单节点即时样式仍走右键菜单）。 */}
+            {/* active=false：只编辑工作区全局默认连线样式，不跟随画布选中态。 */}
             <StyleSection active={false} showReadOnlyHint={false} />
           </div>
         </SettingsSection>

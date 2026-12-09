@@ -25,6 +25,7 @@ import { AGENT_PATCH_SCHEMA, AGENT_PATCH_VERSION, type AgentDocumentState, type 
 import { WIRED_TOOL_IDS, executeToolCall } from '../tools/toolRegistry'
 import type { ToolRuntime } from '../tools/toolTypes'
 import { useAgentSessionStore, type ToolCallRecord } from '../model/agentSessionStore'
+import { useGraphUiStore } from '@/stores/graphUiStore'
 
 interface ToolOverride {
   runtime: ToolRuntime
@@ -187,7 +188,9 @@ async function handlePatchRequest(request: PiPatchRequest): Promise<void> {
       baseRevision: { roomRev: snapshot.roomRev },
       ops,
     })
-    const plan = dryRunAgentPatch(patch, snapshot, { documentStates })
+    // 模板化改造 P3：node.template 只能引用当前全局模板库里真实存在的 id。
+    const templateIds = useGraphUiStore.getState().nodeStyleTemplates.templates.map((item) => item.id)
+    const plan = dryRunAgentPatch(patch, snapshot, { documentStates, templateIds })
     useAgentSessionStore.getState().setPendingPatch(patch, plan)
   } catch (error) {
     const message = error instanceof Error ? error.message : '变更建议校验失败'

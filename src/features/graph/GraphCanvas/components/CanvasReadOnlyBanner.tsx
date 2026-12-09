@@ -21,6 +21,7 @@ import {
 } from '../../../../domain/graph/zoomScale'
 import type { CanvasReadOnlyState } from '../../../../domain/graph/canvasReadOnly'
 import { useCanvasZoom } from '../model/canvasZoomRuntime'
+import { applyCanvasZoomPercent } from '../model/canvasPanRuntime'
 
 interface CanvasReadOnlyBannerProps {
   state: CanvasReadOnlyState
@@ -36,6 +37,9 @@ function CanvasReadOnlyBannerBody({ state }: CanvasReadOnlyBannerProps) {
   const zoomLevel = useCanvasZoom()
   const reactFlow = useReactFlow()
   const handleRestore = useCallback(() => {
+    // 固定模式走「视口左上角锚定」的合法投影缩放（无动画直达，滚动上界同步重算）；
+    // 自由模式没有 applier，回落原来的 zoomTo 动画。
+    if (applyCanvasZoomPercent(100)) return
     void reactFlow.zoomTo(ZOOM_REFERENCE, { duration: ZOOM_TRANSITION_MS })
   }, [reactFlow])
 

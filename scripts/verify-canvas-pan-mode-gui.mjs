@@ -1,0 +1,707 @@
+/**
+ * 「自由画布 / 固定左上角」真机冒烟（GUI）。
+ *
+ * 用法：node scripts/verify-canvas-pan-mode-gui.mjs
+ * 独立 CDP 端口 9262 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222。
+ *
+ * 夹具刻意放一个负坐标节点和一个远在右下的节点：既验证首载时「带文件级备份的
+ * 一次性整体平移归位」，也保证 100% 下内容远大于视口、真原生滚动条一定可滚。
+ * 归位后滚动 0 位恒等于世界原点 (0,0)，viewport.x/y 必须为 0。
+ */
+import puppeteer from 'puppeteer'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PORT = Number(process.env.TOPOMIND_PAN_CDP_PORT || 9262)
+const CDP_URL = `http://127.0.0.1:${PORT}`
+const ROOT = path.join(os.tmpdir(), 'tm-gui-canvas-pan')
+const WORKDIR = path.join(ROOT, 'workdir')
+const PROFILE = path.join(ROOT, 'profile')
+const KB_NAME = '固定画布测试库'
+const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
+const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
+const CONFIG_FILE = path.join(WORKDIR, '_config.json')
+const FIRST_NODE = 'pan-node-a'
+
+const results = []
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const readConfig = () => JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
+const readGraph = () => JSON.parse(fs.readFileSync(GRAPH_FILE, 'utf8'))
+const findOriginBackups = () => {
+  const base = path.join(WORKDIR, '.topomind', 'canvas-origin-backups')
+  if (!fs.existsSync(base)) return []
+  return fs.readdirSync(base, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(base, entry.name))
+}
+
+function check(name, ok, detail = '') {
+  results.push({ name, ok: !!ok, detail: String(detail) })
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  → ' + detail : ''}`)
+}
+
+function setupWorkDir() {
+  if (!ROOT.includes('tm-gui-canvas-pan')) throw new Error('拒绝重建非测试目录: ' + ROOT)
+  if (fs.existsSync(ROOT)) fs.rmSync(ROOT, { recursive: true, force: true })
+  for (const d of [path.join(WORKDIR, 'kbs'), path.join(WORKDIR, 'logs')]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify({ version: 1 }), 'utf8')
+  fs.mkdirSync(KB_DIR, { recursive: true })
+  fs.writeFileSync(GRAPH_FILE, JSON.stringify({
+    children: {
+      [FIRST_NODE]: { name: '原点节点', kind: 'knowledge', x: 0, y: 0 },
+      'pan-node-b': { name: '右下远节点', kind: 'knowledge', x: 2600, y: 1800 },
+      'pan-node-c': { name: '负坐标节点', kind: 'knowledge', x: -400, y: -200 },
+    },
+    edges: [], zoom: 1, pan: { x: 0, y: 0 },
+  }, null, 2), 'utf8')
+}
+
+async function cdpReachable() {
+  try {
+    const r = await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(1200) })
+    return r.ok
+  } catch { return false }
+}
+
+async function connectOrLaunch() {
+  if (await cdpReachable()) return { spawned: null }
+  const electronRoot = path.join(PROJECT, 'node_modules', 'electron')
+  const exe = process.platform === 'darwin'
+    ? (() => {
+        const pathTxt = path.join(electronRoot, 'path.txt')
+        const rel = fs.existsSync(pathTxt)
+          ? fs.readFileSync(pathTxt, 'utf8').trim()
+          : 'Electron.app/Contents/MacOS/Electron'
+        return path.join(electronRoot, 'dist', rel)
+      })()
+    : path.join(electronRoot, 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
+  if (!fs.existsSync(exe)) throw new Error('找不到 electron 可执行文件: ' + exe)
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
+  const spawned = spawn(exe, ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`,
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows'], {
+    cwd: PROJECT, env, stdio: 'ignore', detached: false,
+  })
+  for (let i = 0; i < 60; i += 1) {
+    if (await cdpReachable()) return { spawned }
+    await sleep(500)
+  }
+  spawned.kill()
+  throw new Error('Electron 调试端口未就绪: ' + CDP_URL)
+}
+
+async function findRendererPage(browser, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    let pages = []
+    try { pages = await browser.pages() } catch { /* 启动中 */ }
+    for (const candidate of pages) {
+      try { if (candidate.url().includes('index.html')) return candidate } catch { /* 页面已关 */ }
+    }
+    await sleep(300)
+  }
+  throw new Error('找不到 renderer 页面')
+}
+
+async function waitFor(page, fn, timeout = 10000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (await page.evaluate(fn)) return true
+    await sleep(200)
+  }
+  return false
+}
+
+async function enterWorkspace(page) {
+  await page.setViewport({ width: 1400, height: 900 })
+  await page.evaluate((dir) => {
+    localStorage.setItem('topomind_last_workspace', dir)
+    localStorage.setItem('topomind_recent_workspaces', JSON.stringify([{ path: dir, lastOpened: Date.now() }]))
+  }, WORKDIR)
+  await page.reload({ waitUntil: 'networkidle2' })
+  await sleep(2200)
+  // reload 后有时还在知识库列表、有时节点测量尚未完成（onlyRenderVisibleElements
+  // 恒开）：幂等地点一次库名 + 多轮等待，避免把「进工作区」这一步做成偶发误报。
+  const clickKb = () => page.evaluate((name) => {
+    const els = [...document.querySelectorAll('*')].filter((e) =>
+      e.children.length === 0 && (e.textContent || '').includes(name))
+    if (els.length) els[0].parentElement?.click()
+  }, KB_NAME)
+  await clickKb()
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (await waitFor(page, () => !!document.querySelector('.react-flow__pane')
+      && document.querySelectorAll('.react-flow__node').length >= 1, 4000)) return true
+    await clickKb()
+    await sleep(1000)
+  }
+  return false
+}
+
+/** 左下角比例尺的折叠态读数：语义属性 + 真实 computed style + 几何尺寸。 */
+async function readZoomControlState(page) {
+  return page.evaluate(() => {
+    const control = document.querySelector('[data-tm-canvas-zoom-control]')
+    const actions = document.querySelector('[data-tm-canvas-zoom-actions]')
+    const slider = document.querySelector('[data-tm-canvas-zoom-slider]')
+    const value = document.querySelector('[data-tm-canvas-zoom-reset]')
+    const rect = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { left: Math.round(r.left), top: Math.round(r.top),
+        width: Math.round(r.width), height: Math.round(r.height) }
+    }
+    return {
+      expanded: control?.getAttribute('data-tm-canvas-zoom-control-expanded') ?? null,
+      percent: control?.getAttribute('data-tm-canvas-zoom-control-percent') ?? null,
+      actionsVisibility: actions ? getComputedStyle(actions).visibility : null,
+      sliderVisibility: slider ? getComputedStyle(slider).visibility : null,
+      controlRect: rect(control),
+      valueRect: rect(value),
+      actionsRect: rect(actions),
+    }
+  })
+}
+
+/** 鼠标真实移到比例读数中心（触发 pointerenter，pointerType=mouse）。 */
+async function hoverZoomValue(page) {
+  const box = await page.evaluate(() => {
+    const el = document.querySelector('[data-tm-canvas-zoom-reset]')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  if (!box) return null
+  await page.mouse.move(box.x, box.y)
+  await sleep(280)
+  return box
+}
+
+/** 幂等打开左栏「画布设置」页：先判断目标页是否已展开再点击。 */
+async function openCanvasSettings(page) {
+  await page.evaluate(() => {
+    const rail = document.querySelector('[data-tm-nav-rail-root]')
+    if (rail?.getAttribute('data-tm-nav-rail-visible') === 'false') {
+      document.querySelector('button[aria-label="展开全局导航栏"]')?.click()
+    }
+  })
+  const tabReady = await waitFor(page,
+    () => !!document.querySelector('[data-tm-left-dock-tab="canvasSettings"]'), 8000)
+  if (!tabReady) return false
+  await page.evaluate(() => {
+    if (!document.querySelector('[data-tm-left-dock-panel="canvasSettings"]')) {
+      document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
+    }
+  })
+  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-pan-mode-fixed]'), 8000)
+}
+
+async function clickMode(page, which) {
+  await page.evaluate((mode) => {
+    document.querySelector(`[data-tm-canvas-pan-mode-${mode}]`)?.click()
+  }, which)
+  await sleep(700)
+}
+
+async function readCanvasState(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector('[data-tm-canvas-zoom-percent]')
+    const host = document.querySelector('[data-tm-canvas-scroll-host]')
+    const sticky = host?.querySelector('.tm-canvas-scroll-sticky') ?? null
+    const control = document.querySelector('[data-tm-canvas-zoom-control]')
+    const vp = document.querySelector('.react-flow__viewport')
+    const column = document.querySelector('[data-tm-canvas-ruler-column]')
+    const row = document.querySelector('[data-tm-canvas-ruler-row]')
+    const corner = document.querySelector('[data-tm-canvas-ruler-corner]')
+    const content = document.querySelector('[data-tm-canvas-ruler-content]')
+    const labels = (el) => el
+      ? [...el.querySelectorAll('[data-tm-canvas-ruler-label]')].map((e) => e.getAttribute('data-tm-canvas-ruler-label'))
+      : []
+    const indexes = (el) => el
+      ? [...el.querySelectorAll('[data-tm-canvas-ruler-label]')].map((e) => Number(e.getAttribute('data-tm-canvas-ruler-index')))
+      : []
+    const rect = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { left: Math.round(r.left), top: Math.round(r.top),
+        width: Math.round(r.width), height: Math.round(r.height) }
+    }
+    const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(vp?.style.transform ?? '')
+    return {
+      panMode: root?.getAttribute('data-tm-canvas-pan-mode') ?? null,
+      zoomPercent: root?.getAttribute('data-tm-canvas-zoom-percent') ?? null,
+      controlPercent: control?.getAttribute('data-tm-canvas-zoom-control-percent') ?? null,
+      hasHost: !!host,
+      hasZoomControl: !!control,
+      hasZoomIndicator: !!document.querySelector('[data-tm-canvas-zoom-indicator]'),
+      host: host ? {
+        scrollLeft: Math.round(host.scrollLeft),
+        scrollTop: Math.round(host.scrollTop),
+        scrollWidth: host.scrollWidth,
+        scrollHeight: host.scrollHeight,
+        clientWidth: host.clientWidth,
+        clientHeight: host.clientHeight,
+        overflowX: getComputedStyle(host).overflowX,
+        overflowY: getComputedStyle(host).overflowY,
+        stickyW: sticky ? Number.parseFloat(sticky.style.width) : null,
+        stickyH: sticky ? Number.parseFloat(sticky.style.height) : null,
+        attrLeft: host.getAttribute('data-tm-canvas-scroll-left'),
+        attrTop: host.getAttribute('data-tm-canvas-scroll-top'),
+      } : null,
+      viewport: m ? { x: Number(m[1]), y: Number(m[2]), zoom: Number(m[3]) } : null,
+      rulerEnabled: document.querySelector('[data-tm-canvas-zoom-percent]')
+        ?.getAttribute('data-tm-canvas-ruler-visible') ?? null,
+      rulers: column ? {
+        hostFlag: host?.getAttribute('data-tm-canvas-ruler-visible') ?? null,
+        hasCorner: !!corner,
+        hasContent: !!content,
+        columnStep: Number(column.getAttribute('data-tm-canvas-ruler-step')),
+        columnOffset: Number(column.getAttribute('data-tm-canvas-ruler-offset')),
+        columnLabels: labels(column),
+        columnIndexes: indexes(column),
+        rowStep: Number(row?.getAttribute('data-tm-canvas-ruler-step')),
+        rowOffset: Number(row?.getAttribute('data-tm-canvas-ruler-offset')),
+        rowLabels: labels(row),
+        rowIndexes: indexes(row),
+        columnRect: rect(column),
+        rowRect: rect(row),
+        cornerRect: rect(corner),
+        contentRect: rect(content),
+        hostRect: rect(host),
+      } : null,
+      contentRect: rect(content),
+      hostRect: rect(host),
+    }
+  })
+}
+
+async function main() {
+  setupWorkDir()
+  const { spawned } = await connectOrLaunch()
+  const browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null, protocolTimeout: 300000 })
+  try {
+    const page = await findRendererPage(browser)
+    check('进入工作空间并渲染夹具节点', await enterWorkspace(page))
+    check('打开左栏「画布设置」页', await openCanvasSettings(page))
+
+    // ---- 首载：负坐标老房间带备份整体平移归位（debounced 写盘后校验磁盘）----
+    await sleep(900)
+    const backups = findOriginBackups()
+    const backupBefore = backups.map((dir) => {
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(dir, '_backup.json'), 'utf8'))
+        const graph = JSON.parse(fs.readFileSync(path.join(dir, '_graph.json'), 'utf8'))
+        return { reason: meta.reason, roomPath: meta.roomPath, negX: graph.children?.['pan-node-c']?.x }
+      } catch { return null }
+    }).filter(Boolean)
+    check('迁移前先做文件级备份（索引 + 清单，且备份里仍是原始负坐标）',
+      backupBefore.some((b) => b.reason === 'canvas-origin-migration'
+        && b.negX === -400 && typeof b.roomPath === 'string'),
+      JSON.stringify({ backups: backups.length, backupBefore }))
+    const migratedGraph = readGraph()
+    const positions = Object.values(migratedGraph.children || {})
+      .map((node) => ({ x: Number(node.x), y: Number(node.y) }))
+    check('老房间负坐标整房间平移归位并落盘（全部 ≥ 0 且最小值贴 0）',
+      positions.length === 3
+      && positions.every((p) => p.x >= 0 && p.y >= 0)
+      && Math.min(...positions.map((p) => p.x)) === 0
+      && Math.min(...positions.map((p) => p.y)) === 0,
+      JSON.stringify(positions))
+    check('迁移同步补偿 _graph.json 的 viewport.pan（自由画布画面不跳）',
+      Number(migratedGraph.pan?.x) < 0 && Number(migratedGraph.pan?.y) < 0,
+      JSON.stringify(migratedGraph.pan))
+
+    const free = await readCanvasState(page)
+    check('缺省是自由画布：无滚动外壳、无常驻控件、无标头、保留瞬时读数',
+      free.panMode === 'free' && !free.hasHost && !free.hasZoomControl && !free.rulers
+      && free.rulerEnabled === 'false' && free.hasZoomIndicator,
+      JSON.stringify({ panMode: free.panMode, hasHost: free.hasHost, rulers: !!free.rulers }))
+
+    // ---- 切到固定左上角 ----
+    await clickMode(page, 'fixed')
+    const fixed = await readCanvasState(page)
+    check('切到固定左上角：语义属性 + 原生滚动外壳 + 常驻缩放控件',
+      fixed.panMode === 'fixed' && fixed.hasHost && fixed.hasZoomControl && !fixed.hasZoomIndicator,
+      JSON.stringify({ panMode: fixed.panMode, hasHost: fixed.hasHost, hasZoomControl: fixed.hasZoomControl }))
+    check('滚动条是真原生且常驻（overflow: scroll），内容远大于视口',
+      !!fixed.host && fixed.host.overflowX === 'scroll' && fixed.host.overflowY === 'scroll'
+      && fixed.host.scrollWidth > fixed.host.clientWidth + 500
+      && fixed.host.scrollHeight > fixed.host.clientHeight + 500,
+      JSON.stringify(fixed.host))
+    check('ReactFlow 住在尺寸恒等于视口的 sticky 层里（不撑大 pane）',
+      !!fixed.host && Math.abs(fixed.host.stickyW - fixed.host.clientWidth) < 2
+      && Math.abs(fixed.host.stickyH - fixed.host.clientHeight) < 2,
+      JSON.stringify({ stickyW: fixed.host?.stickyW, clientW: fixed.host?.clientWidth,
+        stickyH: fixed.host?.stickyH, clientH: fixed.host?.clientHeight }))
+    check('进入固定模式时滚动归零到世界原点 (0,0)，缩放比例保持 100%',
+      !!fixed.host && fixed.host.scrollLeft === 0 && fixed.host.scrollTop === 0
+      && fixed.host.attrLeft === '0' && fixed.host.attrTop === '0'
+      && fixed.zoomPercent === '100%' && !!fixed.viewport
+      && Math.abs(fixed.viewport.x) < 1 && Math.abs(fixed.viewport.y) < 1,
+      JSON.stringify({ scroll: [fixed.host?.scrollLeft, fixed.host?.scrollTop],
+        zoom: fixed.zoomPercent, viewport: fixed.viewport }))
+    const cfgFixed = readConfig()
+    check('房间模式真写进 _config.json（不是只改运行时）',
+      !!cfgFixed.roomCanvasPanModes && Object.values(cfgFixed.roomCanvasPanModes).includes('fixed'),
+      JSON.stringify(cfgFixed.roomCanvasPanModes))
+
+    // ---- Excel 风格冻结行列标头（缺省开启）----
+    check('固定模式出现冻结列标 / 行号 / 角块，第一格是 A 与 1',
+      !!fixed.rulers && fixed.rulers.hasCorner && fixed.rulers.hasContent
+      && fixed.rulerEnabled === 'true' && fixed.rulers.hostFlag === 'true'
+      && fixed.rulers.columnLabels[0] === 'A' && fixed.rulers.rowLabels[0] === '1'
+      && fixed.rulers.columnLabels.length > 5 && fixed.rulers.rowLabels.length > 5,
+      JSON.stringify({ column: fixed.rulers?.columnLabels.slice(0, 5),
+        row: fixed.rulers?.rowLabels.slice(0, 5), corner: fixed.rulers?.hasCorner }))
+    check('标头是独立标尺：内容区右下让位 44×26，节点不被压住',
+      !!fixed.rulers?.contentRect && !!fixed.rulers?.hostRect
+      && Math.abs(fixed.rulers.contentRect.left - fixed.rulers.hostRect.left - 44) < 2
+      && Math.abs(fixed.rulers.contentRect.top - fixed.rulers.hostRect.top - 26) < 2
+      && fixed.rulers.cornerRect?.width === 44 && fixed.rulers.cornerRect?.height === 26,
+      JSON.stringify({ content: fixed.rulers?.contentRect, host: fixed.rulers?.hostRect,
+        corner: fixed.rulers?.cornerRect }))
+    check('100% 下每格都标（步长 1），标头刻度从滚动 0 位起算',
+      fixed.rulers?.columnStep === 1 && fixed.rulers?.rowStep === 1
+      && fixed.rulers.columnOffset === 0 && fixed.rulers.rowOffset === 0
+      && fixed.rulers.columnLabels[1] === 'B' && fixed.rulers.rowLabels[1] === '2',
+      JSON.stringify({ columnStep: fixed.rulers?.columnStep, rowStep: fixed.rulers?.rowStep,
+        column: fixed.rulers?.columnLabels.slice(0, 3), row: fixed.rulers?.rowLabels.slice(0, 3) }))
+
+    // ---- 滚轮 = 上下滚动，且滚动条与 viewport 双向同步 ----
+    const beforeWheel = await readCanvasState(page)
+    await page.mouse.move(900, 500)
+    await page.mouse.wheel({ deltaY: 400 })
+    await sleep(600)
+    const afterWheel = await readCanvasState(page)
+    check('滚轮上下滚动（不是缩放）：scrollTop 增长、zoom 不变',
+      afterWheel.host.scrollTop > beforeWheel.host.scrollTop + 50
+      && afterWheel.zoomPercent === beforeWheel.zoomPercent,
+      JSON.stringify({ before: beforeWheel.host?.scrollTop, after: afterWheel.host?.scrollTop,
+        zoom: [beforeWheel.zoomPercent, afterWheel.zoomPercent] }))
+    const dy = afterWheel.host.scrollTop - beforeWheel.host.scrollTop
+    check('滚动条 → viewport 同步：内容按 scrollTop 等量上移',
+      !!beforeWheel.viewport && !!afterWheel.viewport
+      && Math.abs((beforeWheel.viewport.y - afterWheel.viewport.y) - dy) < 3,
+      JSON.stringify({ dy, viewportY: [beforeWheel.viewport?.y, afterWheel.viewport?.y] }))
+    check('滚动位置暴露成稳定语义属性（GUI 可直读）',
+      Number(afterWheel.host.attrTop) === afterWheel.host.scrollTop,
+      JSON.stringify({ attrTop: afterWheel.host?.attrTop, scrollTop: afterWheel.host?.scrollTop }))
+    check('标头冻结但刻度随滚动平移：列标不动、行号换批',
+      !!afterWheel.rulers && afterWheel.rulers.columnOffset === 0
+      && afterWheel.rulers.rowOffset >= 100
+      && afterWheel.rulers.rowLabels[0] !== '1'
+      && afterWheel.rulers.columnLabels[0] === 'A',
+      JSON.stringify({ columnOffset: afterWheel.rulers?.columnOffset,
+        rowOffset: afterWheel.rulers?.rowOffset,
+        rowHead: afterWheel.rulers?.rowLabels.slice(0, 3),
+        columnHead: afterWheel.rulers?.columnLabels.slice(0, 3) }))
+
+    // ---- 画布不能手动拖拽平移 ----
+    const beforeDrag = await readCanvasState(page)
+    await page.mouse.move(900, 620)
+    await page.mouse.down()
+    await page.mouse.move(1180, 760, { steps: 12 })
+    await page.mouse.up()
+    await sleep(500)
+    const afterDrag = await readCanvasState(page)
+    check('左键拖拽不再平移画布（滚动位置与 viewport 都不变）',
+      afterDrag.host.scrollLeft === beforeDrag.host.scrollLeft
+      && afterDrag.host.scrollTop === beforeDrag.host.scrollTop
+      && !!beforeDrag.viewport && !!afterDrag.viewport
+      && Math.abs(afterDrag.viewport.x - beforeDrag.viewport.x) < 1
+      && Math.abs(afterDrag.viewport.y - beforeDrag.viewport.y) < 1,
+      JSON.stringify({ before: [beforeDrag.host?.scrollLeft, beforeDrag.host?.scrollTop, beforeDrag.viewport],
+        after: [afterDrag.host?.scrollLeft, afterDrag.host?.scrollTop, afterDrag.viewport] }))
+
+    // ---- 第四轮：拖节点到左上边缘不得产生「滚动条到不了的幽灵负区域」 ----
+    // 旧实现里 autoPanOnNodeDrag 默认 true：鼠标进入容器边缘 40px 带后每帧 panBy
+    // 把 transform.x/y 推正，而 scrollOffsetForViewport 的 max(0,…) 把它吞成 0，
+    // 滚动位置本来就是 0 ⇒ 不写 DOM ⇒ 不触发 scroll 事件 ⇒ 永远没有反向纠正。
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 0; host.scrollTop = 0 }
+    })
+    await sleep(400)
+    const beforeEdge = await readCanvasState(page)
+    const nodeBox = await page.evaluate(() => {
+      const node = document.querySelector('.react-flow__node')
+      if (!node) return null
+      const r = node.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    const edgeBox = beforeEdge.contentRect
+    let atEdge = null
+    if (nodeBox && edgeBox) {
+      await page.mouse.move(nodeBox.x, nodeBox.y)
+      await page.mouse.down()
+      await page.mouse.move(edgeBox.left + 6, edgeBox.top + 6, { steps: 18 })
+      // 停在边缘并持续微动 1s：autoPan 是 rAF 循环，鼠标不动也会一直平移
+      for (let i = 0; i < 10; i += 1) {
+        await page.mouse.move(edgeBox.left + 6 + (i % 2), edgeBox.top + 6 + (i % 2))
+        await sleep(100)
+      }
+      // 拖拽仍在进行时取样：修复前此刻 transform 已经被 autoPan 推正
+      atEdge = await readCanvasState(page)
+      // 拖回原位置再松手，别污染夹具节点坐标（后面重载要按原坐标渲染可见节点）
+      await page.mouse.move(nodeBox.x, nodeBox.y, { steps: 18 })
+      await page.mouse.up()
+    }
+    await sleep(500)
+    const afterEdge = atEdge ?? await readCanvasState(page)
+    const edgeMaxLeft = Math.max(0, afterEdge.host.scrollWidth - afterEdge.host.clientWidth)
+    const edgeMaxTop = Math.max(0, afterEdge.host.scrollHeight - afterEdge.host.clientHeight)
+    check('拖节点到左上边缘：画布不再向负世界无限扩展（viewport 恒 ≤ 0 且不越过滚动上界）',
+      !!beforeEdge.viewport && !!afterEdge.viewport && !!nodeBox && !!edgeBox
+      && afterEdge.viewport.x <= 0.5 && afterEdge.viewport.y <= 0.5
+      && afterEdge.viewport.x >= -edgeMaxLeft - 1 && afterEdge.viewport.y >= -edgeMaxTop - 1
+      && Math.abs(afterEdge.viewport.x - beforeEdge.viewport.x) < 1
+      && Math.abs(afterEdge.viewport.y - beforeEdge.viewport.y) < 1,
+      JSON.stringify({ before: beforeEdge.viewport, after: afterEdge.viewport,
+        max: [edgeMaxLeft, edgeMaxTop] }))
+    check('拖到边缘后 scroll 与 viewport 仍严格互逆、标头刻度不错位',
+      !!afterEdge.viewport && !!afterEdge.rulers
+      && Math.abs(afterEdge.host.scrollLeft + afterEdge.viewport.x) < 2
+      && Math.abs(afterEdge.host.scrollTop + afterEdge.viewport.y) < 2
+      && Math.abs(afterEdge.rulers.columnOffset - afterEdge.host.scrollLeft) <= 1
+      && Math.abs(afterEdge.rulers.rowOffset - afterEdge.host.scrollTop) <= 1,
+      JSON.stringify({ scroll: [afterEdge.host?.scrollLeft, afterEdge.host?.scrollTop],
+        viewport: afterEdge.viewport,
+        ruler: [afterEdge.rulers?.columnOffset, afterEdge.rulers?.rowOffset] }))
+
+    // ---- 右下越界：超大滚动位置被钳到上界，viewport 不能越过滚动条范围 ----
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 999999; host.scrollTop = 999999 }
+    })
+    await sleep(400)
+    const clamped = await readCanvasState(page)
+    const clampMaxLeft = Math.max(0, clamped.host.scrollWidth - clamped.host.clientWidth)
+    const clampMaxTop = Math.max(0, clamped.host.scrollHeight - clamped.host.clientHeight)
+    check('滚动位置越界被双向钳制：viewport 不越过滚动上界',
+      !!clamped.viewport
+      && clamped.host.scrollLeft <= clampMaxLeft + 1
+      && clamped.host.scrollTop <= clampMaxTop + 1
+      && Math.abs(clamped.host.scrollLeft + clamped.viewport.x) < 2
+      && Math.abs(clamped.host.scrollTop + clamped.viewport.y) < 2,
+      JSON.stringify({ scroll: [clamped.host?.scrollLeft, clamped.host?.scrollTop],
+        max: [clampMaxLeft, clampMaxTop], viewport: clamped.viewport }))
+
+    // ---- 复位桥走统一 applier：无动画直达世界原点，标头刻度同步归零 ----
+    await page.evaluate(() => {
+      document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.()
+    })
+    await sleep(400)
+    const resetLegal = await readCanvasState(page)
+    check('复位桥走统一 applier：scroll 与 viewport 同时回到 0，倍率 100%',
+      !!resetLegal.viewport && resetLegal.host.scrollLeft === 0 && resetLegal.host.scrollTop === 0
+      && Math.abs(resetLegal.viewport.x) < 1 && Math.abs(resetLegal.viewport.y) < 1
+      && Math.abs(resetLegal.viewport.zoom - 1) < 0.01
+      && resetLegal.rulers?.columnOffset === 0 && resetLegal.rulers?.rowOffset === 0,
+      JSON.stringify({ scroll: [resetLegal.host?.scrollLeft, resetLegal.host?.scrollTop],
+        viewport: resetLegal.viewport, zoom: resetLegal.zoomPercent }))
+
+    // ---- 左下角比例尺：默认只显示比例，悬停才浮出拖动条（2026-12-09）----
+    await page.mouse.move(800, 300)
+    await sleep(260)
+    const zoomIdle = await readZoomControlState(page)
+    check('默认收回：只显示一行比例，滑块与 +/− 不占位、不可见',
+      zoomIdle.expanded === 'false' && zoomIdle.actionsVisibility === 'hidden'
+      && zoomIdle.sliderVisibility === 'hidden' && zoomIdle.actionsRect?.width === 0
+      && zoomIdle.controlRect?.width < 70,
+      JSON.stringify(zoomIdle))
+
+    const zoomValueBox = await hoverZoomValue(page)
+    const zoomHover = await readZoomControlState(page)
+    check('鼠标移到比例上才展开工具条，且比例读数本身不位移',
+      !!zoomValueBox && zoomHover.expanded === 'true'
+      && zoomHover.actionsVisibility === 'visible' && zoomHover.sliderVisibility === 'visible'
+      && zoomHover.actionsRect?.width > 100
+      && Math.abs((zoomHover.valueRect?.left ?? -1) - (zoomIdle.valueRect?.left ?? 1)) < 2,
+      JSON.stringify({ idle: zoomIdle.valueRect, hover: zoomHover.valueRect,
+        actions: zoomHover.actionsRect }))
+
+    // 真实拖动：指针跑出控件时不能中途把工具条收回去（dragging 锁定 + pointerup 收口）。
+    const sliderBox = await page.evaluate(() => {
+      const r = document.querySelector('[data-tm-canvas-zoom-slider]')?.getBoundingClientRect()
+      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+    })
+    if (sliderBox) {
+      await page.mouse.move(sliderBox.x, sliderBox.y)
+      await page.mouse.down()
+      await page.mouse.move(sliderBox.x + 220, sliderBox.y - 140)
+      await sleep(180)
+      const zoomDragging = await readZoomControlState(page)
+      check('拖动滑块时指针跑出控件，工具条保持展开不打断操作',
+        zoomDragging.expanded === 'true' && zoomDragging.actionsVisibility === 'visible',
+        JSON.stringify({ expanded: zoomDragging.expanded,
+          visibility: zoomDragging.actionsVisibility }))
+      await page.mouse.up()
+    }
+    await page.mouse.move(800, 300)
+    await sleep(280)
+    const zoomLeft = await readZoomControlState(page)
+    check('鼠标移开自动收回（不留下常显控件）',
+      zoomLeft.expanded === 'false' && zoomLeft.actionsVisibility === 'hidden'
+      && zoomLeft.actionsRect?.width === 0,
+      JSON.stringify(zoomLeft))
+
+    // 鼠标点完「回到 100%」后移开也必须收回：鼠标按出来的 focus 不能把工具条钉住。
+    if (zoomValueBox) {
+      await hoverZoomValue(page)
+      await page.mouse.click(zoomValueBox.x, zoomValueBox.y)
+      await page.mouse.move(800, 300)
+      await sleep(280)
+      const zoomAfterClick = await readZoomControlState(page)
+      check('点击比例回到 100% 后移开即收回，工具条不被焦点钉住',
+        zoomAfterClick.expanded === 'false' && zoomAfterClick.percent === '100',
+        JSON.stringify({ expanded: zoomAfterClick.expanded, percent: zoomAfterClick.percent }))
+    }
+
+    // 折叠区 DOM 常驻：视觉隐藏不等于功能下线，GUI / 键盘仍可程序化驱动 +/−。
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
+    await sleep(350)
+    const zoomProgrammatic = await readCanvasState(page)
+    check('折叠态下 +/− 仍可被程序化驱动（语义契约不回退）',
+      zoomProgrammatic.zoomPercent === '110%' && zoomProgrammatic.controlPercent === '110',
+      JSON.stringify({ percent: zoomProgrammatic.zoomPercent,
+        control: zoomProgrammatic.controlPercent }))
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await sleep(350)
+
+    // ---- 左下角控件缩放：左上角锚定 + 读数 + 回 100% ----
+    const beforeZoom = await readCanvasState(page)
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
+    await sleep(500)
+    const afterZoom = await readCanvasState(page)
+    check('左下角控件可调缩放（+10%），读数与常驻控件同步',
+      afterZoom.zoomPercent === '110%' && afterZoom.controlPercent === '110'
+      && !!afterZoom.viewport && Math.abs(afterZoom.viewport.zoom - 1.1) < 0.02,
+      JSON.stringify({ percent: afterZoom.zoomPercent, control: afterZoom.controlPercent,
+        viewport: afterZoom.viewport }))
+    check('缩放锚定视口左上角：同一个世界点仍在屏幕 0 位',
+      !!beforeZoom.viewport && !!afterZoom.viewport
+      && Math.abs((-beforeZoom.viewport.x / beforeZoom.viewport.zoom)
+        - (-afterZoom.viewport.x / afterZoom.viewport.zoom)) < 0.02,
+      JSON.stringify({ worldLeft: [-beforeZoom.viewport?.x / beforeZoom.viewport?.zoom,
+        -afterZoom.viewport?.x / afterZoom.viewport?.zoom] }))
+    check('缩放会重算滚动范围（内容按新倍率投影）',
+      afterZoom.host.scrollHeight > beforeZoom.host.scrollHeight,
+      JSON.stringify({ before: beforeZoom.host?.scrollHeight, after: afterZoom.host?.scrollHeight }))
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await sleep(500)
+    const reset = await readCanvasState(page)
+    check('点击比例读数回到 100%', reset.zoomPercent === '100%', JSON.stringify(reset.zoomPercent))
+
+    // ---- 缩小时自动抽稀（格距 15×12px，步长自动升到 2）----
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-zoom-percent]')
+      host?.__tmZoomTo?.(50)
+    })
+    await sleep(700)
+    const sparse = await readCanvasState(page)
+    check('缩到 50% 自动隔格标注：步长升到 2，标签仍落在整齐格号上',
+      sparse.zoomPercent === '50%'
+      && sparse.rulers?.columnStep === 2 && sparse.rulers?.rowStep === 2
+      && sparse.rulers.columnIndexes.length >= 2
+      && sparse.rulers.columnIndexes[1] - sparse.rulers.columnIndexes[0] === 2
+      && sparse.rulers.rowIndexes[1] - sparse.rulers.rowIndexes[0] === 2,
+      JSON.stringify({ percent: sparse.zoomPercent, columnStep: sparse.rulers?.columnStep,
+        rowStep: sparse.rulers?.rowStep, columnLabels: sparse.rulers?.columnLabels.slice(0, 4),
+        rowLabels: sparse.rulers?.rowLabels.slice(0, 4) }))
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await sleep(500)
+
+    // ---- 房间级「行列标头」开关：隐藏 → 内容区回位 → 恢复 ----
+    await openCanvasSettings(page)
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-ruler-off]')?.click())
+    await sleep(700)
+    const hidden = await readCanvasState(page)
+    const cfgHidden = readConfig()
+    check('隐藏标头：DOM 消失、内容区回到整块视口、开关真写进 _config.json',
+      !hidden.rulers && hidden.rulerEnabled === 'false'
+      && !!hidden.contentRect && !!hidden.hostRect
+      && Math.abs(hidden.contentRect.left - hidden.hostRect.left) < 2
+      && Math.abs(hidden.contentRect.top - hidden.hostRect.top) < 2
+      && !!cfgHidden.roomCanvasRulers
+      && Object.values(cfgHidden.roomCanvasRulers).includes(false),
+      JSON.stringify({ rulers: !!hidden.rulers, content: hidden.contentRect,
+        host: hidden.hostRect, cfg: cfgHidden.roomCanvasRulers }))
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-ruler-on]')?.click())
+    await sleep(700)
+    const shown = await readCanvasState(page)
+    check('重新显示标头：DOM 回来、内容区重新右下让位',
+      !!shown.rulers && shown.rulerEnabled === 'true'
+      && !!shown.contentRect && !!shown.hostRect
+      && Math.abs(shown.contentRect.left - shown.hostRect.left - 44) < 2
+      && Math.abs(shown.contentRect.top - shown.hostRect.top - 26) < 2,
+      JSON.stringify({ rulers: !!shown.rulers, content: shown.contentRect, host: shown.hostRect }))
+
+    // ---- Ctrl+滚轮缩放（普通滚轮已经让位给滚动）----
+    await page.keyboard.down('Control')
+    await page.mouse.move(900, 500)
+    await page.mouse.wheel({ deltaY: -160 })
+    await page.keyboard.up('Control')
+    await sleep(500)
+    const ctrlZoom = await readCanvasState(page)
+    check('Ctrl+滚轮缩放（页面不缩放，读数随倍率变化）',
+      ctrlZoom.zoomPercent !== '100%' && ctrlZoom.controlPercent !== '100',
+      JSON.stringify({ percent: ctrlZoom.zoomPercent, control: ctrlZoom.controlPercent }))
+
+    // ---- 切回自由画布：DOM 复原 + 视口恢复 ----
+    await clickMode(page, 'free')
+    const back = await readCanvasState(page)
+    check('切回自由画布：滚动外壳 / 常驻控件消失，瞬时读数回来',
+      back.panMode === 'free' && !back.hasHost && !back.hasZoomControl && back.hasZoomIndicator,
+      JSON.stringify({ panMode: back.panMode, hasHost: back.hasHost, hasZoomControl: back.hasZoomControl }))
+    const freePan = readGraph().pan || { x: 0, y: 0 }
+    check('切回自由画布恢复落盘的自由视口（含迁移补偿，不被固定模式 x/y 覆盖）',
+      !!back.viewport
+      && Math.abs(back.viewport.x - Number(freePan.x)) < 2
+      && Math.abs(back.viewport.y - Number(freePan.y)) < 2
+      && Math.abs(back.viewport.zoom - 1) < 0.02,
+      JSON.stringify({ viewport: back.viewport, pan: freePan }))
+    const cfgFree = readConfig()
+    check('切回自由画布也真写盘',
+      !!cfgFree.roomCanvasPanModes && !Object.values(cfgFree.roomCanvasPanModes).includes('fixed'),
+      JSON.stringify(cfgFree.roomCanvasPanModes))
+
+    // ---- 重载后配置链路（normalizeConfig / writeConfig / hydrate）仍然成立 ----
+    const reentered = await enterWorkspace(page)
+    const reloadedFree = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
+      ?.getAttribute('data-tm-canvas-pan-mode') === 'free', 8000)
+    const reloadedState = await readCanvasState(page)
+    check('重载后仍处于自由画布（配置白名单没有写完即丢）',
+      reentered && reloadedFree,
+      JSON.stringify({ reentered, reloadedFree, panMode: reloadedState.panMode,
+        hasCanvas: !!reloadedState.panMode, cfg: readConfig().roomCanvasPanModes }))
+    check('迁移幂等：房间已归位后重载不再产生第二份备份',
+      findOriginBackups().length === 1,
+      JSON.stringify({ backups: findOriginBackups().length }))
+    check('重载后行列标头开关仍在 _config.json 白名单里（没写完即丢）',
+      !!readConfig().roomCanvasRulers
+      && Object.values(readConfig().roomCanvasRulers).some((v) => v === true),
+      JSON.stringify(readConfig().roomCanvasRulers))
+  } finally {
+    browser.disconnect()
+    if (spawned) spawned.kill()
+  }
+
+  const failed = results.filter((r) => !r.ok)
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
+  if (failed.length) {
+    console.log('FAILED: ' + failed.map((f) => f.name).join(' | '))
+    process.exitCode = 1
+  } else {
+    console.log('CANVAS_PAN_MODE_GUI_VERIFIED')
+  }
+}
+
+main().catch((e) => {
+  console.error('GUI_VERIFY_ERROR', e)
+  process.exitCode = 1
+})

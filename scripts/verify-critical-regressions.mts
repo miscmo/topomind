@@ -4416,7 +4416,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(
     describe({ label: LABEL, childCount: 3 }, style, 28).trailingWidth
       > describe({ label: LABEL, childCount: 3 }, style, 14).trailingWidth,
-    '右槽位宽度必须跟随 nodeBadgeSize',
+    '右槽位宽度必须跟随派生徽章尺寸',
   )
 
   // 标题行数：不再有 -webkit-line-clamp 硬上限，文字随卡片高度自然排布。
@@ -4457,12 +4457,23 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const graphTypesSource = await readFile(new URL('../src/types/graph.ts', import.meta.url), 'utf-8')
   const crudSource = await readFile(new URL('../src/hooks/useGraph/nodeCrudOperations.ts', import.meta.url), 'utf-8')
   const normalizeSource = await readFile(new URL('../src/domain/graph/normalizeGraphMeta.ts', import.meta.url), 'utf-8')
-  const toolbarSource = await readFile(new URL(`${modelPath}../QuickNodeToolbar.tsx`, import.meta.url), 'utf-8')
+  // P4 起节点外观由模板管理：浮动工具条 QuickNodeToolbar 与散装 updateNodeStyle 已整体下线，
+  // 横竖 / 显示标题的入口迁到左栏「画布设置 → 选中节点」，且只经 applyNodeTemplate 落盘。
+  const selectedNodeSrc = await readFile(
+    new URL('../src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx', import.meta.url), 'utf-8')
   assert.ok(graphTypesSource.includes("titleLayout?: 'horizontal' | 'vertical'"), '节点样式类型必须声明 titleLayout')
-  assert.ok(crudSource.includes('titleLayout'), '写入白名单必须放行 titleLayout（否则工具条点了没反应）')
+  assert.ok(crudSource.includes('titleLayout') && crudSource.includes('applyNodeTemplate'),
+    '写入白名单必须放行 titleLayout，且只经 applyNodeTemplate 落盘')
   assert.ok(normalizeSource.includes('titleLayout'), '读盘白名单必须放行 titleLayout（否则刷新即丢）')
-  assert.ok(modelSource.includes('toggleTitleLayout'), '模型必须提供走 updateNodeStyle 的切换 action')
-  assert.ok(toolbarSource.includes('data-tm-node-layout-toggle'), '浮动工具条必须提供横竖切换开关')
+  assert.ok(selectedNodeSrc.includes("applyLayout({ titleLayout: 'horizontal' })")
+    && selectedNodeSrc.includes("applyLayout({ titleLayout: 'vertical' })")
+    && selectedNodeSrc.includes('graph.applyNodeTemplate(selectedNodeIds, patch)'),
+    '横竖切换必须在「选中节点」分区且走唯一写入口 applyNodeTemplate')
+  assert.ok(selectedNodeSrc.includes('data-tm-selected-node-layout-horizontal')
+    && selectedNodeSrc.includes('data-tm-selected-node-layout-vertical'),
+    '横竖切换按钮必须暴露稳定语义选择器（浮动工具条已下线）')
+  assert.ok(!modelSource.includes('toggleTitleLayout') && !cardSource.includes('QuickNodeToolbar'),
+    '浮动工具条及其 toggleTitleLayout action 不得回灌')
   assert.ok(cardSource.includes('data-tm-node-layout'), '卡片根节点必须暴露排布方向供 GUI 断言')
   assert.ok(cardSource.includes('titleLayout'), '渲染必须消费 titleLayout')
   // 横版 header 外壳仍保持原有 class；内部改成横竖共用的「spacer + 三段」布局。
@@ -6308,7 +6319,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【只读】所有写操作必须在 useGraph 唯一汇聚点过闸门')
   for (const method of [
     'onConnect:', 'onConnectStart:', 'onConnectEnd:', 'createChildNode:', 'deleteChildNode:',
-    'renameNode:', 'updateNodeStyle:', 'updateNodesStyle:', 'clearNodesStyle:',
+    'renameNode:', 'deleteChildNodes:', 'applyNodeTemplate:',
     'updateRoomGridSize:', 'updateNodeEmojis:', 'createEdge:', 'updateEdgeRelation:',
     'updateEdgeStyle:', 'updateEdgeAnchor:', 'deleteEdge:',
   ]) {
@@ -6788,7 +6799,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(!existsSync(fileURLToPath(new URL('../src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx', import.meta.url))),
     '【顶部浮层】旧选中操作浮动菜单组件必须已删除')
   assert.ok(canvasSrc21.includes('<RoomBreadcrumb tabId={tabId} />')
-    && canvasSrc21.includes('<CanvasDiagnostics') && canvasSrc21.includes('<CanvasZoomBridge hostRef={containerRef} zoomMode={zoomMode} />'),
+    && canvasSrc21.includes('<CanvasDiagnostics')
+    && canvasSrc21.includes('<CanvasZoomBridge')
+    && canvasSrc21.includes('hostRef={containerRef}')
+    && canvasSrc21.includes('zoomMode={zoomMode}')
+    // 【固定左上角 2026-12-08】桥需要知道平移模式与内容包围盒，才能在固定模式
+    // 走「视口左上角锚定」缩放；自由模式仍回落原来的 zoomTo。
+    && canvasSrc21.includes('panMode={panMode}')
+    && canvasSrc21.includes('bounds={contentBounds}'),
     '【顶部浮层】面包屑 / LOD 语义宿主 / 缩放语义桥都按 tab 与画布根容器接线')
 
   // 3) 面包屑只在二层或更深出现；根房间不留任何浮层。
@@ -7778,19 +7796,18 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && storageApiSrc32.includes('storage.deleteCard(cardPath, label)'),
     '【删除节点丝滑】回收站标签必须透传到主进程 .trash.json')
 
-  const batchStart32 = crudSrc32.indexOf('const updateNodesStyle = async')
-  // auto 尺寸模式切换已下线：批量样式区段的右边界顺延到下一个 operation。
-  const batchEnd32 = crudSrc32.indexOf('const updateNodeEmojis = async')
-  assert.ok(batchStart32 > 0 && batchEnd32 > batchStart32,
-    '【批量样式】必须存在批量样式与清除样式实现')
-  assert.ok(!crudSrc32.includes('updateNodeSizingMode'),
-    '【批量样式】auto 尺寸模式切换 operation 已下线，不得回灌')
-  const batchSrc32 = crudSrc32.slice(batchStart32, batchEnd32)
-  assert.ok(!batchSrc32.includes('store.updateNode(') && !batchSrc32.includes('forEach('),
-    '【批量样式】不得逐节点 updateNode（每次都触发一次全量 store 更新）')
-  assert.ok(batchSrc32.includes('applyNodeStylePatch(') && batchSrc32.includes('clearNodeStyles(')
-    && (batchSrc32.match(/store\.setNodes\(nextNodes\)/g) ?? []).length === 2,
-    '【批量样式】两个操作各只做一次 setNodes 写回')
+  // P4 后散装外观 operation 全线下线：节点外观只由模板引用决定，
+  // 唯一节点级批次写入口是 applyNodeTemplate（模板 id + showNodeTitle / titleLayout 两键）。
+  assert.ok(!crudSrc32.includes('const updateNodesStyle = async')
+    && !crudSrc32.includes('const updateNodeStyle = async')
+    && !crudSrc32.includes('const clearNodesStyle = async')
+    && !crudSrc32.includes('updateNodeSizingMode'),
+    '【P4】散装外观 / auto 尺寸 operation 已整体下线，不得回灌')
+  assert.ok(crudSrc32.includes('const applyNodeTemplate = async')
+    && crudSrc32.includes('applyNodeTemplatePatch('),
+    '【P4】节点级批次写入只剩 applyNodeTemplate，且走纯函数一次写回')
+  assert.ok(!builderSrc32.includes('applyNodeStylePatch') && !builderSrc32.includes('clearNodeStyles'),
+    '【P4】graphBuilder 不再提供散装外观纯函数')
   assert.ok(guiSrc32.includes('阶段 Y'),
     '【删除节点丝滑】GUI 必须实测删除耗时与后台落盘')
 
@@ -7827,7 +7844,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(after32.selectedNodeCount, 0, '【删除节点丝滑】选中态必须随删除重算')
   assert.equal(after32.selectedNodeId, null, '【删除节点丝滑】选中节点必须清空')
 
-  // 真跑批量样式纯函数：一次遍历、无变化返回 null、未变更节点保持引用。
+  // P4 后真跑节点级批次写入：只改模板引用与两个排版键，未变更节点保持引用、无变化返回 null。
   const bundleBuilder32 = await build({
     entryPoints: [fileURLToPath(new URL('../src/hooks/useGraph/graphBuilder.ts', import.meta.url))],
     bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
@@ -7835,20 +7852,20 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const graphBuilder32 = await import(
     `data:text/javascript;base64,${Buffer.from(bundleBuilder32.outputFiles[0].text).toString('base64')}`
   ) as Record<string, any>
-  const patched32 = graphBuilder32.applyNodeStylePatch(nodes32, ['a', 'b'], { headerFontSize: 20 })
-  assert.ok(Array.isArray(patched32), '【批量样式】有变化时返回新数组')
-  assert.equal(patched32[0].data.nodeStyle.headerFontSize, 20, '【批量样式】样式必须合并进 data.nodeStyle')
-  assert.equal(patched32[2], nodes32[2], '【批量样式】未选中节点必须保持原引用')
-  assert.equal(nodes32[0].data.nodeStyle, undefined, '【批量样式】不得原地修改旧节点')
-  assert.equal(graphBuilder32.applyNodeStylePatch(patched32, ['a', 'b'], { headerFontSize: 20 }), null,
-    '【批量样式】重复应用同一 patch 必须返回 null，避免无意义的 setNodes')
-  assert.equal(graphBuilder32.applyNodeStylePatch(nodes32, ['c'], {}), null,
-    '【批量样式】空 patch 必须返回 null')
-  const cleared32 = graphBuilder32.clearNodeStyles(patched32, ['a'])
-  assert.equal(cleared32[0].data.nodeStyle, undefined, '【批量样式】清除后不得残留 nodeStyle')
-  assert.equal(cleared32[1], patched32[1], '【批量样式】清除时未选中节点保持原引用')
-  assert.equal(graphBuilder32.clearNodeStyles(nodes32, ['c']), null,
-    '【批量样式】本就无样式的节点必须返回 null')
+  const patched32 = graphBuilder32.applyNodeTemplatePatch(nodes32, ['a', 'b'], { templateId: 'preset-clean' })
+  assert.ok(Array.isArray(patched32), '【P4 模板批次】有变化时返回新数组')
+  assert.equal(patched32[0].data.templateId, 'preset-clean', '【P4 模板批次】只写模板引用，不写散装外观')
+  assert.equal(patched32[2], nodes32[2], '【P4 模板批次】未选中节点必须保持原引用')
+  assert.equal(nodes32[0].data.templateId, undefined, '【P4 模板批次】不得原地修改旧节点')
+  assert.equal(graphBuilder32.applyNodeTemplatePatch(patched32, ['a', 'b'], { templateId: 'preset-clean' }), null,
+    '【P4 模板批次】重复应用同一引用必须返回 null，避免无意义的 setNodes')
+  assert.equal(graphBuilder32.applyNodeTemplatePatch(nodes32, ['c'], {}), null,
+    '【P4 模板批次】空 patch 必须返回 null')
+  const layout32 = graphBuilder32.applyNodeTemplatePatch(nodes32, ['a'], { titleLayout: 'vertical' })
+  assert.equal(layout32[0].data.nodeStyle.titleLayout, 'vertical',
+    '【P4 模板批次】节点级排版两键仍可单独改')
+  assert.equal(layout32[0].data.nodeStyle.headerFontSize, undefined,
+    '【P4 模板批次】外观 9 项不再有任何写入口')
 }
 
 // --- 第 33 组：连线终点轻量关系菜单 + 双击编辑自定义关系名（2026-11-12） ---
@@ -8741,12 +8758,17 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['canvasModel', 'CANVAS_OPERATIONS.locate'],
     ['edgeOps', 'CANVAS_OPERATIONS.edgeDelete'],
     ['edgeOps', 'CANVAS_OPERATIONS.anchorAdjust'],
-    ['nodeCrud', 'CANVAS_OPERATIONS.batchStyle'],
+    ['nodeCrud', 'CANVAS_OPERATIONS.create'],
+    ['nodeCrud', 'CANVAS_OPERATIONS.deleteBatch'],
     ['mirror', 'CANVAS_OPERATIONS.mirror'],
     ['subtree', 'CANVAS_OPERATIONS.subtreeSelect'],
   ] as Array<[keyof typeof files40, string]>) {
     assert.ok(has40(key, needle), `【P0】${key} 缺少画布埋点 ${needle}`)
   }
+  // 【P4】批量样式 operation 已下线；batchStyle 常量只为筛选历史性能样本保留，
+  // nodeCrud 不得再上报这个动作。
+  assert.ok(!has40('nodeCrud', 'CANVAS_OPERATIONS.batchStyle'),
+    '【P4】批量样式埋点随 operation 一起下线')
 
   // 3) 统计与页面：operation 维度筛选、规模敏感 Top3、插件边界。
   assert.ok(has40('statistics', 'filters.operation && filters.operation')
@@ -10996,7 +11018,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     'src/shared/ui/emoji/EmojiPickerPanel.tsx',
     'src/features/documents/components/DocumentContextMenu.tsx',
     'src/features/graph/GraphPage/components/GraphPageContextMenu.tsx',
-    'src/features/graph/GraphCanvas/nodes/KnowledgeCard/QuickNodeToolbar.tsx',
     'src/features/right-panel/RightPanelContainer.tsx',
     'src/features/right-panel/components/DetailTab/LinkedDocumentList.tsx',
     'src/features/documents/components/DocumentNode.tsx',
@@ -11080,7 +11101,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     'src/shared/ui/emoji/EmojiPickerPanel.tsx',
     'src/features/documents/components/DocumentContextMenu.tsx',
     'src/features/graph/GraphPage/components/GraphPageContextMenu.tsx',
-    'src/features/graph/GraphCanvas/nodes/KnowledgeCard/QuickNodeToolbar.tsx',
     'src/features/right-panel/RightPanelContainer.tsx',
     'src/features/right-panel/components/DetailTab/LinkedDocumentList.tsx',
     'src/features/documents/components/DocumentNode.tsx',
@@ -12386,8 +12406,8 @@ assert.ok(hoverContractModel.includes(
   '【点击才出现】控件显隐必须只由选中 / 连线态驱动')
 assert.ok(hoverContractCard.includes('isVisible={showSelectionControls && !canvasReadOnly}')
   && hoverContractCard.includes('(visuallySelected || isConnectTarget) && "z-10"')
-  && hoverContractCard.includes('showQuickToolbar && !dragging'),
-  '【点击才出现】高亮框 / 快捷工具条 / resize 控件仍由选中态呈现')
+  && !hoverContractCard.includes('QuickNodeToolbar'),
+  '【点击才出现】高亮框 / resize 控件仍由选中态呈现，浮动工具条已下线')
 // 高亮只能靠换 --tm-card-border 的颜色：描边是视觉壳上唯一的 box-shadow（居中合成），
 // 再叠一层外扩环就会把中心线推出格线，接缝处与自由边落点不一致。
 assert.ok(!hoverContractCard.includes('shadow-[0_0_0_1px_var(--color-accent)]')

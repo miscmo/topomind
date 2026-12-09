@@ -28,6 +28,7 @@ import {
   type GraphDeltaState,
 } from './dryRunAgentPatch'
 import type { WorkspaceApi } from '../../../application/workspace/workspaceApi'
+import { clampCanvasOriginPosition } from '../../../domain/graph/canvasPan'
 
 export interface CommitIssue {
   opId: string
@@ -152,10 +153,10 @@ export async function commitAgentPatch(
       id: write.nodeId ?? `agent-n-${item.index}`,
       label: write.title ?? '知识卡片容器',
       roomPath: liveSnapshot.roomPath,
-      position: {
+      position: clampCanvasOriginPosition({
         x: xs.length > 0 ? Math.max(...xs) + 280 : 0,
         y: ys.length > 0 ? Math.min(...ys) : 0,
-      },
+      }),
       containerType: 'cardspec',
       linkedDocumentIds: [outcome.documentId],
     }

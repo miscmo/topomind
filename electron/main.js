@@ -442,6 +442,7 @@ function registerIPC() {
     return fileService.readRoomNodeSummaries(requireActiveWorkDir(rootDir), roomPaths);
   });
   ipcMain.handle('fs:writeGraphMeta', function(e, rootDir, p, m) { fileService.writeGraphMeta(requireActiveWorkDir(rootDir), p, m); });
+  ipcMain.handle('fs:backupRoomGraph', function(e, rootDir, p) { return fileService.backupRoomGraph(requireActiveWorkDir(rootDir), p); });
   ipcMain.handle('fs:listTopoDocuments', function(e, rootDir, cardPath) {
     return fileService.listTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
   });

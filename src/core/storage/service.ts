@@ -305,6 +305,9 @@ export function createStore(backend: StorageBackend) {
     readRoomNodeSummaries: async (roomPaths: string[]) => {
       try { return await backend.readRoomNodeSummaries(roomPaths) } catch (e) { logger.catch('Store.readRoomNodeSummaries', '批量读取房间节点摘要失败', e); throw e }
     },
+    async backupRoomGraph(roomPath: string): Promise<string> {
+      try { return await backend.backupRoomGraph(roomPath) } catch (e) { logger.catch('Store.backupRoomGraph', `画布原点迁移备份失败: ${roomPath}`, e); throw e }
+    },
     async saveLayout(kbPath: string, meta: GraphMeta) {
       try { await backend.writeLayout(kbPath, normalizeGraphMeta(meta)) } catch (e) { logger.catch('Store.saveLayout', `保存布局失败: ${kbPath}`, e); throw e }
     },
@@ -373,8 +376,10 @@ export function createStore(backend: StorageBackend) {
         if (config.defaultEditorStyle) {
           nextConfig.defaultEditorStyle = { ...cachedConfig.defaultEditorStyle, ...config.defaultEditorStyle }
         }
-        if (config.nodeBadgeSize !== undefined) {
-          nextConfig.nodeBadgeSize = config.nodeBadgeSize
+        // 模板库是数组对象，必须显式透传：上层 read-modify-write 传的是完整库，
+        // 不能被任何对象浅合并规则吞掉，再交给 normalizeConfig 去重 / 归一化。
+        if (config.nodeStyleTemplates !== undefined) {
+          nextConfig.nodeStyleTemplates = config.nodeStyleTemplates
         }
         if (config.kbCovers !== undefined) {
           nextConfig.kbCovers = config.kbCovers
@@ -398,6 +403,14 @@ export function createStore(backend: StorageBackend) {
         // 房间缩放模式也是对象映射：与 roomProfiles 同一条白名单铁律，必须显式透传。
         if (config.roomZoomModes !== undefined) {
           nextConfig.roomZoomModes = config.roomZoomModes
+        }
+        // 房间画布平移模式（自由画布 / 固定左上角）同样是对象映射，必须显式透传。
+        if (config.roomCanvasPanModes !== undefined) {
+          nextConfig.roomCanvasPanModes = config.roomCanvasPanModes
+        }
+        // 房间行列标头开关（显示 / 隐藏）也是对象映射，同一条白名单铁律。
+        if (config.roomCanvasRulers !== undefined) {
+          nextConfig.roomCanvasRulers = config.roomCanvasRulers
         }
         const next = normalizeConfig(nextConfig)
         cachedConfig = next

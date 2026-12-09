@@ -31,8 +31,8 @@ import type { RightPanelTab } from '../types/uiStoreTypes'
 /** 右侧面板宽度下限兜底（像素），防止出现极小值/损坏值。真正可拖拽范围按窗口比例在容器层计算。 */
 const RIGHT_PANEL_WIDTH_FLOOR = 280
 
-/** 样式面板内部的小 Tab（节点 / 连线 / 连线关系） */
-export type StylePanelTab = 'nodes' | 'edges' | 'relations'
+/** 样式面板内部的小 Tab（连线 / 连线关系）；节点卡片 Tab 已随模板化改造下线 */
+export type StylePanelTab = 'edges' | 'relations'
 
 /** 单个知识库独立维护的右栏 UI 状态。 */
 export interface RightPanelUiState {
@@ -76,7 +76,7 @@ export const RIGHT_PANEL_INITIAL_STATE: RightPanelUiState = {
   rightPanelPinned: false,
   rightPanelWidth: 600,
   rightPanelTab: 'detail',
-  stylePanelTab: 'nodes',
+  stylePanelTab: 'edges',
 }
 
 function pickUi(state: RightPanelUiState): RightPanelUiState {

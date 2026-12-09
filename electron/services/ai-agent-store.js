@@ -50,7 +50,7 @@ const ORIGINS = new Set(['template', 'user']);
 const ALLOWED_TOOL_IDS = new Set([
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
   'graph.relations', 'kb.list', 'document.draft', 'document.polish',
-  'document.outline', 'node.style', 'node.create', 'node.rename', 'node.link',
+  'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate', 'kb.ask', 'agent.delegate',
 ]);
 /** 破坏性工具：即使被写进 toolIds 也直接过滤，永不注册。 */
@@ -62,7 +62,7 @@ const DEFAULT_ORCHESTRATOR_ID = 'orchestrator.default';
 const DEFAULT_TOOL_IDS = [
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
   'graph.relations', 'kb.list', 'kb.ask', 'document.draft', 'document.polish',
-  'document.outline', 'node.style', 'node.create', 'node.rename', 'node.link',
+  'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate', 'agent.delegate',
 ];
 

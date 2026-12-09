@@ -15,11 +15,11 @@
 
 | 指标 | 数值 |
 | ---- | ---- |
-| 事件总数 | 107 |
-| 已接入（静态引用） | 100 |
+| 事件总数 | 111 |
+| 已接入（静态引用） | 104 |
 | 保留未启用（有书面理由） | 7 |
 | 仅登记待核对（缺口） | 0 |
-| 多产生点事件（需核对） | 50 |
+| 多产生点事件（需核对） | 51 |
 
 ## error
 
@@ -36,6 +36,8 @@
 | `node.create_failed` | 创建节点失败 | failure | per-event | 1 | 已接入 | 4 | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
 | `container.create_failed` | 创建容器失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `edge.validation_reject` | 连线校验拒绝 | failure | per-event | 1 | 已接入 | 3 | 1 处：`src/hooks/useGraph/edgeOperations.ts` |
+| `room.canvas_origin_migrate_aborted` | 画布坐标归位中止 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
+| `room.node_template_migrate_aborted` | 节点样式模板迁移中止 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
 | `document.save_failed` | 保存文档失败 | failure | per-event | 1 | 已接入 | 2 | 2 处：`src/domain/persistence/saveCoordinator.ts`、`src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx` |
 | `ai.chat_failed` | AI 会话失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`electron/services/pi-agent-host.js` |
 | `ai.patch_reject` | AI 变更放弃 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/components/PatchPreview.tsx` |
@@ -51,6 +53,8 @@
 | `workspace.leave` | 离开工作目录 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/log-service.js` |
 | `room.load` | 加载房间 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
 | `room.load_discard` | 房间加载丢弃 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
+| `room.canvas_origin_migrate` | 画布坐标归位 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
+| `room.node_template_migrate` | 节点样式模板迁移 | periodic | per-event | 1 | 已接入 | 2 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
 | `plugin.log` | 插件日志 | periodic | per-event | 1 | 已接入 | 3 | 1 处：`src/plugins/bootstrap.ts` |
 | `ipc.invoke` | IPC 调用明细 | periodic | per-event | 1 | 已接入 | 3 | 1 处：`electron/preload.js` |
 | `ipc.audit` | IPC 调用汇总 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/preload.js` |
@@ -118,7 +122,7 @@
 | `node.select` | 选中节点 | state | per-state-change | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/selectionOperations.ts`、`src/hooks/useGraph/selectionSubtreeOperations.ts` |
 | `node.enter` | 进入节点 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `node.move` | 跨房间移动节点 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/graph/GraphPage/model/useNodeMoveToRoom.ts` |
-| `node.style_update` | 更新节点样式 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
+| `node.style_update` | 更新节点样式 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
 | `container.create` | 创建容器 | intent | per-interaction | 1 | 已接入 | 4（多入口需核对） | 2 处：`src/features/documents/services/documentTypeRegistry.ts`、`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `edge.create` | 创建连线 | intent | per-interaction | 1 | 已接入 | 7（多入口需核对） | 5 处：`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts`、`src/features/ai-agent/patch/normalizeAgentPatch.ts` … |
 | `edge.delete` | 删除连线 | intent | per-interaction | 1 | 已接入 | 8（多入口需核对） | 5 处：`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts`、`src/features/ai-agent/patch/normalizeAgentPatch.ts` … |
@@ -150,7 +154,7 @@
 
 ## 结论
 
-- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：107 个事件中 100 个有产生点、7 个书面保留、0 个待核对。
+- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：111 个事件中 104 个有产生点、7 个书面保留、0 个待核对。
 - 当前没有「仅登记待核对」项；目录中的每个事件要么有产生点，要么有明文的保留理由。
 - 运行时是否真的每条事件都会产生，仍需 P2 的拦截行为用例（C10）与人工按上表逐项走查共同证明；本表不冒充运行时覆盖率。
 - 新增事件只需登记到 `LOG_ACTIONS` / `PERFORMANCE_METRIC_SPECS`，重新运行 `npm run gen:events && npm run gen:coverage` 即可同步类型、分类产物与本表。

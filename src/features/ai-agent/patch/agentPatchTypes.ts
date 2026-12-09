@@ -10,7 +10,6 @@
  */
 
 import type { CardSpecContent } from '../../documents/CardSpecDocument/cardSpecTypes'
-import type { KnowledgeNodeStyle } from '../../../types/graph'
 
 export const AGENT_PATCH_SCHEMA = 'topomind.agent-patch'
 export const AGENT_PATCH_VERSION = 1
@@ -38,7 +37,7 @@ export const AGENT_PATCH_OPS = [
   'document.update_meta',
   'node.create',
   'node.rename',
-  'node.style',
+  'node.template',
   'node.tree_order',
   'edge.create',
   'edge.delete',
@@ -59,7 +58,7 @@ export const FORBIDDEN_AGENT_PATCH_OPS = [
 export const GRAPH_PATCH_OPS = [
   'node.create',
   'node.rename',
-  'node.style',
+  'node.template',
   'node.tree_order',
   'edge.create',
   'edge.delete',
@@ -67,17 +66,12 @@ export const GRAPH_PATCH_OPS = [
 ] as const
 export type GraphPatchOpName = typeof GRAPH_PATCH_OPS[number]
 
-/** 颜色只接受 token 引用或受限中性值；任意 hex / CSS / URL / 路径一律拒绝。 */
-export const ALLOWED_COLOR_TOKENS = [
-  'token:primary', 'token:accent', 'token:success', 'token:warning',
-  'token:danger', 'token:muted', 'token:surface', 'token:text',
-  'transparent', 'none', 'inherit',
-] as const
-
-export const STYLE_NUMERIC_KEYS = ['headerFontSize', 'bodyFontSize', 'borderWidth'] as const
-export const STYLE_COLOR_KEYS = ['headerColor', 'headerBackgroundColor', 'borderColor'] as const
-export const STYLE_ENUM_KEYS = ['headerFontWeight', 'headerFontStyle'] as const
-export const STYLE_ENUM_VALUES = ['normal', 'bold', 'italic'] as const
+/**
+ * 【模板化改造 P3】AI 不再拥有任何「按节点造样式」的能力：
+ * 节点外观统一由全局模板库管理，node.template 只能引用库里已存在的模板 id。
+ * 因此原先的颜色 token / 数值 / 枚举白名单常量整体下线，normalize 只校验 id 格式，
+ * 模板是否存在由 dryRun 注入的 templateIds 二次把关。
+ */
 
 export const DOCUMENT_BLOCK_TYPES = [
   'paragraph', 'heading', 'bulletListItem', 'numberedListItem', 'quote', 'code', 'divider',
@@ -110,7 +104,7 @@ export type AgentPatchOp =
   | { op: 'document.update_meta'; documentId: string; patch: DocumentMetaPatch }
   | { op: 'node.create'; roomPath: string; title: string; position: NodePosition; parentId?: string }
   | { op: 'node.rename'; nodeId: string; title: string }
-  | { op: 'node.style'; nodeIds: string[]; patch: Partial<KnowledgeNodeStyle> }
+  | { op: 'node.template'; nodeIds: string[]; templateId: string }
   | { op: 'node.tree_order'; roomPath: string; order: string[] }
   | { op: 'edge.create'; roomPath: string; source: string; target: string; relation: 'related' | 'subordinate'; weight?: 'main' | 'minor' }
   | { op: 'edge.delete'; edgeId: string }
@@ -223,6 +217,8 @@ export interface SnapshotNode {
   position: NodePosition
   parentId?: string
   style?: Record<string, unknown>
+  /** 节点引用的样式模板 id（模板化改造 P3）；AI 只能切换引用，不能造样式。 */
+  templateId?: string
   treeOrder?: number
   containerType?: string
   linkedDocumentIds?: string[]

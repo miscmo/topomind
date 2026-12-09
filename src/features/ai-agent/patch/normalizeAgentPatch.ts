@@ -16,13 +16,8 @@ import {
   AGENT_PATCH_LIMITS,
   AGENT_PATCH_SCHEMA,
   AGENT_PATCH_VERSION,
-  ALLOWED_COLOR_TOKENS,
   DOCUMENT_BLOCK_TYPES,
   FORBIDDEN_AGENT_PATCH_OPS,
-  STYLE_COLOR_KEYS,
-  STYLE_ENUM_KEYS,
-  STYLE_ENUM_VALUES,
-  STYLE_NUMERIC_KEYS,
   AgentPatchError,
   isAgentPatchOpName,
   type AgentPatch,
@@ -31,7 +26,6 @@ import {
   type DocumentBlock,
   type DocumentMetaPatch,
 } from './agentPatchTypes'
-import type { KnowledgeNodeStyle } from '../../../types/graph'
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 /**
@@ -86,7 +80,9 @@ function readPosition(value: unknown, opIndex: number): { x: number; y: number }
   if (Math.abs(x) > 1_000_000 || Math.abs(y) > 1_000_000) {
     fail('schema_invalid', 'position 超出画布范围', opIndex)
   }
-  return { x, y }
+  // 世界原点 (0,0) 是左上硬边界：负坐标统一钳制而不是拒绝，
+  // 保证 dry-run 预览与 commit 落点完全一致（用户可预期 AI 会贴边放）。
+  return { x: Math.max(0, x), y: Math.max(0, y) }
 }
 
 function readIdList(value: unknown, field: string, opIndex: number): string[] {
@@ -151,40 +147,13 @@ function readMetaPatch(value: unknown, opIndex: number): DocumentMetaPatch {
   return patch
 }
 
-function readColor(value: unknown, field: string, opIndex: number): string {
-  if (typeof value !== 'string' || !(ALLOWED_COLOR_TOKENS as readonly string[]).includes(value)) {
-    fail('color_invalid', `${field} 只允许 token 引用，拒绝任意 hex / CSS / URL`, opIndex)
-  }
-  return value
-}
-
-function readStylePatch(value: unknown, opIndex: number): Partial<KnowledgeNodeStyle> {
-  if (!isPlainObject(value)) fail('schema_invalid', 'node.style.patch 非对象', opIndex)
-  const patch: Record<string, unknown> = {}
-  for (const key of STYLE_NUMERIC_KEYS) {
-    if (value[key] === undefined) continue
-    const number = value[key]
-    if (typeof number !== 'number' || !Number.isFinite(number) || number < 0 || number > 96) {
-      fail('schema_invalid', `${key} 必须是 0..96 的数值`, opIndex)
-    }
-    patch[key] = number
-  }
-  for (const key of STYLE_COLOR_KEYS) {
-    if (value[key] === undefined) continue
-    patch[key] = readColor(value[key], key, opIndex)
-  }
-  for (const key of STYLE_ENUM_KEYS) {
-    if (value[key] === undefined) continue
-    const enumValue = value[key]
-    if (typeof enumValue !== 'string' || !(STYLE_ENUM_VALUES as readonly string[]).includes(enumValue)) {
-      fail('schema_invalid', `${key} 值非法`, opIndex)
-    }
-    if (key === 'headerFontWeight' && enumValue === 'italic') fail('schema_invalid', 'headerFontWeight 非法', opIndex)
-    if (key === 'headerFontStyle' && enumValue === 'bold') fail('schema_invalid', 'headerFontStyle 非法', opIndex)
-    patch[key] = enumValue
-  }
-  if (Object.keys(patch).length === 0) fail('schema_invalid', 'node.style.patch 为空或全部为未登记字段', opIndex)
-  return patch as Partial<KnowledgeNodeStyle>
+/**
+ * 【模板化改造 P3】AI 只能引用已有模板，不能携带任何样式载荷。
+ * 这里只做 id 格式校验；「模板是否真实存在」由 dryRun 注入的 templateIds 把关，
+ * 避免纯函数去读 / 依赖磁盘上的 _config.json。
+ */
+function readTemplateId(value: unknown, opIndex: number): string {
+  return readId(value, 'node.template.templateId', opIndex)
 }
 
 /** CardSpec 载荷再过一次真实归一化，并额外拒绝 html / 未知组件 / 远程 URL。 */
@@ -289,11 +258,11 @@ function normalizeOp(raw: unknown, index: number): AgentPatchOp {
         nodeId: readId(raw.nodeId, 'nodeId', index),
         title: readString(raw.title, AGENT_PATCH_LIMITS.maxTitleLength, 'title', index),
       }
-    case 'node.style':
+    case 'node.template':
       return {
         op,
         nodeIds: readIdList(raw.nodeIds, 'nodeIds', index),
-        patch: readStylePatch(raw.patch, index),
+        templateId: readTemplateId(raw.templateId, index),
       }
     case 'node.tree_order': {
       const order = readIdList(raw.order, 'order', index)

@@ -108,5 +108,4 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
     fontWeight: 400,
     paperBackground: 'plain',
   },
-  nodeBadgeSize: 14,
 }

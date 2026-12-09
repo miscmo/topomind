@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useReactFlow } from '@xyflow/react'
-import type { KnowledgeNode, KnowledgeNodeStyle } from '../../../../../../types'
+import type { KnowledgeNode } from '../../../../../../types'
 import { resolveRoomChildRef } from '../../../../../../domain/graph/path-utils'
 import { useGraphUiStore } from '../../../../../../stores/graphUiStore'
 import { useActiveCanvasReadOnly } from '../../../../../../stores/canvasReadOnlyStore'
@@ -9,8 +9,10 @@ import { useGraphContext } from '../../../../../../contexts/GraphContext'
 import { describeKnowledgeCardTitle } from './titleDecorations'
 import { useActiveRoomGrid } from '../../../../../../hooks/useActiveRoomGrid'
 import { gridCellsToDimensions } from '../../../../../../domain/graph/canvasGrid'
+import { resolveNodeAppearanceForNode } from '../../../../../../domain/style/nodeStyleTemplate'
 import { useConfirmStore } from '../../../../../../shared/ui/ConfirmModal/confirmStore'
 import { rememberViewportJump } from '../../../model/viewportReturnStore'
+import { applyFixedViewport } from '../../../model/canvasPanRuntime'
 
 const activeResizePointerListeners = new Set<() => void>()
 let resizePointerEventsAttached = false
@@ -46,9 +48,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   // 【画布只读】远景下所有节点内编辑入口（标题 / 格式刷 / 快捷工具栏 / emoji）统一关掉；
   // 只订阅布尔，缩放过程中 hiddenNodeCount 变化不会让所有卡片重渲染。
   const canvasReadOnly = useActiveCanvasReadOnly()
-  const showQuickToolbarForNode = useGraphStore((state) => (
-    state.selectedNodeCount === 1 && state.selectedNodeId === id
-  ))
+  // 【P4】选中节点上方不再挂载浮动工具栏：选中态只用于高亮 / resize / 连线手柄。
   // 是否处于多选。只订阅布尔而不是 selectedNodeCount 数值本身：
   // 框选时 count 每帧都在变，订阅数值会让**所有**节点跟着重渲染；
   // 布尔只在跨过阈值（>1）时翻转一次，代价恒定。
@@ -73,8 +73,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const resizeEndedRef = useRef(false)
   
   const defaultNodeStyle = useGraphUiStore((state) => state.defaultNodeStyle)
+  const nodeStyleTemplates = useGraphUiStore((state) => state.nodeStyleTemplates)
   const defaultNodeSize = useGraphUiStore((state) => state.defaultNodeSize)
-  const nodeBadgeSize = useGraphUiStore((state) => state.nodeBadgeSize)
   const grid = useActiveRoomGrid()
   const isConnecting = useGraphUiStore((state) => state.connectingSourceId !== null)
   
@@ -109,23 +109,26 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const showSelectionControls = !isConnecting && (visuallySelected || isConnectTarget || isConnectSource)
   // 双击标题的入口：只读时置 false，已打开的 input 也会被下方 effect 立刻收起。
   const contentInteractionsEnabled = selected && !canvasReadOnly
+  // 【模板化改造 P3】节点外观唯一真源 = 全局模板库；节点只持有 templateId。
+  // 尚未迁移的老档仍按旧的 defaultNodeStyle + nodeStyle 规则解析，外观不跳变。
+  // 节点级排版（标题显隐 / 横竖）仍从 data.nodeStyle 读，不进模板。
   const nodeStyle = useMemo(
-    () => ({ ...defaultNodeStyle, ...(data.nodeStyle ?? {}) }),
-    [data.nodeStyle, defaultNodeStyle],
+    () => resolveNodeAppearanceForNode(nodeStyleTemplates, data, defaultNodeStyle),
+    [data, defaultNodeStyle, nodeStyleTemplates],
   )
   // 标题栏装饰的唯一事实来源：这一步很廉价（只读几个字段 + 拼字符串），所以放心
   // 依赖整个 data；任何装饰写入（含 linkedDocuments）都会重建描述，不会像旧实现
   // 那样因为「漏列依赖」而命中旧缓存。
   const decorations = useMemo(
-    () => describeKnowledgeCardTitle(data, nodeStyle, nodeBadgeSize),
-    [data, nodeStyle, nodeBadgeSize],
+    () => describeKnowledgeCardTitle(data, nodeStyle),
+    [data, nodeStyle],
   )
   const hasNodeBody = typeof data.primaryDocumentId === 'string' && data.primaryDocumentId.length > 0
   // 普通节点常驻标题；带节点正文的文档节点默认只展示文档内容（像流程图一样），
-  // 标题由选中后的浮动工具条按节点显式开启，配置随 nodeStyle 一起落盘。
+  // 标题由左栏「画布设置 → 选中节点」按节点显式开启，配置随 nodeStyle 一起落盘。
   const showNodeTitle = !hasNodeBody || data.nodeStyle?.showNodeTitle === true
   // 标题栏三段的主轴：历史数据无此字段，一律按横版渲染（外观逐像素不变）。
-  // 不做任何按宽高比 / 可用宽度的自动判定，方向只由用户在浮动工具条显式指定。
+  // 不做任何按宽高比 / 可用宽度的自动判定，方向只由用户在「选中节点」设置里显式指定。
   const titleLayout: 'horizontal' | 'vertical' = data.nodeStyle?.titleLayout === 'vertical' ? 'vertical' : 'horizontal'
   
   const cardPath = useMemo(() => {
@@ -266,9 +269,16 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
                   height: duplicateNode.height ?? 52
                 }
                 const zoom = reactFlow.getZoom()
+                const center = {
+                  x: nodeRect.x + nodeRect.width / 2,
+                  y: nodeRect.y + nodeRect.height / 2,
+                }
                 // 「查看已存在节点」会把镜头跳到同名节点，先记下当前视野好一键返回。
                 rememberViewportJump(reactFlow, nextTitle)
-                reactFlow.setCenter(nodeRect.x + nodeRect.width / 2, nodeRect.y + nodeRect.height / 2, { zoom, duration: 300 })
+                // 固定模式走合法 scroll → viewport 投影（无动画直达），自由模式回落 setCenter。
+                if (!applyFixedViewport({ world: center, zoom })) {
+                  reactFlow.setCenter(center.x, center.y, { zoom, duration: 300 })
+                }
               }, 50)
             }
           }
@@ -325,55 +335,9 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     setTitleEditing(false)
   }, [contentInteractionsEnabled])
 
-  const toggleNodeTitle = useCallback(async () => {
-    // 复用正规样式 operation（内部 saveLater 落盘），不裸改 graphStore。
-    await graph.updateNodeStyle(id, { showNodeTitle: !showNodeTitle })
-  }, [graph, id, showNodeTitle])
-
-  const toggleTitleLayout = useCallback(async () => {
-    // 同一条写链路：updateNodeStyle → 白名单 → applyNodeStylePatch → saveLater。
-    await graph.updateNodeStyle(id, { titleLayout: titleLayout === 'vertical' ? 'horizontal' : 'vertical' })
-  }, [graph, id, titleLayout])
-
-  const updateHeaderBackgroundColor = useCallback(async (value: string) => {
-    await graph.updateNodeStyle(id, { headerBackgroundColor: value })
-  }, [graph, id])
-
-  const updateHeaderColor = useCallback(async (value: string) => {
-    await graph.updateNodeStyle(id, { headerColor: value })
-  }, [graph, id])
-
-  // null = 清除自定义字体颜色、恢复主题默认（不是写死默认 hex，暗色主题仍跟随）。
-  const resetHeaderColor = useCallback(async () => {
-    await graph.updateNodeStyle(id, { headerColor: null })
-  }, [graph, id])
-
-  const updateHeaderFontSize = useCallback(async (value: number) => {
-    await graph.updateNodeStyle(id, { headerFontSize: value })
-  }, [graph, id])
-
-  const toggleBold = useCallback(async () => {
-    await graph.updateNodeStyle(id, { headerFontWeight: nodeStyle.headerFontWeight === 'bold' ? 'normal' : 'bold' })
-  }, [graph, id, nodeStyle.headerFontWeight])
-
-  const toggleItalic = useCallback(async () => {
-    await graph.updateNodeStyle(id, { headerFontStyle: nodeStyle.headerFontStyle === 'italic' ? 'normal' : 'italic' })
-  }, [graph, id, nodeStyle.headerFontStyle])
-
-  const isFormatPainterActive = useGraphUiStore((state) => state.formatPainterStyle !== null)
-  
-  const toggleFormatPainter = useCallback(() => {
-    // 只读期不允许启动「点击即写样式」的模式；已在激活态时允许点一次关掉。
-    if (canvasReadOnly && useGraphUiStore.getState().formatPainterStyle === null) return
-    const uiStore = useGraphUiStore.getState()
-    if (uiStore.formatPainterStyle !== null) {
-      uiStore.setFormatPainterStyle(null)
-    } else {
-      // 与连线格式刷互斥：启用节点格式刷时先关掉连线格式刷
-      uiStore.setEdgeFormatPainterStyle(null)
-      uiStore.setFormatPainterStyle(nodeStyle)
-    }
-  }, [nodeStyle, canvasReadOnly])
+  // 【P4】浮动工具栏 / 节点格式刷整体下线：外观只能由全局模板管理，
+  // 节点级排版（显示标题 / 横竖向）统一走画布设置「选中节点」分区的 applyNodeTemplate。
+  // 这里不再持有任何样式写入 action，也不再订阅节点格式刷状态。
 
   return {
     state: {
@@ -395,11 +359,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       hasNodeBody,
       showNodeTitle,
       titleLayout,
-      nodeBadgeSize,
       cardPath,
-      showQuickToolbar: showQuickToolbarForNode && !titleEditing && !isFormatPainterActive && !isConnecting && !canvasReadOnly,
       decorations,
-      isFormatPainterActive,
     },
     actions: {
       startResizePreview,
@@ -409,42 +370,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       confirmTitleEdit,
       cancelTitleEdit,
       startTitleEdit,
-      toggleNodeTitle,
-      toggleTitleLayout,
-      updateHeaderBackgroundColor,
-      updateHeaderColor,
-      resetHeaderColor,
-      updateHeaderFontSize,
-      toggleBold,
-      toggleItalic,
-      toggleFormatPainter,
       selectNode: (e: React.PointerEvent) => {
-        const uiStore = useGraphUiStore.getState()
-        // 只读期格式刷不生效，也不吞掉点击：用户仍能选中节点看右栏信息。
-        if (uiStore.formatPainterStyle !== null && !canvasReadOnly) {
-          e.preventDefault()
-          e.stopPropagation()
-          
-          // apply format painter style
-          const { headerBackgroundColor, headerFontSize, headerFontWeight, headerFontStyle, headerColor, borderColor, borderWidth, borderRadius, titleLayout: painterTitleLayout } = uiStore.formatPainterStyle
-          const patch: KnowledgeNodeStyle = {}
-          if (headerBackgroundColor !== undefined) patch.headerBackgroundColor = headerBackgroundColor
-          if (headerFontSize !== undefined) patch.headerFontSize = headerFontSize
-          if (headerFontWeight !== undefined) patch.headerFontWeight = headerFontWeight
-          if (headerFontStyle !== undefined) patch.headerFontStyle = headerFontStyle
-          if (headerColor !== undefined) patch.headerColor = headerColor
-          if (borderColor !== undefined) patch.borderColor = borderColor
-          if (borderWidth !== undefined) patch.borderWidth = borderWidth
-          if (borderRadius !== undefined) patch.borderRadius = borderRadius
-          // 排布方向随其它标题样式一起被格式刷复制（写入白名单已放行）。
-          if (painterTitleLayout !== undefined) patch.titleLayout = painterTitleLayout
-
-          if (Object.keys(patch).length > 0) {
-            void graph.updateNodeStyle(id, patch)
-          }
-          return
-        }
-
         if (!selected) graph.selectNode(id, e.shiftKey)
       }
     },

@@ -7,6 +7,7 @@
  */
 import { getRoomGrid, useGraphUiStore } from '../../stores/graphUiStore'
 import { normalizeCanvasGridSize, rescaleNodesToGrid, type CanvasGridSize } from '../../domain/graph/canvasGrid'
+import { applyCanvasMigrationOffset, computeCanvasMigrationOffset } from '../../domain/graph/canvasPan'
 import type { GraphSession } from '../../stores/tabs/tabStore'
 import type { GraphStoreApi } from '../../stores/graphStore'
 
@@ -29,7 +30,15 @@ export function buildGridOperations({ getActiveGraphSession, saveNow, storeApi }
 
     const store = storeApi.getState()
     // 内存节点一定有 position：用格数换算而不是像素比例缩放，位置与尺寸一起走。
-    const nextNodes = rescaleNodesToGrid(store.nodes, from, to)
+    const rescaled = rescaleNodesToGrid(store.nodes, from, to)
+    // 换算中间态可能出现负坐标：按整组一个偏移推回第一象限，队形不变。
+    const originOffset = computeCanvasMigrationOffset(rescaled.map((node) => node.position))
+    const nextNodes = (originOffset.dx !== 0 || originOffset.dy !== 0)
+      ? rescaled.map((node) => ({
+          ...node,
+          position: applyCanvasMigrationOffset(node.position, originOffset),
+        }))
+      : rescaled
     store.setNodes(nextNodes)
     useGraphUiStore.getState().setRoomGrid(roomPath, to)
     // 设置必须刷新后仍在：走正规保存快照，meta.grid 与重算后的节点一起落盘。

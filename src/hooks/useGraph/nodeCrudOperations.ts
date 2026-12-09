@@ -1,14 +1,13 @@
-import type { NodeStylePatch } from '../../types'
 import { logger } from '../../core/logger'
 import { logAction } from '../../core/log-backend'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import { PERFORMANCE_METRICS, newPerformanceTraceId, startPerformanceSpan } from '../../core/performance-log'
 import { readCanvasScale, startCanvasSpan } from './canvasPerformanceContext'
 import {
-  applyNodeStylePatch,
+  applyNodeTemplatePatch,
   buildCreatedKnowledgeNode,
-  clearNodeStyles,
   generateId,
+  type NodeTemplatePatch,
 } from './graphBuilder'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { getRoomGrid, useGraphUiStore } from '../../stores/graphUiStore'
@@ -16,7 +15,6 @@ import { gridCellsToDimensions, snapCanvasGridPosition } from '../../domain/grap
 import { createChildCardNode, renameCardNode } from '../../application/graph'
 import type { StorageApi } from './graphOperations'
 import type { GraphStoreApi } from '../../stores/graphStore'
-import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '../../domain/style/styleConstraints'
 
 /**
  * 新建节点尺寸按「格数」配置，落盘/内存存的是像素：用目标房间自己的格子尺寸换算。
@@ -44,25 +42,6 @@ function resolveCreatedNodeSize(roomPath: string, options?: CreatedNodeOptions):
 function resolveCreatedNodePosition(roomPath: string, position?: { x: number; y: number }) {
   if (!position) return undefined
   return snapCanvasGridPosition(position, getRoomGrid(roomPath))
-}
-
-function normalizeNodeStylePatch(style: NodeStylePatch): NodeStylePatch {
-  const next: NodeStylePatch = {}
-  if (Number.isFinite(style.headerFontSize)) next.headerFontSize = clampNumber(style.headerFontSize as number, NODE_STYLE_NUMBER_LIMITS.headerFontSize.min, NODE_STYLE_NUMBER_LIMITS.headerFontSize.max)
-  if (Number.isFinite(style.bodyFontSize)) next.bodyFontSize = clampNumber(style.bodyFontSize as number, NODE_STYLE_NUMBER_LIMITS.bodyFontSize.min, NODE_STYLE_NUMBER_LIMITS.bodyFontSize.max)
-  if (typeof style.headerColor === 'string') next.headerColor = style.headerColor.trim()
-  // null = 清除自定义字体颜色、恢复默认，原样透传给 applyNodeStylePatch 删键。
-  else if (style.headerColor === null) next.headerColor = null
-  if (typeof style.headerBackgroundColor === 'string') next.headerBackgroundColor = style.headerBackgroundColor.trim()
-  if (style.headerFontWeight === 'normal' || style.headerFontWeight === 'bold') next.headerFontWeight = style.headerFontWeight
-  if (style.headerFontStyle === 'normal' || style.headerFontStyle === 'italic') next.headerFontStyle = style.headerFontStyle
-  if (typeof style.borderColor === 'string') next.borderColor = style.borderColor.trim()
-  if (Number.isFinite(style.borderWidth)) next.borderWidth = clampNumber(style.borderWidth as number, NODE_STYLE_NUMBER_LIMITS.borderWidth.min, NODE_STYLE_NUMBER_LIMITS.borderWidth.max)
-  if (Number.isFinite(style.borderRadius)) next.borderRadius = clampNumber(style.borderRadius as number, NODE_STYLE_NUMBER_LIMITS.borderRadius.min, NODE_STYLE_NUMBER_LIMITS.borderRadius.max)
-  // updateNodeStyle 的入参也是白名单：不放行会让浮动工具条的开关改不动内存。
-  if (typeof style.showNodeTitle === 'boolean') next.showNodeTitle = style.showNodeTitle
-  if (style.titleLayout === 'horizontal' || style.titleLayout === 'vertical') next.titleLayout = style.titleLayout
-  return next
 }
 
 export interface NodeCrudOperationsDeps {
@@ -206,6 +185,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
         size: resolveCreatedNodeSize(roomPath, options),
         editTitle: options?.editTitle === true,
         fallbackIndex: store.nodes.length,
+        templateId: useGraphUiStore.getState().nodeStyleTemplates.defaultTemplateId,
         grid: getRoomGrid(roomPath),
       })
       // 唯一一次同步写入：未变更节点保持原引用，reconcileMap 只补一条。
@@ -407,49 +387,9 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     }
   }
 
-  const updateNodeStyle = async (nodeId: string, style: NodeStylePatch): Promise<void> => {
-    await updateNodesStyle([nodeId], style)
-  }
-
-  const updateNodesStyle = async (nodeIds: string[], style: NodeStylePatch): Promise<void> => {
-    const store = storeApi.getState()
-    const patch = normalizeNodeStylePatch(style)
-    // 一次遍历 + 一次 setNodes；旧实现逐个 updateNode 会触发 K 次全量 store 更新。
-    const nextNodes = applyNodeStylePatch(store.nodes, nodeIds, patch)
-    if (!nextNodes) return
-    const graphSession = getActiveGraphSession()
-    const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
-    const perfSpan = startCanvasSpan(storeApi, {
-      operation: CANVAS_OPERATIONS.batchStyle,
-      roomPath: currentRoomPath,
-      affectedCount: nodeIds.length,
-      params: { trigger: 'set' },
-    })
-    store.setNodes(nextNodes)
-    perfSpan.end()
-
-    if (currentRoomPath) await saveLater(currentRoomPath)
-    logAction('node.style_update', 'graphOperations', { nodeIds, style: patch })
-  }
-
-  const clearNodesStyle = async (nodeIds: string[]): Promise<void> => {
-    const store = storeApi.getState()
-    const nextNodes = clearNodeStyles(store.nodes, nodeIds)
-    if (!nextNodes) return
-    const graphSession = getActiveGraphSession()
-    const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
-    const perfSpan = startCanvasSpan(storeApi, {
-      operation: CANVAS_OPERATIONS.batchStyle,
-      roomPath: currentRoomPath,
-      affectedCount: nodeIds.length,
-      params: { trigger: 'clear' },
-    })
-    store.setNodes(nextNodes)
-    perfSpan.end()
-
-    if (currentRoomPath) await saveLater(currentRoomPath)
-    logAction('node.style_update', 'graphOperations', { nodeIds })
-  }
+  // 【P4】散装外观写入口（updateNodeStyle / updateNodesStyle / clearNodesStyle）
+  // 整体下线：节点外观唯一写入方式是在画布设置里编辑模板，节点只切换 templateId。
+  // 节点级排版（显示标题 / 横竖向）走下方 applyNodeTemplate，不再经过样式白名单。
 
   const updateNodeEmojis = async (nodeId: string, emojis: string[] | undefined): Promise<void> => {
     const store = storeApi.getState()
@@ -517,14 +457,32 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     if (currentRoomPath) await saveLater(currentRoomPath)
   }
 
+  /**
+   * 模板化改造 P2：切模板 / 改节点级排版（显示标题、横竖向）的唯一写入口。
+   * 节点级写入的唯一正规链路：一次 setNodes + saveLater 落盘，绝不裸写 store。
+   */
+  const applyNodeTemplate = async (nodeIds: string[], patch: NodeTemplatePatch): Promise<void> => {
+    const store = storeApi.getState()
+    const nextNodes = applyNodeTemplatePatch(store.nodes, nodeIds, patch)
+    if (!nextNodes) return
+    store.setNodes(nextNodes)
+    const graphSession = getActiveGraphSession()
+    const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
+    if (currentRoomPath) await saveLater(currentRoomPath)
+    logAction('node.style_update', 'graphOperations', {
+      nodeIds,
+      templateId: patch.templateId,
+      showNodeTitle: patch.showNodeTitle,
+      titleLayout: patch.titleLayout,
+    })
+  }
+
   return {
     createChildNode,
     deleteChildNode,
     deleteChildNodes,
     renameNode,
-    updateNodeStyle,
-    updateNodesStyle,
-    clearNodesStyle,
+    applyNodeTemplate,
     updateNodeEmojis,
     setNodeBodyDocumentId,
     clearNodeBodyDocumentId,

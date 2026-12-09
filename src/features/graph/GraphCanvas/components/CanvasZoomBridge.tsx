@@ -14,6 +14,12 @@ import type { RefObject } from 'react'
 import { useReactFlow } from '@xyflow/react'
 import { ZOOM_REFERENCE } from '../../../../domain/graph/zoomScale'
 import { fromDisplayPercentForMode, type ZoomMode } from '../../../../domain/graph/zoomModes'
+import {
+  viewportForScrollOffset,
+  type CanvasPanMode,
+  type ScrollContentBounds,
+} from '../../../../domain/graph/canvasPan'
+import { applyCanvasZoomPercent, applyFixedViewport } from '../model/canvasPanRuntime'
 
 type ZoomHost = HTMLElement & {
   __tmZoomTo?: (percent: number) => void
@@ -23,9 +29,13 @@ type ZoomHost = HTMLElement & {
 export default function CanvasZoomBridge({
   hostRef,
   zoomMode,
+  panMode,
+  bounds,
 }: {
   hostRef: RefObject<HTMLDivElement | null>
   zoomMode: ZoomMode
+  panMode: CanvasPanMode
+  bounds: ScrollContentBounds | null
 }) {
   const reactFlow = useReactFlow()
 
@@ -33,6 +43,9 @@ export default function CanvasZoomBridge({
     const host = hostRef.current as ZoomHost | null
     if (!host) return
     host.__tmZoomTo = (percent) => {
+      // 固定左上角模式：走 CanvasScrollFrame 注册的「视口左上角锚定」缩放，
+      // 而不是 xyflow 默认以容器中心为锚的 zoomTo。
+      if (panMode === 'fixed' && applyCanvasZoomPercent(percent)) return
       // 纯几何缩放：钳到 30%~200%，>100% 是真实放大，不再被收到 100%。
       const raw = fromDisplayPercentForMode('normal', percent)
       void reactFlow.zoomTo(raw, { duration: 0 })
@@ -41,13 +54,22 @@ export default function CanvasZoomBridge({
     // 节点推出 onlyRenderVisibleElements 视口。复位桥让回归阶段能重新对焦，
     // 产品侧同样不消费（日常缩放仍只有滚轮 + 提示条恢复按钮）。
     host.__tmResetViewport = () => {
+      if (panMode === 'fixed' && bounds) {
+        // 统一走合法 scroll → viewport 投影（无动画直达）；外壳尚未挂载时退回原点投影。
+        if (applyFixedViewport({ world: { x: 0, y: 0 }, zoom: ZOOM_REFERENCE, align: 'top-left' })) return
+        void reactFlow.setViewport(
+          viewportForScrollOffset(bounds, ZOOM_REFERENCE, { left: 0, top: 0 }),
+          { duration: 0 },
+        )
+        return
+      }
       void reactFlow.setViewport({ x: 0, y: 0, zoom: ZOOM_REFERENCE }, { duration: 0 })
     }
     return () => {
       delete host.__tmZoomTo
       delete host.__tmResetViewport
     }
-  }, [reactFlow, hostRef, zoomMode])
+  }, [reactFlow, hostRef, zoomMode, panMode, bounds])
 
   return null
 }

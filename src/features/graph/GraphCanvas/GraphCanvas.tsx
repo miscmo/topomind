@@ -14,6 +14,7 @@ import CanvasDiagnostics from './components/CanvasDiagnostics'
 import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
 import CanvasZoomIndicator from './components/CanvasZoomIndicator'
+import CanvasScrollFrame from './components/CanvasScrollFrame'
 import RoomBreadcrumb from './components/RoomBreadcrumb'
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
@@ -33,6 +34,12 @@ import {
   NORMAL_SEMANTIC_ZOOM_VARS,
   ZOOM_MODE_BOUNDS,
 } from '../../../domain/graph/zoomModes'
+import {
+  computeScrollContentBounds,
+  resolveCanvasPanMode,
+  type ScrollNodeRect,
+} from '../../../domain/graph/canvasPan'
+import { resolveCanvasRulerVisible } from '../../../domain/graph/canvasRuler'
 import {
   clearCanvasReadOnly,
   publishCanvasEditable,
@@ -100,7 +107,6 @@ export default memo(function GraphCanvas({
     zoomMode,
     roomPath,
     selectedNodeId,
-    isFormatPainterActive,
     isEdgeFormatPainterActive,
     isShiftPressed,
     isSearchOpen,
@@ -115,6 +121,25 @@ export default memo(function GraphCanvas({
   // 节点连线手柄开关（工作区 _config.json，缺省开启）：关闭时画布整体禁连，
   // 卡片 / 容器也会收起右侧手柄，不留下「看得见却拖不动」的死入口。
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
+  // 画布平移模式按房间记忆（_config.json 的 roomCanvasPanModes），缺省自由画布。
+  // 房间键与模型层 / 左栏设置页严格同源（roomPath 为空时用 tabId 兜底）。
+  const panMode = useGraphUiStore((s) => resolveCanvasPanMode(s.roomCanvasPanModes, roomPath || tabId))
+  const fixedPan = panMode === 'fixed'
+  // 行列标头按房间记忆（_config.json 的 roomCanvasRulers），缺省开启；只在固定
+  // 模式生效，自由画布连 DOM 都不产生。
+  const rulersVisible = useGraphUiStore((s) => resolveCanvasRulerVisible(s.roomCanvasRulers, roomPath || tabId))
+  // 固定模式的内容边界：左上角恒为世界原点 (0,0)，右 / 下按节点最大边界 + 留白
+  // 动态扩展；节点坐标全局已钳制为非负，老房间负坐标在加载时带备份整体平移归位。
+  // 自由模式不算，避免多余派生。
+  const contentBounds = useMemo(
+    () => fixedPan
+      ? computeScrollContentBounds(nodes as unknown as readonly ScrollNodeRect[], {
+        fallbackWidth: grid.width * 4,
+        fallbackHeight: grid.height * 3,
+      })
+      : null,
+    [fixedPan, nodes, grid.width, grid.height],
+  )
 
   const {
     handleNodesChange,
@@ -203,8 +228,8 @@ export default memo(function GraphCanvas({
   }, [zoomMode])
   useLayoutEffect(() => () => clearCanvasReadOnly(tabId), [tabId])
 
-  // 节点/连线两个格式刷共用同一套"应用模式"视觉（光标 + 顶部提示条），但彼此互斥
-  const isAnyFormatPainterActive = isFormatPainterActive || isEdgeFormatPainterActive
+  // 节点格式刷已随模板化下线，画布只保留连线格式刷的「应用模式」视觉
+  const isAnyFormatPainterActive = isEdgeFormatPainterActive
 
   // 滚轮阻尼 + 逐帧缓动：
   //  d3-zoom 一格 deltaY=220 会直接跳掉约 26% 缩放，节点必然成批进出。
@@ -271,6 +296,10 @@ export default memo(function GraphCanvas({
   }, [])
 
   const handleWheelCapture = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    // 固定模式：普通滚轮必须原样冒泡到原生滚动容器（上下 / Shift 左右滚动），
+    // 绝不能被这里的「缩放阻尼」拦下重派发；Ctrl/⌘+滚轮由 CanvasScrollFrame
+    // 在捕获阶段接管为「视口左上角锚定」缩放。
+    if (fixedPan) return
     const native = event.nativeEvent as WheelEvent & { __tmNormalizedWheel?: boolean }
     if (native.__tmNormalizedWheel) return
     if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -299,7 +328,7 @@ export default memo(function GraphCanvas({
     anim.deltaMode = native.deltaMode
     anim.lastTime = 0
     if (anim.raf === null) anim.raf = window.requestAnimationFrame(runWheelAnimation)
-  }, [runWheelAnimation, wheelSensitivity])
+  }, [fixedPan, runWheelAnimation, wheelSensitivity])
 
   // 左下角比例控件已下线：比例读数改为画布容器的纯语义属性（不产生任何可见 UI），
   // 恢复 100% 统一走中间只读提示条；回归脚本从 data-tm-canvas-zoom-percent 取读数。
@@ -316,6 +345,8 @@ export default memo(function GraphCanvas({
       data-tm-canvas-readonly-hidden={hiddenNodeCount}
       data-tm-canvas-compact={compactZoom ? 'true' : 'false'}
       data-tm-canvas-zoom-mode={zoomMode}
+      data-tm-canvas-pan-mode={panMode}
+      data-tm-canvas-ruler-visible={fixedPan && rulersVisible ? 'true' : 'false'}
       data-tm-canvas-wheel-sensitivity={wheelSensitivity.toFixed(3)}
       onMouseDown={actions.handleCanvasMouseDown}
       onContextMenu={actions.handleCanvasContextMenuFallback}
@@ -338,16 +369,14 @@ export default memo(function GraphCanvas({
               <PaintRoller className="w-3.5 h-3.5" />
             </div>
             <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
-              {isEdgeFormatPainterActive
-                ? "格式刷已激活，点击连线应用样式。按 Esc 退出"
-                : "格式刷已激活，点击节点应用样式。按 Esc 退出"}
+              格式刷已激活，点击连线应用样式。按 Esc 退出
             </span>
           </div>
         </>
       )}
 
       {/* 有选中节点时不再叠一条 Shift 提示：选中的批量操作入口全在右键菜单。 */}
-      {isShiftPressed && state.isMouseOverCanvas && !isFormatPainterActive && !state.isInputFocused
+      {isShiftPressed && state.isMouseOverCanvas && !isAnyFormatPainterActive && !state.isInputFocused
         && !canvasReadOnly && selectedNodeCount === 0 && (
         <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
           <div className="bg-[var(--color-primary)] text-[var(--color-text-inverse)] p-1 px-2 rounded flex items-center justify-center font-bold text-[length:var(--font-size-base)]">
@@ -377,6 +406,15 @@ export default memo(function GraphCanvas({
 
       {/* 【只读】拖节点 / 拉连线在 React Flow 手势层就停掉，不让用户「拖了却不动」；
           选择仍保留（只读也要能点节点看右栏），写操作另由 useGraph 闸门硬拦。 */}
+      {/* 【固定左上角 2026-12-08】这一外壳只在 fixedPan 时产生 DOM（原生滚动条 +
+          尺寸恒等于视口的 sticky 层）；自由画布下是纯 Fragment，DOM 结构与
+          缩放热路径完全不变。常驻缩放控件也挂在它的 sticky 层里。 */}
+      <CanvasScrollFrame
+        enabled={fixedPan}
+        bounds={contentBounds}
+        grid={grid}
+        rulersVisible={rulersVisible}
+      >
       <ReactFlow
         id={tabId}
         nodes={lod.visibleNodes as Node[]}
@@ -409,8 +447,25 @@ export default memo(function GraphCanvas({
         maxZoom={zoomBounds.maxRawZoom}
         defaultViewport={renderViewport}
         zoomOnDoubleClick={false}
-        zoomOnScroll
-        panOnDrag={PAN_ON_DRAG}
+        zoomOnScroll={!fixedPan}
+        // 固定模式：普通滚轮必须能冒泡到原生滚动容器，不能被 d3 的 preventDefault 吃掉。
+        // Ctrl/⌘+滚轮与捏合仍由 CanvasScrollFrame 捕获成「视口左上角锚定」缩放。
+        preventScrolling={!fixedPan}
+        panOnDrag={fixedPan ? false : PAN_ON_DRAG}
+        // 固定模式禁用空格 / 中键拖拽平移；节点拖拽与 Shift 框选照常可用。
+        panActivationKeyCode={fixedPan ? null : 'Space'}
+        // 【2026-12-09 第四轮】xyflow 的 autoPan 系列默认 true，拖节点 / 连线 /
+        // 框选 / 节点 focus 到容器边缘会通过 panBy 直接写 transform，绕过滚动条真源：
+        // 左 / 上方向的正偏移被 Math.max(0, …) 静默吞掉，永不触发 scroll 事件纠正，
+        // 于是无限网格向负世界漂移。固定模式的镜头只允许由滚动条驱动，全部关掉。
+        // 都是标量，不新增对象引用，StoreUpdater 的缩放热路径不受影响。
+        autoPanOnNodeDrag={!fixedPan}
+        autoPanOnConnect={!fixedPan}
+        autoPanOnNodeFocus={!fixedPan}
+        autoPanOnSelection={!fixedPan}
+        // Ctrl/⌘+滚轮与捏合已在 CanvasScrollFrame 捕获层接管为「左上角锚定」缩放，
+        // 别让 d3 再按光标位置缩放（会写出不在合法域里的 transform）。
+        zoomOnPinch={!fixedPan}
 
         proOptions={PRO_OPTIONS}
         
@@ -447,7 +502,12 @@ export default memo(function GraphCanvas({
           effectiveProfileId={lod.effectiveProfileId}
         />
         <ViewportReturnButton tabId={tabId} />
-        <CanvasZoomBridge hostRef={containerRef} zoomMode={zoomMode} />
+        <CanvasZoomBridge
+          hostRef={containerRef}
+          zoomMode={zoomMode}
+          panMode={panMode}
+          bounds={contentBounds}
+        />
         {showGrid && (
           <Background
             id={tabId}
@@ -465,8 +525,10 @@ export default memo(function GraphCanvas({
           />
         )}
       </ReactFlow>
-      {/* 左下角瞬时缩放比例：不是 Panel、不常驻可见，缩放停止后自动淡出。 */}
-      <CanvasZoomIndicator />
+      </CanvasScrollFrame>
+      {/* 固定模式的常驻缩放控件在 CanvasScrollFrame 的 sticky 层里；
+          自由模式仍用下面这行只在缩放时短暂出现的瞬时读数。 */}
+      {!fixedPan && <CanvasZoomIndicator />}
     </div>
   )
 })

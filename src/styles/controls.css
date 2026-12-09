@@ -1952,6 +1952,210 @@
   transform: translateY(0);
 }
 
+/* ===== 画布「固定左上角」模式：原生滚动外壳 + 常驻缩放控件（2026-12-08）=====
+   滚动条贴可见画布区的右 / 下缘：左边界用左栏完整边界 B、右边界内缩右栏宽度，
+   这样右栏 / 左栏浮层不会把滚动条盖住（浮层在 #app-layout 上是更高层）。
+   React Flow 住在尺寸恒等于视口的双向 sticky 层里，容器宽度、可见性裁剪、
+   Panel 定位都不随内容尺寸变化；内容位移只由 viewport transform 完成一次。 */
+.tm-canvas-scroll-host {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--tm-workspace-left-boundary, var(--tm-node-tree-offset, 0px));
+  right: var(--tm-right-panel-width, 0px);
+  overflow: scroll;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+.tm-canvas-scroll-host::-webkit-scrollbar { width: 12px; height: 12px; }
+.tm-canvas-scroll-host::-webkit-scrollbar-track,
+.tm-canvas-scroll-host::-webkit-scrollbar-corner { background: transparent; }
+.tm-canvas-scroll-host::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--control-radius-pill);
+  background: var(--color-border);
+  background-clip: padding-box;
+}
+.tm-canvas-scroll-spacer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.tm-canvas-scroll-sticky {
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ===== 固定左上角模式：Excel 风格冻结行列标头（2026-12-09）=====
+   三条独立标尺 + 一块让位的内容区，全部相对 sticky 层（= 视口）定位，因此
+   标头不随内容滚走；只有 band 的 left/top 按 scrollLeft/Top 连续平移。
+   让位厚度由 TS 常量经 --tm-canvas-ruler-* 注入，CSS 里不重复硬编码。
+   pointer-events: none 是硬要求：纯标识，绝不抢滚轮 / 拖拽 / 缩放手势。 */
+.tm-canvas-ruler-content {
+  position: absolute;
+  left: var(--tm-canvas-ruler-row-width, 0px);
+  top: var(--tm-canvas-ruler-column-height, 0px);
+  right: 0;
+  bottom: 0;
+}
+.tm-canvas-ruler-corner,
+.tm-canvas-ruler-column,
+.tm-canvas-ruler-row {
+  position: absolute;
+  z-index: var(--z-popover);
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+.tm-canvas-ruler-corner {
+  left: 0;
+  top: 0;
+  width: var(--tm-canvas-ruler-row-width, 0px);
+  height: var(--tm-canvas-ruler-column-height, 0px);
+  border-right: 1px solid var(--color-border-light);
+  border-bottom: 1px solid var(--color-border-light);
+}
+.tm-canvas-ruler-column {
+  left: var(--tm-canvas-ruler-row-width, 0px);
+  top: 0;
+  right: 0;
+  height: var(--tm-canvas-ruler-column-height, 0px);
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.tm-canvas-ruler-row {
+  left: 0;
+  top: var(--tm-canvas-ruler-column-height, 0px);
+  bottom: 0;
+  width: var(--tm-canvas-ruler-row-width, 0px);
+  overflow: hidden;
+  border-right: 1px solid var(--color-border-light);
+}
+.tm-canvas-ruler-band {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+.tm-canvas-ruler-column > .tm-canvas-ruler-band {
+  top: 0;
+  height: 100%;
+  border-left: 1px solid var(--color-border-light);
+}
+.tm-canvas-ruler-row > .tm-canvas-ruler-band {
+  left: 0;
+  width: 100%;
+  border-top: 1px solid var(--color-border-light);
+}
+
+/* 固定模式专用缩放控件：默认只读一行比例，hover / 键盘聚焦 / 拖动才展开工具区（2026-12-09）。
+   常显的滑块 + 两个按钮会一直占据左下角并抢画布操作，改成「按需浮出」：
+   折叠态 = 无边框、无阴影的一行小字；展开态才升成带底的工具条。
+   比例读数固定在最左、工具区向右长出，展开时读数不位移，鼠标不会脱离控件来回闪。
+   工具区 DOM 常驻但 max-width:0 + visibility:hidden，语义选择器与程序化点击都不变；
+   nodrag / nowheel / nopan 由组件加，避免 xyflow 手势层把滑块拖动和滚轮抢走。 */
+.tm-canvas-zoom-control {
+  position: absolute;
+  left: var(--space-md);
+  bottom: var(--space-md);
+  z-index: var(--z-popover);
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-xs);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius-pill);
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out,
+    box-shadow 160ms ease-out, color 160ms ease-out;
+}
+.tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] {
+  border-color: var(--color-border-light);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text-secondary);
+}
+.tm-canvas-zoom-value {
+  min-width: 40px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tm-canvas-zoom-value:hover { color: var(--color-accent); }
+.tm-canvas-zoom-value:focus-visible {
+  outline: none;
+  border-radius: var(--control-radius-pill);
+  box-shadow: var(--shadow-focus-ring);
+}
+/* 折叠区：宽度与可见性一起过渡，松手 / 移开即自动收回。 */
+.tm-canvas-zoom-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: max-width 180ms ease-out, margin-left 180ms ease-out,
+    opacity 130ms ease-out, visibility 0s linear 180ms;
+}
+.tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] .tm-canvas-zoom-actions {
+  max-width: 180px;
+  margin-left: var(--space-xs);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: max-width 180ms ease-out, margin-left 180ms ease-out, opacity 130ms ease-out;
+}
+.tm-canvas-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.tm-canvas-zoom-btn:hover:not(:disabled) {
+  background: var(--color-hover-bg);
+  color: var(--color-text-primary);
+}
+.tm-canvas-zoom-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.tm-canvas-zoom-btn:disabled { opacity: 0.45; cursor: default; }
+.tm-canvas-zoom-slider {
+  width: 96px;
+  height: 4px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.tm-canvas-zoom-slider:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+
 /* 画布设置里的原生取色器：只统一尺寸与边框，颜色仍由用户选取。 */
 .tm-color-input {
   width: 100%;

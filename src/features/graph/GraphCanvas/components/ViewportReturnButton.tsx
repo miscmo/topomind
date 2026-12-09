@@ -16,6 +16,7 @@ import {
   type ViewportReturnEntry,
 } from '../../../../domain/graph/viewportReturn'
 import { useViewportReturnStore } from '../model/viewportReturnStore'
+import { applyFixedViewport } from '../model/canvasPanRuntime'
 
 export default function ViewportReturnButton({ tabId }: { tabId: string }) {
   const entry = useViewportReturnStore((s) => s.entries[tabId] ?? null)
@@ -89,6 +90,16 @@ export default function ViewportReturnButton({ tabId }: { tabId: string }) {
     if (!entry) return
     const from = { ...entry.from }
     dismiss(tabId)
+    // 固定模式：把这份视口的左上角世界点重新贴到内容区左上角，由外壳换算成
+    // 合法滚动位置（无动画直达）。绝不 setViewport 直写 transform，也绝不写回
+    // storedViewport —— 那是自由画布那份落盘视口，fixed 期间不能被覆盖。
+    const zoom = Number.isFinite(from.zoom) && from.zoom > 0 ? from.zoom : 1
+    const jumped = applyFixedViewport({
+      world: { x: -from.x / zoom, y: -from.y / zoom },
+      zoom,
+      align: 'top-left',
+    })
+    if (jumped) return
     void reactFlow.setViewport(from, { duration: VIEWPORT_RETURN_ANIMATION_MS })
     // 程序化 setViewport 不保证触发 onMoveEnd，动画结束后把落盘视口对齐一次，
     // 否则下次进入房间又会跳回跳转后的镜头。

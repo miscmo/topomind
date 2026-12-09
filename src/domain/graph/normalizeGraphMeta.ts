@@ -130,6 +130,11 @@ export function normalizeGraphMeta(input: unknown): GraphMeta {
         : undefined,
       color: typeof rawNode.color === 'string' ? rawNode.color : undefined,
       style: normalizeNodeStyle(rawNode.style),
+      // 模板引用必须显式放行：读写两端都过 normalizeGraphMeta，漏在这里会让
+      // 切模板「画面生效、刷新即丢」。老档没有该字段时保持 undefined，由首载惰性迁移补齐。
+      templateId: typeof rawNode.templateId === 'string' && rawNode.templateId
+        ? rawNode.templateId
+        : undefined,
       emojis: Array.isArray(rawNode.emojis) ? rawNode.emojis.filter((emoji): emoji is string => typeof emoji === 'string') : undefined,
       linkedDocuments: normalizeLinkedDocuments(rawNode.linkedDocuments),
       treeOrder: normalizeTreeOrder(rawNode.treeOrder),

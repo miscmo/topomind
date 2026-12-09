@@ -1,7 +1,10 @@
 import { normalizeStyleConfig } from '../../domain/style/normalizeStyleConfig.ts'
+import { normalizeNodeStyleTemplateLibrary } from '../../domain/style/nodeStyleTemplate.ts'
 import { normalizeEdgeRelationDefinitions } from '../../domain/graph/edgeRelations.ts'
 import { normalizeRoomProfiles } from '../../domain/graph/graphProfiles.ts'
 import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes.ts'
+import { normalizeRoomCanvasPanModes } from '../../domain/graph/canvasPan.ts'
+import { normalizeRoomCanvasRulers } from '../../domain/graph/canvasRuler.ts'
 import type { VaultConfig } from './types'
 
 export function normalizeConfig(configRaw: unknown): VaultConfig {
@@ -24,6 +27,9 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
 
   return {
     ...styleConfig,
+    // 节点样式模板库必须显式重建：normalizeConfig 会丢弃所有未列出的字段（字段白名单铁律），
+    // 漏列会让画布设置里新增 / 编辑的模板写进 _config.json 后读回来凭空消失。
+    nodeStyleTemplates: normalizeNodeStyleTemplateLibrary(c.nodeStyleTemplates),
     // 关系定义必须在这里显式重建：normalizeConfig 会丢弃所有未列出的字段，
     // 漏一个就会让自定义关系写进 _config.json 后读回来凭空消失（字段白名单铁律）。
     edgeRelations: normalizeEdgeRelationDefinitions(c.edgeRelations),
@@ -34,6 +40,10 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     roomProfiles: normalizeRoomProfiles(c.roomProfiles),
     // 房间缩放模式同理：漏列会让 UI 切换生效但 _config.json 读回来凭空消失。
     roomZoomModes: normalizeRoomZoomModes(c.roomZoomModes),
+    // 房间画布平移模式同样要显式重建（normalizeConfig 会丢弃所有未列出的字段）。
+    roomCanvasPanModes: normalizeRoomCanvasPanModes(c.roomCanvasPanModes),
+    // 房间行列标头开关同理：漏列会让「隐藏」写进 _config.json 后读回来凭空变回显示。
+    roomCanvasRulers: normalizeRoomCanvasRulers(c.roomCanvasRulers),
     kbCovers,
     kbCoverOffsets,
     kbOrder,

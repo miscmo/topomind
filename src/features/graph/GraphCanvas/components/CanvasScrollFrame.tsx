@@ -1,0 +1,434 @@
+/**
+ * 「固定左上角」模式的原生滚动外壳（2026-12-08）。
+ *
+ * 【为什么是 sticky 而不是把 ReactFlow 撑大】
+ * React Flow 是 transform-based 无限画布，本身没有滚动条。若把它的 DOM 直接塞进
+ * 一个 width/height = 内容尺寸的 spacer，pane 会变成整张内容那么大，
+ * `onlyRenderVisibleElements` 的可见性窗口和所有 Panel 定位都会按大容器算，
+ * 2000 节点下性能与坐标双双崩掉（见 GraphCanvas 文件头的缩放热路径结论）。
+ * 这里让 ReactFlow 恒住在一块 **尺寸 = 视口** 的双向 sticky 层里：
+ *  - 滚动条是真原生的（可拖、可键盘、overscroll 不带动祖先）；
+ *  - sticky 层在屏幕上不动，ReactFlow 的容器尺寸 / 可见性窗口 / Panel 定位恒定；
+ *  - 内容位移只发生一次：scrollLeft/Top 经纯函数换算成 viewport.x/y，
+ *    由 xyflow 的 transform 完成，绝不出现「滚动 + transform」双重位移。
+ *
+ * 【双向同步是幂等的，不需要防抖或递归锁】
+ *  scroll → transform：按 viewportForScrollOffset 算目标 viewport，值没变就不写；
+ *  transform → scroll：按 scrollOffsetForViewport 算目标 scrollLeft/Top，值没变就不写。
+ * 程序化定位（搜索 / 容器跳转 / 返回视野）改了 viewport 时，store.subscribe
+ * 会把滚动条一起带过去；用户拖滚动条时 d3-zoom 完全不参与。两边天然收敛。
+ *
+ * 【滚轮】普通滚轮 / Shift+滚轮完全不拦，交给 scrollHost 的原生滚动；
+ * Ctrl/⌘+滚轮（含触控板捏合）在捕获阶段拦下，走「视口左上角锚定」的同一套缩放，
+ * 既阻止浏览器页面缩放，也不让 xyflow 默认的「朝光标缩放」破坏固定左上角语义。
+ *
+ * 【2026-12-09 第四轮：不变量守卫】双向同步只描述了「正常来源」，但 xyflow 的
+ * transform 是全局可写状态：autoPan / setCenter / fitView / 节点 focus / ZoomPane
+ * 都能绕过 scroll 直接写它。旧链路的 transform → scroll 投影用 Math.max(0, …)
+ * 把 viewport.x > 0 静默吞成 0，滚动位置本来就是 0 ⇒ 不写 DOM ⇒ 不触发 scroll
+ * 事件 ⇒ 永远没有反向纠正，于是网格向负世界无限漂移、滚动条却到不了那片区域。
+ * 现在合法状态只有一个：scroll ∈ [0, maxScrollOffset]，viewport 恒等于它的投影。
+ * 任何 transform 写入都先经 clampFixedViewport 投影；偏差超过 0.5 就 rAF 合并
+ * 回写合法 viewport（幂等收敛），初始化重放窗口内跳过以免和 defaultViewport 打架。
+ * 程序化定位也统一走 applyFixedViewport，不再各自 setCenter / setViewport。
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useReactFlow, useStoreApi } from '@xyflow/react'
+import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
+import { clampWheelDelta } from '../../../../domain/graph/zoomScale'
+import { clampRawZoomForMode, fromDisplayPercentForMode } from '../../../../domain/graph/zoomModes'
+import {
+  CANVAS_RULER_THICKNESS,
+  NO_CANVAS_RULER,
+  type CanvasRulerThickness,
+} from '../../../../domain/graph/canvasRuler'
+import {
+  boundsAreEqual,
+  clampFixedViewport,
+  clampScrollOffset,
+  compensateScrollOffsetForBounds,
+  maxScrollOffset,
+  scrollContentSizeForBounds,
+  viewportForScrollOffset,
+  zoomAtViewportTopLeft,
+  type ScrollContentBounds,
+} from '../../../../domain/graph/canvasPan'
+import { TM_UI } from '../../../../shared/ui/controlStyles'
+import { registerCanvasZoomApplier, registerFixedViewportApplier } from '../model/canvasPanRuntime'
+import { publishCanvasRuler, resetCanvasRuler } from '../model/canvasRulerRuntime'
+import CanvasRulerHeaders from './CanvasRulerHeaders'
+import FixedCanvasZoomControl from './FixedCanvasZoomControl'
+
+/** 滚动位置语义属性给 GUI 回归直读，不进 React state。 */
+function publishScrollAttrs(host: HTMLElement): void {
+  host.setAttribute('data-tm-canvas-scroll-left', String(Math.round(host.scrollLeft)))
+  host.setAttribute('data-tm-canvas-scroll-top', String(Math.round(host.scrollTop)))
+}
+
+/** 标头刻度只认这五个量；内容区尺寸已扣掉让位厚度，标头条不会被多算一段。 */
+function publishRulerState(host: HTMLElement, zoom: number, ruler: CanvasRulerThickness): void {
+  publishCanvasRuler({
+    scrollLeft: host.scrollLeft,
+    scrollTop: host.scrollTop,
+    zoom,
+    viewportWidth: Math.max(0, host.clientWidth - ruler.width),
+    viewportHeight: Math.max(0, host.clientHeight - ruler.height),
+  })
+}
+
+interface CanvasScrollFrameProps {
+  /** false 时只渲染 Fragment：自由画布的 DOM 结构与性能热路径完全不变。 */
+  enabled: boolean
+  bounds: ScrollContentBounds | null
+  /** 房间格子尺寸：标头刻度用它 × zoom，与画布格线严格同源。 */
+  grid: CanvasGridSize
+  /** 房间级「行列标头」开关；关闭时让位量为 0，内容区回到整块视口。 */
+  rulersVisible: boolean
+  children: ReactNode
+}
+
+/**
+ * 模式开关：把「含全部 hooks 的固定模式外壳」整块挂上 / 卸下，
+ * 而不是在固定模式组件里用 if 提前 return —— hooks 数量必须恒定，
+ * 且自由画布不该为了一个用不上的滚动容器去订阅每帧的 transform。
+ */
+export default function CanvasScrollFrame({
+  enabled, bounds, grid, rulersVisible, children,
+}: CanvasScrollFrameProps) {
+  if (!enabled || !bounds) return <>{children}</>
+  return (
+    <FixedCanvasScrollFrame bounds={bounds} grid={grid} rulersVisible={rulersVisible}>
+      {children}
+    </FixedCanvasScrollFrame>
+  )
+}
+
+function FixedCanvasScrollFrame({
+  bounds,
+  grid,
+  rulersVisible,
+  children,
+}: {
+  bounds: ScrollContentBounds
+  grid: CanvasGridSize
+  rulersVisible: boolean
+  children: ReactNode
+}) {
+  const scrollHostRef = useRef<HTMLDivElement | null>(null)
+  const spacerRef = useRef<HTMLDivElement | null>(null)
+  const stickyRef = useRef<HTMLDivElement | null>(null)
+  const boundsRef = useRef<ScrollContentBounds>(bounds)
+  /** 初始化完成前只撑尺寸、不写滚动位置：见下方双 rAF 初始化的注释。 */
+  const initializedRef = useRef(false)
+  /** 守卫回写合并到下一帧：不在 d3-zoom 的 zoom 回调里同步再写 transform，避免重入。 */
+  const legalViewportRafRef = useRef(0)
+  const pendingLegalViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null)
+  // 同步函数都是稳定引用（useCallback([])），让位量走 ref 读，避免开关切换时
+  // 重建订阅、也避免闭包里读到旧的 0。
+  const ruler: CanvasRulerThickness = rulersVisible ? CANVAS_RULER_THICKNESS : NO_CANVAS_RULER
+  const rulerRef = useRef<CanvasRulerThickness>(ruler)
+  const reactFlow = useReactFlow()
+  const store = useStoreApi()
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
+  // 按 React 规则只在 effect 里写 ref：这个 layout effect 声明在所有会调用
+  // syncFromTransform 的 effect 之前，所以开关切换当帧它们读到的就是新让位量。
+  useLayoutEffect(() => {
+    rulerRef.current = ruler
+  }, [ruler])
+
+  /** 按 zoom 撑 spacer / sticky：滚动上界与标头让位量的唯一尺寸写入点。 */
+  const applySpacerSize = useCallback((zoom: number): { width: number; height: number } | null => {
+    const host = scrollHostRef.current
+    const spacer = spacerRef.current
+    const sticky = stickyRef.current
+    if (!host || !spacer || !sticky) return null
+    const size = { width: host.clientWidth, height: host.clientHeight }
+    const content = scrollContentSizeForBounds(boundsRef.current, zoom, size, rulerRef.current)
+    // 先撑 spacer（浏览器会据此 clamp scrollLeft/Top），再写滚动位置。
+    spacer.style.width = `${content.width}px`
+    spacer.style.height = `${content.height}px`
+    sticky.style.width = `${size.width}px`
+    sticky.style.height = `${size.height}px`
+    return size
+  }, [])
+
+  /** 非法 transform 的收敛：写回后偏差为 0，下一次订阅不再触发，天然幂等。 */
+  const scheduleLegalViewport = useCallback((viewport: { x: number; y: number; zoom: number }) => {
+    pendingLegalViewportRef.current = viewport
+    if (legalViewportRafRef.current) return
+    legalViewportRafRef.current = requestAnimationFrame(() => {
+      legalViewportRafRef.current = 0
+      const next = pendingLegalViewportRef.current
+      pendingLegalViewportRef.current = null
+      if (!next) return
+      const current = reactFlow.getViewport()
+      if (Math.abs(current.x - next.x) > 0.5 || Math.abs(current.y - next.y) > 0.5
+        || Math.abs(current.zoom - next.zoom) > 0.0005) {
+        void reactFlow.setViewport(next, { duration: 0 })
+      }
+    })
+  }, [reactFlow])
+
+  /** transform → scroll：只写 DOM，不进 React state（缩放每帧都会走这里）。 */
+  const syncFromTransform = useCallback((transform: readonly [number, number, number]) => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const [x, y, zoom] = transform
+    const size = applySpacerSize(zoom)
+    if (!size) return
+    // 合法域唯一真源：任何来源的 transform 都先投影，越界量既不累积也不静默丢弃。
+    const legal = clampFixedViewport(boundsRef.current, { x, y, zoom }, size, rulerRef.current)
+    if (!initializedRef.current) {
+      // 切换模式会重新挂载 ReactFlow：它的 ZoomPane 在挂载后的 useEffect 里
+      // 还会应用一次 defaultViewport（自由画布那份 x/y）。初始化窗口内只把
+      // 滚动位置钉在 0，等下一次 setViewport 成功后自然收敛，别把滚动条推到中间。
+      // 守卫必须跳过这个窗口，否则会和 rAF 重放互相覆盖。
+      if (host.scrollLeft !== 0) host.scrollLeft = 0
+      if (host.scrollTop !== 0) host.scrollTop = 0
+      publishScrollAttrs(host)
+      publishRulerState(host, zoom, rulerRef.current)
+      return
+    }
+    if (Math.abs(x - legal.viewport.x) > 0.5 || Math.abs(y - legal.viewport.y) > 0.5) {
+      scheduleLegalViewport(legal.viewport)
+    }
+    if (Math.abs(host.scrollLeft - legal.offset.left) > 0.5) host.scrollLeft = legal.offset.left
+    if (Math.abs(host.scrollTop - legal.offset.top) > 0.5) host.scrollTop = legal.offset.top
+    publishScrollAttrs(host)
+    publishRulerState(host, zoom, rulerRef.current)
+  }, [applySpacerSize, scheduleLegalViewport])
+
+  /** scroll → transform：滚动条被拖 / 滚轮滚动 / 键盘翻页后把 viewport 跟上。 */
+  const syncFromScroll = useCallback(() => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const current = reactFlow.getViewport()
+    const size = { width: host.clientWidth, height: host.clientHeight }
+    const max = maxScrollOffset(boundsRef.current, current.zoom, size, rulerRef.current)
+    // 浏览器通常会自己钳，这里防御并把越界值写回 DOM：上界随 zoom / 标头让位量变化。
+    const offset = clampScrollOffset({ left: host.scrollLeft, top: host.scrollTop }, max)
+    if (Math.abs(host.scrollLeft - offset.left) > 0.5) host.scrollLeft = offset.left
+    if (Math.abs(host.scrollTop - offset.top) > 0.5) host.scrollTop = offset.top
+    const next = viewportForScrollOffset(boundsRef.current, current.zoom, offset)
+    if (Math.abs(next.x - current.x) > 0.5 || Math.abs(next.y - current.y) > 0.5) {
+      void reactFlow.setViewport(next, { duration: 0 })
+    }
+    // 语义属性给 GUI 回归直读，不进 React state。
+    publishScrollAttrs(host)
+    // transform 差小于 0.5 时不会触发 store.subscribe，标头必须在这里自己同步。
+    publishRulerState(host, current.zoom, rulerRef.current)
+  }, [reactFlow])
+
+  /**
+   * 所有程序化 viewport 写入的唯一出口：撑 spacer → 投影合法域 → 钉 scroll → 写 viewport。
+   * 先撑 spacer 是为了让浏览器按目标 zoom 的滚动上界钳制，再写入合法 scroll，
+   * 最后写 transform；顺序反过来会在缩小倍率时被旧上界截掉一截。
+   * 无动画直达（duration: 0）：fixed 模式的镜头只允许由滚动条驱动。
+   */
+  const applyLegalViewport = useCallback((desired: { x: number; y: number; zoom: number }) => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const size = applySpacerSize(desired.zoom)
+    if (!size) return
+    const legal = clampFixedViewport(boundsRef.current, desired, size, rulerRef.current)
+    if (Math.abs(host.scrollLeft - legal.offset.left) > 0.5) host.scrollLeft = legal.offset.left
+    if (Math.abs(host.scrollTop - legal.offset.top) > 0.5) host.scrollTop = legal.offset.top
+    const current = reactFlow.getViewport()
+    if (Math.abs(current.x - legal.viewport.x) > 0.5 || Math.abs(current.y - legal.viewport.y) > 0.5
+      || Math.abs(current.zoom - legal.viewport.zoom) > 0.0005) {
+      void reactFlow.setViewport(legal.viewport, { duration: 0 })
+    }
+    publishScrollAttrs(host)
+    publishRulerState(host, desired.zoom, rulerRef.current)
+  }, [applySpacerSize, reactFlow])
+
+  // 订阅 transform：程序化定位 / 缩放 / 手势后，滚动条与 spacer 尺寸都跟着收敛。
+  useEffect(() => {
+    syncFromTransform(store.getState().transform)
+    return store.subscribe((state, previous) => {
+      if (state.transform !== previous.transform) syncFromTransform(state.transform)
+    })
+  }, [store, syncFromTransform])
+
+  // 窗口 / 左右栏宽度变化：没有 transform 变化也要重算 spacer 与 sticky 尺寸。
+  useEffect(() => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const measure = () => {
+      const next = { width: host.clientWidth, height: host.clientHeight }
+      setViewportSize((previous) => (
+        previous.width === next.width && previous.height === next.height ? previous : next
+      ))
+      publishRulerState(host, store.getState().transform[2], rulerRef.current)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [store])
+
+  // 标头开关切换：让位厚度变了，spacer 尺寸与刻度可见范围都要重算。
+  useEffect(() => {
+    const host = scrollHostRef.current
+    if (!host) return
+    syncFromTransform(store.getState().transform)
+    publishRulerState(host, store.getState().transform[2], rulerRef.current)
+  }, [ruler.width, ruler.height, store, syncFromTransform])
+
+  // 卸载（切回自由画布 / 切房间）时清空通道，避免新标头短暂显示旧房间刻度。
+  useEffect(() => () => resetCanvasRuler(), [])
+  // 守卫回写的 rAF 不能越过卸载：那时可能已经切回自由画布，写回去会污染自由视口。
+  useEffect(() => () => {
+    if (legalViewportRafRef.current) cancelAnimationFrame(legalViewportRafRef.current)
+    legalViewportRafRef.current = 0
+    pendingLegalViewportRef.current = null
+  }, [])
+
+  useEffect(() => {
+    syncFromTransform(store.getState().transform)
+  }, [viewportSize, store, syncFromTransform])
+
+  // 节点拖出左/上边界时包围盒会长大：补偿滚动位置，避免屏幕上所有内容突然右跳。
+  useEffect(() => {
+    const previous = boundsRef.current
+    if (boundsAreEqual(previous, bounds)) return
+    const host = scrollHostRef.current
+    if (host) {
+      const zoom = store.getState().transform[2]
+      const next = compensateScrollOffsetForBounds(previous, bounds, zoom, {
+        left: host.scrollLeft,
+        top: host.scrollTop,
+      })
+      if (Math.abs(host.scrollLeft - next.left) > 0.5) host.scrollLeft = next.left
+      if (Math.abs(host.scrollTop - next.top) > 0.5) host.scrollTop = next.top
+    }
+    boundsRef.current = bounds
+    syncFromTransform(store.getState().transform)
+  }, [bounds, store, syncFromTransform])
+
+  // 首次进入固定模式：滚动归零到内容左上角，缩放比例保持当前值。
+  // 用 rAF 重试而不是只做一次：ReactFlow 是刚挂载的，d3Zoom 与 defaultViewport
+  // 都在它自己的 useEffect 里初始化，layout effect 阶段直接 setViewport 会被覆盖。
+  // 每帧重放目标 viewport 直到真正生效（最多 8 帧），再把双向同步交给常规链路。
+  useLayoutEffect(() => {
+    if (initializedRef.current) return
+    const host = scrollHostRef.current
+    if (!host) return
+    host.scrollLeft = 0
+    host.scrollTop = 0
+    let raf = 0
+    let attempts = 0
+    const step = () => {
+      const zoom = store.getState().transform[2] || 1
+      const target = viewportForScrollOffset(boundsRef.current, zoom, { left: 0, top: 0 })
+      const current = reactFlow.getViewport()
+      if (Math.abs(current.x - target.x) > 0.5 || Math.abs(current.y - target.y) > 0.5) {
+        void reactFlow.setViewport(target, { duration: 0 })
+      }
+      host.scrollLeft = 0
+      host.scrollTop = 0
+      const applied = reactFlow.getViewport()
+      const ready = Math.abs(applied.x - target.x) < 0.5 && Math.abs(applied.y - target.y) < 0.5
+      attempts += 1
+      if (!ready && attempts < 8) {
+        raf = requestAnimationFrame(step)
+        return
+      }
+      initializedRef.current = true
+      syncFromTransform(store.getState().transform)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [reactFlow, store, syncFromTransform])
+
+  // 左下角控件与 GUI 桥共用的缩放入口：锚定视口左上角，30%~200% 钳制在 zoomModes。
+  // 倍率一变滚动上界就变，所以必须走统一出口投影，不能只 setViewport。
+  useEffect(() => registerCanvasZoomApplier((percent) => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const fromZoom = store.getState().transform[2]
+    const toZoom = fromDisplayPercentForMode('normal', percent)
+    if (Math.abs(toZoom - fromZoom) < 0.0005) return
+    const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
+      left: host.scrollLeft,
+      top: host.scrollTop,
+    })
+    applyLegalViewport(next.viewport)
+  }), [applyLegalViewport, store])
+
+  // 程序化定位统一入口：搜索 / 容器跳转 / 返回视野 / 复位只给一个世界点，
+  // 由外壳换算成合法 scroll offset 再投影，绝不各自 setCenter / setViewport。
+  useEffect(() => registerFixedViewportApplier((target) => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const thickness = rulerRef.current
+    const size = { width: host.clientWidth, height: host.clientHeight }
+    const zoom = Number.isFinite(target.zoom) && (target.zoom as number) > 0
+      ? (target.zoom as number) : (store.getState().transform[2] || 1)
+    // 内容区是视口扣掉标头让位量：世界点按 align 落到内容区中心或左上角。
+    const contentWidth = Math.max(0, size.width - thickness.width)
+    const contentHeight = Math.max(0, size.height - thickness.height)
+    const anchorX = target.align === 'top-left' ? 0 : contentWidth / 2
+    const anchorY = target.align === 'top-left' ? 0 : contentHeight / 2
+    applyLegalViewport({
+      x: anchorX - target.world.x * zoom,
+      y: anchorY - target.world.y * zoom,
+      zoom,
+    })
+  }), [applyLegalViewport, store])
+
+  // Ctrl/⌘+滚轮与捏合：拦在捕获阶段，阻止浏览器页面缩放 / xyflow 朝光标缩放。
+  useEffect(() => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      event.preventDefault()
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('.nowheel, .react-flow__panel, [data-tm-container-surface="active"]')) return
+      event.stopPropagation()
+      const fromZoom = store.getState().transform[2]
+      // 与 d3-zoom 同一套 delta 换算（deltaMode=1 是行、0 是像素），
+      // 边界仍由 zoomModes 唯一钳制，自由 / 固定模式手感一致。
+      const scale = event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002
+      const factor = Math.pow(2, -clampWheelDelta(event.deltaY) * scale)
+      const toZoom = clampRawZoomForMode('normal', fromZoom * factor)
+      if (Math.abs(toZoom - fromZoom) < 0.0005) return
+      const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
+        left: host.scrollLeft,
+        top: host.scrollTop,
+      })
+      applyLegalViewport(next.viewport)
+    }
+    host.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    return () => host.removeEventListener('wheel', onWheel, { capture: true })
+  }, [applyLegalViewport, store])
+
+  // CSS 变量把「标头厚度」这一真源从 TS 常量传给样式，避免 CSS 里再硬编码一份。
+  const rulerVars = useMemo(() => ({
+    '--tm-canvas-ruler-row-width': `${ruler.width}px`,
+    '--tm-canvas-ruler-column-height': `${ruler.height}px`,
+  }) as CSSProperties, [ruler.width, ruler.height])
+
+  return (
+    <div
+      ref={scrollHostRef}
+      className={TM_UI.canvasScrollHost}
+      data-tm-canvas-scroll-host=""
+      data-tm-canvas-ruler-visible={rulersVisible ? 'true' : 'false'}
+      onScroll={syncFromScroll}
+    >
+      <div ref={spacerRef} className={TM_UI.canvasScrollSpacer}>
+        <div ref={stickyRef} className={TM_UI.canvasScrollSticky} style={rulerVars}>
+          {/* 内容区整体右下让位：世界 (0,0) 仍贴内容区左上角，节点不被标头压住。
+              缩放控件也放进这一层，左下角自然落在行号条右侧。 */}
+          <div className={TM_UI.canvasRulerContent} data-tm-canvas-ruler-content="">
+            {children}
+            <FixedCanvasZoomControl />
+          </div>
+          {rulersVisible && <CanvasRulerHeaders grid={grid} />}
+        </div>
+      </div>
+    </div>
+  )
+}

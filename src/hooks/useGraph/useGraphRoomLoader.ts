@@ -9,6 +9,14 @@ import { useGraphUiStore } from '../../stores/graphUiStore'
 import type { GraphSession } from '../../stores/tabs/tabStore'
 import { replaceGraphSession, type GraphState, type GraphStoreApi } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
+import { applyCanvasMigrationOffset, computeCanvasMigrationOffset } from '../../domain/graph/canvasPan'
+import {
+  normalizeNodeStyleTemplateLibrary,
+  planLegacyAppearanceCleanup,
+  planNodeStyleTemplateMigration,
+} from '../../domain/style/nodeStyleTemplate'
+import type { KnowledgeNodeStyle } from '../../types'
+import { toast } from '../../shared/ui/Toaster/toastStore'
 
 interface UseGraphRoomLoaderOptions {
   storage: Store
@@ -104,7 +112,7 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
         // 房间级格子尺寸：磁盘真源 → 运行时镜像。画布 Background / snapGrid /
         // NodeResizer 下限 / 新建节点尺寸全部从这里读，绝不再用全局硬编码常量。
         useGraphUiStore.getState().setRoomGrid(dirPath, loaded.grid)
-        const nextNodes = currentNodeLayout
+        const baseNodes = currentNodeLayout
           ? loaded.nodes.map((node) => {
               const current = currentNodeLayout.get(node.id)
               if (!current) return node
@@ -116,14 +124,162 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
               }
             })
           : loaded.nodes
-        replaceGraphSession(storeApi as GraphStoreApi, nextNodes, loaded.edges, currentViewport ?? {
+
+        // 【画布原点一次性迁移 2026-12-09】世界 (0,0) 是左上硬边界，老房间可能有
+        // 负坐标节点。整房间共用一个偏移把它们平移到第一象限（相对位置 / 连线不变），
+        // **写盘前必须先做文件级备份**；备份失败一律中止迁移、保持只读并提示。
+        // 迁移后所有坐标 ≥ 0，下次加载 offset 归零，天然幂等，不需要标记字段。
+        const migrationOffset = computeCanvasMigrationOffset(baseNodes.map((node) => node.position))
+        const needsOriginMigration = migrationOffset.dx !== 0 || migrationOffset.dy !== 0
+        let originMigrated = false
+        if (needsOriginMigration) {
+          try {
+            const backupPath = await storage.backupRoomGraph(dirPath)
+            originMigrated = true
+            logAction('room.canvas_origin_migrate', 'useGraph', {
+              roomPath: dirPath,
+              kbPath,
+              dx: migrationOffset.dx,
+              dy: migrationOffset.dy,
+              nodeCount: baseNodes.length,
+              backupPath,
+            })
+            toast({
+              level: 'info',
+              title: '画布坐标已归位',
+              message: `检测到负坐标节点，${baseNodes.length} 个节点已整体平移到第一象限；迁移前数据已备份到 ${backupPath}`,
+              duration: 8000,
+            })
+          } catch (error) {
+            logger.catch('useGraph', 'loadRoom:backupRoomGraph', error)
+            logAction('room.canvas_origin_migrate_aborted', 'useGraph', {
+              roomPath: dirPath,
+              kbPath,
+              nodeCount: baseNodes.length,
+              error: error instanceof Error ? error.message : String(error),
+            })
+            toast({
+              level: 'error',
+              title: '画布坐标归位已中止',
+              message: '迁移前备份失败，节点坐标未改动。请检查工作区磁盘权限后重试。',
+              duration: 0,
+            })
+          }
+        }
+        const nextNodes = originMigrated
+          ? baseNodes.map((node) => ({
+              ...node,
+              position: applyCanvasMigrationOffset(node.position, migrationOffset),
+            }))
+          : baseNodes
+
+        const loadedViewport = {
           x: loaded.meta.viewport.pan.x,
           y: loaded.meta.viewport.pan.y,
           zoom: loaded.meta.viewport.zoom,
-        })
+        }
+        // 屏幕 = 世界坐标 * zoom + pan：节点整体 +dx/+dy 后，pan 反向减去
+        // dx*zoom / dy*zoom，用户打开房间看到的画面才不会凭空跳一段。
+        const migratedViewport = originMigrated
+          ? {
+              x: loadedViewport.x - migrationOffset.dx * loadedViewport.zoom,
+              y: loadedViewport.y - migrationOffset.dy * loadedViewport.zoom,
+              zoom: loadedViewport.zoom,
+            }
+          : loadedViewport
+        /**
+         * 【节点样式模板惰性迁移 2026-12-09】老档节点上的散装 nodeStyle 按 9 项外观组合
+         * 去重生成迁移模板追加到全局库，节点改写为只引用 templateId。
+         * - 先写 _config.json 模板库成功、再改写节点，绝不留指向不存在模板的引用；
+         * - 迁移模板 id 由外观签名确定性派生，跨房间天然共用且天然幂等；
+         * - 迁移本身只写 templateId；旧 nodeStyle 里的 9 项外观快照由下方
+         *   P4 惰性清理在同一次加载里剥掉（此时渲染真源已是模板，不会跳变）。
+         */
+        let nodesNeedSave = false
+        let finalNodes = nextNodes
+        try {
+          const workspaceConfig = await storage.readConfig()
+          const templatePlan = planNodeStyleTemplateMigration(
+            normalizeNodeStyleTemplateLibrary(workspaceConfig.nodeStyleTemplates),
+            nextNodes.map((node) => ({
+              id: node.id,
+              templateId: node.data.templateId,
+              nodeStyle: node.data.nodeStyle as Record<string, unknown> | undefined,
+            })),
+            useGraphUiStore.getState().defaultNodeStyle,
+          )
+          if (templatePlan.migratedNodeCount > 0) {
+            await storage.writeConfig({ nodeStyleTemplates: templatePlan.library })
+            useGraphUiStore.getState().setNodeStyleTemplates(templatePlan.library)
+            logAction('room.node_template_migrate', 'useGraph', {
+              roomPath: dirPath,
+              kbPath,
+              nodeCount: templatePlan.migratedNodeCount,
+              addedTemplateCount: templatePlan.addedTemplateCount,
+            })
+            finalNodes = nextNodes.map((node) => {
+              const assignment = templatePlan.assignments[node.id]
+              if (!assignment) return node
+              return { ...node, data: { ...node.data, templateId: assignment.templateId } }
+            })
+            nodesNeedSave = true
+          }
+        } catch (error) {
+          logger.catch('useGraph', 'loadRoom:nodeTemplateMigration', error)
+          logAction('room.node_template_migrate_aborted', 'useGraph', {
+            roomPath: dirPath,
+            kbPath,
+            nodeCount: baseNodes.length,
+            error: error instanceof Error ? error.message : String(error),
+          })
+          toast({
+            level: 'error',
+            title: '节点样式模板迁移已中止',
+            message: '模板库写入失败，节点样式保持原样未改动。请检查工作区磁盘权限后重试。',
+            duration: 0,
+          })
+        }
+
+        /**
+         * 【P4 旧外观快照惰性清理】渲染真源已切到模板（P3），节点上的 9 项散装
+         * 外观成了纯冗余：只删它们，保留 showNodeTitle / titleLayout 两个节点级排版。
+         * - 只处理已持有 templateId 的节点：没引用的老档仍靠 legacy 规则渲染，删了会跳变；
+         * - 纯内存改写 + 复用同一条 debounced saveLater，不额外触碰磁盘配置；
+         * - 清理后不再含外观键 → 下次加载命中不到，天然幂等；
+         * - 与迁移的 try 分开：清理失败只记日志，不会误报「模板迁移中止」。
+         */
+        try {
+          const cleanup = planLegacyAppearanceCleanup(finalNodes.map((node) => ({
+            id: node.id,
+            templateId: node.data.templateId,
+            nodeStyle: node.data.nodeStyle as Record<string, unknown> | undefined,
+          })))
+          if (cleanup.cleanedNodeCount > 0) {
+            finalNodes = finalNodes.map((node) => {
+              if (!Object.prototype.hasOwnProperty.call(cleanup.assignments, node.id)) return node
+              const stripped = cleanup.assignments[node.id]
+              const nextData = { ...node.data }
+              if (stripped) nextData.nodeStyle = stripped as KnowledgeNodeStyle
+              else delete nextData.nodeStyle
+              return { ...node, data: nextData }
+            })
+            nodesNeedSave = true
+            logAction('room.node_template_migrate', 'useGraph', {
+              roomPath: dirPath,
+              kbPath,
+              phase: 'appearance_cleanup',
+              nodeCount: cleanup.cleanedNodeCount,
+            })
+          }
+        } catch (error) {
+          logger.catch('useGraph', 'loadRoom:legacyAppearanceCleanup', error)
+        }
+
+        replaceGraphSession(storeApi as GraphStoreApi, finalNodes, loaded.edges, currentViewport ?? migratedViewport)
         currentLoadedRoomPathRef.current = dirPath
-        // 旧档惰性对齐：只在打开这个房间时对齐一次，走正规保存链路落盘，不做全库迁移。
-        if (loaded.gridAligned) gridAlignedSaveRef.current?.(dirPath)
+        // 旧档惰性对齐 / 画布原点迁移 / 模板引用迁移 / 旧外观快照清理：
+        // 都走正规 debounced 保存链路落盘，不做全库迁移。
+        if (loaded.gridAligned || originMigrated || nodesNeedSave) gridAlignedSaveRef.current?.(dirPath)
         store.setLoading(false)
         const applyMs = Math.round(performance.now() - applyStartedAt)
 

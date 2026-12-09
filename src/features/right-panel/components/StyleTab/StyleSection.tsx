@@ -1,5 +1,10 @@
+/**
+ * 「连线样式与关系」分区（P4）。
+ *
+ * 节点卡片 Tab 已随模板化改造整体下线：节点外观统一由左栏「节点样式模板」管理，
+ * 选中的节点级排版由「选中节点」分区管理，这里只剩连线样式与连线关系两个 Tab。
+ */
 import { memo } from 'react'
-import { NodeStylePanel } from './NodeStylePanel'
 import { EdgeStylePanel } from './EdgeStylePanel'
 import { EdgeRelationPanel } from './EdgeRelationPanel'
 import { useStyleSettingsModel } from '../../model/useStyleSettingsModel'
@@ -8,7 +13,7 @@ import { SegmentedControl } from '../../../../shared/ui/SegmentedControl'
 
 export default memo(function StyleSection({ active = true, showReadOnlyHint = true }: { active?: boolean; showReadOnlyHint?: boolean }) {
   const { state, actions } = useStyleSettingsModel(active)
-  // 样式面板写的是画布上的节点 / 连线数据，同样过 useGraph 只读闸门；
+  // 样式面板写的是画布上的连线数据，同样过 useGraph 只读闸门；
   // 这里给一条明确提示，避免用户以为「点了没反应」是应用坏了。
   const canvasReadOnly = useActiveCanvasReadOnly()
 
@@ -16,21 +21,10 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
     activeTab,
     expandedBlocks,
     saveError,
-    selectedNode,
-    selectedNodes,
-    isMultiSelection,
     selectedEdge,
     selectedEdgeSourceLabel,
     selectedEdgeTargetLabel,
-    defaultNodeStyle,
-    defaultNodeSize,
-    nodeBadgeSize,
     defaultEdgeStyle,
-    currentNodeStyle,
-    currentNodeWidth,
-    currentNodeHeight,
-    selectedNodeWidthValue,
-    selectedNodeHeightValue,
     currentEdgeStyle,
   } = state
 
@@ -38,20 +32,8 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
     setActiveTab,
     toggleBlock,
     updateDefaultStyle,
-    updateDefaultNodeStyle,
-    updateDefaultNodeSize,
-    updateNodeBadgeSize,
     applyToSelectedEdge,
-    applyToSelectedNode,
-    resetDefaultNodeAppearance,
-    applyNodePreset,
     applyEdgePreset,
-    clearSelectedNodesStyle,
-    applyNumberToDefaultNode,
-    applyNumberToSelectedNode,
-    applySizeToSelectedNode,
-    selectedNodeNumberStyleValue,
-    selectedNodeColorStyleValue,
   } = actions
 
   return (
@@ -60,7 +42,6 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
         <SegmentedControl
           ariaLabel="样式面板分区"
           options={[
-            { label: '节点卡片', value: 'nodes' },
             { label: '连线样式', value: 'edges' },
             { label: '连线关系', value: 'relations' },
           ]}
@@ -72,7 +53,7 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
             data-tm-style-panel-readonly=""
             className="mt-2 rounded-md bg-[var(--color-accent-soft)] px-2 py-1 text-[length:var(--font-size-sm)] text-[var(--color-accent)]"
           >
-            画布只读中 · 恢复到 100% 后可修改节点 / 连线样式
+            画布只读中 · 恢复到 100% 后可修改连线样式
           </div>
         )}
       </div>
@@ -83,37 +64,6 @@ export default memo(function StyleSection({ active = true, showReadOnlyHint = tr
             保存样式设置失败：{saveError}
           </div>
         )}
-        {activeTab === 'nodes' && (
-          <NodeStylePanel
-            currentNodeStyle={currentNodeStyle}
-            currentNodeWidth={currentNodeWidth}
-            currentNodeHeight={currentNodeHeight}
-            nodeBadgeSize={nodeBadgeSize}
-            title={selectedNode?.data.label || '节点示例'}
-            defaultNodeSize={defaultNodeSize}
-            defaultNodeStyle={defaultNodeStyle}
-            selectedNodesCount={selectedNodes.length}
-            isMultiSelection={isMultiSelection}
-            selectedNodeHint={selectedNode?.data.label}
-            selectedNodeWidthValue={selectedNodeWidthValue}
-            selectedNodeHeightValue={selectedNodeHeightValue}
-            expandedBlocks={expandedBlocks}
-            onToggleBlock={toggleBlock}
-            onUpdateNodeBadgeSize={updateNodeBadgeSize}
-            onResetDefaultNodeAppearance={resetDefaultNodeAppearance}
-            onApplyNodePreset={applyNodePreset}
-            onUpdateDefaultNodeSize={updateDefaultNodeSize}
-            onUpdateDefaultNodeStyle={updateDefaultNodeStyle}
-            onApplyNumberToDefaultNode={applyNumberToDefaultNode}
-            onClearSelectedNodesStyle={clearSelectedNodesStyle}
-            onApplySizeToSelectedNode={applySizeToSelectedNode}
-            onApplyToSelectedNode={applyToSelectedNode}
-            onApplyNumberToSelectedNode={applyNumberToSelectedNode}
-            selectedNodeNumberStyleValue={selectedNodeNumberStyleValue}
-            selectedNodeColorStyleValue={selectedNodeColorStyleValue}
-          />
-        )}
-
         {activeTab === 'edges' && (
           <EdgeStylePanel
             currentEdgeStyle={currentEdgeStyle}

@@ -36,7 +36,7 @@ function stopEvent(event: React.SyntheticEvent) {
 /**
  * 选中连线后浮在连线中点上方的快捷工具栏。
  *
- * 与节点快捷工具栏（QuickNodeToolbar）保持同一套视觉语言，只放与"连线外观"相关的控件：
+ * 沿用画布浮层统一的视觉语言，只放与"连线外观"相关的控件：
  * 颜色 + 格式刷 + 样式设置（展开面板）+ 复位 + 删除。位置由 EdgeLabelRenderer 负责。
  * 删除按钮放在最右、用危险色 hover 区别于其它按钮，但沿用同样的圆角与尺寸。
  *

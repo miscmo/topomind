@@ -40,17 +40,6 @@ const BLOCKS = (description: string): Schema => ({
   type: 'array', description, maxItems: 200, items: BLOCK_ITEM,
 })
 
-const STYLE_PATCH: Schema = OBJ({
-  headerFontSize: NUMBER('标题字号'),
-  bodyFontSize: NUMBER('正文字号'),
-  borderWidth: NUMBER('边框宽度'),
-  headerColor: S('颜色 token，仅接受 token:* 或受限中性值', 64),
-  headerBackgroundColor: S('颜色 token', 64),
-  borderColor: S('颜色 token', 64),
-  headerFontWeight: { type: 'string', enum: ['normal', 'bold'] },
-  headerFontStyle: { type: 'string', enum: ['normal', 'italic'] },
-})
-
 const POSITION: Schema = OBJ({
   x: NUMBER('画布 x 坐标'),
   y: NUMBER('画布 y 坐标'),
@@ -137,12 +126,12 @@ export const TOOL_SCHEMAS: Readonly<Record<string, ToolSchemaEntry>> = Object.fr
       blocks: BLOCKS('大纲块'),
     }, ['documentId', 'blocks']),
   },
-  'node.style': {
-    description: '批量修改节点样式，颜色只允许设计 token，不接受任意色值。产出预览后需人工确认。',
+  'node.template': {
+    description: '把若干节点切换到全局模板库里已存在的样式模板。不能新建模板、不能改外观字段；产出预览后需人工确认。',
     parameters: OBJ({
       nodeIds: IDS('目标节点 id'),
-      patch: STYLE_PATCH,
-    }, ['nodeIds', 'patch']),
+      templateId: ID('模板库里已存在的模板 id'),
+    }, ['nodeIds', 'templateId']),
   },
   'node.create': {
     description: '在当前房间创建一个知识节点。产出预览后需人工确认。',

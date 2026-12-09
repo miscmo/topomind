@@ -181,6 +181,12 @@ export interface KnowledgeNodeData {
   /** 当前高度模式 */
   heightMode?: NodeSizingMode
   nodeStyle?: KnowledgeNodeStyle
+  /**
+   * 全局节点样式模板引用：外观唯一真源（模板库在 _config.json）。
+   * 节点不再允许散装保存外观；缺省 / 未知 id 一律回落默认模板。
+   * 横向竖向、显示标题等排版配置是节点级的，不进模板。
+   */
+  templateId?: string
   /** 外部请求进入标题编辑（创建节点后自动重命名用），由 nodeCrudOperations 写入 */
   titleEditRequested?: boolean
   /** 落盘同级顺序字段（持久化）；不参与画布布局 */
@@ -203,12 +209,6 @@ export interface KnowledgeNodeStyle {
   showNodeTitle?: boolean
   /** 标题栏三段（链环+表情 / 标题 / 文档图标+徽章）的主轴；缺省 = horizontal（历史数据保持现状） */
   titleLayout?: 'horizontal' | 'vertical'
-}
-
-/** 节点样式可写补丁：headerColor 传 null 表示清除自定义字体颜色、恢复默认
- * （与 TopoDocumentMetaPatch 的置空语义同一口径）。 */
-export type NodeStylePatch = Omit<KnowledgeNodeStyle, 'headerColor'> & {
-  headerColor?: string | null
 }
 
 /** TopoMind 知识卡片节点 */

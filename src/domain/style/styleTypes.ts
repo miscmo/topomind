@@ -66,5 +66,4 @@ export interface StyleConfigDefaults {
   defaultNodeStyle: DefaultNodeStyle
   defaultNodeSize: DefaultNodeSize
   defaultEditorStyle: DefaultEditorStyle
-  nodeBadgeSize: number
 }

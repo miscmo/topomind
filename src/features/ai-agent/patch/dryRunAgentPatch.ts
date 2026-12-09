@@ -23,6 +23,7 @@ import {
   type WorkspaceSnapshot,
 } from './agentPatchTypes'
 import { buildDocumentWrite } from './documentWrite'
+import { clampCanvasOriginPosition } from '../../../domain/graph/canvasPan'
 
 export interface GraphDeltaState {
   nodes: SnapshotNode[]
@@ -47,6 +48,7 @@ function cloneNode(node: SnapshotNode): SnapshotNode {
     ...node,
     position: { ...node.position },
     style: node.style ? { ...node.style } : undefined,
+    templateId: node.templateId,
     linkedDocumentIds: node.linkedDocumentIds ? [...node.linkedDocumentIds] : undefined,
   }
 }
@@ -72,6 +74,7 @@ export function computeSnapshotDigest(snapshot: WorkspaceSnapshot): string {
     nodes: snapshot.nodes.map((node) => [
       node.id, node.label, node.roomPath, node.position.x, node.position.y,
       node.parentId ?? '', node.treeOrder ?? '', JSON.stringify(node.style ?? {}),
+      node.templateId ?? '',
       node.containerType ?? '', (node.linkedDocumentIds ?? []).join(','),
     ]),
     edges: snapshot.edges.map((edge) => [edge.id, edge.source, edge.target, edge.relation, edge.weight]),
@@ -108,6 +111,11 @@ function findDocument(snapshot: WorkspaceSnapshot, id: string) {
 
 function layoutNodes(nodes: SnapshotNode[], algorithm: 'grid' | 'tree'): SnapshotNode[] {
   if (nodes.length === 0) return []
+  // 世界原点是左上硬边界：布局结果同样钳制，保证预览位置 = commit 落点。
+  const atOrigin = (node: SnapshotNode): SnapshotNode => ({
+    ...node,
+    position: clampCanvasOriginPosition(node.position),
+  })
   const originX = nodes.reduce((sum, node) => sum + node.position.x, 0) / nodes.length
   const originY = nodes.reduce((sum, node) => sum + node.position.y, 0) / nodes.length
   if (algorithm === 'grid') {
@@ -119,7 +127,7 @@ function layoutNodes(nodes: SnapshotNode[], algorithm: 'grid' | 'tree'): Snapsho
         y: Math.round(originY + Math.floor(index / columns) * GRID_GAP_Y),
       })
     })
-    return nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position }))
+    return nodes.map((node) => atOrigin({ ...node, position: positions.get(node.id) ?? node.position }))
   }
   // tree：按 parentId 分层，同层按原顺序横向排布；无父节点的算第 0 层。
   const depthCache = new Map<string, number>()
@@ -150,7 +158,7 @@ function layoutNodes(nodes: SnapshotNode[], algorithm: 'grid' | 'tree'): Snapsho
       })
     })
   }
-  return nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position }))
+  return nodes.map((node) => atOrigin({ ...node, position: positions.get(node.id) ?? node.position }))
 }
 
 /**
@@ -162,6 +170,7 @@ export function computeGraphDelta(
   op: AgentPatchOp,
   index: number,
   taskId: string,
+  templateIds?: readonly string[],
 ): GraphDeltaResult {
   const nextNodes = () => state.nodes.map(cloneNode)
   const nextEdges = () => state.edges.map(cloneEdge)
@@ -171,17 +180,18 @@ export function computeGraphDelta(
     case 'node.create': {
       const id = `agent-n-${tag}`
       if (op.parentId) findNode(state, op.parentId)
+      const createdPosition = clampCanvasOriginPosition(op.position)
       const created: SnapshotNode = {
         id,
         label: op.title,
         roomPath: op.roomPath,
-        position: { ...op.position },
+        position: createdPosition,
         ...(op.parentId ? { parentId: op.parentId } : {}),
       }
       return {
         state: { nodes: [...nextNodes(), created], edges: nextEdges() },
         before: null,
-        after: { id, label: op.title, position: op.position, parentId: op.parentId },
+        after: { id, label: op.title, position: createdPosition, parentId: op.parentId },
         affectedCount: 1,
         risk: 'medium',
         summary: `新建节点「${op.title}」`,
@@ -205,22 +215,24 @@ export function computeGraphDelta(
         summary: `重命名「${before}」→「${op.title}」`, targetId: op.nodeId,
       }
     }
-    case 'node.style': {
+    case 'node.template': {
       const targets = op.nodeIds.map((id) => findNode(state, id))
-      const before = targets.map((node) => ({ id: node.id, style: node.style ?? {} }))
-      const patch = op.patch as Record<string, unknown>
+      // 【模板化改造 P3】AI 只能切换「库里已存在」的模板引用，不能造样式 / 造模板。
+      // 渲染层注入的模板 id 列表是唯一真源；纯函数门禁未注入时只做格式校验。
+      if (templateIds && !templateIds.includes(op.templateId)) {
+        blocked('target_not_found', `样式模板不存在: ${op.templateId}`)
+      }
+      const ids = new Set(op.nodeIds)
       const nodes = nextNodes().map((item) => (
-        op.nodeIds.includes(item.id)
-          ? { ...item, style: { ...(item.style ?? {}), ...patch } }
-          : item
+        ids.has(item.id) ? { ...item, templateId: op.templateId } : item
       ))
       return {
         state: { nodes, edges: nextEdges() },
-        before,
-        after: targets.map((node) => ({ id: node.id, style: { ...(node.style ?? {}), ...patch } })),
+        before: targets.map((node) => ({ id: node.id, templateId: node.templateId ?? null })),
+        after: targets.map((node) => ({ id: node.id, templateId: op.templateId })),
         affectedCount: targets.length,
         risk: 'low',
-        summary: `调整 ${targets.length} 个节点样式`,
+        summary: `把 ${targets.length} 个节点切换到样式模板「${op.templateId}」`,
         targetId: op.nodeIds[0],
       }
     }
@@ -383,6 +395,8 @@ export interface DryRunOptions {
   now?: number
   /** 预览时由渲染层异步抓取的文档状态；未注入时文档类 op 一律降级为 blocked。 */
   documentStates?: Record<string, AgentDocumentState>
+  /** 全局模板库当前可用的模板 id；node.template 只允许引用其中的 id。 */
+  templateIds?: readonly string[]
 }
 
 /**
@@ -428,7 +442,7 @@ export function dryRunAgentPatch(
       }
       if (roomMismatch) blocked('room_revision_mismatch', '房间修订号不匹配')
       // 无 roomPath 的 op（rename / style / edge.delete）也校验目标对象属于当前房间。
-      if (op.op === 'node.rename' || op.op === 'node.style') {
+      if (op.op === 'node.rename' || op.op === 'node.template') {
         const ids = op.op === 'node.rename' ? [op.nodeId] : op.nodeIds
         for (const id of ids) {
           const node = findNode(state, id)
@@ -440,7 +454,7 @@ export function dryRunAgentPatch(
         if (!edge) blocked('target_not_found', `连线不存在: ${op.edgeId}`)
         if (edge.roomPath !== snapshot.roomPath) blocked('cross_room_ref', '连线不在当前房间')
       }
-      const delta = computeGraphDelta(state, op, index, patch.taskId)
+      const delta = computeGraphDelta(state, op, index, patch.taskId, options.templateIds)
       state = delta.state
       items.push({
         ...base,

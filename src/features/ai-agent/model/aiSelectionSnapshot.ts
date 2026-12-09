@@ -85,7 +85,7 @@ export function buildSelectionEnvelope(snapshot: SelectionContextSnapshot): stri
   // 用户看到半句话没有下文。现在改为：内容已随本轮附带，禁止只输出计划就停止。
   lines.push('本轮已随消息附上这些目标的当前内容，请直接基于内容作答，不要先声明「我先读取 / 我先查看」，也不要只输出计划就停止。')
   lines.push('定位一律使用上述 id，不要用标题、路径或位置猜测；若某个 id 不在随附的内容清单里，说明该块不存在，请如实告知用户，不要臆造。')
-  lines.push('需要生成可勾选的修改预览时，再直接调用写工具（function name 用下划线形式）：document_polish（documentId + blockIds + blocks）替换块、document_draft（documentId + afterBlockId + blocks）插入块、node_style / node_rename（nodeIds / nodeId）改节点；不要只用文字描述将要调用。')
+  lines.push('需要生成可勾选的修改预览时，再直接调用写工具（function name 用下划线形式）：document_polish（documentId + blockIds + blocks）替换块、document_draft（documentId + afterBlockId + blocks）插入块、node_template（nodeIds + templateId，只切已有模板）/ node_rename（nodeId）改节点；不要只用文字描述将要调用，也不要自行编造样式字段或模板。')
   return lines.join('\n')
 }
 

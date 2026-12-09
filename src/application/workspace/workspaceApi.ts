@@ -7,7 +7,7 @@
  * 刻意不 import React / window / electronAPI / 任何全局单例：调用方（useWorkspaceApi.ts）负责
  * 把真实 storeApi、storage、guardCanvasEdit、history 快照函数注入进来。
  * 图写入只用 setNodes / setEdges 两个既有原语，且**在原始节点对象上 spread**，
- * 保证 container / linkedDocuments / treeOrder / nodeStyle 等 7 处白名单字段不丢。
+ * 保证 container / linkedDocuments / treeOrder / nodeStyle / templateId 等白名单字段不丢。
  */
 
 import type {
@@ -160,6 +160,7 @@ export function toWorkspaceSnapshot(
       position: { x: node.position?.x ?? 0, y: node.position?.y ?? 0 },
       style: (data.nodeStyle as Record<string, unknown> | undefined) ?? {},
     }
+    if (typeof data.templateId === 'string' && data.templateId) result.templateId = data.templateId
     if (typeof data.parent === 'string') result.parentId = data.parent
     if (typeof data.treeOrder === 'number') result.treeOrder = data.treeOrder
     if (container?.type) result.containerType = container.type
@@ -193,6 +194,7 @@ function mergeNode(original: GraphNodeLike, target: SnapshotNode): GraphNodeLike
   if (target.style && JSON.stringify(data.nodeStyle ?? {}) !== JSON.stringify(target.style)) {
     data.nodeStyle = { ...target.style }
   }
+  if (target.templateId && data.templateId !== target.templateId) data.templateId = target.templateId
   if (target.treeOrder !== undefined && data.treeOrder !== target.treeOrder) data.treeOrder = target.treeOrder
   if (target.parentId !== undefined && data.parent !== target.parentId) data.parent = target.parentId
   const position = original.position && original.position.x === target.position.x && original.position.y === target.position.y
@@ -206,6 +208,7 @@ function createNode(target: SnapshotNode, grid: CanvasGridSize): GraphNodeLike {
   if (target.parentId) data.parent = target.parentId
   if (target.treeOrder !== undefined) data.treeOrder = target.treeOrder
   if (target.style && Object.keys(target.style).length > 0) data.nodeStyle = { ...target.style }
+  if (target.templateId) data.templateId = target.templateId
   // cardspec.create 新建的容器节点：必须与产品 createContainerChild 的载荷形状一致，
   // 否则画布只看到一个没有 documentId 指针的空壳容器。
   if (target.containerType) {

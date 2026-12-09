@@ -1,4 +1,5 @@
 import type { KnowledgeNodeData, KnowledgeNodeStyle } from '../../../../../../types'
+import { deriveNodeDecorationScale } from '../../../../../../domain/style/nodeDecorationScale'
 
 /**
  * 标题栏「装饰」的唯一事实来源（single source of truth）。
@@ -14,6 +15,11 @@ import type { KnowledgeNodeData, KnowledgeNodeStyle } from '../../../../../../ty
  *
  * 以后新增装饰：只需在 renderInputs 加一个字段、在 JSX 里消费它，
  * 渲染与缓存失效同时生效，不可能再出现「只改渲染、忘了描述」。
+ *
+ * 【2026-12-09 装饰尺寸联动】徽章 / 文档图标 / 表情宽度一律由标题字号经
+ * deriveNodeDecorationScale 派生，与渲染侧共用同一个系数；原先 1.78em 的
+ * emoji 历史估算值（实际渲染只有 1.1664em）和 16 / 22 两个绝对 px 下限已下线，
+ * 字号变化时不再出现「图标没跟上」或「预留过宽挤掉标题」。
  */
 
 /**
@@ -36,13 +42,17 @@ const DIGIT_WIDTH_EM = 0.62
 const LINK_INNER_GAP = 1
 /** emoji 容器 gap-[2px] */
 const EMOJI_GAP = 2
-/** 单个 emoji 估算宽度（沿用历史值，Segoe UI / Apple Color Emoji 偏宽） */
-const EMOJI_ITEM_EM = 1.78
+/** 单个 emoji 容器左右 padding px-[2px] × 2；渲染宽度本身由 nodeDecorationScale 派生 */
+const EMOJI_ITEM_PADDING = 4
 /** 右槽位 right-[6px] + 余量 */
 const RIGHT_SLOT_BASE_WIDTH = 8
-/** 历史常量，作为下限保留：默认 badgeSize=14 时结果不变，避免存量节点宽度跳动 */
-const RIGHT_SLOT_ICON_MIN_WIDTH = 16
-const RIGHT_SLOT_BADGE_MIN_WIDTH = 22
+/**
+ * 右槽位最小宽度按标题字号派生，不再写死 16 / 22 两个绝对 px 下限：
+ * 默认 11px 时 1.45× 与 2× 恰好回到历史值（存量逐像素不变），
+ * 字号变大 / 变小时下限随之一起变，不会再「小字号却预留一大块空白」。
+ */
+const RIGHT_SLOT_ICON_MIN_RATIO = 1.45
+const RIGHT_SLOT_BADGE_MIN_RATIO = 2
 /** 右槽位 gap-[2px] */
 const RIGHT_SLOT_ITEM_GAP = 2
 
@@ -80,7 +90,13 @@ function computeLeadingWidth(inputs: KnowledgeCardTitleDecorationInputs): number
   }
 
   if (inputs.emojis.length > 0) {
-    width += inputs.emojis.length * Math.ceil(inputs.fontSize * EMOJI_ITEM_EM)
+    // 渲染宽度 = 容器 1.08em × 字形 1.08em；占位估算与渲染共用同一个系数，
+    // 不再按历史 1.78em 多预留，字号越大也不会把标题挤成多行。
+    const emojiWidth = Math.ceil(
+      inputs.fontSize * deriveNodeDecorationScale(inputs.fontSize).emojiWidthEm
+      + EMOJI_ITEM_PADDING,
+    )
+    width += inputs.emojis.length * emojiWidth
       + Math.max(0, inputs.emojis.length - 1) * EMOJI_GAP
       + TITLE_ITEM_GAP
   }
@@ -90,30 +106,39 @@ function computeLeadingWidth(inputs: KnowledgeCardTitleDecorationInputs): number
 
 function computeTrailingWidth(inputs: KnowledgeCardTitleDecorationInputs): number {
   let width = RIGHT_SLOT_BASE_WIDTH
-  // 真实尺寸由 nodeBadgeSize 派生（styles.ts 的 compactDocIconSize）；用历史常量兜下限，
-  // 既让 badgeSize 变大时自动跟着长，又保证默认配置下与旧结果逐像素一致。
-  const docIconSize = Math.max(8, Math.round(inputs.badgeSize * 0.72))
+  const scale = deriveNodeDecorationScale(inputs.fontSize)
   if (inputs.hasDetail) {
-    width += Math.max(RIGHT_SLOT_ICON_MIN_WIDTH, docIconSize + RIGHT_SLOT_ITEM_GAP)
+    width += Math.max(
+      Math.round(inputs.fontSize * RIGHT_SLOT_ICON_MIN_RATIO),
+      scale.docIconSize + RIGHT_SLOT_ITEM_GAP,
+    )
   }
   if (inputs.childCount > 0) {
-    width += Math.max(RIGHT_SLOT_BADGE_MIN_WIDTH, inputs.badgeSize + RIGHT_SLOT_ITEM_GAP)
+    width += Math.max(
+      Math.round(inputs.fontSize * RIGHT_SLOT_BADGE_MIN_RATIO),
+      inputs.badgeSize + RIGHT_SLOT_ITEM_GAP,
+    )
   }
   return width
 }
 
+/**
+ * 第三参只供回归夹具注入不同字号下的派生徽章尺寸，正常调用请省略：
+ * 徽章尺寸恒由 nodeStyle.headerFontSize 经 deriveNodeDecorationScale 派生。
+ */
 export function describeKnowledgeCardTitle(
   data: KnowledgeNodeData,
   nodeStyle: KnowledgeNodeStyle,
-  badgeSize: number,
+  badgeSizeOverride?: number,
 ): KnowledgeCardTitleDecorations {
+  const fontSize = nodeStyle.headerFontSize ?? 11
   const renderInputs: KnowledgeCardTitleDecorationInputs = {
     linkedDocumentCount: data.linkedDocuments?.length ?? 0,
     emojis: data.emojis ?? [],
     hasDetail: data.hasDetail === true,
     childCount: data.childCount ?? 0,
-    badgeSize,
-    fontSize: nodeStyle.headerFontSize ?? 11,
+    badgeSize: badgeSizeOverride ?? deriveNodeDecorationScale(fontSize).badgeSize,
+    fontSize,
   }
 
   return {

@@ -74,7 +74,6 @@ function FloatingEdge({
   const connectingSourceId = useGraphUiStore((s) => s.connectingSourceId)
   const edgeRelations = useGraphUiStore((s) => s.edgeRelations)
   const showRelationLabels = useGraphUiStore((s) => s.showEdgeRelationLabels)
-  const isNodeFormatPainterActive = useGraphUiStore((s) => s.formatPainterStyle !== null)
   const isEdgeFormatPainterActive = useGraphUiStore((s) => s.edgeFormatPainterStyle !== null)
   // 双击本条边编辑关系名时，中点让位给关系名标签：工具栏 / 手柄不与编辑浮层抢位置。
   const isEditingThisEdge = useEdgeRelationEditorStore((s) => s.editing?.edgeId === id)
@@ -142,24 +141,19 @@ function FloatingEdge({
       uiStore.setEdgeFormatPainterStyle(null)
       return
     }
-    // 与节点格式刷互斥：启用连线格式刷时先关掉节点格式刷
-    uiStore.setFormatPainterStyle(null)
     uiStore.setEdgeFormatPainterStyle(readEdgeStyleSnapshot(edgeData))
   }, [edgeData, canvasReadOnly])
 
-  // 节点格式刷激活时进入"应用到节点"模式，隐藏连线工具栏避免误点；
   // 连线格式刷激活时保留本条连线的工具栏，方便再点一次取消。
   const showToolbar =
     isSelected
     && connectingSourceId === null
-    && !isNodeFormatPainterActive
     && !canvasReadOnly
     && !isEditingThisEdge
   // 格式刷/连线中隐藏手柄，避免挡住「点击连线应用样式」
   const showAnchorHandles =
     isSelected
     && connectingSourceId === null
-    && !isNodeFormatPainterActive
     && !isEdgeFormatPainterActive
     && !canvasReadOnly
     && !isEditingThisEdge
@@ -186,7 +180,6 @@ function FloatingEdge({
     isSelected
     && isCurve
     && connectingSourceId === null
-    && !isNodeFormatPainterActive
     && !isEdgeFormatPainterActive
     && !isEditingThisEdge
 
@@ -260,7 +253,6 @@ function FloatingEdge({
   const midpointAvailable =
     (!isSelected || isEditingThisEdge)
     && connectingSourceId === null
-    && !isNodeFormatPainterActive
     && !isEdgeFormatPainterActive
   const showRelationLabel = (semantic.mandatoryLabel || showRelationLabels) && midpointAvailable
 

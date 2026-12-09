@@ -101,12 +101,12 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     output: '大纲 / 摘要块 Patch', source: 'builtin', status: 'wired',
   },
   {
-    id: 'node.style', kind: 'write', permission: 'suggest',
+    id: 'node.template', kind: 'write', permission: 'suggest',
     params: [
       P('nodeIds', 'string[]', '目标节点 id'),
-      P('intent', 'string', '样式意图（仅 token）'),
+      P('templateId', 'string', '模板库里已存在的模板 id'),
     ],
-    output: 'node.style Patch', source: 'builtin', status: 'wired',
+    output: 'node.template Patch', source: 'builtin', status: 'wired',
   },
   {
     id: 'node.create', kind: 'write', permission: 'suggest',

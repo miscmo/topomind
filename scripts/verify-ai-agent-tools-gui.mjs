@@ -59,7 +59,7 @@ const LONGRUN_ROUND_LIMIT = 5
 const ORCHESTRATOR_TOOL_IDS = [
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
   'graph.relations', 'kb.list', 'kb.ask', 'document.draft', 'document.polish',
-  'document.outline', 'node.style', 'node.create', 'node.rename', 'node.link',
+  'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate', 'agent.delegate',
 ]
 // 文档夹具：放在 plain-a 的 _docs 下，tree.json + 物理文件成对存在，
@@ -255,8 +255,8 @@ function responseFor(scenario, round, roomPath, toolText = '') {
     rename: () => ({ id: 'call_w', name: 'node_rename', arguments: { nodeId: 'plain-a', title: 'AI 改名节点' } }),
     rounds: () => ({ id: 'call_w', name: 'node_rename', arguments: { nodeId: 'plain-b', title: 'AI 多轮改名' } }),
     style: () => ({
-      id: 'call_w', name: 'node_style',
-      arguments: { nodeIds: ['plain-a'], patch: { headerFontWeight: 'bold' } },
+      id: 'call_w', name: 'node_template',
+      arguments: { nodeIds: ['plain-a'], templateId: 'preset-clean' },
     }),
     link: () => ({
       id: 'call_w', name: 'node_link',
@@ -865,7 +865,7 @@ async function main() {
     const scenarios = [
       { key: 'rounds', label: '多轮编排（读 → 读 → 写，3 轮）', op: 'node.rename', kind: 'graph' },
       { key: 'rename', label: '节点改名', op: 'node.rename', kind: 'graph' },
-      { key: 'style', label: '节点样式', op: 'node.style', kind: 'graph' },
+      { key: 'style', label: '切换节点模板', op: 'node.template', kind: 'graph' },
       { key: 'link', label: '节点连线', op: 'edge.create', kind: 'graph' },
       { key: 'layout', label: '画布布局', op: 'canvas.layout', kind: 'graph' },
       {

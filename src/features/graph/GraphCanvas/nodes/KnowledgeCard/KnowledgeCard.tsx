@@ -12,7 +12,6 @@ import { EmojiGlyph } from '@/shared/ui/emoji/EmojiGlyph'
 import { EmojiPickerPanel } from '@/shared/ui/emoji/EmojiPickerPanel'
 import { useKnowledgeCardModel } from './model/useKnowledgeCardModel'
 import { buildCenteredNodeStroke, getKnowledgeCardStyles } from './utils/styles'
-import QuickNodeToolbar from './QuickNodeToolbar'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { Link2 } from 'lucide-react'
 import { NodeDocumentPreview } from './NodeDocumentPreview'
@@ -170,9 +169,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     nodeWidth,
     nodeHeight,
     grid,
-    nodeBadgeSize,
-    showQuickToolbar,
-    isFormatPainterActive,
     cardPath,
     hasNodeBody,
     showNodeTitle,
@@ -195,15 +191,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     confirmTitleEdit,
     cancelTitleEdit,
     startTitleEdit,
-    updateHeaderBackgroundColor,
-    updateHeaderColor,
-    resetHeaderColor,
-    updateHeaderFontSize,
-    toggleBold,
-    toggleItalic,
-    toggleFormatPainter,
-    toggleNodeTitle,
-    toggleTitleLayout,
     selectNode
   } = actions
 
@@ -245,9 +232,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     docIconSvgStyle,
     headerStyle,
     titleFieldStyle
-  } = useMemo(() => getKnowledgeCardStyles(nodeStyle, nodeBadgeSize), [nodeStyle, nodeBadgeSize])
+  } = useMemo(() => getKnowledgeCardStyles(nodeStyle), [nodeStyle])
 
-  // 边框色优先级：节点显式自定义 > 域色(domainColor) > 默认样式。
+  // 【模板化改造 P3】边框色一律听模板：节点不再有自定义边框色，域色(domainColor)
+  // 也不再抢优先级，否则同一模板里的节点会因为域不同而边框不一致。
   // 颜色统一走 --tm-card-border 这一个变量：描边层（居中 box-shadow）只读它，
   // 于是 hover / 选中 / 连接目标态改的只是描边颜色，中心线永远不变，
   // 看起来就是「格子系统那几条线局部变了色」。
@@ -260,14 +248,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         ? 'var(--color-success)'
         : visuallySelected
           ? 'var(--color-accent)'
-          : (data.nodeStyle?.borderColor ?? data.domainColor ?? nodeStyle.borderColor),
+          : nodeStyle.borderColor,
       width: nodeWidth,
       height: nodeHeight,
     }
     return style
   }, [
-    data.domainColor,
-    data.nodeStyle,
     dragging,
     isConnectTarget,
     nodeHeight,
@@ -450,28 +436,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
       className="relative w-full h-full overflow-visible box-border"
       style={cardStyle}
     >
-      {showQuickToolbar && !dragging && !isLowDetail && (
-        <QuickNodeToolbar
-          hasNodeBody={hasNodeBody}
-          showNodeTitle={showNodeTitle}
-          titleLayout={titleLayout}
-          onToggleNodeTitle={() => { void toggleNodeTitle() }}
-          onToggleTitleLayout={() => { void toggleTitleLayout() }}
-          fontSize={nodeStyle.headerFontSize ?? 11}
-          backgroundColor={nodeStyle.headerBackgroundColor ?? 'var(--color-bg-muted)'}
-          fontColor={data.nodeStyle?.headerColor}
-          bold={nodeStyle.headerFontWeight === 'bold'}
-          italic={nodeStyle.headerFontStyle === 'italic'}
-          isFormatPainterActive={isFormatPainterActive}
-          onBackgroundColorChange={(value) => { void updateHeaderBackgroundColor(value) }}
-          onFontColorChange={(value) => { void updateHeaderColor(value) }}
-          onFontColorReset={() => { void resetHeaderColor() }}
-          onFontSizeChange={(value) => { void updateHeaderFontSize(value) }}
-          onToggleBold={() => { void toggleBold() }}
-          onToggleItalic={() => { void toggleItalic() }}
-          onToggleFormatPainter={() => { void toggleFormatPainter() }}
-        />
-      )}
+      {/* 【P4】选中节点上方不再挂载浮动工具栏：节点外观统一由全局模板管理，
+          模板切换 / 排版配置全部收归左栏「画布设置 → 节点样式模板 / 选中节点」。 */}
 
       {/* 多选时整组缩放手柄都不渲染：
           ① 多选本来就不支持单个节点 resize，手柄纯属干扰；

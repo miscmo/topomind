@@ -189,6 +189,8 @@ export interface FSB {
   readGraphMeta: (rootDir: string, roomPath: string) => Promise<FSBGraphMeta>
   readRoomNodeSummaries: (rootDir: string, roomPaths: string[]) => Promise<Record<string, FSBRoomNodeSummary>>
   writeGraphMeta: (rootDir: string, roomPath: string, meta: FSBGraphMeta) => Promise<unknown>
+  /** 画布原点迁移前的文件级备份，返回备份目录绝对路径。 */
+  backupRoomGraph: (rootDir: string, roomPath: string) => Promise<string>
   listTopoDocuments: (rootDir: string, cardPath: string) => Promise<TopoDocumentManifestItem[]>
   createTopoDocument: (rootDir: string, cardPath: string, input: TopoDocumentCreateInput) => Promise<TopoDocumentManifestItem>
   importLocalDocuments: (rootDir: string, cardPath: string, input: TopoDocumentImportInput) => Promise<TopoDocumentManifestItem[]>
@@ -264,6 +266,7 @@ const FSBImpl: FSB = {
   readRoomNodeSummaries: (rootDir, roomPaths) =>
     _call('fs:readRoomNodeSummaries', rootDir, roomPaths) as Promise<Record<string, FSBRoomNodeSummary>>,
   writeGraphMeta: (rootDir, roomPath, meta) => _call('fs:writeGraphMeta', rootDir, roomPath, meta),
+  backupRoomGraph: (rootDir, roomPath) => _call('fs:backupRoomGraph', rootDir, roomPath) as Promise<string>,
 
   listTopoDocuments: (rootDir, cardPath) =>
     _call('fs:listTopoDocuments', rootDir, cardPath) as Promise<TopoDocumentManifestItem[]>,

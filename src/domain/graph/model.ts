@@ -34,6 +34,8 @@ export interface RoomGraphNode {
   heightMode?: NodeSizingMode
   color?: string
   style?: KnowledgeNodeStyle
+  /** 全局样式模板引用；随 RoomGraph 全链路往返 */
+  templateId?: string
   emojis?: string[]
   /** 关联到别处已有文档；不参与布局，不进格式刷 */
   linkedDocuments?: LinkedDocumentRef[]
@@ -89,6 +91,8 @@ export interface KBNode {
   position?: GraphPoint
   color?: string
   style?: KnowledgeNodeStyle
+  /** 全局样式模板引用；随 GraphMeta 全链路往返，漏放行会「切换生效、刷新即丢」 */
+  templateId?: string
   emojis?: string[]
   /** 关联到别处已有文档；随 GraphMeta 全链路往返 */
   linkedDocuments?: LinkedDocumentRef[]

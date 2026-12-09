@@ -58,10 +58,10 @@ assert.deepEqual(normalizeCanvasGridSize({ width: 1, height: 9999 }), { width: 8
 assert.deepEqual(normalizeCanvasGridSize({ cellWidth: 36, cellHeight: 30 }), { width: 36, height: 30 }, '兼容旧字段名')
 assert.deepEqual(normalizeCanvasGridSize({ width: Number.NaN, height: 'x' }), { width: 30, height: 24 }, '脏值回落缺省')
 
-// 位置：左上角吸附到格点，含 0 / 负方向（格子向四周无限延伸）。
+// 位置：左上角吸附到格点；世界原点是硬边界，负方向一律钳到 0。
 assert.deepEqual(snapCanvasGridPosition({ x: 13, y: 17 }), { x: 0, y: 24 })
 assert.deepEqual(snapCanvasGridPosition({ x: 123, y: 87 }), { x: 120, y: 96 })
-assert.deepEqual(snapCanvasGridPosition({ x: -13, y: -17 }), { x: 0, y: -24 })
+assert.deepEqual(snapCanvasGridPosition({ x: -13, y: -17 }), { x: 0, y: 0 }, '负坐标钳到世界原点')
 assert.deepEqual(snapCanvasGridPosition({ x: 0, y: 0 }), { x: 0, y: 0 })
 const nanPos = snapCanvasGridPosition({ x: Number.NaN, y: 10 })
 assert.ok(Number.isNaN(nanPos.x) && nanPos.y === 0, '非有限坐标原样保留，绝不写脏值')
@@ -157,7 +157,8 @@ const roomHookSrc = await readSrc('src/hooks/useGraph/useGraphRoomLoader.ts')
 const gridOpsSrc = await readSrc('src/hooks/useGraph/gridOperations.ts')
 const settingsPanelSrc = await readSrc('src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx')
 const gridSettingsSrc = await readSrc('src/features/graph/GraphPage/components/CanvasGridSettings.tsx')
-const stylePanelSrc = await readSrc('src/features/right-panel/components/StyleTab/NodeStylePanel.tsx')
+// P4 后右栏 NodeStylePanel / 左栏「当前画布节点」分区已整体下线，尺寸与排版入口合并到「选中节点」分区。
+const selectedNodeSrc = await readSrc('src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx')
 const cardModelSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts')
 const cardSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
 const containerSrc = await readSrc('src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx')
@@ -236,11 +237,13 @@ assert.match(gridSettingsSrc, /格子宽/, '格子宽输入')
 assert.match(gridSettingsSrc, /格子高/, '格子高输入')
 assert.doesNotMatch(gridSettingsSrc, /unit="px"/, '格子输入不带 px 单位')
 
-assert.match(stylePanelSrc, /默认列数/, '默认尺寸按列数输入')
-assert.match(stylePanelSrc, /默认行数/, '默认尺寸按行数输入')
-assert.doesNotMatch(stylePanelSrc, /最小宽度|最大宽度|最小高度|最大高度/, 'min/max 宽高四项已下线')
-assert.match(stylePanelSrc, /label="列数"/, '选中节点按列数输入')
-assert.match(stylePanelSrc, /label="行数"/, '选中节点按行数输入')
+// P4 后尺寸 / 排版只由「选中节点」分区提供，且一律按格数（不是像素）输入。
+assert.match(selectedNodeSrc, /data-tm-selected-node-columns/, '选中节点按列数输入（格数）')
+assert.match(selectedNodeSrc, /data-tm-selected-node-rows/, '选中节点按行数输入（格数）')
+assert.match(selectedNodeSrc, /min=\{CELLS_MIN\}/, '格数输入下限是 1 格，由唯一常量给出')
+assert.match(selectedNodeSrc, /data-tm-selected-node-size-apply/, '尺寸应用按钮暴露语义选择器')
+assert.doesNotMatch(selectedNodeSrc, /最小宽度|最大宽度|最小高度|最大高度|widthMode|heightMode/,
+  'min/max 宽高与 auto/manual 双尺寸模式已下线')
 assert.doesNotMatch(cardSrc, /maxWidth=|maxHeight=/, '知识卡片不再有尺寸上限')
 assert.match(cardSrc, /minWidth=\{grid\.width\}/, '知识卡片唯一下限是 1 格')
 assert.doesNotMatch(containerSrc, /maxWidth=|maxHeight=|CONTAINER_MAX_/, '容器节点也不再有尺寸上限')
@@ -276,11 +279,14 @@ assert.doesNotMatch(controlsSrc,
   '左下角比例不受左侧面板宽度影响')
 assert.match(contractSrc, /zoomIndicator: 'tm-zoom-indicator'/, '新增类已在控件契约登记')
 
-const nodeStyleSrc = await readSrc('src/features/graph/GraphPage/components/CanvasNodeStyleSettings.tsx')
-assert.match(settingsPanelSrc, /<CanvasNodeStyleSettings \/>/, '画布设置页已挂当前画布节点分区')
-assert.match(nodeStyleSrc, /graph\.updateNodesStyle\(ids, patch\)/, '批量覆盖走唯一写入口，必然落盘')
-assert.match(nodeStyleSrc, /storage\.writeConfig\(\{ defaultNodeStyle/, '同步写回全局默认，新建节点继承')
-assert.match(nodeStyleSrc, /data-tm-canvas-node-style-apply/, '批量应用按钮暴露语义选择器')
+// P4 起节点外观只由模板管理，「当前画布节点」批量样式分区已整体下线。
+assert.match(settingsPanelSrc, /<CanvasNodeTemplateSettings \/>/, '画布设置页已挂节点样式模板分区')
+assert.match(settingsPanelSrc, /<CanvasSelectedNodeSettings \/>/, '画布设置页已挂选中节点分区')
+assert.doesNotMatch(settingsPanelSrc, /<CanvasNodeStyleSettings \/>/, '旧「当前画布节点」分区不得回灌')
+assert.match(selectedNodeSrc, /graph\.applyNodeTemplate\(selectedNodeIds, patch\)/,
+  '模板 / 排版切换走唯一写入口 applyNodeTemplate，必然落盘')
+assert.doesNotMatch(selectedNodeSrc, /updateNodesStyle|defaultNodeStyle/,
+  '选中节点分区不得再写散装外观 / 全局默认外观')
 assert.match(controlsSrc, /\.tm-color-input\s*\{/, '取色器样式已登记')
 assert.match(contractSrc, /colorInput: 'tm-color-input'/, '取色器类已在控件契约登记')
 

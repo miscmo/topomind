@@ -13,7 +13,10 @@
  *    (cols,rows) 保持不变，只是像素坐标与尺寸按新格尺寸重新换算。
  *  - 手动交互才即时吸附；加载旧档 / 撤销重放 / 程序化定位走房间级的
  *    alignNodesToGrid / rescaleNodesToGrid，不混在 change 链路里。
+ *  - 【2026-12-09】世界原点 (0,0) 是画布左上角硬边界，节点坐标全局不得为负。
+ *    位置吸附 / 改格子换算 / 手动 change 都在这里钳到 0，规则真源在 canvasPan.ts。
  */
+import { clampCanvasPositionChanges } from './canvasPan.ts'
 export interface CanvasGridSize {
   width: number
   height: number
@@ -67,14 +70,14 @@ function snapSteps(value: number, cellSize: number, minSteps: number): number {
   return snapped === 0 ? 0 : snapped
 }
 
-/** 左上角坐标吸附到格点；允许 0 与负方向，格子本来就向四周无限延伸。 */
+/** 左上角坐标吸附到格点；世界原点是硬边界，负方向一律钳到 0 再吸附。 */
 export function snapCanvasGridPosition(
   position: { x: number; y: number },
   grid: CanvasGridSize = DEFAULT_CANVAS_GRID_SIZE,
 ) {
   return {
-    x: snapSteps(position.x, grid.width, Number.NEGATIVE_INFINITY),
-    y: snapSteps(position.y, grid.height, Number.NEGATIVE_INFINITY),
+    x: snapSteps(Math.max(0, position.x), grid.width, 0),
+    y: snapSteps(Math.max(0, position.y), grid.height, 0),
   }
 }
 
@@ -106,6 +109,9 @@ export function applyCanvasGridSnap<T extends object>(
   changes: T[],
   grid: CanvasGridSize = DEFAULT_CANVAS_GRID_SIZE,
 ): T[] {
+  // 整组钳制必须在逐条吸附之前：一次多选拖拽里若有节点越过左上边界，
+  // 用同一个偏移把整组推回第一象限，队形不会被压扁。
+  clampCanvasPositionChanges(changes as unknown as Array<{ type?: string; position?: { x: number; y: number } | null }>)
   for (const raw of changes) {
     const change = raw as unknown as MutableChange
     if (change.type === 'position' && change.position) {
@@ -121,7 +127,7 @@ export function applyCanvasGridSnap<T extends object>(
   return changes
 }
 
-/** 像素 → 格数：就近取整，宽高至少 1 格；位置允许 0 与负数。 */
+/** 像素 → 格数：就近取整，宽高至少 1 格；换算中间态允许负数，最终落点由钳制链路收敛。 */
 export function pixelsToGridSteps(pixels: number, cellSize: number, minSteps = Number.NEGATIVE_INFINITY): number {
   if (!Number.isFinite(pixels)) return pixels
   const steps = Math.max(minSteps, Math.round(pixels / cellSize))
@@ -162,6 +168,8 @@ export function rescaleNodesToGrid<T extends GridLayoutNode>(
     const cols = pixelsToGridSteps(node.width ?? from.width, from.width, 1)
     const rows = pixelsToGridSteps(node.height ?? from.height, from.height, 1)
     // 磁盘节点可能没有 position（由 buildNodes 自动排布）：不能凭空塞 (0,0)。
+    // 这里是「换坐标单位」的中间态，绝不做钳制：老档负坐标必须由带备份的
+    // 一次性迁移整体平移处理，逐点 clamp 会把队形压到边界上。
     const nextPosition = node.position
       ? { x: col * to.width, y: row * to.height }
       : node.position

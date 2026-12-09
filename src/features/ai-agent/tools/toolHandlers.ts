@@ -11,7 +11,6 @@
 
 import type { CardSpecContent } from '../../documents/CardSpecDocument/cardSpecTypes'
 import type { AiIndexScope } from '@/core/ai-types'
-import type { KnowledgeNodeStyle } from '@/types/graph'
 import { buildRetrievalEnvelope } from '../model/contextBuilder'
 import type { AgentPatchOp, DocumentBlock } from '../patch/agentPatchTypes'
 import type { AgentDelegateResult, ToolHandler, ToolOutcome, ToolRuntime } from './toolTypes'
@@ -80,12 +79,11 @@ export function mapWriteToolToOp(toolId: string, args: Record<string, unknown>):
         blockIds: asStringList(args, 'blockIds'),
         blocks: asBlocks(args),
       }
-    case 'node.style': {
+    case 'node.template': {
+      // 【模板化改造 P3】只产「切换已有模板」的结构化 op，不再接受任何样式载荷。
       const nodeIds = asStringList(args, 'nodeIds')
       if (nodeIds.length === 0) throw new Error('缺少参数 nodeIds')
-      const patch = args.patch
-      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('缺少参数 patch')
-      return { op: 'node.style', nodeIds, patch: patch as Partial<KnowledgeNodeStyle> }
+      return { op: 'node.template', nodeIds, templateId: asString(args, 'templateId') }
     }
     case 'node.create': {
       const position = args.position
@@ -95,7 +93,7 @@ export function mapWriteToolToOp(toolId: string, args: Record<string, unknown>):
         op: 'node.create',
         roomPath: asString(args, 'roomPath'),
         title: asString(args, 'title'),
-        position: { x: Number(point.x) || 0, y: Number(point.y) || 0 },
+        position: { x: Math.max(0, Number(point.x) || 0), y: Math.max(0, Number(point.y) || 0) },
       }
       const parentId = asString(args, 'parentId', false)
       if (parentId) op.parentId = parentId
@@ -143,7 +141,7 @@ export function mapWriteToolToOp(toolId: string, args: Record<string, unknown>):
 
 const WRITE_TOOL_IDS = new Set([
   'document.draft', 'document.polish', 'document.outline',
-  'node.style', 'node.create', 'node.rename', 'node.link',
+  'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate',
 ])
 

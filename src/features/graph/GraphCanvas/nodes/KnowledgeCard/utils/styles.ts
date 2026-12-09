@@ -1,24 +1,32 @@
 import type { CSSProperties } from 'react'
 import type { KnowledgeNodeStyle } from '../../../../../../types'
+import { deriveNodeDecorationScale } from '../../../../../../domain/style/nodeDecorationScale'
 
+/**
+ * 徽章 / 文档图标尺寸一律由标题字号派生（nodeDecorationScale 唯一真源）：
+ * 改模板里的标题字号，徽章跟着长到合适尺寸，不再有独立的装饰尺寸配置。
+ * 第二参只供回归夹具注入不同字号下的派生尺寸，正常调用请省略。
+ */
 export function getKnowledgeCardStyles(
   nodeStyle: KnowledgeNodeStyle,
-  nodeBadgeSize: number
+  badgeSizeOverride?: number
 ) {
+  const scale = deriveNodeDecorationScale(nodeStyle.headerFontSize ?? 11)
+  const badgeSize = badgeSizeOverride ?? scale.badgeSize
   const borderRadius = `${nodeStyle.borderRadius}px`
-  const compactDocIconSize = Math.max(8, Math.round(nodeBadgeSize * 0.72))
+  const compactDocIconSize = Math.max(8, Math.round(badgeSize * 0.72))
   
   const badgeStyle: CSSProperties = {
-    minWidth: nodeBadgeSize,
-    height: nodeBadgeSize,
-    borderRadius: nodeBadgeSize / 2,
-    fontSize: Math.max(8, Math.round(nodeBadgeSize * 0.64)),
+    minWidth: badgeSize,
+    height: badgeSize,
+    borderRadius: badgeSize / 2,
+    fontSize: Math.max(8, Math.round(badgeSize * 0.64)),
     lineHeight: 1,
   }
   
   const docIconStyle: CSSProperties = {
     width: compactDocIconSize,
-    height: nodeBadgeSize,
+    height: badgeSize,
   }
   const docIconSvgStyle: CSSProperties = {
     width: compactDocIconSize,

@@ -85,11 +85,9 @@
     "src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/NodeDocumentPreview.tsx",
-    "src/features/graph/GraphCanvas/nodes/KnowledgeCard/QuickNodeToolbar.tsx",
     "src/features/graph/GraphPage/GraphPage.tsx",
     "src/features/graph/GraphPage/components/AgentPlaceholder.tsx",
     "src/features/graph/GraphPage/components/CanvasGridSettings.tsx",
-    "src/features/graph/GraphPage/components/CanvasNodeStyleSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx",
     "src/features/graph/GraphPage/components/CanvasViewSettings.tsx",
     "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx",
@@ -123,7 +121,6 @@
     "src/features/right-panel/components/DetailTab/ReferencePreviewPanel.tsx",
     "src/features/right-panel/components/StyleTab/EdgeRelationPanel.tsx",
     "src/features/right-panel/components/StyleTab/EdgeStylePanel.tsx",
-    "src/features/right-panel/components/StyleTab/NodeStylePanel.tsx",
     "src/features/right-panel/components/StyleTab/StyleControls.tsx",
     "src/features/right-panel/components/StyleTab/StylePreviews.tsx",
     "src/features/right-panel/components/StyleTab/StyleSection.tsx",
@@ -236,9 +233,6 @@
       "zIndex": 1,
       "shadow": 3,
       "fontSize": 1
-    },
-    "src/features/graph/GraphCanvas/nodes/KnowledgeCard/QuickNodeToolbar.tsx": {
-      "zIndex": 2
     },
     "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx": {
       "zIndex": 1

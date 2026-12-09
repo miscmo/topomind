@@ -47,7 +47,7 @@ export default memo(function RightPanelShell({ tabId, rightPanelTab, width, isAc
           </span>
           <div className={TM_UI.label}>样式设置已迁移到左栏「画布设置」</div>
           <p className={TM_UI.hint}>
-            节点卡片、连线样式与连线关系的全局默认值现在统一在画布页左栏配置，修改后对所有知识库生效。
+            节点外观统一由「节点样式模板」管理，连线样式与连线关系也在画布页左栏配置，修改后对所有知识库生效。
           </p>
           <button
             type="button"

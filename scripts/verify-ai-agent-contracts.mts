@@ -439,7 +439,7 @@ const makePatch = (ops: unknown[], baseRevision: unknown = { roomRev: 7 }) => ({
   schema: 'topomind.agent-patch', version: 1, taskId: 'task-001', baseRevision, ops,
 })
 const renameOp = { op: 'node.rename', nodeId: 'n1', title: '新标题' }
-const styleOp = { op: 'node.style', nodeIds: ['n1'], patch: { headerColor: 'token:accent' } }
+const templateOp = { op: 'node.template', nodeIds: ['n1'], templateId: 'preset-clean' }
 const legalSpec = {
   version: 1, title: '卡片', layout: 'stack',
   components: [{ id: 'c1', type: 'text', props: { text: '正文' } }],
@@ -489,12 +489,16 @@ check('三个破坏性 op 全部永不开放', () => {
 check('ops 超过 50 上限抛 ops_limit', () => {
   assert.equal(errorCode(() => normalizeAgentPatch(makePatch(Array.from({ length: 51 }, () => renameOp)))), 'ops_limit')
 })
-check('颜色拒绝任意 hex，token 引用放行', () => {
+check('node.template 只接受合法模板 id，拒绝样式载荷与非法 id', () => {
+  // 旧 node.style 的样式载荷已整体下线：缺 templateId 直接 schema_invalid。
   assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
-    { op: 'node.style', nodeIds: ['n1'], patch: { headerColor: '#ff0000' } },
-  ]))), 'color_invalid')
-  const ok = normalizeAgentPatch(makePatch([styleOp])) as { ops: Array<{ patch: Record<string, unknown> }> }
-  assert.equal(ok.ops[0].patch.headerColor, 'token:accent')
+    { op: 'node.template', nodeIds: ['n1'], patch: { headerFontWeight: 'bold' } },
+  ]))), 'schema_invalid')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'node.template', nodeIds: ['n1'], templateId: '../evil' },
+  ]))), 'id_invalid')
+  const ok = normalizeAgentPatch(makePatch([templateOp])) as { ops: Array<{ templateId: string }> }
+  assert.equal(ok.ops[0].templateId, 'preset-clean')
 })
 check('文档块数量 / 文本长度受限', () => {
   const blocks = Array.from({ length: 201 }, () => ({ type: 'paragraph', text: 'x' }))
@@ -535,7 +539,7 @@ const makeNodes = () => ([
     data: {
       label: '节点一', container: { type: 'cardspec' },
       linkedDocuments: [{ docId: 'doc-1' }], treeOrder: 2,
-      nodeStyle: { headerFontSize: 14 },
+      nodeStyle: { headerFontSize: 14 }, templateId: 'preset-clean',
     },
   },
   { id: 'n2', type: 'knowledgeCard', position: { x: 200, y: 20 }, data: { label: '节点二' } },
@@ -639,7 +643,7 @@ check('文档 / CardSpec 写入未抓到目标文档状态时降级阻断（不�
 })
 check('dryRun 零副作用：patch 与快照均未被修改', () => {
   const h = makeHarness()
-  const patch = normalizeAgentPatch(makePatch([renameOp, styleOp]))
+  const patch = normalizeAgentPatch(makePatch([renameOp, templateOp]))
   const snapshot = h.api.snapshot()
   const patchBefore = JSON.stringify(patch)
   const snapshotBefore = JSON.stringify(snapshot)
@@ -658,12 +662,12 @@ check('snapshotDigest 稳定且随内容变化', () => {
 })
 check('多 op 顺序累积到同一份 graphDelta', () => {
   const h = makeHarness()
-  const { plan } = runPlan(h, [renameOp, styleOp])
+  const { plan } = runPlan(h, [renameOp, templateOp])
   assert.equal(plan.readyCount, 2)
   const last = plan.items[1].graphDelta as { nodes: Array<Record<string, unknown>> }
-  const first = last.nodes.find((node) => node.id === 'n1') as { label: string; style: Record<string, unknown> }
+  const first = last.nodes.find((node) => node.id === 'n1') as { label: string; templateId: string }
   assert.equal(first.label, '新标题')
-  assert.equal(first.style.headerColor, 'token:accent')
+  assert.equal(first.templateId, 'preset-clean')
 })
 
 // ---------------------------------------------------------------------------
@@ -698,7 +702,7 @@ await checkAsync('正常提交：一次任务 = 一步 undo、一次 setNodes、
   assert.deepEqual(h.calls.log, ['ai.patch_commit'])
   assert.equal((h.state.nodes[0].data as Record<string, unknown>).label, '新标题')
 })
-await checkAsync('7 处白名单字段往返不丢（container / linkedDocuments / treeOrder / nodeStyle）', async () => {
+await checkAsync('白名单字段往返不丢（container / linkedDocuments / treeOrder / nodeStyle / templateId）', async () => {
   const h = makeHarness()
   const { patch, plan } = runPlan(h, [renameOp])
   await commitAgentPatch(patch, plan, [plan.items[0].opId], h.api)
@@ -707,6 +711,7 @@ await checkAsync('7 处白名单字段往返不丢（container / linkedDocuments
   assert.equal((data.linkedDocuments as Array<{ docId: string }>)[0].docId, 'doc-1')
   assert.equal(data.treeOrder, 2)
   assert.equal((data.nodeStyle as { headerFontSize: number }).headerFontSize, 14)
+  assert.equal(data.templateId, 'preset-clean')
 })
 await checkAsync('预览后快照变化（stale digest）直接拒绝且零写', async () => {
   const h = makeHarness()
@@ -741,15 +746,40 @@ await checkAsync('勾选被阻断的 op 直接拒绝且零写', async () => {
 })
 await checkAsync('部分勾选：只应用选中项，被跳过的变更不出现', async () => {
   const h = makeHarness()
-  const { patch, plan } = runPlan(h, [renameOp, styleOp])
+  const { patch, plan } = runPlan(h, [renameOp, templateOp])
   const result = await commitAgentPatch(patch, plan, [plan.items[1].opId], h.api) as {
     appliedOpIds: string[]; skippedOpIds: string[]
   }
-  assert.deepEqual(result.appliedOpIds, ['1:node.style'])
+  assert.deepEqual(result.appliedOpIds, ['1:node.template'])
   assert.deepEqual(result.skippedOpIds, ['0:node.rename'])
   const data = h.state.nodes[0].data as Record<string, unknown>
   assert.equal(data.label, '节点一')
-  assert.equal((data.nodeStyle as Record<string, unknown>).headerColor, 'token:accent')
+  assert.equal(data.templateId, 'preset-clean')
+})
+await checkAsync('node.template 提交后只写 templateId，不改任何散装外观', async () => {
+  const h = makeHarness()
+  const { patch, plan } = runPlan(h, [{ op: 'node.template', nodeIds: ['n1'], templateId: 'preset-blue' }])
+  assert.equal(plan.items[0].status, 'ready')
+  const result = await commitAgentPatch(patch, plan, [plan.items[0].opId], h.api) as { appliedOpIds: string[] }
+  assert.deepEqual(result.appliedOpIds, ['0:node.template'])
+  const data = h.state.nodes[0].data as Record<string, unknown>
+  assert.equal(data.templateId, 'preset-blue')
+  assert.equal((data.nodeStyle as { headerFontSize: number }).headerFontSize, 14)
+})
+check('注入 templateIds 时，node.template 只允许切换库里已有的模板', () => {
+  const h = makeHarness()
+  const patch = normalizeAgentPatch(makePatch([
+    { op: 'node.template', nodeIds: ['n1'], templateId: 'not-exist' },
+  ]))
+  const blockedPlan = dryRunAgentPatch(patch, h.api.snapshot(), {
+    now: 0, templateIds: ['preset-clean', 'preset-blue'],
+  }) as unknown as PlanLike
+  assert.equal(blockedPlan.items[0].status, 'blocked')
+  assert.equal(blockedPlan.items[0].blockedReason, 'target_not_found')
+  const readyPlan = dryRunAgentPatch(patch, h.api.snapshot(), {
+    now: 0, templateIds: ['preset-clean', 'not-exist'],
+  }) as unknown as PlanLike
+  assert.equal(readyPlan.items[0].status, 'ready')
 })
 await checkAsync('落盘失败不回滚内存事务，撤销栈仍可用', async () => {
   const h = makeHarness({ flushFails: true })
@@ -764,7 +794,7 @@ await checkAsync('落盘失败不回滚内存事务，撤销栈仍可用', async
 })
 await checkAsync('多 op 一次提交仍只产生一次事务与一步撤销', async () => {
   const h = makeHarness()
-  const { patch, plan } = runPlan(h, [renameOp, styleOp])
+  const { patch, plan } = runPlan(h, [renameOp, templateOp])
   const ids = plan.items.map((item) => item.opId)
   await commitAgentPatch(patch, plan, ids, h.api)
   assert.equal(h.calls.pause, 1)
@@ -1002,7 +1032,7 @@ check('写工具映射：9 类 op 全部结构化产出，不解析自由文本'
     ['document.draft', { documentId: 'd1', blocks: [{ type: 'paragraph', text: '正文' }] }, 'document.insert_blocks'],
     ['document.polish', { documentId: 'd1', blockIds: ['b1'], blocks: [{ type: 'paragraph', text: '改' }] }, 'document.replace_blocks'],
     ['document.outline', { documentId: 'd1', blocks: [{ type: 'heading', text: '大纲' }] }, 'document.insert_blocks'],
-    ['node.style', { nodeIds: ['n1'], patch: { headerColor: 'token:accent' } }, 'node.style'],
+    ['node.template', { nodeIds: ['n1'], templateId: 'preset-clean' }, 'node.template'],
     ['node.create', { roomPath: 'KB/A', title: '新节点', position: { x: 10, y: 20 } }, 'node.create'],
     ['node.rename', { nodeId: 'n1', title: '新标题' }, 'node.rename'],
     ['node.link', { roomPath: 'KB/A', source: 'n1', target: 'n2', relation: 'related' }, 'edge.create'],

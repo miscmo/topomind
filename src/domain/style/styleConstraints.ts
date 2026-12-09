@@ -7,8 +7,6 @@ export const NODE_STYLE_NUMBER_LIMITS: Record<keyof Pick<DefaultNodeStyle, 'head
   borderRadius: { min: 0, max: 32 },
 }
 
-export const NODE_BADGE_SIZE_LIMIT = { min: 8, max: 28 }
-
 /** 连线箭头长度（px）取值范围 */
 export const EDGE_ARROW_SIZE_LIMIT = { min: 6, max: 36, step: 1 }
 

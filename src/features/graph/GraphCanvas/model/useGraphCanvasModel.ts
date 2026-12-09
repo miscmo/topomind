@@ -28,10 +28,12 @@ import {
   normalizeZoomMode,
   rebaseViewportForMode,
 } from '../../../../domain/graph/zoomModes'
+import { resolveCanvasPanMode } from '../../../../domain/graph/canvasPan'
 import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
 import { publishCanvasZoom } from './canvasZoomRuntime'
+import { applyFixedViewport } from './canvasPanRuntime'
 
 export interface UseGraphCanvasModelProps {
   tabId: string
@@ -71,6 +73,9 @@ export function useGraphCanvasModel({
   // 放在模型层算，画布与 LOD / 重定基共用同一份值，不会出现两个房间键口径。
   const roomKey = roomPath || tabId
   const zoomMode = useGraphUiStore((s) => normalizeZoomMode(s.roomZoomModes[roomKey]))
+  // 画布平移模式按房间记忆（_config.json 的 roomCanvasPanModes），键与图型 / 缩放模式同源。
+  // 固定模式下视口由原生滚动条派生，绝不能回写自由画布那份落盘视口。
+  const panMode = useGraphUiStore((s) => resolveCanvasPanMode(s.roomCanvasPanModes, roomKey))
 
   // zoomLevel 不再是 React state：镜头每帧变化只写外部运行时通道，
   // 展示比例的小组件各自订阅，画布主体在整个手势期间零重渲染。
@@ -223,11 +228,8 @@ export function useGraphCanvasModel({
   const handlePaneClick = useCallback((event?: React.MouseEvent) => {
     onCloseContextMenu?.()
     
-    // Check if format painter is active, if so, exit format painter mode
+    // 连线格式刷是「点击即写」模式，点空白画布即退出（节点格式刷已下线）
     const uiStore = useGraphUiStore.getState()
-    if (uiStore.formatPainterStyle !== null) {
-      uiStore.setFormatPainterStyle(null)
-    }
     if (uiStore.edgeFormatPainterStyle !== null) {
       uiStore.setEdgeFormatPainterStyle(null)
     }
@@ -372,9 +374,11 @@ export function useGraphCanvasModel({
       Math.abs(viewport.x - storedViewport.x) > 0.5 ||
       Math.abs(viewport.y - storedViewport.y) > 0.5 ||
       Math.abs(viewport.zoom - storedViewport.zoom) > 0.001
-    if (viewportChanged) setStoredViewport(viewport)
+    // 固定左上角模式的 x/y 由 scrollLeft/Top 派生，不写回 _graph.json：
+    // 否则切回自由画布时那份自由视口就丢了（两种位置互不覆盖）。
+    if (panMode === 'free' && viewportChanged) setStoredViewport(viewport)
     finishViewportGesture()
-  }, [finishViewportGesture, setStoredViewport, storedViewport, updateZoomLevel])
+  }, [finishViewportGesture, panMode, setStoredViewport, storedViewport, updateZoomLevel])
 
   useShortcut(['Control+f', 'Meta+f'], (event) => {
     if (activeTabId !== tabId) return
@@ -389,9 +393,6 @@ export function useGraphCanvasModel({
   useShortcut(['Escape'], (_event) => {
     if (activeTabId !== tabId) return
     const uiStore = useGraphUiStore.getState()
-    if (uiStore.formatPainterStyle !== null) {
-      uiStore.setFormatPainterStyle(null)
-    }
     if (uiStore.edgeFormatPainterStyle !== null) {
       uiStore.setEdgeFormatPainterStyle(null)
     }
@@ -430,7 +431,7 @@ export function useGraphCanvasModel({
   // 【2026-12-07 Tab 不再劫持焦点导航】原来这里是 ['Enter', 'NumpadEnter', 'Tab']：
   // 选中任一节点后（xyflow nodesFocusable 会把焦点移进节点），Tab 被无条件
   // preventDefault 变成「右侧建兄弟节点」，画布内的键盘焦点导航被整个切断 ——
-  // 用户无法用 Tab 走到 QuickNodeToolbar / resize 控件 / 连线手柄，也无法用
+  // 用户无法用 Tab 走到连线工具栏 / resize 控件 / 连线手柄，也无法用
   // Shift+Tab 退回去。
   // 现在「右侧建兄弟节点」改到 Alt+Enter，Tab 交还给浏览器。
   // 选 Alt 的理由：Ctrl+Tab 已被右栏显隐占用、Shift+Tab 是反向焦点导航、
@@ -470,6 +471,9 @@ export function useGraphCanvasModel({
   }, { scope: 'canvas', preventDefault: false })
 
   useEffect(() => {
+    // 固定模式完全由 CanvasScrollFrame 接管镜头（滚动条 → viewport）；
+    // 这里只在切回自由画布时把上次那份自由视口恢复回去。
+    if (panMode === 'fixed') return
     const currentViewport = reactFlow.getViewport()
     const viewportChanged =
       Math.abs(currentViewport.x - renderViewport.x) > 0.5 ||
@@ -483,7 +487,7 @@ export function useGraphCanvasModel({
     })
 
     return () => cancelAnimationFrame(frame)
-  }, [reactFlow, renderViewport])
+  }, [reactFlow, renderViewport, panMode])
 
   const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
     // 右键菜单里全是新建 / 删除 / 样式 / 移动 / 关联等编辑项：只读时干脆不弹出，
@@ -510,7 +514,7 @@ export function useGraphCanvasModel({
   const handleEdgeDoubleClick = useCallback((event: React.MouseEvent, edge: Edge) => {
     if (isCanvasReadOnly(tabId)) return
     const ui = useGraphUiStore.getState()
-    if (ui.edgeFormatPainterStyle || ui.formatPainterStyle) return
+    if (ui.edgeFormatPainterStyle) return
     event.stopPropagation()
     onCloseContextMenu?.()
     // 与「新建连线必选关系」浮层互斥，避免两个菜单叠在一起。
@@ -623,7 +627,6 @@ export function useGraphCanvasModel({
     }
   }, [connectingSourceId, setConnectingTargetId])
 
-  const isFormatPainterActive = useGraphUiStore((s) => s.formatPainterStyle !== null)
   const isEdgeFormatPainterActive = useGraphUiStore((s) => s.edgeFormatPainterStyle !== null)
 
   const handleCanvasMouseEnter = useCallback((e: React.MouseEvent) => {
@@ -679,10 +682,17 @@ export function useGraphCanvasModel({
       height: node.height ?? 52
     }
     const zoom = reactFlow.getZoom()
-    reactFlow.setCenter(nodeRect.x + nodeRect.width / 2, nodeRect.y + nodeRect.height / 2, { zoom, duration: 300 })
-    // setCenter 的 300ms 镜头动画由 finishViewportGesture 的手势样本覆盖；
-    // 这里只量同步定位部分，并把动画时长如实记进上下文，不伪造耗时。
-    perfSpan.end({ zoom: Number(zoom.toFixed(3)), animationMs: 300 })
+    const center = {
+      x: nodeRect.x + nodeRect.width / 2,
+      y: nodeRect.y + nodeRect.height / 2,
+    }
+    // 固定模式统一走「合法 scroll offset → 投影 viewport」，无动画直达：
+    // 直接 setCenter 会绕过滚动条真源，写出滚动条到不了的非法偏移。
+    // 自由模式没有 applier，保留原来的 300ms 镜头动画。
+    const jumped = applyFixedViewport({ world: center, zoom })
+    if (!jumped) reactFlow.setCenter(center.x, center.y, { zoom, duration: 300 })
+    // 只量同步定位部分，动画时长如实记进上下文，不伪造耗时。
+    perfSpan.end({ zoom: Number(zoom.toFixed(3)), animationMs: jumped ? 0 : 300 })
   }, [graph, reactFlow, graphStoreApi])
 
   return {
@@ -698,7 +708,6 @@ export function useGraphCanvasModel({
       zoomMode,
       roomPath,
       selectedNodeId,
-      isFormatPainterActive,
       isEdgeFormatPainterActive,
       isShiftPressed,
       isMouseOverCanvas,

@@ -1,0 +1,419 @@
+/**
+ * 画布「自由画布 / 固定左上角」模式验证：纯函数 esbuild 真跑 + 配置白名单 + 源码接线契约。
+ *
+ * 跑法：npm run verify:canvas:pan
+ *
+ * 【2026-12-08】固定模式把 xyflow 的无限平面换成「内容边界 + 原生滚动条」：
+ *  - 滚动 0 位 = 包围盒左上角（含留白），负坐标节点不改盘也能看到；
+ * 【2026-12-09 改】滚动 0 位改为**恒等于世界原点 (0,0)**，与节点分布无关：
+ *  - 节点坐标全局钳制为非负，老房间负坐标在首次加载时带文件级备份整体平移归位；
+ *  - 内容只向右 / 下按节点最大边界 + 留白扩展，尺寸 = 世界尺寸 × zoom，与视口取 max；
+ *  - scrollLeft/Top 与 viewport.x/y 互为逆运算，程序化定位后滚动条自动跟上；
+ *  - 缩放锚点是视口左上角那个世界点，不是 xyflow 默认的朝光标缩放。
+ * 这些换算一旦在组件里各写一份就会静默错位，所以全部收在 canvasPan.ts 里真跑断言。
+ */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const readSrc = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+
+const { build } = await import('esbuild')
+const { fileURLToPath } = await import('node:url')
+
+async function loadBundled(relative: string): Promise<Record<string, any>> {
+  const bundled = await build({
+    entryPoints: [fileURLToPath(new URL(relative, import.meta.url))],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+    logLevel: 'silent',
+  })
+  return await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`) as Record<string, any>
+}
+
+const {
+  CANVAS_PAN_MODE_IDS, DEFAULT_CANVAS_PAN_MODE, CANVAS_PAN_MODE_LABELS,
+  CANVAS_PAN_MODE_HINTS, CANVAS_PAN_CONTENT_PADDING, CANVAS_ORIGIN,
+  normalizeCanvasPanMode, normalizeRoomCanvasPanModes, resolveCanvasPanMode,
+  computeScrollContentBounds, boundsAreEqual, scrollContentSizeForBounds,
+  maxScrollOffset, viewportForScrollOffset, scrollOffsetForViewport,
+  compensateScrollOffsetForBounds, zoomAtViewportTopLeft,
+  clampCanvasOriginPosition, clampCanvasPositionChanges,
+  computeCanvasMigrationOffset, applyCanvasMigrationOffset,
+  clampScrollOffset, clampFixedViewport,
+} = await loadBundled('../src/domain/graph/canvasPan.ts')
+
+const approx = (a: number, b: number, message = '', eps = 1e-6) =>
+  assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b} ${message}`)
+
+// ---- 1) 模式归一化：旧档缺省自由画布，房间之间不串味 ----
+assert.deepEqual([...CANVAS_PAN_MODE_IDS], ['free', 'fixed'])
+assert.equal(DEFAULT_CANVAS_PAN_MODE, 'free', '旧档/缺省必须是自由画布，老用户行为不变')
+assert.equal(CANVAS_PAN_MODE_LABELS.fixed, '固定左上角')
+assert.ok(CANVAS_PAN_MODE_HINTS.fixed.includes('滚动条'))
+for (const raw of ['free', 'bogus', undefined, null, 42, {}, 'FIXED']) {
+  assert.equal(normalizeCanvasPanMode(raw), 'free', `脏值 ${String(raw)} 必须收敛到 free`)
+}
+assert.equal(normalizeCanvasPanMode('fixed'), 'fixed')
+assert.deepEqual(normalizeRoomCanvasPanModes(null), {})
+assert.deepEqual(normalizeRoomCanvasPanModes([]), {})
+const roomModes = normalizeRoomCanvasPanModes({
+  '/kb/a': 'fixed', '/kb/b': 'free', '/kb/c': 'bogus', '': 'fixed',
+})
+assert.deepEqual(roomModes, { '/kb/a': 'fixed', '/kb/b': 'free', '/kb/c': 'free' })
+assert.deepEqual(normalizeRoomCanvasPanModes(roomModes), roomModes, '归一化必须幂等')
+assert.equal(resolveCanvasPanMode(roomModes, '/kb/a'), 'fixed')
+assert.equal(resolveCanvasPanMode(roomModes, '/kb/b'), 'free')
+assert.equal(resolveCanvasPanMode(roomModes, '/kb/unknown'), 'free')
+assert.equal(resolveCanvasPanMode(roomModes, ''), 'free')
+
+// ---- 2) 单向内容边界：左上角恒为世界原点，负坐标只按 0 兜底，右 / 下按最大边界扩展 ----
+const padding = 40
+const bounds = computeScrollContentBounds([
+  { position: { x: -200, y: -100 }, width: 100, height: 80 },
+  { position: { x: 500, y: 300 }, measured: { width: 200, height: 120 } },
+  { position: { x: NaN, y: 0 }, width: 10, height: 10 },
+  { position: { x: 0, y: 0 }, width: Infinity, height: 10 },
+], { padding, fallbackWidth: 120, fallbackHeight: 90 })
+assert.deepEqual(bounds, { minX: 0, minY: 0, maxX: 740, maxY: 460 },
+  'min 恒为 0；负坐标节点按贴边处理；右 / 下 = 最大右边界 + 留白')
+assert.equal(CANVAS_ORIGIN.x, 0)
+assert.equal(CANVAS_ORIGIN.y, 0)
+assert.ok(Object.isFrozen(CANVAS_ORIGIN), 'CANVAS_ORIGIN 只读，别在组件里另立常量')
+assert.equal(boundsAreEqual(bounds, { ...bounds }), true)
+assert.equal(boundsAreEqual(bounds, { ...bounds, maxX: 741 }), false)
+assert.equal(CANVAS_PAN_CONTENT_PADDING, 240, '缺省留白必须是稳定的单一常量')
+const empty = computeScrollContentBounds([], { padding: 0 })
+assert.deepEqual(empty, { minX: 0, minY: 0, maxX: 1600, maxY: 1200 }, '空房间也要有内容可滚')
+assert.deepEqual(computeScrollContentBounds(null), computeScrollContentBounds([]), 'null 与空数组等价')
+// 脏尺寸回落到格数兜底，不让 Infinity / NaN 撑坏边界
+const fallbackBounds = computeScrollContentBounds(
+  [{ position: { x: 0, y: 0 } }],
+  { padding: 0, fallbackWidth: 120, fallbackHeight: 90 },
+)
+assert.deepEqual(fallbackBounds, { minX: 0, minY: 0, maxX: 120, maxY: 90 })
+// 节点往右 / 下拖远 → 边界长大；往左 / 上被钳住 → 边界与 0 位都不动
+const expanded = computeScrollContentBounds(
+  [{ position: { x: 900, y: 600 }, width: 100, height: 80 }], { padding },
+)
+assert.ok(expanded.maxX > bounds.maxX && expanded.maxY > bounds.maxY, '右下必须可扩展')
+assert.deepEqual(computeScrollContentBounds(
+  [{ position: { x: -9999, y: -9999 }, width: 100, height: 80 }], { padding },
+), { minX: 0, minY: 0, maxX: 140, maxY: 120 }, '左上绝不被节点拖动改写')
+
+// ---- 2b) 全局左上边界钳制 + 老房间整体迁移 ----
+assert.deepEqual(clampCanvasOriginPosition({ x: -30, y: 20 }), { x: 0, y: 20 })
+assert.deepEqual(clampCanvasOriginPosition({ x: 120, y: 80 }), { x: 120, y: 80 })
+assert.deepEqual(clampCanvasOriginPosition({ x: NaN, y: undefined }), { x: 0, y: 0 }, '脏值保守归原点')
+assert.deepEqual(clampCanvasOriginPosition(null), { x: 0, y: 0 })
+const group = [
+  { type: 'position', position: { x: -100, y: -50 } },
+  { type: 'position', position: { x: 50, y: 100 } },
+  { type: 'select', position: { x: -999, y: -999 } },
+  { type: 'position', position: undefined },
+]
+clampCanvasPositionChanges(group)
+assert.deepEqual(group[0].position, { x: 0, y: 0 })
+assert.deepEqual(group[1].position, { x: 150, y: 150 }, '整组共用一个偏移，队形不能被压扁')
+assert.deepEqual(group[2].position, { x: -999, y: -999 }, '非 position change 不许被改写')
+assert.equal(group[3].position, undefined, 'drag end 帧没有 position，跳过')
+const noOverflow = [{ type: 'position', position: { x: 10, y: 20 } }]
+clampCanvasPositionChanges(noOverflow)
+assert.deepEqual(noOverflow[0].position, { x: 10, y: 20 }, '没越界就零改写')
+const legacyPoints = [{ x: -200, y: -100 }, { x: 500, y: 300 }, { x: NaN, y: 0 }]
+const migration = computeCanvasMigrationOffset(legacyPoints)
+assert.deepEqual(migration, { dx: 200, dy: 100 })
+const migratedPoints = legacyPoints.map((p) => applyCanvasMigrationOffset(p, migration))
+assert.deepEqual(computeCanvasMigrationOffset(migratedPoints), { dx: 0, dy: 0 }, '迁移必须天然幂等')
+assert.deepEqual(migratedPoints[0], { x: 0, y: 0 })
+assert.deepEqual(migratedPoints[1], { x: 700, y: 400 }, '相对位置保持不变')
+assert.deepEqual(computeCanvasMigrationOffset([{ x: 0, y: 0 }, { x: 90, y: 60 }]), { dx: 0, dy: 0 })
+assert.deepEqual(computeCanvasMigrationOffset([]), { dx: 0, dy: 0 })
+
+// ---- 3) 滚动尺寸：内容小于视口时无可滚距离，大于时按 zoom 投影 ----
+const viewport = { width: 1200, height: 800 }
+const small = { minX: 0, minY: 0, maxX: 400, maxY: 300 }
+assert.deepEqual(scrollContentSizeForBounds(small, 1, viewport), viewport)
+assert.deepEqual(maxScrollOffset(small, 1, viewport), { left: 0, top: 0 })
+const big = { minX: 0, minY: 0, maxX: 2000, maxY: 1280 }
+assert.deepEqual(scrollContentSizeForBounds(big, 1, viewport), { width: 2000, height: 1280 })
+assert.deepEqual(maxScrollOffset(big, 1, viewport), { left: 800, top: 480 })
+assert.deepEqual(scrollContentSizeForBounds(big, 0.5, viewport), viewport, '50% 时整张内容装进视口')
+assert.deepEqual(scrollContentSizeForBounds(big, 2, viewport), { width: 4000, height: 2560 })
+
+// ---- 4) scroll ↔ viewport 互逆；滚动 0 位恒等于世界原点 (0,0) ----
+const zero = viewportForScrollOffset(big, 1, { left: 0, top: 0 })
+assert.deepEqual(zero, { x: 0, y: 0, zoom: 1 }, 'min 恒为 0 ⇒ viewport 0 位就是世界原点')
+assert.deepEqual(scrollOffsetForViewport(big, zero), { left: 0, top: 0 })
+for (const offset of [{ left: 0, top: 0 }, { left: 137.5, top: 42 }, { left: 800, top: 480 }]) {
+  for (const zoom of [0.3, 1, 1.65, 2]) {
+    const vp = viewportForScrollOffset(big, zoom, offset)
+    const back = scrollOffsetForViewport(big, vp)
+    approx(back.left, offset.left)
+    approx(back.top, offset.top)
+  }
+}
+assert.deepEqual(scrollOffsetForViewport(big, { x: 500, y: 500, zoom: 1 }), { left: 0, top: 0 },
+  '视口不可能滚到世界原点左侧之外')
+
+// ---- 5) 左上角锚定缩放：屏幕左上角那个世界点保持不变 ----
+for (const fromZoom of [0.5, 1, 1.4]) {
+  for (const toZoom of [0.3, 1, 2]) {
+    const offset = { left: 320, top: 180 }
+    const worldLeftBefore = big.minX + offset.left / fromZoom
+    const worldTopBefore = big.minY + offset.top / fromZoom
+    const next = zoomAtViewportTopLeft(big, fromZoom, toZoom, offset)
+    approx(worldLeftBefore * toZoom + next.viewport.x, 0, '缩放后世界点仍在屏幕 x=0')
+    approx(worldTopBefore * toZoom + next.viewport.y, 0, '缩放后世界点仍在屏幕 y=0')
+    const back = scrollOffsetForViewport(big, next.viewport)
+    approx(back.left, next.offset.left, '反向同步必须得出同一个滚动位置')
+    approx(back.top, next.offset.top)
+    approx(next.offset.left, (worldLeftBefore - big.minX) * toZoom)
+  }
+}
+// 滚动 0 位缩放：视口左上角内容点不动 ⇒ 滚动位置仍是 0
+const zeroZoom = zoomAtViewportTopLeft(big, 1, 2, { left: 0, top: 0 })
+assert.deepEqual(zeroZoom.offset, { left: 0, top: 0 })
+assert.deepEqual(zeroZoom.viewport, { x: 0, y: 0, zoom: 2 }, '0 位缩放后 viewport 仍是世界原点')
+
+// ---- 6) 左上定死后：右下扩展不改滚动位置，补偿链路退化为恒等 ----
+const grownRightDown = { ...big, maxX: big.maxX + 100, maxY: big.maxY + 50 }
+assert.deepEqual(compensateScrollOffsetForBounds(big, grownRightDown, 1, { left: 300, top: 200 }),
+  { left: 300, top: 200 }, '节点往右下拖远 / 缩小，滚动位置绝不能跳')
+assert.deepEqual(compensateScrollOffsetForBounds(big, big, 2, { left: 10, top: 10 }), { left: 10, top: 10 })
+// 函数本身的历史能力保留（将来若重新引入动态锚点仍可用），但真实链路的 min 恒为 0。
+const grown = { ...big, minX: big.minX - 100, minY: big.minY - 50 }
+assert.deepEqual(compensateScrollOffsetForBounds(big, grown, 1, { left: 300, top: 200 }), { left: 400, top: 250 })
+assert.deepEqual(compensateScrollOffsetForBounds(big, grown, 2, { left: 0, top: 0 }), { left: 200, top: 100 })
+
+// ---- 7) 配置白名单：漏列任何一环都会「切了但刷新又变回去」 ----
+const [typesSrc, normalizeSrc, serviceSrc, configSrc, uiStoreSrc, viewSrc] = await Promise.all([
+  readSrc('src/core/storage/types.ts'),
+  readSrc('src/core/storage/normalizeConfig.ts'),
+  readSrc('src/core/storage/service.ts'),
+  readSrc('src/application/config/configService.ts'),
+  readSrc('src/stores/graphUiStore.ts'),
+  readSrc('src/features/graph/GraphPage/components/CanvasViewSettings.tsx'),
+])
+assert.ok(typesSrc.includes('roomCanvasPanModes?: Record<string, CanvasPanMode>'), 'VaultConfig 必须声明字段')
+assert.ok(normalizeSrc.includes('roomCanvasPanModes: normalizeRoomCanvasPanModes(c.roomCanvasPanModes)'),
+  'normalizeConfig 必须显式重建字段（字段白名单铁律）')
+assert.ok(serviceSrc.includes('if (config.roomCanvasPanModes !== undefined)')
+  && serviceSrc.includes('nextConfig.roomCanvasPanModes = config.roomCanvasPanModes'),
+  'writeConfig 必须显式透传字段')
+assert.ok(configSrc.includes('setRoomCanvasPanModes(normalizeRoomCanvasPanModes(config.roomCanvasPanModes))'),
+  '启动时必须 hydrate 房间模式')
+assert.ok(uiStoreSrc.includes('roomCanvasPanModes: {}')
+  && uiStoreSrc.includes('normalizeRoomCanvasPanModes(roomCanvasPanModes)'), 'store 初始值 + setter 归一化')
+assert.ok(viewSrc.includes('data-tm-canvas-pan-mode-fixed')
+  && viewSrc.includes('data-tm-canvas-pan-mode-free')
+  && viewSrc.includes('storage.writeConfig({ roomCanvasPanModes: map })'),
+  '左栏「视图」分区必须有双态开关且真写盘')
+
+// ---- 8) 源码接线契约：手势 / 滚动 / 视口回落 / 控件 ----
+const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, verifyAllSrc,
+  runtimeSrc, returnSrc, bannerSrc, cardModelSrc] = await Promise.all([
+  readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx'),
+  readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
+  readSrc('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx'),
+  readSrc('src/features/graph/GraphCanvas/components/FixedCanvasZoomControl.tsx'),
+  readSrc('src/features/graph/GraphCanvas/components/CanvasZoomBridge.tsx'),
+  readSrc('src/styles/controls.css'),
+  readSrc('src/shared/ui/controlStyles.ts'),
+  readSrc('scripts/verify-all.mjs'),
+  readSrc('src/features/graph/GraphCanvas/model/canvasPanRuntime.ts'),
+  readSrc('src/features/graph/GraphCanvas/components/ViewportReturnButton.tsx'),
+  readSrc('src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx'),
+  readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts'),
+])
+assert.ok(canvasSrc.includes('data-tm-canvas-pan-mode={panMode}'), '画布根容器必须暴露模式语义属性')
+assert.ok(canvasSrc.includes('<CanvasScrollFrame')
+  && canvasSrc.includes('enabled={fixedPan}')
+  && canvasSrc.includes('bounds={contentBounds}')
+  && canvasSrc.includes('grid={grid}')
+  && canvasSrc.includes('rulersVisible={rulersVisible}'),
+  '外壳必须按模式条件挂载，且格子尺寸 / 标头开关与画布同源')
+assert.ok(canvasSrc.includes('panOnDrag={fixedPan ? false : PAN_ON_DRAG}')
+  && canvasSrc.includes("panActivationKeyCode={fixedPan ? null : 'Space'}"), '固定模式必须禁左键/中键/空格拖拽')
+assert.ok(canvasSrc.includes('zoomOnScroll={!fixedPan}') && canvasSrc.includes('preventScrolling={!fixedPan}'),
+  '固定模式普通滚轮必须放行给原生滚动容器')
+assert.ok(canvasSrc.includes('if (fixedPan) return'), '固定模式必须跳过自由画布的滚轮缩放阻尼')
+assert.ok(canvasSrc.includes('{!fixedPan && <CanvasZoomIndicator />}'), '固定模式不渲染瞬时读数')
+assert.ok(modelSrc.includes("if (panMode === 'free' && viewportChanged) setStoredViewport(viewport)"),
+  '固定模式的 x/y 绝不能覆盖自由画布那份落盘视口')
+assert.ok(modelSrc.includes("if (panMode === 'fixed') return"),
+  '固定模式镜头完全交给滚动外壳；切回自由模式才恢复旧视口')
+assert.ok(frameSrc.includes('return <>{children}</>'), '自由模式必须是纯 Fragment（零额外 DOM）')
+assert.ok(frameSrc.includes('store.subscribe(') && frameSrc.includes('syncFromTransform(')
+  && frameSrc.includes('onScroll={syncFromScroll}')
+  && frameSrc.includes('viewportForScrollOffset(')
+  && frameSrc.includes('clampFixedViewport('),
+  'scroll ↔ transform 必须双向同步，且 transform 侧必须经 clampFixedViewport 投影（不再直用有损的 scrollOffsetForViewport）')
+assert.ok(frameSrc.includes("host.addEventListener('wheel', onWheel, { capture: true, passive: false })"),
+  'Ctrl/⌘+滚轮必须在非 passive 捕获阶段拦下，否则浏览器会缩放整页')
+assert.ok(frameSrc.includes('registerCanvasZoomApplier('), '左下角控件与 GUI 桥必须共用同一缩放入口')
+assert.ok(controlSrc.includes('data-tm-canvas-zoom-control')
+  && controlSrc.includes('data-tm-canvas-zoom-slider')
+  && controlSrc.includes('data-tm-canvas-zoom-reset'), '常驻控件必须有稳定语义选择器')
+assert.ok(controlSrc.includes('nodrag nowheel nopan'), '控件必须让 xyflow 手势层放行')
+// 【2026-12-09】左下角比例尺改为「默认只显示比例、悬停才出拖动条」：
+// 三态（hover / 键盘焦点 / 拖动）合成唯一展开态，工具区 DOM 常驻但视觉折叠。
+assert.ok(controlSrc.includes("data-tm-canvas-zoom-control-expanded={expanded ? 'true' : 'false'}")
+  && controlSrc.includes('const expanded = hovered || focused || dragging')
+  && controlSrc.includes('data-tm-canvas-zoom-actions')
+  && controlSrc.includes('onPointerEnter=') && controlSrc.includes('onPointerLeave=')
+  && controlSrc.includes('setDragging(true)') && controlSrc.includes('pointerFocus'),
+  '展开态必须由 hover / 键盘焦点 / 拖动合成，并暴露语义属性供回归直读')
+assert.match(cssSrc, /\.tm-canvas-zoom-actions\s*\{[^}]*max-width:\s*0/,
+  '工具区默认零宽，拖动条不能常显')
+assert.match(cssSrc, /\.tm-canvas-zoom-actions\s*\{[^}]*visibility:\s*hidden/,
+  '工具区默认不可见 / 不拦画布手势')
+assert.match(cssSrc,
+  /\.tm-canvas-zoom-control\[data-tm-canvas-zoom-control-expanded="true"\]\s*\.tm-canvas-zoom-actions\s*\{[^}]*visibility:\s*visible/,
+  '只有展开态才放行工具区')
+assert.match(cssSrc, /\.tm-canvas-zoom-control\s*\{[^}]*border:\s*1px solid transparent/,
+  '默认态必须无边框（沉浸式：只留一行比例读数）')
+assert.ok(bridgeSrc.includes("panMode === 'fixed' && applyCanvasZoomPercent(percent)"),
+  '固定模式的 GUI 缩放桥必须走左上角锚定，不能回落 zoomTo')
+
+// 新增 .tm-* 类必须 controls.css + controlStyles.ts 两边同步（verify:design 也会查，这里再钉一次）
+for (const cls of [
+  'tm-canvas-scroll-host', 'tm-canvas-scroll-spacer', 'tm-canvas-scroll-sticky',
+  'tm-canvas-zoom-control', 'tm-canvas-zoom-actions', 'tm-canvas-zoom-btn',
+  'tm-canvas-zoom-slider', 'tm-canvas-zoom-value',
+  'tm-canvas-ruler-content', 'tm-canvas-ruler-corner', 'tm-canvas-ruler-column',
+  'tm-canvas-ruler-row', 'tm-canvas-ruler-band',
+]) {
+  assert.ok(cssSrc.includes(`.${cls}`), `controls.css 缺少 .${cls}`)
+  assert.ok(tokensSrc.includes(`'${cls}'`), `controlStyles.ts 缺少 ${cls}`)
+}
+assert.ok(cssSrc.includes('.tm-canvas-scroll-host') && cssSrc.includes('overflow: scroll'),
+  '滚动条必须是真原生且常驻（overflow: scroll）')
+assert.ok(cssSrc.includes('right: var(--tm-right-panel-width, 0px)'),
+  '滚动条必须避开右栏浮层，否则展开右栏就拖不到')
+assert.ok(cssSrc.includes('position: sticky'), 'ReactFlow 必须住在 sticky 层里保持视口尺寸')
+assert.ok(verifyAllSrc.includes('verify:canvas:pan'), '新门禁必须接入 npm run verify 全量链')
+
+// ---- 8b) 第四轮：viewport 合法域守卫 + 程序化定位统一入口 ----
+for (const prop of [
+  'autoPanOnNodeDrag', 'autoPanOnConnect', 'autoPanOnNodeFocus', 'autoPanOnSelection', 'zoomOnPinch',
+]) {
+  assert.ok(canvasSrc.includes(`${prop}={!fixedPan}`), `固定模式必须关闭 ${prop}（它会绕过滚动条真源直接写 transform）`)
+}
+assert.ok(frameSrc.includes('clampFixedViewport(') && frameSrc.includes('scheduleLegalViewport(')
+  && frameSrc.includes('applyLegalViewport('),
+  '任何 transform 写入都必须投影到合法域，越界要回写')
+assert.ok(frameSrc.includes('clampScrollOffset('), '滚动位置必须双向钳制（含倍率变化后的上界收缩）')
+assert.ok(frameSrc.includes('registerFixedViewportApplier(') && runtimeSrc.includes('applyFixedViewport('),
+  '程序化定位必须有单一 applier 入口')
+assert.ok(modelSrc.includes('applyFixedViewport(') && cardModelSrc.includes('applyFixedViewport('),
+  '搜索定位 / 同名节点跳转都必须走统一入口')
+assert.ok(returnSrc.includes('applyFixedViewport(') && bridgeSrc.includes('applyFixedViewport(')
+  && bannerSrc.includes('applyCanvasZoomPercent(100)'),
+  '返回视野 / GUI 复位 / 恢复 100% 也必须走统一入口')
+assert.ok(modelSrc.includes('animationMs: jumped ? 0 : 300'),
+  '固定模式定位无动画直达；自由模式保留 300ms 镜头动画')
+
+// ---- 9) 世界原点硬边界：所有 position 写入口 + 带备份的一次性迁移链路 ----
+const [gridSrc, nodeChangeSrc, roomLoaderSrc, loaderSrc, gridOpsSrc,
+  patchNormSrc, patchDrySrc, patchCommitSrc, toolSrc,
+  mainSrc, fileServiceSrc, preloadSrc, fsbSrc, storageTypesSrc, storageFileSrc, storageServiceSrc] = await Promise.all([
+  readSrc('src/domain/graph/canvasGrid.ts'),
+  readSrc('src/hooks/useGraph/nodeChangeOperations.ts'),
+  readSrc('src/hooks/useGraph/roomLoader.ts'),
+  readSrc('src/hooks/useGraph/useGraphRoomLoader.ts'),
+  readSrc('src/hooks/useGraph/gridOperations.ts'),
+  readSrc('src/features/ai-agent/patch/normalizeAgentPatch.ts'),
+  readSrc('src/features/ai-agent/patch/dryRunAgentPatch.ts'),
+  readSrc('src/features/ai-agent/patch/commitAgentPatch.ts'),
+  readSrc('src/features/ai-agent/tools/toolHandlers.ts'),
+  readSrc('electron/main.js'),
+  readSrc('electron/file-service.js'),
+  readSrc('electron/preload.js'),
+  readSrc('src/core/fs-backend.ts'),
+  readSrc('src/core/storage/types.ts'),
+  readSrc('src/core/storage/file.ts'),
+  readSrc('src/core/storage/service.ts'),
+])
+assert.ok(gridSrc.includes('clampCanvasPositionChanges(')
+  && gridSrc.includes('Math.max(0, position.x)'),
+  '手动拖拽整组钳制 + 位置吸附必须都在 canvasGrid 里')
+assert.ok(!gridSrc.includes('clampCanvasOriginPosition({ x: col'),
+  '改格子换算的中间态禁止逐点钳制：会把队形压扁且绕过备份')
+assert.ok(roomLoaderSrc.includes('rescaleNodesToGrid(entries.map('),
+  '惰性对齐只做单位换算，绝不顺带做无备份迁移')
+assert.ok(nodeChangeSrc.includes('clampCanvasOriginPosition(cp)'), '落盘层必须留最后一道钳制闸')
+assert.ok(gridOpsSrc.includes('computeCanvasMigrationOffset('), '改格子出口必须整组收敛到第一象限')
+assert.ok(patchNormSrc.includes('Math.max(0, x)') && patchNormSrc.includes('Math.max(0, y)'),
+  'AI patch 的 position 必须钳制而不是静默写负值')
+assert.ok(patchDrySrc.includes('atOrigin') && patchDrySrc.includes('clampCanvasOriginPosition(op.position)'),
+  'AI 布局 / 新建的预览位置必须等于 commit 落点')
+assert.ok(patchCommitSrc.includes('clampCanvasOriginPosition({'), 'AI 自动排布容器也要钳制')
+assert.ok(toolSrc.includes('Math.max(0, Number(point.x)'), 'AI 工具入口同样钳制')
+assert.ok(loaderSrc.includes('computeCanvasMigrationOffset(baseNodes.map(')
+  && loaderSrc.includes('storage.backupRoomGraph(dirPath)')
+  && loaderSrc.includes('originMigrated'),
+  '房间加载时必须先算迁移量、备份成功才置 originMigrated')
+assert.ok(loaderSrc.includes('level: \'error\'') && loaderSrc.includes('画布坐标归位已中止'),
+  '备份失败必须给用户可见提示并中止迁移')
+assert.ok(loaderSrc.includes('applyCanvasMigrationOffset(node.position, migrationOffset)'),
+  '迁移必须整房间共用一个偏移，不能逐个 clamp')
+assert.ok(loaderSrc.includes('migrationOffset.dx * loadedViewport.zoom'),
+  '迁移后必须补偿 viewport.pan，自由画布画面不跳')
+assert.ok(loaderSrc.includes('loaded.gridAligned || originMigrated'), '迁移后必须走正规保存链路落盘')
+assert.ok(mainSrc.includes("ipcMain.handle('fs:backupRoomGraph'")
+  && preloadSrc.includes("'fs:backupRoomGraph'")
+  && fileServiceSrc.includes('backupRoomGraph: function(rootDir, roomPath)')
+  && fileServiceSrc.includes("'_graph.json'")
+  && fileServiceSrc.includes("'_backup.json'"),
+  '备份必须是主进程文件级复制（索引 + 分片 + 清单），且 IPC 白名单放通')
+assert.ok(fsbSrc.includes('backupRoomGraph:') && storageTypesSrc.includes('backupRoomGraph:')
+  && storageFileSrc.includes('backupRoomGraph: async') && storageServiceSrc.includes('Store.backupRoomGraph'),
+  '备份链路必须贯穿 fs-backend → StorageBackend → file → store，缺一环就会静默失败')
+
+// ---- 10) 第四轮：fixed 视口合法域（autoPan / 程序化定位越界的收口）----
+const legalBounds = { minX: 0, minY: 0, maxX: 3000, maxY: 2200 }
+const legalSize = { width: 1200, height: 800 }
+const legalMax = maxScrollOffset(legalBounds, 1, legalSize)
+assert.deepEqual(legalMax, { left: 1800, top: 1400 })
+assert.deepEqual(clampScrollOffset({ left: -120, top: NaN }, legalMax), { left: 0, top: 0 },
+  '负偏移 / 脏值保守归 0')
+assert.deepEqual(clampScrollOffset({ left: 9999, top: 700 }, legalMax), { left: 1800, top: 700 },
+  '超过上界必须截断，而不是让 transform 越过滚动条')
+assert.deepEqual(clampScrollOffset({ left: 100, top: 100 }, { left: 0, top: 0 }), { left: 0, top: 0 },
+  '内容比视口小时没有任何可滚距离')
+
+// 左上越界：autoPan 写出的正偏移必须被投影回 0，不能累积成滚动条到不了的幽灵区域
+const positive = clampFixedViewport(legalBounds, { x: 600, y: 120, zoom: 1 }, legalSize)
+assert.deepEqual(positive.offset, { left: 0, top: 0 })
+assert.deepEqual(positive.viewport, { x: 0, y: 0, zoom: 1 })
+assert.deepEqual(positive.max, legalMax)
+
+// 右下越界：截到滚动上界，绝不允许 viewport.x < -max
+const negative = clampFixedViewport(legalBounds, { x: -2500, y: -900, zoom: 1 }, legalSize)
+assert.deepEqual(negative.offset, { left: 1800, top: 900 })
+assert.deepEqual(negative.viewport, { x: -1800, y: -900, zoom: 1 })
+assert.deepEqual(scrollOffsetForViewport(legalBounds, negative.viewport), negative.offset,
+  '收敛结果必须与 scroll 投影互为逆运算')
+
+// 幂等：把收敛结果再喂一次必须完全不变，守卫不会自己触发回写死循环
+const again = clampFixedViewport(legalBounds, negative.viewport, legalSize)
+assert.deepEqual(again.viewport, negative.viewport)
+assert.deepEqual(again.offset, negative.offset)
+
+// 倍率变化导致上界收缩：旧的滚动位置不能留在新上界之外
+const half = clampFixedViewport(legalBounds, { x: -1600, y: 0, zoom: 0.5 }, legalSize)
+assert.deepEqual(half.offset, { left: 300, top: 0 })
+assert.deepEqual(half.viewport, { x: -300, y: 0, zoom: 0.5 })
+
+// 标头让位量必须参与上界：不传会少算 44 / 26，最右最下留白被裁
+const withRuler = clampFixedViewport(legalBounds, { x: -9999, y: -9999, zoom: 1 },
+  legalSize, { width: 44, height: 26 })
+assert.deepEqual(withRuler.offset, { left: 1844, top: 1426 })
+assert.deepEqual(withRuler.viewport, { x: -1844, y: -1426, zoom: 1 })
+
+const dirty = clampFixedViewport(legalBounds, { x: NaN, y: -Infinity, zoom: 0 }, legalSize)
+assert.deepEqual(dirty.viewport, { x: 0, y: 0, zoom: 1 }, '脏 viewport 保守收敛到世界原点')
+
+console.log('Canvas pan mode (fixed world origin + viewport clamp guard + migration) verified')

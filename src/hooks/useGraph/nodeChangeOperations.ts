@@ -8,6 +8,7 @@ import {
 } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
 import { computeIncrementalNodes } from '../../domain/graph/incrementalNodes'
+import { clampCanvasOriginPosition } from '../../domain/graph/canvasPan'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import {
   PERFORMANCE_METRICS,
@@ -138,8 +139,11 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     const result = computeIncrementalNodes(store.nodes, changesById, (node, change) => {
       const cp = change.position
       if (!cp) return { changed: false, node }
-      if (node.position.x === cp.x && node.position.y === cp.y) return { changed: false, node }
-      return { changed: true, node: { ...node, position: cp } }
+      // 落盘层最后一道闸：整组钳制已在 applyCanvasGridSnap 做过，这里把
+      // 任何绕过手势链路的程序化 position change 也收敛到第一象限。
+      const nextPosition = clampCanvasOriginPosition(cp)
+      if (node.position.x === nextPosition.x && node.position.y === nextPosition.y) return { changed: false, node }
+      return { changed: true, node: { ...node, position: nextPosition } }
     }, graphNodeIndexCache)
 
     const isDragging = changes.some((change) => change.dragging === true)

@@ -2,7 +2,7 @@ import type { DefaultEdgeStyle, DefaultEditorStyle, DefaultNodeSize, DefaultNode
 import { DEFAULT_CANVAS_GRID_SIZE } from '../graph/canvasGrid.ts'
 import { STYLE_CONFIG_DEFAULTS } from './styleDefaults.ts'
 import { CURVE_MODE_DEFAULT_CONTROL, normalizeCurveControl } from '../graph/edgeCurve.ts'
-import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, EDITOR_STYLE_NUMBER_LIMITS, NODE_BADGE_SIZE_LIMIT, NODE_STYLE_NUMBER_LIMITS, clampNumber, finiteNumber } from './styleConstraints.ts'
+import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, EDITOR_STYLE_NUMBER_LIMITS, NODE_STYLE_NUMBER_LIMITS, clampNumber, finiteNumber } from './styleConstraints.ts'
 
 const PAPER_BACKGROUND_VALUES: EditorPaperBackground[] = ['plain', 'ruled', 'dot-grid', 'grid', 'kraft', 'manuscript']
 
@@ -102,10 +102,6 @@ export function normalizeDefaultEditorStyle(raw: unknown): DefaultEditorStyle {
   }
 }
 
-export function normalizeNodeBadgeSize(raw: unknown): number {
-  return clampNumber(finiteNumber(raw, STYLE_CONFIG_DEFAULTS.nodeBadgeSize), NODE_BADGE_SIZE_LIMIT.min, NODE_BADGE_SIZE_LIMIT.max)
-}
-
 export function normalizeStyleConfig(raw: unknown): StyleConfigDefaults & { edgeDefaultsVersion: 2 } {
   const config = asRecord(raw)
   const edgeDefaultsVersion = config.edgeDefaultsVersion === 2 ? 2 : undefined
@@ -115,6 +111,5 @@ export function normalizeStyleConfig(raw: unknown): StyleConfigDefaults & { edge
     defaultNodeStyle: normalizeDefaultNodeStyle(config.defaultNodeStyle),
     defaultNodeSize: normalizeDefaultNodeSize(config.defaultNodeSize),
     defaultEditorStyle: normalizeDefaultEditorStyle(config.defaultEditorStyle),
-    nodeBadgeSize: normalizeNodeBadgeSize(config.nodeBadgeSize),
   }
 }

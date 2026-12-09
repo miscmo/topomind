@@ -8,7 +8,7 @@
  */
 import { createContext, useContext, useMemo, type Context } from 'react'
 import { useGraph } from '../hooks/useGraph'
-import type { KnowledgeNodeData, NodeStylePatch, EdgeRelation, EdgeWeight, EdgeStylePatch } from '../types'
+import type { KnowledgeNodeData, EdgeRelation, EdgeWeight, EdgeStylePatch } from '../types'
 import type { EdgeAnchorPatch } from '../domain/graph/edgeAnchors'
 import type { CanvasGridSize } from '../domain/graph/canvasGrid'
 import type { Node, Edge, NodeChange, EdgeChange, Connection, FinalConnectionState } from '@xyflow/react'
@@ -42,10 +42,8 @@ export interface GraphContextValue {
   /** 多选批量删除：返回真正进回收站的 id 列表（部分失败时少于入参） */
   deleteChildNodes: (nodeIds: readonly string[]) => Promise<string[]>
   renameNode: (nodeId: string, newName: string) => Promise<boolean>
-  updateNodeStyle: (nodeId: string, style: NodeStylePatch) => Promise<void>
-  /** headerColor 传 null = 清除自定义字体颜色、恢复默认 */
-  updateNodesStyle: (nodeIds: string[], style: NodeStylePatch) => Promise<void>
-  clearNodesStyle: (nodeIds: string[]) => Promise<void>
+  /** 节点外观由全局模板统一管理；这里只切 templateId + 节点级排版（显示标题、横竖向） */
+  applyNodeTemplate: (nodeIds: string[], patch: { templateId?: string; showNodeTitle?: boolean; titleLayout?: 'horizontal' | 'vertical' }) => Promise<void>
   /** 调整当前房间的格子尺寸：按格数不变重算全部节点并即时落盘，其它房间不动 */
   updateRoomGridSize: (patch: Partial<CanvasGridSize>) => Promise<void>
   updateNodeEmojis: (nodeId: string, emojis: string[] | undefined) => Promise<void>
@@ -103,9 +101,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     deleteChildNode: graph.deleteChildNode,
     deleteChildNodes: graph.deleteChildNodes,
     renameNode: graph.renameNode,
-    updateNodeStyle: graph.updateNodeStyle,
-    updateNodesStyle: graph.updateNodesStyle,
-    clearNodesStyle: graph.clearNodesStyle,
+    applyNodeTemplate: graph.applyNodeTemplate,
     updateRoomGridSize: graph.updateRoomGridSize,
     updateNodeEmojis: graph.updateNodeEmojis,
     setNodeBodyDocumentId: graph.setNodeBodyDocumentId,

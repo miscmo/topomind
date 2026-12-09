@@ -2508,6 +2508,46 @@ const fileService = {
     },
 
     /**
+     * @description 画布原点迁移前的文件级备份（只复制 _graph.json 与 _graph/ 分片，
+     *   不碰 _docs 等大文件）。备份目录已存在时追加序号，绝不覆盖既有备份。
+     *   返回备份目录绝对路径；找不到索引文件直接抛错，让调用方中止迁移。
+     */
+    backupRoomGraph: function(rootDir, roomPath) {
+      rootDir = _fs_requireValidWorkDir(rootDir);
+      var srcDir = _fs_resolveKbsPath(rootDir, roomPath);
+      var graphFile = _fs_graphFilePath(srcDir);
+      if (!nodeFs.existsSync(graphFile)) {
+        throw new Error('备份失败：找不到 _graph.json: ' + roomPath);
+      }
+      var stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      var safeName = String(roomPath || 'room').replace(/[\\/:*?"<>|]/g, '_');
+      var parent = nodePath.join(rootDir, '.topomind', 'canvas-origin-backups');
+      var backupRoot = nodePath.join(parent, stamp + '-' + safeName);
+      var seq = 0;
+      while (nodeFs.existsSync(backupRoot)) {
+        seq += 1;
+        backupRoot = nodePath.join(parent, stamp + '-' + safeName + '-' + seq);
+      }
+      _fs_ensureDir(backupRoot);
+      nodeFs.copyFileSync(graphFile, nodePath.join(backupRoot, '_graph.json'));
+      var shardSrc = nodePath.join(srcDir, '_graph');
+      if (nodeFs.existsSync(shardSrc)) {
+        var shardDest = nodePath.join(backupRoot, '_graph');
+        _fs_ensureDir(shardDest);
+        nodeFs.readdirSync(shardSrc, { withFileTypes: true }).forEach(function(entry) {
+          if (!entry.isFile() || !entry.name.endsWith('.json')) return;
+          nodeFs.copyFileSync(nodePath.join(shardSrc, entry.name), nodePath.join(shardDest, entry.name));
+        });
+      }
+      _fs_writeJsonFile(nodePath.join(backupRoot, '_backup.json'), {
+        reason: 'canvas-origin-migration',
+        roomPath: roomPath,
+        createdAt: new Date().toISOString(),
+      });
+      return backupRoot;
+    },
+
+    /**
      * @description 读取文本文件内容，不存在时返回空字符串
      * @param { string } rootDir: 工作目录路径
      * @param { string } filePath: 文件相对路径

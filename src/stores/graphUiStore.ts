@@ -6,9 +6,19 @@ import {
   normalizeCanvasGridSize,
   type CanvasGridSize,
 } from '../domain/graph/canvasGrid.ts'
-import type { EdgeStylePatch, KnowledgeNodeStyle } from '../types'
+import type { EdgeStylePatch } from '../types'
+import {
+  cloneDefaultTemplateLibrary,
+  normalizeNodeStyleTemplateLibrary,
+  type NodeStyleTemplateLibrary,
+} from '../domain/style/nodeStyleTemplate.ts'
 import { normalizeEdgeRelationDefinitions, type EdgeRelationDefinition } from '../domain/graph/edgeRelations'
 import { normalizeRoomProfiles, type GraphProfileId } from '../domain/graph/graphProfiles'
+import {
+  normalizeRoomCanvasPanModes,
+  type CanvasPanMode,
+} from '../domain/graph/canvasPan.ts'
+import { normalizeRoomCanvasRulers } from '../domain/graph/canvasRuler.ts'
 import {
   DEFAULT_ZOOM_MODE,
   normalizeRoomZoomModes,
@@ -21,8 +31,7 @@ interface GraphUiStore {
   selectedEdgeId: string | null
   connectingSourceId: string | null
   connectingTargetId: string | null
-  formatPainterStyle: KnowledgeNodeStyle | null
-  /** 连线格式刷：激活时点击连线即把这份样式应用过去（与节点格式刷互斥） */
+  /** 连线格式刷：激活时点击连线即把这份样式应用过去（节点格式刷已随模板化下线） */
   edgeFormatPainterStyle: EdgeStylePatch | null
   /**
    * 是否正在缩放（不含平移）。缩放期间大量节点进出视口（实测 2~3 秒可达 1600+ 次
@@ -35,9 +44,10 @@ interface GraphUiStore {
   /** 新建节点默认尺寸，语义是「格数」（columns/rows），不再是像素 */
   defaultNodeSize: DefaultNodeSize
   defaultEditorStyle: DefaultEditorStyle
+  /** 全局节点样式模板库（_config.json 真源）；节点只存 templateId 引用 */
+  nodeStyleTemplates: NodeStyleTemplateLibrary
   /** 房间级格子尺寸（roomPath → 格子像素），真源在各房间 _graph.json，这里只是运行时镜像 */
   roomGrids: Record<string, CanvasGridSize>
-  nodeBadgeSize: number
   /** 全局连线关系定义（由 _config.json hydrate，不进 localStorage） */
   edgeRelations: EdgeRelationDefinition[]
   /** 是否在连线上显示关系名小标签 */
@@ -48,12 +58,15 @@ interface GraphUiStore {
   roomProfiles: Record<string, GraphProfileId>
   /** 房间缩放模式（roomPath → far/normal），由 _config.json hydrate，不进 localStorage */
   roomZoomModes: Record<string, ZoomMode>
+  /** 房间画布平移模式（roomPath → free/fixed），由 _config.json hydrate，缺省自由画布 */
+  roomCanvasPanModes: Record<string, CanvasPanMode>
+  /** 房间行列标头开关（roomPath → boolean），缺省开启，仅固定左上角模式生效 */
+  roomCanvasRulers: Record<string, boolean>
   /** 当前渲染中画布的模式；节点 / 连线这类拿不到 roomKey 的叶子组件只读这一份 */
   activeZoomMode: ZoomMode
   setSelectedEdgeId: (edgeId: string | null) => void
   setConnectingSourceId: (nodeId: string | null) => void
   setConnectingTargetId: (nodeId: string | null) => void
-  setFormatPainterStyle: (style: KnowledgeNodeStyle | null) => void
   setEdgeFormatPainterStyle: (style: EdgeStylePatch | null) => void
   setViewportZooming: (isViewportZooming: boolean) => void
   setDefaultEdgeStyle: (style: Partial<DefaultEdgeStyle>) => void
@@ -64,32 +77,36 @@ interface GraphUiStore {
   replaceDefaultNodeSize: (size: DefaultNodeSize) => void
   setDefaultEditorStyle: (style: Partial<DefaultEditorStyle>) => void
   replaceDefaultEditorStyle: (style: DefaultEditorStyle) => void
+  setNodeStyleTemplates: (library: NodeStyleTemplateLibrary) => void
   setRoomGrid: (roomPath: string, grid: CanvasGridSize) => void
-  setNodeBadgeSize: (size: number) => void
   setEdgeRelations: (relations: EdgeRelationDefinition[]) => void
   setShowEdgeRelationLabels: (visible: boolean) => void
   setNodeConnectHandlesEnabled: (enabled: boolean) => void
   setRoomProfiles: (profiles: Record<string, GraphProfileId>) => void
   setRoomZoomModes: (modes: Record<string, ZoomMode>) => void
+  setRoomCanvasPanModes: (modes: Record<string, CanvasPanMode>) => void
+  setRoomCanvasRulers: (rulers: Record<string, boolean>) => void
   setActiveZoomMode: (mode: ZoomMode) => void
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'formatPainterStyle' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'roomGrids' | 'nodeBadgeSize' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasPanModes' | 'roomCanvasRulers' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
   connectingTargetId: null,
-  formatPainterStyle: null,
   edgeFormatPainterStyle: null,
   isViewportZooming: false,
   ...STYLE_CONFIG_DEFAULTS,
+  nodeStyleTemplates: cloneDefaultTemplateLibrary(),
   roomGrids: {},
   edgeRelations: normalizeEdgeRelationDefinitions(undefined),
   showEdgeRelationLabels: true,
   nodeConnectHandlesEnabled: true,
   roomProfiles: {},
   roomZoomModes: {},
+  roomCanvasPanModes: {},
+  roomCanvasRulers: {},
   activeZoomMode: DEFAULT_ZOOM_MODE,
 }
 
@@ -103,7 +120,6 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   setSelectedEdgeId: (selectedEdgeId) => set({ selectedEdgeId }),
   setConnectingSourceId: (connectingSourceId) => set({ connectingSourceId }),
   setConnectingTargetId: (connectingTargetId) => set({ connectingTargetId }),
-  setFormatPainterStyle: (formatPainterStyle) => set({ formatPainterStyle }),
   setEdgeFormatPainterStyle: (edgeFormatPainterStyle) => set({ edgeFormatPainterStyle }),
   setViewportZooming: (isViewportZooming) => set({ isViewportZooming }),
   setDefaultEdgeStyle: (style) => set((state) => ({
@@ -122,15 +138,23 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
     defaultEditorStyle: { ...state.defaultEditorStyle, ...style },
   })),
   replaceDefaultEditorStyle: (defaultEditorStyle) => set({ defaultEditorStyle }),
+  setNodeStyleTemplates: (library) => set({
+    nodeStyleTemplates: normalizeNodeStyleTemplateLibrary(library),
+  }),
   setRoomGrid: (roomPath, grid) => set((state) => ({
     roomGrids: { ...state.roomGrids, [roomPath]: normalizeCanvasGridSize(grid) },
   })),
-  setNodeBadgeSize: (nodeBadgeSize) => set({ nodeBadgeSize }),
   setEdgeRelations: (edgeRelations) => set({ edgeRelations: normalizeEdgeRelationDefinitions(edgeRelations) }),
   setShowEdgeRelationLabels: (showEdgeRelationLabels) => set({ showEdgeRelationLabels }),
   setNodeConnectHandlesEnabled: (nodeConnectHandlesEnabled) => set({ nodeConnectHandlesEnabled }),
   setRoomProfiles: (roomProfiles) => set({ roomProfiles: normalizeRoomProfiles(roomProfiles) }),
   setRoomZoomModes: (roomZoomModes) => set({ roomZoomModes: normalizeRoomZoomModes(roomZoomModes) }),
+  setRoomCanvasPanModes: (roomCanvasPanModes) => set({
+    roomCanvasPanModes: normalizeRoomCanvasPanModes(roomCanvasPanModes),
+  }),
+  setRoomCanvasRulers: (roomCanvasRulers) => set({
+    roomCanvasRulers: normalizeRoomCanvasRulers(roomCanvasRulers),
+  }),
   setActiveZoomMode: (activeZoomMode) => set({ activeZoomMode: normalizeZoomMode(activeZoomMode) }),
   resetGraphUi: () => set({ ...GRAPH_UI_INITIAL_STATE }),
 }))

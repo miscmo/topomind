@@ -8,7 +8,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 const ALLOWED_CHANNELS = new Set([
   // fs
   'fs:listKBs', 'fs:listTrashKBs', 'fs:restoreTrashKB', 'fs:clearTrashKBs', 'fs:readCardChildren', 'fs:createKbsDir', 'fs:deleteKbsDir',
-  'fs:readGraphMeta', 'fs:readRoomNodeSummaries', 'fs:writeGraphMeta',
+  'fs:readGraphMeta', 'fs:readRoomNodeSummaries', 'fs:writeGraphMeta', 'fs:backupRoomGraph',
   'fs:renameKB',
   'fs:listAllTrashItems', 'fs:restoreGlobalTrashItem', 'fs:clearAllTrashItems',
   'fs:listTopoDocuments', 'fs:createTopoDocument', 'fs:importLocalDocuments', 'fs:readImportedDocument', 'fs:readTopoDocument', 'fs:writeTopoDocument', 'fs:renameTopoDocument', 'fs:updateTopoDocumentMeta', 'fs:deleteTopoDocument', 'fs:listTrashTopoDocuments', 'fs:restoreTrashTopoDocument', 'fs:clearTrashTopoDocuments', 'fs:repairTopoDocuments', 'fs:exportTopoDocument', 'fs:openTopoDocumentFolder', 'fs:moveTopoDocument', 'fs:moveTopoDocumentToCard', 'fs:moveTopoNodesToRoom', 'fs:listDocumentCandidates', 'fs:resolveDocumentById', 'fs:updateNodeLinkedDocuments', 'fs:listDocumentBacklinks', 'fs:listDocumentRelations',

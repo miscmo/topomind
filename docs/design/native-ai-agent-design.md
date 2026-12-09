@@ -215,7 +215,7 @@ export type AgentPatchOp =
   | { op: 'document.update_meta'; documentId: string; patch: TopoDocumentMetaPatch }
   | { op: 'node.create'; roomPath: string; title: string; position: { x: number; y: number }; parentId?: string }
   | { op: 'node.rename'; nodeId: string; title: string }
-  | { op: 'node.style'; nodeIds: string[]; patch: Partial<KnowledgeNodeStyle> }
+  | { op: 'node.template'; nodeIds: string[]; templateId: string }
   | { op: 'node.tree_order'; roomPath: string; order: string[] }
   | { op: 'edge.create'; roomPath: string; source: string; target: string; relation: 'related' | 'subordinate'; weight?: 'main' | 'minor' }
   | { op: 'edge.delete'; edgeId: string }
@@ -273,7 +273,7 @@ export interface AgentPatch {
 | `document.draft` | 写 | 指令 + 上下文 | `document.insert_blocks` Patch | ✅ |
 | `document.polish` | 写 | 选区块 id | `document.replace_blocks` Patch | ✅ |
 | `document.outline` | 写 | docId | 大纲 / 摘要块 Patch | ✅ |
-| `node.style` | 写 | nodeIds + 意图 | `node.style` Patch（仅 token） | ✅ |
+| `node.template` | 写 | nodeIds + templateId | `node.template` Patch（只切已有模板） | ✅ |
 | `node.create` / `node.rename` / `node.link` | 写 | 指令 | 对应 Patch | ✅ |
 | `canvas.layout` | 写 | roomPath + nodeIds | `canvas.layout` Patch（需 `dagre` / `elkjs`） | ✅ |
 | `cardspec.generate` | 写 | nodeId / docId | `cardspec.create` / `cardspec.update` Patch | ✅ |
@@ -607,7 +607,7 @@ GUI 冒烟脚本（`npm run verify:*:gui`，需真机 Electron，**不进 `verif
 | `status` | `not-wired`（S1 / S2 全部，P2 后仅剩 `kb.ask`）→ `wired`（15）/ `never`（3） |
 
 > **交付口径（v1.1 补充，S1-1 / S1-2 按此执行）**：
-> 1. §6.1 表格 15 行、按 `/` 展开后 **19 个 id**：读 6（`workspace.getContext` / `document.read` / `document.search` / `graph.read` / `graph.relations` / `kb.list`）、写 9（`document.draft` / `document.polish` / `document.outline` / `node.style` / `node.create` / `node.rename` / `node.link` / `canvas.layout` / `cardspec.generate`）、P3 读 1（`kb.ask`）、永不开放 3（`node.delete` / `node.move_room` / `document.clear`）。目录必须一行一 id，静态断言解析 §6.1 表格并展开 `/` 后与目录 id 集合双向比对。
+> 1. §6.1 表格 15 行、按 `/` 展开后 **19 个 id**：读 6（`workspace.getContext` / `document.read` / `document.search` / `graph.read` / `graph.relations` / `kb.list`）、写 9（`document.draft` / `document.polish` / `document.outline` / `node.template` / `node.create` / `node.rename` / `node.link` / `canvas.layout` / `cardspec.generate`）、P3 读 1（`kb.ask`）、永不开放 3（`node.delete` / `node.move_room` / `document.clear`）。目录必须一行一 id，静态断言解析 §6.1 表格并展开 `/` 后与目录 id 集合双向比对。
 > 2. `params` 只存**最小草案**（参数名 / 类型 / 必填 / 说明），不承诺可直接下发；**P2 由 `toolSchemas.ts` 持有完整 JSON Schema**，经 `toolRegistry.exportToolSchemas()` 与 `normalizeTools()` 白名单化后才进请求体。目录永远不会成为发给模型的 `tools` 请求体来源，避免双份真源。
 > 3. `status` 是**编译期字段**：S1 全部 `not-wired`，P2 通过改源码翻为 `wired`；UI 的「已接入」只由目录 `status` 只读派生，一致性由 `verify:contracts` 的「注册表 ↔ 目录 wired 集合双向比对」断言兜底，**运行时不修改目录、不在 UI 层合并注册表**（§19.1）。
 
@@ -1190,7 +1190,7 @@ P1 / P2 时文档类 op 在 dryRun 里恒定 blocked，根因是 1500ms autosave
 | --- | --- | --- | --- | --- |
 | **A1** | 逐个功能优化（地基内） | `promptValues.ts:4-11` 仍写「等 P1 的 `buildContextEnvelope()`」但该函数已在 P3 落地于 `contextBuilder.ts:59` 未回接；`ai-key-store.js:30,93` 的 `contextBudget` 无任何消费方，`contextBuilder.ts:17` 另硬编码 8000；`ai-request-builder.js:139-147` 的 `meta.warnings` 无 UI 消费；`agentSessionStore` 引用表是会话级；`useWorkspaceApi.ts:117` 的 `roomRev` 恒由 `?? 0` 兜底，未与 `historyRevision` 打通；`AiSettingsSection.tsx:116-156` 只暴露 3 个字段 | **小**：6 个渲染层 / 主进程点 + 契约断言 + 1–2 组冒烟场景 | 无。不改 `toolRegistry` / `AgentPatch` / CSP / 三白名单 |
 | **A2** | 画布自动布局深化 | `dryRunAgentPatch.ts:109-147` 是自写 39 行 `grid`/`tree`（`GRID_GAP_X=280` / `GRID_GAP_Y=200`，tree 深度硬截 8），无避让 / 边权 / 方向 / 增量；`toolSchemas.ts:158-165` 只收 `algorithm`；`commandRegistry.ts` 与 `CanvasSettingsPanel.tsx` 均无手动「整理布局」入口 | **中**：算法 + 参数枚举 + schema/handler/catalog + 契约与冒烟；加 GUI 入口会首次出现「非 tool_call 触发的 `canvas.layout`」 | `dryRunAgentPatch` 必须保持「纯函数可 esbuild 打包真跑」（§4.1 / §14）；引 `elkjs`（WASM）会冲击该门禁，并需改 `vite.config.js` 的 `manualChunks` |
-| **A3** | 原阶段 7「建议类」能力 | 大纲 / 摘要块（`document.outline`）、token 样式（`node.style`）、`document.update_meta.summary`、CardSpec 草案（`cardspec.generate`）已由 P2 覆盖；**缺**独立摘要 / 要点 / emoji / 配色建议生成器，且 `CardComponentView.tsx:114` 的 `summary` 等内容绑定仍是降级占位 | **中**：可复用现有写工具 + Agent 模板扩；若新增工具 id 则须同步 5 处真源（目录 / schema / 注册表 / `ai-agent-store.js` 镜像 / 契约双向比对）与冒烟「项数」断言 | 无新决策，但需先统一「阶段 7 算不算已交付」的口径（§22.3 第 5 条） |
+| **A3** | 原阶段 7「建议类」能力 | 大纲 / 摘要块（`document.outline`）、切换节点模板（`node.template`）、`document.update_meta.summary`、CardSpec 草案（`cardspec.generate`）已由 P2 覆盖；**缺**独立摘要 / 要点 / emoji / 配色建议生成器，且 `CardComponentView.tsx:114` 的 `summary` 等内容绑定仍是降级占位 | **中**：可复用现有写工具 + Agent 模板扩；若新增工具 id 则须同步 5 处真源（目录 / schema / 注册表 / `ai-agent-store.js` 镜像 / 契约双向比对）与冒烟「项数」断言 | 无新决策，但需先统一「阶段 7 算不算已交付」的口径（§22.3 第 5 条） |
 | **A4** | 原阶段 8：拖拽设计器 + HTML 逃生舱 | `CardSpecEditor.tsx` 是三区**表单式**全屏编辑器（无 drag/drop）；`cardSpecTypes.ts:26-28,179-181` 的 `html` 组件只存数据不渲染，`CardComponentView.tsx:241` 渲染占位卡；`normalizeAgentPatch.ts:204` 直接拒绝 `html` 类型 | **大**：重写编辑器 + 碰 `cardSpecTypes` normalize 闸；HTML 沙箱要同时碰 CSP / `sandbox:true` / `dompurify` / 决策 11 / 主需求 §7 硬约束 4 | 决策 11「HTML 默认关闭」不冲突，但「沙箱渲染」是主需求文档明确推到阶段 8 再评估的开放项，需单独拍板 |
 | **B1** | Ollama 本地 Provider | `ai-request-builder.js:17-24,43,67,131-137` 已实现 `ollama.think` 协议与能力位；`ai-types.ts:9`、`ai-key-store.js:33,87`、`agentTypes.ts:28`、契约脚本 `:303` 已放行 `ollama`；**唯一硬闸**在 `ai-service.js:456,568` 的 `providerType !== 'openai-compatible'` 与 `:452,567` 强制 `if (!apiKey) → NO_KEY`（Ollama 本地通常无 Key）；设置页不传 `providerType` | **中**：网关分派 / 鉴权 / 配置结构 / 设置页供应商选择 / 契约与冒烟 | **决策 1**（仅支持用户自带 Key 的云端 API）、§2.3「云端账号体系仍不做」、§15.7「不做网络探测、不拉模型列表」；`hosted` 若走 OAuth 还需翻更多 |
 | **B2** | `auto` 档评估 | §6.2:286 与决策 3 说「保留 `auto` 档位但代码路径禁用」，但 `toolCatalog.ts:21` 的 `ToolPermission` 只有 `read-only / suggest / never`，**类型层根本没有 auto**；禁用落在 `toolRegistry.ts:11`（不 import commit）、`agentToolLoop.ts:202-203`（见写工具即停）、`PatchPreview.tsx:5`（无自动档）、`commitAgentPatch.ts:69-72`（必须用户勾 `selectedOpIds`）四层 | **大且危险**：要重开「写工具不进 commit」的结构性隔离，改循环 / commit 闸 / 三处用户文案 / 冒烟断言 | **决策 3**（所有写操作先预览确认）、§2.3「自动执行档仍不做」、§1 补充约定「工具注册表与 Patch 协议必须稳定」；并与 §12「文档并发覆盖（最大风险）」叠加 |

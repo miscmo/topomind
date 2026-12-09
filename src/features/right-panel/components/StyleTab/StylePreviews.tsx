@@ -1,69 +1,10 @@
-import type { DefaultEdgeStyle, DefaultNodeStyle } from '../../../../types/uiStoreTypes'
+import type { DefaultEdgeStyle } from '../../../../types/uiStoreTypes'
 import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT } from '../../../../domain/style/styleConstraints'
 import { DEFAULT_CURVE_CONTROL, normalizeCurveControl } from '../../../../domain/graph/edgeCurve'
 
 const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max)
 
-export function NodeStylePreview({
-  style,
-  width,
-  height,
-  nodeBadgeSize,
-  title,
-}: {
-  style: DefaultNodeStyle
-  width: number
-  height: number
-  nodeBadgeSize: number
-  title: string
-}) {
-  const previewWidth = clamp(width, 120, 240)
-  const previewHeight = clamp(height, 52, 120)
-  return (
-    <div className="bg-[var(--color-surface)] border border-[var(--color-border-light)] rounded-xl p-3 shadow-[var(--shadow-sm)]">
-      <div className="text-[length:var(--font-size-base)] font-semibold text-[var(--color-text-secondary)] mb-2">节点预览</div>
-      <div className="min-h-[132px] rounded-lg bg-[var(--color-bg-muted)] border border-[var(--color-border-subtle)] flex items-center justify-center p-4 overflow-hidden">
-        <div
-          className="relative flex items-center justify-center shadow-sm"
-          style={{
-            width: previewWidth,
-            height: previewHeight,
-            borderRadius: style.borderRadius,
-            borderWidth: style.borderWidth,
-            borderStyle: 'solid',
-            borderColor: style.borderColor,
-            backgroundColor: style.headerBackgroundColor,
-            color: style.headerColor,
-          }}
-        >
-          <span
-            className="px-2 text-center truncate"
-            style={{
-              fontSize: style.headerFontSize,
-              fontWeight: style.headerFontWeight,
-              fontStyle: style.headerFontStyle,
-              lineHeight: 1.3,
-              maxWidth: '100%',
-            }}
-          >
-            {title}
-          </span>
-          <span
-            className="absolute -right-1.5 -top-1.5 flex items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-text-inverse)]"
-            style={{
-              minWidth: nodeBadgeSize,
-              height: nodeBadgeSize,
-              fontSize: Math.max(8, Math.round(nodeBadgeSize * 0.64)),
-            }}
-          >
-            3
-          </span>
-        </div>
-      </div>
-    </div>
-  )
-}
-
+/** 节点预览已随「节点卡片」Tab 下线：节点外观改由画布设置里的模板编辑器预览。 */
 export function EdgeStylePreview({ style }: { style: DefaultEdgeStyle }) {
   const dashArray = style.lineStyle === 'dashed' ? '6 4' : undefined
   // 曲线预览与画布共用同一套「控制点 → 二次贝塞尔」推导（C = 2P - 中点）；
