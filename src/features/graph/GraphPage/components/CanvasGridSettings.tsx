@@ -17,7 +17,7 @@ import {
 } from '@/domain/graph/canvasGrid'
 
 const ROW = 'flex items-center gap-2'
-const ROW_LABEL = 'tm-label w-[64px] shrink-0'
+const ROW_LABEL = 'tm-label w-[56px] shrink-0'
 
 /** 空输入 / 非数字按「未修改」处理，不能让 Number('') = 0 被夹成最小格子。 */
 function parseGridDraft(value: string, fallback: number): number {
@@ -67,10 +67,6 @@ export default memo(function CanvasGridSettings() {
       data-tm-canvas-grid-current={`${grid.width}x${grid.height}`}
       className="flex flex-col gap-2"
     >
-      <p className="tm-hint leading-relaxed">
-        格子是这间画布的坐标尺，尺寸只影响当前房间。调整后全部节点按「占几格不变」重新换算位置与大小，其它房间不受影响。
-      </p>
-
       <div className={ROW}>
         <span className={ROW_LABEL}>格子宽</span>
         <input

@@ -10,7 +10,7 @@ import {
   type NodeTemplatePatch,
 } from './graphBuilder'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
-import { getRoomGrid, useGraphUiStore } from '../../stores/graphUiStore'
+import { getRoomGrid, getRoomNewNodeCells, useGraphUiStore } from '../../stores/graphUiStore'
 import { gridCellsToDimensions, snapCanvasGridPosition } from '../../domain/graph/canvasGrid'
 import { createChildCardNode, renameCardNode } from '../../application/graph'
 import type { StorageApi } from './graphOperations'
@@ -19,6 +19,8 @@ import type { GraphStoreApi } from '../../stores/graphStore'
 /**
  * 新建节点尺寸按「格数」配置，落盘/内存存的是像素：用目标房间自己的格子尺寸换算。
  * 于是格子一变，新节点自动跟着变，且永远是整数格。
+ * 【2026-12-10】占格改为**每个画布可独立设置**：先读本房间的 roomNewNodeSizes，
+ * 没有记录才回落全局 defaultNodeSize（老档行为逐像素不变）。
  * 粘贴导入等批量入口会显式给已是整格的像素尺寸，避免整批节点套用默认 4×3 格
  * 而互相重叠；buildCreatedKnowledgeNode 内部仍会再吸附一次，保证不出整数格。
  */
@@ -31,7 +33,8 @@ function resolveCreatedNodeSize(roomPath: string, options?: CreatedNodeOptions):
   const size = options?.size
   if (size && Number.isFinite(size.width) && Number.isFinite(size.height)
     && size.width > 0 && size.height > 0) return size
-  return gridCellsToDimensions(useGraphUiStore.getState().defaultNodeSize, getRoomGrid(roomPath))
+  const cells = getRoomNewNodeCells(roomPath) ?? useGraphUiStore.getState().defaultNodeSize
+  return gridCellsToDimensions(cells, getRoomGrid(roomPath))
 }
 
 /**

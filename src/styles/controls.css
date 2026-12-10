@@ -1953,16 +1953,17 @@
 }
 
 /* ===== 画布「固定左上角」模式：原生滚动外壳 + 常驻缩放控件（2026-12-08）=====
-   滚动条贴可见画布区的右 / 下缘：左边界用左栏完整边界 B、右边界内缩右栏宽度，
-   这样右栏 / 左栏浮层不会把滚动条盖住（浮层在 #app-layout 上是更高层）。
+   【2026-12-10 浮层契约纠正】外壳恒等于 #graph-panel 全幅（inset: 0），**绝不读左右栏变量**。
+   旧实现写的是 left = 左边界 B、right = 右栏宽度，等于把画布夹在两块面板之间：
+   面板一展开 / 收缩 / 拖宽，画布宽度、标头长度、滚动上界、ReactFlow 容器尺寸全部跟着变 ——
+   这正是「左右面板只是盖在画布上方的浮窗」被违反的地方。
+   面板展开时滚动条会被浮层盖住，这是浮层的既定语义，与自由画布完全一致：
+   画布层对左右栏状态零感知，几何只由 #graph-panel 自身决定。
    React Flow 住在尺寸恒等于视口的双向 sticky 层里，容器宽度、可见性裁剪、
    Panel 定位都不随内容尺寸变化；内容位移只由 viewport transform 完成一次。 */
 .tm-canvas-scroll-host {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--tm-workspace-left-boundary, var(--tm-node-tree-offset, 0px));
-  right: var(--tm-right-panel-width, 0px);
+  inset: 0;
   overflow: scroll;
   overscroll-behavior: contain;
   scrollbar-width: thin;

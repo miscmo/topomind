@@ -180,6 +180,24 @@ async function readZoom(page) {
   }))
 }
 
+/**
+ * 【第二轮根因的取证口径】真实画布倍率：直接读 `.react-flow__viewport` 的 CSS transform。
+ *
+ * 第一轮夹具只读 `data-tm-canvas-zoom-percent`（读数通道）与磁盘 _graph.json，
+ * 两者在 bug 存在时**都是对的**（读数走 renderViewport、磁盘已落盘），于是假通过；
+ * 用户看到的却是「比例尺显示保存值、画布仍是 100%」。真实 transform 是唯一
+ * 能区分「读数对」和「画布也对」的量，必须单独断言。
+ */
+async function readRealZoom(page) {
+  return page.evaluate(() => {
+    const vp = document.querySelector('.react-flow__viewport')
+    const transform = vp?.style.transform ?? ''
+    const m = transform.match(/scale\(\s*([0-9.eE+-]+)\s*\)/)
+    const scale = m ? Number(m[1]) : null
+    return { transform, scale, percent: scale === null ? null : Math.round(scale * 100) }
+  })
+}
+
 async function setZoom(page, percent) {
   await page.evaluate((value) => {
     const host = document.querySelector('[data-tm-canvas-zoom-percent]')
@@ -198,6 +216,16 @@ async function switchTab(page, name) {
   await sleep(900)
   return waitFor(page, (label) => document.querySelector('[data-tm-tab-bar] [role="tab"][aria-selected="true"]')
     ?.getAttribute('aria-label') === label, 8000, name)
+}
+
+/** 关闭指定 tab（走标题栏的关闭按钮，和用户操作同一条链路）。 */
+async function closeTab(page, name) {
+  await page.evaluate((label) => {
+    document.querySelector(`[data-tm-tab-bar] button[aria-label="关闭 ${label}"]`)?.click()
+  }, name)
+  await sleep(900)
+  return waitFor(page, (label) => !document.querySelector(
+    `[data-tm-tab-bar] [role="tab"][aria-label="${label}"]`), 8000, name)
 }
 
 async function addKbTab(page, name) {
@@ -259,6 +287,35 @@ async function main() {
     check('B tab 仍是 70%，两个房间互不串味',
       bBack.percent === '70%', JSON.stringify(bBack))
 
+    // ---- 【第二轮根因】关闭 tab 再打开：读数对 ≠ 画布对 ----
+    // 用户现象：比例尺显示保存值，画布却还是 100%；滚轮一滚读数也掉回 100%。
+    // 旧夹具只断言读数与磁盘（当时都对）⇒ 假通过。这里必须断言真实 transform。
+    check('切回 A tab 准备关 tab', await switchTab(page, KB_A))
+    check('关闭 A tab', await closeTab(page, KB_A))
+    check('重新打开 A tab', await addKbTab(page, KB_A))
+    const aReopen = await readZoom(page)
+    const aReopenReal = await readRealZoom(page)
+    check('关 tab 重开后读数仍是 140%',
+      aReopen.percent === '140%' && aReopen.control === '140', JSON.stringify(aReopen))
+    check('关 tab 重开后【真实画布 transform】也是 140%（旧链路这里恒为 100%）',
+      aReopenReal.percent === 140, JSON.stringify(aReopenReal))
+    check('关 tab 重开后模式仍是固定左上角',
+      aReopen.panMode === 'fixed', JSON.stringify(aReopen.panMode))
+    check('关 tab 重开后磁盘仍是 140%',
+      Math.abs(Number(readGraph(KB_A).zoom) - 1.4) < 0.02, JSON.stringify(readGraph(KB_A).zoom))
+
+    // 滚轮一下：固定模式的普通滚轮是原生滚动，不该把倍率改掉。
+    // 旧链路因为真实 transform 停在 100%，滚动触发 onMoveEnd 会把读数拉回 100%。
+    await page.mouse.move(700, 450)
+    await page.mouse.wheel({ deltaY: 240 })
+    await sleep(900)
+    const aAfterWheel = await readZoom(page)
+    const aAfterWheelReal = await readRealZoom(page)
+    check('滚轮滚动后读数仍是 140%（旧链路会掉回 100%）',
+      aAfterWheel.percent === '140%' && aAfterWheel.control === '140', JSON.stringify(aAfterWheel))
+    check('滚轮滚动后【真实画布 transform】仍是 140%',
+      aAfterWheelReal.percent === 140, JSON.stringify(aAfterWheelReal))
+
     // ---- 正常退出重启：磁盘持久化 ----
     await stopApp(spawned, page)
     try { await browser.disconnect() } catch { /* 已断开 */ }
@@ -269,8 +326,11 @@ async function main() {
     page = await findRendererPage(browser)
     check('重启后重新打开 A 库', await openKb(page, KB_A, false))
     const aRestart = await readZoom(page)
+    const aRestartReal = await readRealZoom(page)
     check('关闭重开后 A 库仍是 140%',
       aRestart.percent === '140%' && aRestart.control === '140', JSON.stringify(aRestart))
+    check('关闭重开后 A 库【真实画布 transform】也是 140%',
+      aRestartReal.percent === 140, JSON.stringify(aRestartReal))
     check('重启后 A 库模式仍是固定左上角',
       aRestart.panMode === 'fixed', JSON.stringify(aRestart.panMode))
     check('重启后文件里 A/B 比例各自独立',

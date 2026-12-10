@@ -6,6 +6,7 @@ import { normalizeRoomProfiles } from '../../domain/graph/graphProfiles'
 import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes'
 import { normalizeRoomCanvasPanModes } from '../../domain/graph/canvasPan'
 import { normalizeRoomCanvasRulers } from '../../domain/graph/canvasRuler'
+import { normalizeRoomNewNodeSizes } from '../../domain/graph/roomNodeSize'
 import { useGraphUiStore } from '../../stores/graphUiStore'
 
 type AppConfig = Awaited<ReturnType<Store['readConfig']>>
@@ -25,4 +26,5 @@ export function hydrateGraphUiConfig(config: AppConfig): void {
   graphUi.setRoomZoomModes(normalizeRoomZoomModes(config.roomZoomModes))
   graphUi.setRoomCanvasPanModes(normalizeRoomCanvasPanModes(config.roomCanvasPanModes))
   graphUi.setRoomCanvasRulers(normalizeRoomCanvasRulers(config.roomCanvasRulers))
+  graphUi.setRoomNewNodeSizes(normalizeRoomNewNodeSizes(config.roomNewNodeSizes))
 }

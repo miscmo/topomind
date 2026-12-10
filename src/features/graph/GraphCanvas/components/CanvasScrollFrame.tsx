@@ -54,7 +54,7 @@ import {
   type ScrollContentBounds,
 } from '../../../../domain/graph/canvasPan'
 import { TM_UI } from '../../../../shared/ui/controlStyles'
-import { registerCanvasZoomApplier, registerFixedViewportApplier } from '../model/canvasPanRuntime'
+import { registerCanvasZoomApplier, registerCanvasRawZoomApplier, registerFixedViewportApplier } from '../model/canvasPanRuntime'
 import { publishCanvasRuler, resetCanvasRuler } from '../model/canvasRulerRuntime'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
@@ -348,6 +348,23 @@ function FixedCanvasScrollFrame({
     if (!host) return
     const fromZoom = store.getState().transform[2]
     const toZoom = fromDisplayPercentForMode('normal', percent)
+    if (Math.abs(toZoom - fromZoom) < 0.0005) return
+    const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
+      left: host.scrollLeft,
+      top: host.scrollTop,
+    })
+    applyLegalViewport(next.viewport)
+  }), [applyLegalViewport, store])
+
+  // 【按房间恢复落盘倍率 2026-12-09】挂载后把本房间 _graph.json 的 raw zoom 原值
+  // 贴回画布。必须走 raw 而不是百分比入口：百分比入口会四舍五入，0.9326 会被压成
+  // 0.93，每次重开都把用户比例悄悄改掉一点。倍率一变滚动上界就变，所以同样必须
+  // 经 applyLegalViewport 投影，不能只 setViewport。
+  useEffect(() => registerCanvasRawZoomApplier((rawZoom) => {
+    const host = scrollHostRef.current
+    if (!host) return
+    const fromZoom = store.getState().transform[2] || 1
+    const toZoom = clampRawZoomForMode('normal', rawZoom)
     if (Math.abs(toZoom - fromZoom) < 0.0005) return
     const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
       left: host.scrollLeft,

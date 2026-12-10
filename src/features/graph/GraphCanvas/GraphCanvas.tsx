@@ -108,6 +108,7 @@ export default memo(function GraphCanvas({
     roomPath,
     selectedNodeId,
     isEdgeFormatPainterActive,
+    isNodeTemplatePainterActive,
     isShiftPressed,
     isSearchOpen,
   } = state
@@ -228,8 +229,8 @@ export default memo(function GraphCanvas({
   }, [zoomMode])
   useLayoutEffect(() => () => clearCanvasReadOnly(tabId), [tabId])
 
-  // 节点格式刷已随模板化下线，画布只保留连线格式刷的「应用模式」视觉
-  const isAnyFormatPainterActive = isEdgeFormatPainterActive
+  // 两个格式刷共用同一份「应用模式」光标；只有连线格式刷才出顶部胶囊
+  const isAnyFormatPainterActive = isEdgeFormatPainterActive || isNodeTemplatePainterActive
 
   // 滚轮阻尼 + 逐帧缓动：
   //  d3-zoom 一格 deltaY=220 会直接跳掉约 26% 缩放，节点必然成批进出。
@@ -358,21 +359,21 @@ export default memo(function GraphCanvas({
       tabIndex={-1}
     >
       {isAnyFormatPainterActive && !canvasReadOnly && (
-        <>
-          <style>{`
+        <style>{`
             .format-painter-active, .format-painter-active * {
               cursor: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScyNCcgaGVpZ2h0PScyNCcgdmlld0JveD0nMCAwIDI0IDI0JyBmaWxsPSdub25lJyBzdHJva2U9JyMwMDAwMDAnIHN0cm9rZS13aWR0aD0nMicgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJz48cGF0aCBkPSdtMTMuNSA4LjUtNC00Jy8+PHBhdGggZD0nTTEwLjUgMTMuNSA2IDkuNWw0LTQgNC41IDQuNWMuOC44LjUgMi0uNSAzbC0xLjUgMS41Yy0xIDEtMi4yIDEuMi0zIC41Jy8+PHBhdGggZD0nbTQgMTQuNSAxLjUgMS41Jy8+PHBhdGggZD0nTTE4LjUgMTkgNiAxNC41bC00IDRhMi4xMiAyLjEyIDAgMCAwIDMgM2wzLjUtMi41eicvPjxwYXRoIGQ9J00yMSAyMXYtNGEyIDIgMCAwIDAtMi0yaC00Jy8+PHBhdGggZD0nTTE1IDE1di00YTIgMiAwIDAgMSAyLTJoNCcvPjwvc3ZnPg==") 4 14, crosshair !important;
             }
           `}</style>
-          <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
-            <div className="bg-[var(--color-accent)] text-[var(--color-text-inverse)] p-1 rounded-full flex items-center justify-center">
-              <PaintRoller className="w-3.5 h-3.5" />
-            </div>
-            <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
-              格式刷已激活，点击连线应用样式。按 Esc 退出
-            </span>
+      )}
+      {isEdgeFormatPainterActive && !canvasReadOnly && (
+        <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
+          <div className="bg-[var(--color-accent)] text-[var(--color-text-inverse)] p-1 rounded-full flex items-center justify-center">
+            <PaintRoller className="w-3.5 h-3.5" />
           </div>
-        </>
+          <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
+            格式刷已激活，点击连线应用样式。按 Esc 退出
+          </span>
+        </div>
       )}
 
       {/* 有选中节点时不再叠一条 Shift 提示：选中的批量操作入口全在右键菜单。 */}

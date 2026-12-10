@@ -299,8 +299,14 @@ for (const cls of [
 }
 assert.ok(cssSrc.includes('.tm-canvas-scroll-host') && cssSrc.includes('overflow: scroll'),
   '滚动条必须是真原生且常驻（overflow: scroll）')
-assert.ok(cssSrc.includes('right: var(--tm-right-panel-width, 0px)'),
-  '滚动条必须避开右栏浮层，否则展开右栏就拖不到')
+// 【2026-12-10 浮层契约】左右栏只是盖在画布上方的浮窗：滚动外壳恒等于画布全幅，
+// 绝不能读左右栏几何变量（旧实现 left = 左边界 B、right = 右栏宽度，面板一开合画布就被挤压）。
+assert.match(cssSrc, /\.tm-canvas-scroll-host\s*\{[^}]*inset:\s*0/,
+  '固定模式滚动外壳必须恒等于 #graph-panel 全幅（inset: 0），与左右栏状态无关')
+for (const forbidden of ['--tm-right-panel-width', '--tm-workspace-left-boundary', '--tm-node-tree-offset']) {
+  assert.doesNotMatch(cssSrc, new RegExp(`\\.tm-canvas-scroll-host\\s*\\{[^}]*${forbidden.replace(/-/g, '\\-')}`),
+    `画布层几何不得读 ${forbidden}：面板展开 / 收缩不能挤压画布`)
+}
 assert.ok(cssSrc.includes('position: sticky'), 'ReactFlow 必须住在 sticky 层里保持视口尺寸')
 assert.ok(verifyAllSrc.includes('verify:canvas:pan'), '新门禁必须接入 npm run verify 全量链')
 

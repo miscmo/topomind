@@ -240,6 +240,18 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
 
   const onNodeClick = useCallback(
     (event: React.MouseEvent, node: Node<KnowledgeNodeData>) => {
+      // 节点模板格式刷：激活时点击节点即套用当前模板，可连续点击多个节点；
+      // 点空白 / 连线 / 按 Esc 由画布模型层退出。格式刷是「点击即写」捷径，
+      // 走的是裸 ops（不过只读闸门），必须在这里单独守卫。
+      const painterId = useGraphUiStore.getState().nodeTemplatePainterId
+      if (painterId !== null) {
+        if (isCanvasReadOnly(tabId)) return
+        // 排除 resize 手柄与连线 Handle：拖边框 / 拉线时不能静默改模板并落盘
+        const target = event.target
+        if (target instanceof Element && target.closest('.react-flow__resize-control, .react-flow__handle')) return
+        void ops.applyNodeTemplate([node.id], { templateId: painterId })
+        return
+      }
       // P7：一次点击只写 1 条 user 记录（链根）。选中态写回由 store 层记内存步骤，
       // 不再在事件层补一条同义的 node.select —— 这里曾是「一次点击 4 条」的主因。
       void recordUser(LOG_ACTIONS.userNodeClick, {
@@ -257,7 +269,7 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
       setSelectedEdgeId(null)
       ops.setSelectedEdgeInGraph(null)
     },
-    [ops, setSelectedEdgeId]
+    [ops, setSelectedEdgeId, tabId]
   )
 
   const onEdgeClick = useCallback(

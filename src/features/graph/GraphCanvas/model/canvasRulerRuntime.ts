@@ -8,9 +8,19 @@
  * 只有标头这个叶子组件重渲染，画布主体零重渲染。
  *
  * publish 用 rAF 合并：一帧内多次 transform / scroll 通知只产生一次渲染；
- * 数值变化小于 0.25px 的抖动直接丢弃，避免亚像素噪声反复重建标签 DOM。
+ * 数值变化小于阈值的抖动直接丢弃，避免亚像素噪声反复重建标签 DOM。
+ *
+ * 【2026-12-10 修复】阈值必须按量的单位分别给，判据收在领域层
+ * （canvasRulerValueChanged）。旧实现对五个键统一用 0.25，等价于
+ * 「倍率变化不足 25 个百分点就丢弃」，标尺因此不跟随画布缩放（详见
+ * domain/graph/canvasRuler.ts 的注释）。这里不再自带任何阈值数字。
  */
 import { useSyncExternalStore } from 'react'
+import {
+  CANVAS_RULER_SNAPSHOT_KEYS,
+  canvasRulerValueChanged,
+  type CanvasRulerSnapshotKey,
+} from '../../../../domain/graph/canvasRuler'
 
 export interface CanvasRulerSnapshot {
   scrollLeft: number
@@ -30,9 +40,7 @@ const EMPTY: CanvasRulerSnapshot = Object.freeze({
   viewportHeight: 0,
 })
 
-const KEYS: ReadonlyArray<keyof CanvasRulerSnapshot> = [
-  'scrollLeft', 'scrollTop', 'zoom', 'viewportWidth', 'viewportHeight',
-]
+const KEYS: ReadonlyArray<CanvasRulerSnapshotKey> = CANVAS_RULER_SNAPSHOT_KEYS
 
 let snapshot: CanvasRulerSnapshot = EMPTY
 const listeners = new Set<() => void>()
@@ -49,7 +57,7 @@ function flush(): void {
   for (const key of KEYS) {
     const value = patch[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
-    if (Math.abs(value - next[key]) < 0.25) continue
+    if (!canvasRulerValueChanged(key, next[key], value)) continue
     next[key] = value
     changed = true
   }

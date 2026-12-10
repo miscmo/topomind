@@ -23,6 +23,7 @@ const STEPS = [
   ['npm', ['run', 'verify:batch:delete']],
   ['npm', ['run', 'verify:zoom:mode']],
   ['npm', ['run', 'verify:canvas:grid']],
+  ['npm', ['run', 'verify:canvas:new-node-size']],
   ['npm', ['run', 'verify:canvas:pan']],
   ['npm', ['run', 'verify:canvas:zoom:persistence']],
   ['npm', ['run', 'verify:canvas:ruler']],

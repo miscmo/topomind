@@ -20,6 +20,11 @@ import {
 } from '../domain/graph/canvasPan.ts'
 import { normalizeRoomCanvasRulers } from '../domain/graph/canvasRuler.ts'
 import {
+  normalizeRoomNewNodeSizes,
+  resolveRoomNewNodeCells,
+  type NewNodeCells,
+} from '../domain/graph/roomNodeSize.ts'
+import {
   DEFAULT_ZOOM_MODE,
   normalizeRoomZoomModes,
   normalizeZoomMode,
@@ -31,8 +36,13 @@ interface GraphUiStore {
   selectedEdgeId: string | null
   connectingSourceId: string | null
   connectingTargetId: string | null
-  /** 连线格式刷：激活时点击连线即把这份样式应用过去（节点格式刷已随模板化下线） */
+  /** 连线格式刷：激活时点击连线即把这份样式应用过去 */
   edgeFormatPainterStyle: EdgeStylePatch | null
+  /**
+   * 节点模板格式刷：激活时点击画布节点即套用该模板（只存 templateId 引用，
+   * 模板库仍是唯一真源，改模板期间已刷过的节点实时跟随）。
+   */
+  nodeTemplatePainterId: string | null
   /**
    * 是否正在缩放（不含平移）。缩放期间大量节点进出视口（实测 2~3 秒可达 1600+ 次
    * mount/unmount），让每个节点都只按最低细节渲染，能把这笔挂载成本压到最小。
@@ -62,12 +72,15 @@ interface GraphUiStore {
   roomCanvasPanModes: Record<string, CanvasPanMode>
   /** 房间行列标头开关（roomPath → boolean），缺省开启，仅固定左上角模式生效 */
   roomCanvasRulers: Record<string, boolean>
+  /** 房间级「新建节点默认占格」（roomKey → 格数），缺省回落全局 defaultNodeSize */
+  roomNewNodeSizes: Record<string, NewNodeCells>
   /** 当前渲染中画布的模式；节点 / 连线这类拿不到 roomKey 的叶子组件只读这一份 */
   activeZoomMode: ZoomMode
   setSelectedEdgeId: (edgeId: string | null) => void
   setConnectingSourceId: (nodeId: string | null) => void
   setConnectingTargetId: (nodeId: string | null) => void
   setEdgeFormatPainterStyle: (style: EdgeStylePatch | null) => void
+  setNodeTemplatePainterId: (id: string | null) => void
   setViewportZooming: (isViewportZooming: boolean) => void
   setDefaultEdgeStyle: (style: Partial<DefaultEdgeStyle>) => void
   replaceDefaultEdgeStyle: (style: DefaultEdgeStyle) => void
@@ -86,16 +99,18 @@ interface GraphUiStore {
   setRoomZoomModes: (modes: Record<string, ZoomMode>) => void
   setRoomCanvasPanModes: (modes: Record<string, CanvasPanMode>) => void
   setRoomCanvasRulers: (rulers: Record<string, boolean>) => void
+  setRoomNewNodeSizes: (sizes: Record<string, NewNodeCells>) => void
   setActiveZoomMode: (mode: ZoomMode) => void
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasPanModes' | 'roomCanvasRulers' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasPanModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
   connectingTargetId: null,
   edgeFormatPainterStyle: null,
+  nodeTemplatePainterId: null,
   isViewportZooming: false,
   ...STYLE_CONFIG_DEFAULTS,
   nodeStyleTemplates: cloneDefaultTemplateLibrary(),
@@ -107,6 +122,7 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   roomZoomModes: {},
   roomCanvasPanModes: {},
   roomCanvasRulers: {},
+  roomNewNodeSizes: {},
   activeZoomMode: DEFAULT_ZOOM_MODE,
 }
 
@@ -121,6 +137,7 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   setConnectingSourceId: (connectingSourceId) => set({ connectingSourceId }),
   setConnectingTargetId: (connectingTargetId) => set({ connectingTargetId }),
   setEdgeFormatPainterStyle: (edgeFormatPainterStyle) => set({ edgeFormatPainterStyle }),
+  setNodeTemplatePainterId: (nodeTemplatePainterId) => set({ nodeTemplatePainterId }),
   setViewportZooming: (isViewportZooming) => set({ isViewportZooming }),
   setDefaultEdgeStyle: (style) => set((state) => ({
     defaultEdgeStyle: { ...state.defaultEdgeStyle, ...style },
@@ -155,6 +172,9 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   setRoomCanvasRulers: (roomCanvasRulers) => set({
     roomCanvasRulers: normalizeRoomCanvasRulers(roomCanvasRulers),
   }),
+  setRoomNewNodeSizes: (roomNewNodeSizes) => set({
+    roomNewNodeSizes: normalizeRoomNewNodeSizes(roomNewNodeSizes),
+  }),
   setActiveZoomMode: (activeZoomMode) => set({ activeZoomMode: normalizeZoomMode(activeZoomMode) }),
   resetGraphUi: () => set({ ...GRAPH_UI_INITIAL_STATE }),
 }))
@@ -166,4 +186,12 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
 export function getRoomGrid(roomPath: string): CanvasGridSize {
   if (!roomPath) return DEFAULT_CANVAS_GRID_SIZE
   return useGraphUiStore.getState().roomGrids[roomPath] ?? DEFAULT_CANVAS_GRID_SIZE
+}
+
+/**
+ * 非 React 链路读「本房间新建节点占格」的唯一入口；房间没有独立设置时返回 null，
+ * 调用方回落到全局 `defaultNodeSize`（老档行为零变化）。
+ */
+export function getRoomNewNodeCells(roomPath: string): NewNodeCells | null {
+  return resolveRoomNewNodeCells(useGraphUiStore.getState().roomNewNodeSizes, roomPath)
 }

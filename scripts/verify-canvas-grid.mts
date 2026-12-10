@@ -250,7 +250,11 @@ assert.doesNotMatch(containerSrc, /maxWidth=|maxHeight=|CONTAINER_MAX_/, '容器
 assert.match(containerSrc, /minWidth=\{grid\.width\}/, '容器节点唯一下限是 1 格')
 assert.doesNotMatch(cardModelSrc, /calculateKnowledgeCardAutoSize/, 'auto 自算尺寸已下线')
 assert.doesNotMatch(cardModelSrc, /widthMode|heightMode/, '模型层不再区分 auto/manual 尺寸模式')
-assert.match(crudSrc, /gridCellsToDimensions\(useGraphUiStore\.getState\(\)\.defaultNodeSize, getRoomGrid\(roomPath\)\)/,
+// 【2026-12-10】新建节点占格改为「每个画布可独立设置」：先读本房间 roomNewNodeSizes，
+// 没有记录才回落全局 defaultNodeSize。断言跟着真源走，别再写死旧的单行表达式。
+assert.match(crudSrc, /getRoomNewNodeCells\(roomPath\) \?\? useGraphUiStore\.getState\(\)\.defaultNodeSize/,
+  '新建节点优先用本画布独立设置的占格，缺省回落全局默认')
+assert.match(crudSrc, /gridCellsToDimensions\(cells, getRoomGrid\(roomPath\)\)/,
   '新建节点用目标房间的格子把格数换算成像素')
 assert.match(crudSrc, /snapCanvasGridPosition\(position, getRoomGrid\(roomPath\)\)/, '新建节点左上角钉到格点')
 assert.match(builderSrc, /snapCanvasGridPosition\(rawPosition, grid\)/, '默认排布的新建节点同样吸附格点')

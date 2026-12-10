@@ -23,7 +23,7 @@ import {
 import { nextTemplateName, useNodeTemplateLibrary } from '../model/useNodeTemplateLibrary'
 
 const ROW = 'flex items-center gap-2'
-const ROW_LABEL = 'tm-label w-[62px] shrink-0'
+const ROW_LABEL = 'tm-label w-[56px] shrink-0'
 const CELLS_MIN = 1
 const CELLS_MAX = 32
 
@@ -120,13 +120,9 @@ export default memo(function CanvasSelectedNodeSettings() {
       data-tm-selected-node-count={selectedNodeIds.length}
       className="flex flex-col gap-2.5"
     >
-      <p className="tm-hint leading-relaxed">
-        节点外观统一由模板管理，这里只切换模板，以及设置每个节点各自的尺寸与排版。
-      </p>
-
       {selectedNodeIds.length === 0 ? (
         <div data-tm-selected-node-empty="" className="tm-hint">
-          未选中节点 · 在画布上点选一个或多个节点后即可配置
+          未选中节点
         </div>
       ) : (
         <>
@@ -156,7 +152,7 @@ export default memo(function CanvasSelectedNodeSettings() {
             onClick={duplicateAndApply}
             className="tm-btn"
           >
-            以当前模板为副本新建，只应用到选中节点
+            复制模板并应用
           </button>
 
           <div className="flex flex-col gap-1.5">

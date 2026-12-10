@@ -52,7 +52,7 @@ export default function CanvasDiagnostics({
     visibility.treeMaxDepth,
   )
 
-  // top-left Panel 仍保留：它是 GUI「左栏展开/折叠让位」的几何锚点，
+  // top-left Panel 仍保留：GUI 回归读它的几何来断言「画布层不随面板开合位移」，
   // 但内容全隐藏，画布上不再有任何状态抽屉、分区、按钮或文字。
   return (
     <Panel position="top-left" className="!m-3">

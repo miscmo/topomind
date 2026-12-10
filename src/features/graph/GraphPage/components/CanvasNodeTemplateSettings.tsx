@@ -7,9 +7,11 @@
  * _config.json，编辑即时生效自动保存。删除被引用模板时二次确认并把当前画布
  * 引用节点回落到默认模板（其它房间的失效引用由解析层自动回落）。
  */
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
+import { PaintRoller } from 'lucide-react'
 import { useGraphContext } from '@/contexts/GraphContext'
 import { useGraphStore, useGraphStoreApi } from '@/stores/graphStore'
+import { useGraphUiStore } from '@/stores/graphUiStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '@/domain/style/styleConstraints'
 import { deriveNodeDecorationScale } from '@/domain/style/nodeDecorationScale'
@@ -32,7 +34,7 @@ import { TM_UI } from '@/shared/ui/controlStyles'
 import { nextTemplateName, useNodeTemplateLibrary } from '../model/useNodeTemplateLibrary'
 
 const ROW = 'flex items-center gap-2'
-const ROW_LABEL = 'tm-label w-[62px] shrink-0'
+const ROW_LABEL = 'tm-label w-[56px] shrink-0'
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
 
 const NUMBER_FIELDS: Array<{
@@ -114,6 +116,33 @@ export default memo(function CanvasNodeTemplateSettings() {
     : library.defaultTemplateId
   const active = resolveNodeStyleTemplate(library, activeId)
 
+  /**
+   * 节点模板格式刷：激活期间 active.id 恒等于 nodeTemplatePainterId。
+   * 因此任何会改「当前选中模板」的动作都必须先退出格式刷，改外观 / 改名则不退出
+   * （id 不变，已刷过的节点实时跟随模板改动）。
+   */
+  const painterId = useGraphUiStore((s) => s.nodeTemplatePainterId)
+  const painterActive = painterId !== null
+  const exitPainter = useCallback(() => {
+    useGraphUiStore.getState().setNodeTemplatePainterId(null)
+  }, [])
+  const togglePainter = useCallback(() => {
+    const ui = useGraphUiStore.getState()
+    if (ui.nodeTemplatePainterId !== null) {
+      ui.setNodeTemplatePainterId(null)
+      return
+    }
+    if (readOnly) return
+    // 两个格式刷共用同一份光标：进入节点格式刷前清掉连线格式刷
+    ui.setEdgeFormatPainterStyle(null)
+    ui.setNodeTemplatePainterId(active.id)
+  }, [active.id, readOnly])
+
+  // 左栏折叠 / 切 tab / 切到别的页都会卸载本组件：格式刷不跨挂载存活。
+  useEffect(() => () => {
+    useGraphUiStore.getState().setNodeTemplatePainterId(null)
+  }, [])
+
   /** 当前画布里引用该模板的节点数（含未写 templateId、回落默认模板的节点）。 */
   const impactCount = useCallback((templateId: string) => {
     const currentLibrary = readLatest()
@@ -149,9 +178,12 @@ export default memo(function CanvasNodeTemplateSettings() {
       }),
       () => `已新建模板「${nextTemplateName(current, label)}」`,
     )
-    if (result) setSelectedId(result.templateId)
+    if (result) {
+      exitPainter()
+      setSelectedId(result.templateId)
+    }
     return result
-  }, [readLatest, runMutation])
+  }, [exitPainter, readLatest, runMutation])
 
   const handleRename = useCallback((raw: string) => {
     const trimmed = raw.trim()
@@ -177,10 +209,12 @@ export default memo(function CanvasNodeTemplateSettings() {
     )
     if (!result) return
     if (selectedId === targetId) setSelectedId(null)
+    // 删掉的模板不能再被格式刷引用，否则节点会存下悬空 templateId
+    if (useGraphUiStore.getState().nodeTemplatePainterId === targetId) exitPainter()
     if (affectedIds.length > 0) {
       void graph.applyNodeTemplate(affectedIds, { templateId: fallbackId })
     }
-  }, [confirmDeleteId, graph, graphStoreApi, readLatest, runMutation, selectedId])
+  }, [confirmDeleteId, exitPainter, graph, graphStoreApi, readLatest, runMutation, selectedId])
 
   const updateField = useCallback((patch: Partial<DefaultNodeStyle>) => {
     runMutation(
@@ -193,10 +227,6 @@ export default memo(function CanvasNodeTemplateSettings() {
 
   return (
     <div data-tm-node-template-settings="" className="flex flex-col gap-2.5">
-      <p className="tm-hint leading-relaxed">
-        模板库在工作区全局共享。节点只引用模板，不再单独设置外观；修改模板会让所有引用它的节点同步变化。
-      </p>
-
       {/* 模板列表 */}
       <div data-tm-node-template-list="" className="flex max-h-[168px] flex-col gap-1 overflow-y-auto">
         {library.templates.map((template) => (
@@ -207,7 +237,7 @@ export default memo(function CanvasNodeTemplateSettings() {
             data-tm-node-template-id={template.id}
             data-tm-node-template-active={template.id === active.id ? 'true' : 'false'}
             aria-pressed={template.id === active.id}
-            onClick={() => { setSelectedId(template.id); setConfirmDeleteId(null) }}
+            onClick={() => { exitPainter(); setSelectedId(template.id); setConfirmDeleteId(null) }}
             className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left ${template.id === active.id ? 'tm-btn tm-btn--active' : 'tm-btn'}`}
           >
             <span className="min-w-0 flex-1 truncate">{template.name}</span>
@@ -217,43 +247,59 @@ export default memo(function CanvasNodeTemplateSettings() {
         ))}
       </div>
 
-      <div className="flex flex-wrap gap-1">
-        <button
-          type="button"
-          data-tm-node-template-create=""
-          onClick={() => { void createFrom(active, '新模板') }}
-          className="tm-btn"
-        >新建</button>
-        <button
-          type="button"
-          data-tm-node-template-duplicate=""
-          onClick={() => { void createFrom(active, `${active.name} 副本`) }}
-          className="tm-btn"
-        >复制</button>
-        <button
-          type="button"
-          data-tm-node-template-set-default=""
-          disabled={active.id === library.defaultTemplateId}
-          onClick={() => runMutation(
-            (lib) => setDefaultNodeStyleTemplate(lib, active.id),
-            () => `已将「${active.name}」设为默认模板，新建节点继承它`,
-          )}
-          className="tm-btn"
-        >设为默认</button>
-        {confirmDeleteId === active.id ? (
-          <>
-            <button type="button" data-tm-node-template-delete-confirm="" onClick={handleDeleteConfirm} className="tm-btn tm-btn--primary">确认删除</button>
-            <button type="button" data-tm-node-template-delete-cancel="" onClick={() => setConfirmDeleteId(null)} className="tm-btn">取消</button>
-          </>
-        ) : (
+      <div className="flex flex-wrap items-center gap-1">
+        <div className="flex shrink-0 gap-1">
           <button
             type="button"
-            data-tm-node-template-delete=""
+            data-tm-node-template-create=""
+            onClick={() => { void createFrom(active, '新模板') }}
+            className="tm-btn whitespace-nowrap"
+          >新建</button>
+          <button
+            type="button"
+            data-tm-node-template-duplicate=""
+            onClick={() => { void createFrom(active, `${active.name} 副本`) }}
+            className="tm-btn whitespace-nowrap"
+          >复制</button>
+          <button
+            type="button"
+            data-tm-node-template-set-default=""
             disabled={active.id === library.defaultTemplateId}
-            onClick={() => setConfirmDeleteId(active.id)}
-            className="tm-btn"
-          >删除</button>
-        )}
+            onClick={() => runMutation(
+              (lib) => setDefaultNodeStyleTemplate(lib, active.id),
+              () => `已将「${active.name}」设为默认模板，新建节点继承它`,
+            )}
+            className="tm-btn whitespace-nowrap"
+          >设为默认</button>
+        </div>
+        <div className="flex shrink-0 gap-1 ml-auto">
+          <button
+            type="button"
+            data-tm-node-template-painter=""
+            aria-pressed={painterActive}
+            disabled={readOnly}
+            title={painterActive ? '取消格式刷 (Esc)' : '格式刷'}
+            onClick={togglePainter}
+            className={painterActive ? 'tm-btn tm-btn--active whitespace-nowrap' : 'tm-btn whitespace-nowrap'}
+          >
+            <PaintRoller className={TM_UI.icon} aria-hidden="true" />
+            格式刷
+          </button>
+          {confirmDeleteId === active.id ? (
+            <>
+              <button type="button" data-tm-node-template-delete-confirm="" onClick={handleDeleteConfirm} className="tm-btn tm-btn--primary whitespace-nowrap">确认删除</button>
+              <button type="button" data-tm-node-template-delete-cancel="" onClick={() => setConfirmDeleteId(null)} className="tm-btn whitespace-nowrap">取消</button>
+            </>
+          ) : (
+            <button
+              type="button"
+              data-tm-node-template-delete=""
+              disabled={active.id === library.defaultTemplateId}
+              onClick={() => setConfirmDeleteId(active.id)}
+              className="tm-btn whitespace-nowrap"
+            >删除</button>
+          )}
+        </div>
       </div>
 
       {confirmDeleteId === active.id && (
@@ -336,7 +382,7 @@ export default memo(function CanvasNodeTemplateSettings() {
         </div>
 
         <div data-tm-node-template-impact={activeImpact} data-tm-node-template-node-count={nodeCount} className="tm-hint">
-          当前画布 {nodeCount} 个节点，其中 {activeImpact} 个引用「{active.name}」；模板为全局共享，其它房间同样生效。
+          {activeImpact} 个节点引用「{active.name}」
         </div>
       </div>
 
@@ -359,6 +405,7 @@ export default memo(function CanvasNodeTemplateSettings() {
           onClick={() => runMutation(
             (lib) => restoreNodeStyleTemplatePreset(lib, restoreId),
             (result) => {
+              exitPainter()
               setSelectedId(result.templateId)
               return '已恢复该预设'
             },

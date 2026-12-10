@@ -45,6 +45,8 @@ export interface VaultConfig {
   roomCanvasPanModes?: Record<string, CanvasPanMode>
   /** 房间级行列标头开关（roomPath → boolean），缺省/旧档一律开启；仅固定模式生效 */
   roomCanvasRulers?: Record<string, boolean>
+  /** 房间级「新建节点默认占格」（roomKey → {columns, rows}），缺省回落全局 defaultNodeSize */
+  roomNewNodeSizes?: Record<string, { columns: number; rows: number }>
   kbCovers?: Record<string, string>
   kbCoverOffsets?: Record<string, number>
   kbOrder?: string[]

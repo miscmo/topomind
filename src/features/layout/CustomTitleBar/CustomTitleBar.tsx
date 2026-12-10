@@ -90,7 +90,10 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
     document.documentElement.dataset.tmWindowFocused = windowState.isFocused ? 'true' : 'false'
   }, [windowState.isFocused])
 
-  useShortcut(['Escape'], () => {
+  // keys 必须条件化：useShortcut 命中时会先把 Escape 记进 consumedEscapeEvents，
+  // 恒定匹配的 global handler 会在捕获阶段抢先把 Esc 消费掉，废掉画布 / 其它浮层的
+  // Escape 处理器。菜单没开时传 []，即「不匹配、不消费」。
+  useShortcut(activeMenu ? ['Escape'] : [], () => {
     if (activeMenu) setActiveMenu(null)
   }, { scope: 'global', preventDefault: false })
 

@@ -146,6 +146,30 @@ check('画布挂载时按本房间落盘倍率对齐读数（防跨 tab 串味�
   model.includes('const initialRoomZoomRef = useRef(renderViewport.zoom)')
   && model.includes('resetCanvasZoom(initialRoomZoomRef.current)'))
 
+// ---- 3.5) 【第二轮根因】读数对了不等于画布对了：fixed 必须把落盘倍率贴回真实 transform ----
+// 第一轮只修了「写回 + 落盘」，漏了「重开时把落盘值应用到真实画布」：
+// defaultViewport 只在 ReactFlow 挂载那一刻生效，而房间是异步加载的，挂载时 store 还是
+// 默认 {0,0,1}；自由画布有补偿 effect，fixed 却在同一处直接 return。于是真实 transform
+// 永远停在 100%，只有读数（走 renderViewport）是对的；滚轮一滚 syncFromScroll → onMoveEnd
+// → updateZoomLevel(真实 100%) 就把读数也拉回去。旧 GUI 夹具只读 data-tm-canvas-zoom-percent
+// 与磁盘，两者当时都"对"，所以假通过。
+const panRuntime = read('src/features/graph/GraphCanvas/model/canvasPanRuntime.ts')
+const frameSrc = read('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx')
+check('运行时提供 raw zoom 恢复入口（百分比入口会四舍五入，0.9326 会被压成 0.93）',
+  panRuntime.includes('export function registerCanvasRawZoomApplier(')
+  && panRuntime.includes('export function applyCanvasRawZoom('))
+check('固定外壳注册 raw zoom applier，且同样经统一合法视口投影',
+  frameSrc.includes('registerCanvasRawZoomApplier(')
+  && /registerCanvasRawZoomApplier\([\s\S]{0,600}applyLegalViewport\(next\.viewport\)/.test(frameSrc))
+check('fixed 模式在落盘倍率与真实 transform 不一致时必须贴回画布',
+  /if \(panMode !== 'fixed'\) return[\s\S]{0,400}applyCanvasRawZoom\(renderViewport\.zoom\)/.test(model),
+  '只对齐读数、不贴回真实 transform = 画布仍是 100%')
+check('贴回前先比对真实 transform，差值在阈值内不重复写（幂等，防与手势打架）',
+  model.includes('xyflowStore.getState().transform[2]')
+  && model.includes('Math.abs(currentZoom - renderViewport.zoom) <= 0.001'))
+check('applier 未注册时下一帧重试一次，仍未接管（自由画布）就放弃',
+  /applyCanvasRawZoom\(renderViewport\.zoom\)\) return[\s\S]{0,200}requestAnimationFrame/.test(model))
+
 // ---- 4) 门禁自身接入全量链 ----
 check('新门禁登记进 package.json', read('package.json').includes('verify:canvas:zoom:persistence'))
 check('新门禁登记进 verify-all.mjs', read('scripts/verify-all.mjs').includes('verify:canvas:zoom:persistence'))

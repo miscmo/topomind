@@ -5,6 +5,7 @@ import { normalizeRoomProfiles } from '../../domain/graph/graphProfiles.ts'
 import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes.ts'
 import { normalizeRoomCanvasPanModes } from '../../domain/graph/canvasPan.ts'
 import { normalizeRoomCanvasRulers } from '../../domain/graph/canvasRuler.ts'
+import { normalizeRoomNewNodeSizes } from '../../domain/graph/roomNodeSize.ts'
 import type { VaultConfig } from './types'
 
 export function normalizeConfig(configRaw: unknown): VaultConfig {
@@ -44,6 +45,8 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     roomCanvasPanModes: normalizeRoomCanvasPanModes(c.roomCanvasPanModes),
     // 房间行列标头开关同理：漏列会让「隐藏」写进 _config.json 后读回来凭空变回显示。
     roomCanvasRulers: normalizeRoomCanvasRulers(c.roomCanvasRulers),
+    // 房间级新建节点占格同理：漏列会让每个画布独立设置的新建尺寸写盘后读不回来。
+    roomNewNodeSizes: normalizeRoomNewNodeSizes(c.roomNewNodeSizes),
     kbCovers,
     kbCoverOffsets,
     kbOrder,

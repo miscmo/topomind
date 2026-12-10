@@ -8,6 +8,7 @@ import { useGraphStore, useGraphStoreApi } from '../../../../../../stores/graphS
 import { useGraphContext } from '../../../../../../contexts/GraphContext'
 import { describeKnowledgeCardTitle } from './titleDecorations'
 import { useActiveRoomGrid } from '../../../../../../hooks/useActiveRoomGrid'
+import { useActiveRoomNewNodeCells } from '../../../../../../hooks/useActiveRoomNewNodeCells'
 import { gridCellsToDimensions } from '../../../../../../domain/graph/canvasGrid'
 import { resolveNodeAppearanceForNode } from '../../../../../../domain/style/nodeStyleTemplate'
 import { useConfirmStore } from '../../../../../../shared/ui/ConfirmModal/confirmStore'
@@ -75,6 +76,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const defaultNodeStyle = useGraphUiStore((state) => state.defaultNodeStyle)
   const nodeStyleTemplates = useGraphUiStore((state) => state.nodeStyleTemplates)
   const defaultNodeSize = useGraphUiStore((state) => state.defaultNodeSize)
+  // 本画布独立设置的「新建节点占格」优先；没有记录回落全局默认（老档零变化）。
+  const roomNewNodeCells = useActiveRoomNewNodeCells()
   const grid = useActiveRoomGrid()
   const isConnecting = useGraphUiStore((state) => state.connectingSourceId !== null)
   
@@ -84,8 +87,8 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   // 尺寸真源是节点自己的 width/height（像素，落盘值）。只有节点尚未被 xyflow 测量
   // 时才回落到「默认列数/行数 × 当前房间格子尺寸」，绝不按标题文字重新计算。
   const fallbackSize = useMemo(
-    () => gridCellsToDimensions(defaultNodeSize, grid),
-    [defaultNodeSize, grid],
+    () => gridCellsToDimensions(roomNewNodeCells ?? defaultNodeSize, grid),
+    [roomNewNodeCells, defaultNodeSize, grid],
   )
   const nodeWidth = width ?? fallbackSize.width
   const nodeHeight = height ?? fallbackSize.height

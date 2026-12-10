@@ -418,6 +418,10 @@ export function createStore(backend: StorageBackend) {
         if (config.roomCanvasRulers !== undefined) {
           nextConfig.roomCanvasRulers = config.roomCanvasRulers
         }
+        // 房间级新建节点占格同样是对象映射，必须显式透传（否则设置写盘即丢）。
+        if (config.roomNewNodeSizes !== undefined) {
+          nextConfig.roomNewNodeSizes = config.roomNewNodeSizes
+        }
         const next = normalizeConfig(nextConfig)
         cachedConfig = next
         await backend.writeConfig(next)

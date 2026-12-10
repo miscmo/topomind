@@ -17,23 +17,24 @@
  *    连线样式与连线关系保持原位不动。
  */
 import { memo, useState, type ReactNode } from 'react'
-import { ChevronRight, Crosshair, Eye, Layers3, LayoutGrid, Palette, Square, type LucideIcon } from 'lucide-react'
+import { ChevronRight, Crosshair, Eye, LayoutGrid, Palette, Square, SquarePlus, type LucideIcon } from 'lucide-react'
 import { useGraphUiStore } from '@/stores/graphUiStore'
 import { useStorage } from '@/core/storage'
+import { TM_UI } from '@/shared/ui/controlStyles'
 import LeftDockCollapseButton from '@/features/layout/LeftDockCollapseButton'
 import StyleSection from '@/features/right-panel/components/StyleTab/StyleSection'
 import CanvasViewSettings from './CanvasViewSettings'
 import CanvasNodeTemplateSettings from './CanvasNodeTemplateSettings'
 import CanvasSelectedNodeSettings from './CanvasSelectedNodeSettings'
 import CanvasGridSettings from './CanvasGridSettings'
+import CanvasNewNodeSizeSettings from './CanvasNewNodeSizeSettings'
 
-type SectionId = 'view' | 'templates' | 'selectedNodes' | 'editing' | 'grid' | 'style'
+type SectionId = 'view' | 'templates' | 'selectedNodes' | 'editing' | 'grid' | 'newNode' | 'style'
 
 interface SettingsSectionProps {
   id: SectionId
   title: string
   icon: LucideIcon
-  hint: string
   open: boolean
   onToggle: () => void
   children: ReactNode
@@ -41,14 +42,23 @@ interface SettingsSectionProps {
   trailing?: ReactNode
 }
 
+/** 组标题：非交互的纯视觉分段，与 SettingsSection 平级（不能包住 section，
+ *  否则会改掉 [data-tm-canvas-settings-section] 的祖先链）。无图标 / 无 chevron / 不可点。 */
+function SettingsGroupTitle({ children }: { children: ReactNode }) {
+  return (
+    <div aria-hidden="true" className="px-3 pt-4 pb-1 tm-hint" style={{ letterSpacing: '0.06em' }}>
+      {children}
+    </div>
+  )
+}
+
 /** 统一分区壳：标题行即折叠开关，内容 DOM 常驻，收起后仍可被回归脚本读取。
  *  trailing 与折叠开关是兄弟节点（不是 button 套 button），保证点击互不误触。 */
-function SettingsSection({ id, title, icon: Icon, hint, open, onToggle, children, trailing }: SettingsSectionProps) {
+function SettingsSection({ id, title, icon: Icon, open, onToggle, children, trailing }: SettingsSectionProps) {
   return (
     <section
       data-tm-canvas-settings-section={id}
       data-tm-canvas-settings-section-open={open ? 'true' : 'false'}
-      className="border-b border-[var(--color-border-light)] last:border-b-0"
     >
       <div className="flex items-center">
         <button
@@ -63,9 +73,8 @@ function SettingsSection({ id, title, icon: Icon, hint, open, onToggle, children
             className={`h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
             aria-hidden="true"
           />
-          <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+          <Icon className={`${TM_UI.iconSm} text-[var(--color-accent)]`} aria-hidden="true" />
           <span className="shrink-0 font-medium text-[var(--color-text-primary)]" style={{ fontSize: 'var(--font-size-base)' }}>{title}</span>
-          <span className="tm-hint ml-auto truncate">{hint}</span>
         </button>
         {trailing && <div className="shrink-0 pr-1.5">{trailing}</div>}
       </div>
@@ -75,7 +84,7 @@ function SettingsSection({ id, title, icon: Icon, hint, open, onToggle, children
           open ? 'max-h-[900px] opacity-100' : 'max-h-0 opacity-0 pointer-events-none'
         }`}
       >
-        <div className="px-3 pb-3 pt-0.5">{children}</div>
+        <div className="px-3 pb-3 pt-1">{children}</div>
       </div>
     </section>
   )
@@ -107,9 +116,6 @@ function CanvasEditingSettings() {
       >
         <div className="min-w-0">
           <div className="text-[var(--color-text-primary)]" style={{ fontSize: 'var(--font-size-base)' }}>节点连线手柄</div>
-          <div className="tm-hint mt-0.5 leading-relaxed">
-            开启后节点右侧显示「+」手柄，可拖动建立节点间连线；关闭后不再显示手柄，也不允许拉线
-          </div>
         </div>
         <div className="flex shrink-0 gap-1">
           <button
@@ -138,25 +144,27 @@ function CanvasEditingSettings() {
 }
 
 export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
-  // 默认全展开：一页内能看到全部已迁入项；分区状态只在本页生命周期内有效，不落盘。
+  // 默认展开：画布 / 节点外观 / 连线编辑一屏可见；连线样式与关系体量大，默认收起。
+  // 分区状态只在本页生命周期内有效，不落盘。
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
     view: true,
     templates: true,
     selectedNodes: true,
     editing: true,
     grid: true,
-    style: true,
+    newNode: true,
+    style: false,
   })
   const toggle = (id: SectionId) => () => setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }))
 
   return (
     <div data-tm-canvas-settings-panel="" className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[var(--color-border)]">
+        <SettingsGroupTitle>画布</SettingsGroupTitle>
         <SettingsSection
           id="view"
           title="视图"
           icon={Eye}
-          hint="缩放 / 镜头 / 图型 / 置顶"
           open={openSections.view}
           onToggle={toggle('view')}
           trailing={<LeftDockCollapseButton />}
@@ -165,10 +173,30 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
         </SettingsSection>
 
         <SettingsSection
+          id="grid"
+          title="格子"
+          icon={LayoutGrid}
+          open={openSections.grid}
+          onToggle={toggle('grid')}
+        >
+          <CanvasGridSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="newNode"
+          title="新建节点"
+          icon={SquarePlus}
+          open={openSections.newNode}
+          onToggle={toggle('newNode')}
+        >
+          <CanvasNewNodeSizeSettings tabId={tabId} />
+        </SettingsSection>
+
+        <SettingsGroupTitle>节点外观</SettingsGroupTitle>
+        <SettingsSection
           id="templates"
           title="节点样式模板"
           icon={Palette}
-          hint="命名 / 预设 / 全部外观"
           open={openSections.templates}
           onToggle={toggle('templates')}
         >
@@ -179,18 +207,17 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
           id="selectedNodes"
           title="选中节点"
           icon={Square}
-          hint="模板 / 尺寸 / 排版"
           open={openSections.selectedNodes}
           onToggle={toggle('selectedNodes')}
         >
           <CanvasSelectedNodeSettings />
         </SettingsSection>
 
+        <SettingsGroupTitle>连线</SettingsGroupTitle>
         <SettingsSection
           id="editing"
           title="画布编辑"
           icon={Crosshair}
-          hint="连线手柄"
           open={openSections.editing}
           onToggle={toggle('editing')}
         >
@@ -198,27 +225,12 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
         </SettingsSection>
 
         <SettingsSection
-          id="grid"
-          title="格子"
-          icon={LayoutGrid}
-          hint="宽 / 高 · 房间独立"
-          open={openSections.grid}
-          onToggle={toggle('grid')}
-        >
-          <CanvasGridSettings />
-        </SettingsSection>
-
-        <SettingsSection
           id="style"
           title="连线样式与关系"
           icon={Palette}
-          hint="全局默认"
           open={openSections.style}
           onToggle={toggle('style')}
         >
-          <p className="tm-hint mb-2 leading-relaxed">
-            连线默认样式与连线关系保存在工作区配置中，对所有知识库生效；节点外观由上方「节点样式模板」统一管理。
-          </p>
           <div
             data-tm-canvas-settings-style=""
             className="h-[440px] overflow-hidden rounded-lg border border-[var(--color-border-light)]"
@@ -227,19 +239,6 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
             <StyleSection active={false} showReadOnlyHint={false} />
           </div>
         </SettingsSection>
-
-        {/* 后续画布状态里的配置项按同一分区壳继续迁入，不必再改导航与外壳。 */}
-        <div
-          data-tm-canvas-settings-slot=""
-          className="tm-hint flex items-center gap-1.5 px-3 py-3"
-        >
-          <Layers3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span>其余画布状态配置项将按分区陆续迁入此页</span>
-        </div>
-      </div>
-
-      <div className="tm-hint flex h-7 shrink-0 items-center border-t border-[var(--color-border-light)] px-3">
-        修改后立即生效并自动保存
       </div>
     </div>
   )

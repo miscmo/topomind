@@ -187,3 +187,58 @@ export function computeCanvasRulerAxis(options: CanvasRulerAxisOptions): CanvasR
   })
   return { step, cellSizePx, bandSizePx: round3(cellSizePx * step), bands }
 }
+
+/* ---------------------------------------------------------------------------
+ * 高频通道的「变化才算数」阈值（2026-12-10 修复标尺不跟随缩放）
+ *
+ * 标头刻度由 scrollLeft/Top + zoom + 内容区尺寸五个量决定，走外部订阅通道
+ * （canvasRulerRuntime）按帧合并。为了不因亚像素噪声反复重建标签 DOM，通道会
+ * 丢弃「变化太小」的量 —— 但**阈值必须按量的单位分别给**：
+ *
+ *   - scrollLeft / scrollTop / 内容区宽高是屏幕像素，0.25px 的抖动不可见，丢弃无害；
+ *   - zoom 是无量纲比值（0.3 ~ 2.0），0.25 相当于「倍率变化不足 25 个百分点就丢弃」。
+ *     左下角滑块 1%/步、按钮 ±10%、Ctrl+滚轮的小步进全部落在这个阈值以下，
+ *     于是标尺刻度永远停在旧倍率上：调整过程中与画布格线错位，调整结束后也不同步
+ *     （最终倍率若与上一次提交相差不足 25 个百分点，就再也不会被提交）。
+ *     同时 scroll offset 是像素量、会被正常提交，于是出现「刻度按新 offset 平移、
+ *     却按旧 zoom 算格距」的可见错位。
+ *
+ * 阈值放在零 import 的领域层，通道与回归脚本共用同一份，不允许在组件里另写一个。
+ * ------------------------------------------------------------------------- */
+
+/** 标头刻度依赖的五个高频量（与 canvasRulerRuntime 的快照键严格同源）。 */
+export const CANVAS_RULER_SNAPSHOT_KEYS = [
+  'scrollLeft', 'scrollTop', 'zoom', 'viewportWidth', 'viewportHeight',
+] as const
+export type CanvasRulerSnapshotKey = (typeof CANVAS_RULER_SNAPSHOT_KEYS)[number]
+
+/** 像素量（滚动位置 / 内容区尺寸）的抖动阈值：亚像素噪声不值得重建标签 DOM。 */
+export const CANVAS_RULER_PIXEL_EPSILON = 0.25
+/**
+ * 倍率的无量纲阈值：必须远小于 1（1e-4 ≈ 0.01 个百分点）。
+ * 任何真实缩放动作（滑块 1%/步、按钮 ±10%、滚轮小步进）都远大于它，
+ * 因此标尺与画布格线在同一帧内跟着倍率走；浮点尾数级别的噪声仍被丢弃。
+ */
+export const CANVAS_RULER_ZOOM_EPSILON = 0.0001
+
+export const CANVAS_RULER_EPSILONS: Readonly<Record<CanvasRulerSnapshotKey, number>> = Object.freeze({
+  scrollLeft: CANVAS_RULER_PIXEL_EPSILON,
+  scrollTop: CANVAS_RULER_PIXEL_EPSILON,
+  zoom: CANVAS_RULER_ZOOM_EPSILON,
+  viewportWidth: CANVAS_RULER_PIXEL_EPSILON,
+  viewportHeight: CANVAS_RULER_PIXEL_EPSILON,
+})
+
+/**
+ * 某个快照量是否「真的变了」。脏值（NaN / Infinity）一律不算变化；
+ * 阈值语义与旧实现一致：差值 < 阈值视为没变，≥ 阈值视为变了。
+ */
+export function canvasRulerValueChanged(
+  key: CanvasRulerSnapshotKey,
+  previous: number,
+  next: number,
+): boolean {
+  if (typeof next !== 'number' || !Number.isFinite(next)) return false
+  if (typeof previous !== 'number' || !Number.isFinite(previous)) return true
+  return Math.abs(next - previous) >= CANVAS_RULER_EPSILONS[key]
+}

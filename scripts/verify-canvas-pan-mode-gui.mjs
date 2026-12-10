@@ -262,10 +262,12 @@ async function readCanvasState(page) {
         hasContent: !!content,
         columnStep: Number(column.getAttribute('data-tm-canvas-ruler-step')),
         columnOffset: Number(column.getAttribute('data-tm-canvas-ruler-offset')),
+        columnCell: Number(column.getAttribute('data-tm-canvas-ruler-cell')),
         columnLabels: labels(column),
         columnIndexes: indexes(column),
         rowStep: Number(row?.getAttribute('data-tm-canvas-ruler-step')),
         rowOffset: Number(row?.getAttribute('data-tm-canvas-ruler-offset')),
+        rowCell: Number(row?.getAttribute('data-tm-canvas-ruler-cell')),
         rowLabels: labels(row),
         rowIndexes: indexes(row),
         columnRect: rect(column),
@@ -338,6 +340,66 @@ async function main() {
       && Math.abs(fixed.host.stickyH - fixed.host.clientHeight) < 2,
       JSON.stringify({ stickyW: fixed.host?.stickyW, clientW: fixed.host?.clientWidth,
         stickyH: fixed.host?.stickyH, clientH: fixed.host?.clientHeight }))
+
+    // ---- 【2026-12-10 浮层契约】左右栏只是盖在画布上方的浮窗：开合不得改变画布层几何 ----
+    // 旧实现把滚动外壳写成 left = 左边界 B、right = 右栏宽度，面板一开合画布就被夹窄；
+    // 自由画布同理不允许画布层 UI 因面板位移。这里逐像素比对画布层五个关键矩形。
+    const readCanvasLayer = () => page.evaluate(() => {
+      const rect = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { left: Math.round(r.left), top: Math.round(r.top),
+          width: Math.round(r.width), height: Math.round(r.height) }
+      }
+      return {
+        panel: rect(document.querySelector('#graph-panel')),
+        host: rect(document.querySelector('[data-tm-canvas-scroll-host]')),
+        flow: rect(document.querySelector('.react-flow')),
+        topLeft: rect(document.querySelector('#app-layout .react-flow__panel.top.left')),
+        rulerColumn: rect(document.querySelector('[data-tm-canvas-ruler-column]')),
+        leftDock: rect(document.querySelector('[data-tm-node-tree-panel]')),
+        rightPanel: rect(document.querySelector('[data-tm-right-panel-overlay]')),
+      }
+    })
+    const canvasLayerOf = (layer) => JSON.stringify({
+      panel: layer.panel, host: layer.host, flow: layer.flow,
+      topLeft: layer.topLeft, rulerColumn: layer.rulerColumn,
+    })
+    const layerOpen = await readCanvasLayer()
+    check('滚动外壳恒等于画布全幅（左栏展开时也不被夹在两块面板之间）',
+      !!layerOpen.panel && !!layerOpen.host
+      && layerOpen.host.left === layerOpen.panel.left
+      && layerOpen.host.top === layerOpen.panel.top
+      && layerOpen.host.width === layerOpen.panel.width
+      && layerOpen.host.height === layerOpen.panel.height,
+      JSON.stringify({ panel: layerOpen.panel, host: layerOpen.host, leftDock: layerOpen.leftDock }))
+
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click())
+    await sleep(600)
+    const layerLeftClosed = await readCanvasLayer()
+    check('左栏收起：画布层几何（容器 / 滚动外壳 / ReactFlow / top-left Panel / 标头）逐像素不变',
+      canvasLayerOf(layerLeftClosed) === canvasLayerOf(layerOpen) && layerLeftClosed.leftDock === null,
+      JSON.stringify({ before: canvasLayerOf(layerOpen), after: canvasLayerOf(layerLeftClosed),
+        leftDock: layerLeftClosed.leftDock }))
+
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click())
+    await sleep(600)
+    const layerLeftReopened = await readCanvasLayer()
+    check('左栏重新展开：画布层几何仍然逐像素不变（面板只是盖在上面）',
+      canvasLayerOf(layerLeftReopened) === canvasLayerOf(layerOpen) && !!layerLeftReopened.leftDock,
+      JSON.stringify({ after: canvasLayerOf(layerLeftReopened), leftDock: layerLeftReopened.leftDock }))
+
+    // 右栏开合走既有快捷键 Ctrl+Tab（GraphPage），切两次覆盖「展开 / 收起」两个方向并还原现场。
+    for (const round of [1, 2]) {
+      await page.keyboard.down('Control')
+      await page.keyboard.press('Tab')
+      await page.keyboard.up('Control')
+      await sleep(600)
+      const layerRight = await readCanvasLayer()
+      check(`右栏开合第 ${round} 次：画布层几何逐像素不变（面板只是盖在画布上方）`,
+        canvasLayerOf(layerRight) === canvasLayerOf(layerOpen),
+        JSON.stringify({ rightPanel: layerRight.rightPanel, layer: canvasLayerOf(layerRight) }))
+    }
     check('进入固定模式时滚动归零到世界原点 (0,0)，缩放比例保持 100%',
       !!fixed.host && fixed.host.scrollLeft === 0 && fixed.host.scrollTop === 0
       && fixed.host.attrLeft === '0' && fixed.host.attrTop === '0'
@@ -506,6 +568,21 @@ async function main() {
         viewport: resetLegal.viewport, zoom: resetLegal.zoomPercent }))
 
     // ---- 左下角比例尺：默认只显示比例，悬停才浮出拖动条（2026-12-09）----
+    // 【2026-12-10 浮层契约】画布层不再给面板让位，控件就贴在画布最左侧，展开的左栏
+    // 浮层会盖住它（这是「面板盖在画布上方」的既定语义）。真实指针交互（悬停 / 拖动）
+    // 因此必须先收起左栏；程序化点击不受覆盖影响。
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click())
+    await sleep(500)
+    const controlHit = await waitFor(page, () => {
+      const el = document.querySelector('[data-tm-canvas-zoom-reset]')
+      if (!el) return false
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return !!hit && (hit === el || el.contains(hit))
+    }, 5000)
+    check('左栏收起后画布层控件可被指针命中（面板不再夹窄画布，控件回到画布最左侧）',
+      controlHit && !await page.evaluate(() => !!document.querySelector('[data-tm-node-tree-panel]')),
+      JSON.stringify({ controlHit }))
     await page.mouse.move(800, 300)
     await sleep(260)
     const zoomIdle = await readZoomControlState(page)
@@ -517,13 +594,22 @@ async function main() {
 
     const zoomValueBox = await hoverZoomValue(page)
     const zoomHover = await readZoomControlState(page)
+    // 命中诊断：面板是否仍展开、指针下到底是什么元素（面板盖住控件时悬停必然无效）。
+    const hoverHit = await page.evaluate((box) => {
+      const el = box ? document.elementFromPoint(box.x, box.y) : null
+      return {
+        leftDockPresent: !!document.querySelector('[data-tm-node-tree-panel]'),
+        rightPanelPresent: !!document.querySelector('[data-tm-right-panel-overlay]:not(.hidden)'),
+        hit: el ? `${el.tagName.toLowerCase()}${el.className ? '.' + String(el.className).split(' ')[0] : ''}` : null,
+      }
+    }, zoomValueBox)
     check('鼠标移到比例上才展开工具条，且比例读数本身不位移',
       !!zoomValueBox && zoomHover.expanded === 'true'
       && zoomHover.actionsVisibility === 'visible' && zoomHover.sliderVisibility === 'visible'
       && zoomHover.actionsRect?.width > 100
       && Math.abs((zoomHover.valueRect?.left ?? -1) - (zoomIdle.valueRect?.left ?? 1)) < 2,
       JSON.stringify({ idle: zoomIdle.valueRect, hover: zoomHover.valueRect,
-        actions: zoomHover.actionsRect }))
+        actions: zoomHover.actionsRect, hit: hoverHit }))
 
     // 真实拖动：指针跑出控件时不能中途把工具条收回去（dragging 锁定 + pointerup 收口）。
     const sliderBox = await page.evaluate(() => {
@@ -562,6 +648,9 @@ async function main() {
         JSON.stringify({ expanded: zoomAfterClick.expanded, percent: zoomAfterClick.percent }))
     }
 
+    // 还原左栏：后续「行列标头」开关与模式切换都在「画布设置」页里点。
+    await openCanvasSettings(page)
+
     // 折叠区 DOM 常驻：视觉隐藏不等于功能下线，GUI / 键盘仍可程序化驱动 +/−。
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
     await sleep(350)
@@ -592,10 +681,26 @@ async function main() {
     check('缩放会重算滚动范围（内容按新倍率投影）',
       afterZoom.host.scrollHeight > beforeZoom.host.scrollHeight,
       JSON.stringify({ before: beforeZoom.host?.scrollHeight, after: afterZoom.host?.scrollHeight }))
+    // 【2026-12-10 回归】标尺刻度必须与画布格线同倍率。+10% 这种小步进以前会被
+    // 高频通道统一的 0.25 阈值吞掉（对无量纲的 zoom 而言等于 25 个百分点），
+    // 标尺于是停在旧倍率上：调整过程中与格线错位，调整完也不同步。
+    check('缩放后标尺格距与画布格线同倍率（+10% 小步进也必须跟上）',
+      !!beforeZoom.rulers && !!afterZoom.rulers && !!afterZoom.viewport
+      && Math.abs(afterZoom.rulers.columnCell - beforeZoom.rulers.columnCell * afterZoom.viewport.zoom) < 0.01
+      && Math.abs(afterZoom.rulers.rowCell - beforeZoom.rulers.rowCell * afterZoom.viewport.zoom) < 0.01,
+      JSON.stringify({ zoom: afterZoom.viewport?.zoom,
+        columnCell: [beforeZoom.rulers?.columnCell, afterZoom.rulers?.columnCell],
+        rowCell: [beforeZoom.rulers?.rowCell, afterZoom.rulers?.rowCell] }))
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
     await sleep(500)
     const reset = await readCanvasState(page)
     check('点击比例读数回到 100%', reset.zoomPercent === '100%', JSON.stringify(reset.zoomPercent))
+    check('回到 100% 后标尺格距回到基准值（与格线重新对齐）',
+      !!reset.rulers && !!beforeZoom.rulers
+      && Math.abs(reset.rulers.columnCell - beforeZoom.rulers.columnCell) < 0.01
+      && Math.abs(reset.rulers.rowCell - beforeZoom.rulers.rowCell) < 0.01,
+      JSON.stringify({ columnCell: [beforeZoom.rulers?.columnCell, reset.rulers?.columnCell],
+        rowCell: [beforeZoom.rulers?.rowCell, reset.rulers?.rowCell] }))
 
     // ---- 缩小时自动抽稀（格距 15×12px，步长自动升到 2）----
     await page.evaluate(() => {
@@ -613,6 +718,13 @@ async function main() {
       JSON.stringify({ percent: sparse.zoomPercent, columnStep: sparse.rulers?.columnStep,
         rowStep: sparse.rulers?.rowStep, columnLabels: sparse.rulers?.columnLabels.slice(0, 4),
         rowLabels: sparse.rulers?.rowLabels.slice(0, 4) }))
+    check('缩到 50% 后标尺格距同样跟随画布倍率（不残留上一次提交的倍率）',
+      !!sparse.rulers && !!sparse.viewport && !!beforeZoom.rulers
+      && Math.abs(sparse.rulers.columnCell - beforeZoom.rulers.columnCell * sparse.viewport.zoom) < 0.01
+      && Math.abs(sparse.rulers.rowCell - beforeZoom.rulers.rowCell * sparse.viewport.zoom) < 0.01,
+      JSON.stringify({ zoom: sparse.viewport?.zoom,
+        columnCell: [beforeZoom.rulers?.columnCell, sparse.rulers?.columnCell],
+        rowCell: [beforeZoom.rulers?.rowCell, sparse.rulers?.rowCell] }))
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
     await sleep(500)
 

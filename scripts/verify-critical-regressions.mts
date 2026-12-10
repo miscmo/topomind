@@ -9331,11 +9331,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(has45('gui', '[data-tm-left-dock-active="true"]'),
     '【P0】GUI 夹具也只能走同一个 tab 开关')
 
-  // 3) 画布契约不变：让位变量与状态抽屉的 CSS 公式一字不改。
+  // 3) 【2026-12-10 浮层契约】画布层不得被面板挤压：左栏 / 右栏只是盖在画布上方的浮窗。
   assert.ok(has45('panel', "'--tm-node-tree-offset'") && has45('panel', 'NODE_TREE_PANEL_WIDTH'),
-    '【P0】展开态的横向让位机制必须保持原样')
-  assert.ok(has45('css', 'margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important'),
-    '【P0】折叠态不允许靠改状态抽屉横坐标来避让（GUI 要求 left < 20）')
+    '【P0】历史左栏变量名与宽度常量保持不变（跨页面 / 回归共享）')
+  assert.ok(!has45('css', '#app-layout .react-flow__panel.top.left')
+    && !has45('css', 'margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important'),
+    '【P0】画布层 UI 不得因左栏开合而位移：面板只是浮层，画布原地不动')
 
   // 4) esbuild 真跑 store：点 tab 折叠 / 再点展开，不是只有字符串。
   const { build: build45 } = await import('esbuild')
@@ -10503,12 +10504,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【导航层】既有画布浮层契约必须原样保留')
   assert.ok(tokens58.includes('--nav-rail-width: 48px') && tokens58.includes('--z-nav-rail: 40'),
     '【导航层】宽度与层级必须走 tokens.css 设计变量')
-  assert.ok(css58.includes("html[data-tm-nav-rail-docked='true'] [data-tm-app-view]")
-    && css58.includes('margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important'),
-  '【导航层】让位只能用 CSS 变量，且原有节点树让位规则不得被删除')
+  assert.ok(css58.includes("html[data-tm-nav-rail-docked='true'] [data-tm-app-view]"),
+    '【导航层】非画布视图的让位只能用 CSS 变量')
+  assert.ok(!css58.includes('margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important')
+    && !css58.includes('#app-layout .react-flow__panel.top.left'),
+  '【导航层】画布层 UI 不得因面板 / 导航开合而位移（面板与导航都只是盖在画布上方的浮层）')
   assert.ok(css58.includes("html[data-tm-nav-rail-open='true']")
     && rail58.includes('root.dataset.tmNavRailOpen'),
-  '【导航层】导航展开时节点树与状态抽屉必须让位，避免被 48px rail 遮住')
+  '【导航层】导航栏开合只驱动自身与左侧栏的起点，不触碰画布层')
   // 左下角缩略图 / 缩放控件组已整体下线，bottom-left Panel 不复存在：
   // 对应的条件让位规则与组件内坐标换算也必须一并删除，不留孤儿 CSS。
   assert.ok(!css58.includes('#app-layout .react-flow__panel.bottom.left')
@@ -12219,9 +12222,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(store75.includes('leftDockWidth') && store75.includes('setLeftDockWidth')
     && !store75.includes('CANVAS_SETTINGS_PANEL_WIDTH'),
   '【边栏互斥】左栏宽度偏好只有一份，按页 360px 派生已退役')
-  assert.ok(css75.includes('margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important')
-    && css75.includes('var(--tm-workspace-left-boundary'),
-  '【边栏互斥】状态抽屉让位保留原契约，并收敛到统一左边界 B')
+  assert.ok(!css75.includes('margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important')
+    && !css75.includes('#app-layout .react-flow__panel.top.left')
+    && !css75.includes('var(--tm-workspace-left-boundary')
+    && !css75.includes('var(--tm-right-panel-width'),
+  '【边栏互斥】画布层 CSS 禁止读左边界 B / 右栏宽度：左右栏只是盖在画布上方的浮层')
 }
 
 // 工作目录自愈：logs 被 .gitignore 排除，跨系统迁移 / git clone 后必然缺失。

@@ -34,7 +34,7 @@ import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
 import { publishCanvasZoom, resetCanvasZoom } from './canvasZoomRuntime'
-import { applyFixedViewport } from './canvasPanRuntime'
+import { applyFixedViewport, applyCanvasRawZoom } from './canvasPanRuntime'
 
 export interface UseGraphCanvasModelProps {
   tabId: string
@@ -229,9 +229,16 @@ export function useGraphCanvasModel({
   // 关系浮层关闭等程序化 onPaneClick 不带事件，不能把用户正在看的面板一起收掉。
   const handlePaneClick = useCallback((event?: React.MouseEvent) => {
     onCloseContextMenu?.()
-    
-    // 连线格式刷是「点击即写」模式，点空白画布即退出（节点格式刷已下线）
+
+    // 节点模板格式刷：点空白画布即退出。不走 graph.onPaneClick（会清选中 / 切右栏），
+    // 也不触发右栏自动折叠 —— 用户只是在退出格式刷，不是在「点空白放弃选中」。
     const uiStore = useGraphUiStore.getState()
+    if (uiStore.nodeTemplatePainterId !== null) {
+      uiStore.setNodeTemplatePainterId(null)
+      return
+    }
+
+    // 连线格式刷是「点击即写」模式，点空白画布即退出
     if (uiStore.edgeFormatPainterStyle !== null) {
       uiStore.setEdgeFormatPainterStyle(null)
     }
@@ -526,6 +533,34 @@ export function useGraphCanvasModel({
     return () => cancelAnimationFrame(frame)
   }, [reactFlow, renderViewport, panMode])
 
+  /**
+   * 【fixed 模式必须把落盘倍率贴回真实画布 2026-12-09】
+   * 现象：关 tab 重开后左下角比例尺显示保存值，画布却还是 100%；滚轮一滚读数又变回 100%。
+   *
+   * 根因：`defaultViewport` 只在 ReactFlow **挂载那一刻**生效，而房间是异步加载的
+   * （useGraphPageController 的 queueMicrotask → loadRoom 读盘 → replaceGraphSession）。
+   * 挂载时 graphStore 还是默认 {0,0,1}，加载完成后 renderViewport 才变成磁盘值。
+   * 自由画布靠上面的 effect 补一次 setViewport，fixed 模式却在这里直接 return，
+   * 于是真实 transform 永远停在挂载时的 100%，只有读数通道（走 renderViewport）是对的。
+   * 之后任何滚动都会触发 syncFromScroll → onMoveEnd → updateZoomLevel(真实 100%)，
+   * 把读数也拉回 100%，正是用户看到的「滚一下就复位」。
+   *
+   * 这里按 raw zoom 原值贴回（百分比入口会四舍五入，0.9326 会被压成 0.93），
+   * 并交给 CanvasScrollFrame 的统一合法视口投影，滚动位置保持不动。
+   * 幂等：手势结束后 handleMoveEnd 已把 store 写成真实值，差值为 0 不会再进这里。
+   */
+  useEffect(() => {
+    if (panMode !== 'fixed') return
+    const currentZoom = xyflowStore.getState().transform[2]
+    if (!Number.isFinite(currentZoom)) return
+    if (Math.abs(currentZoom - renderViewport.zoom) <= 0.001) return
+    // applier 由 CanvasScrollFrame 在自己的 effect 里注册；同帧可能还没注册上，
+    // 交给下一帧再试一次，仍未接管（自由画布）就放弃。
+    if (applyCanvasRawZoom(renderViewport.zoom)) return
+    const frame = requestAnimationFrame(() => { applyCanvasRawZoom(renderViewport.zoom) })
+    return () => cancelAnimationFrame(frame)
+  }, [panMode, renderViewport.zoom, xyflowStore])
+
   const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
     // 右键菜单里全是新建 / 删除 / 样式 / 移动 / 关联等编辑项：只读时干脆不弹出，
     // 顺手关掉可能残留的旧菜单，避免「菜单可见但点了没反应」。
@@ -540,6 +575,13 @@ export function useGraphCanvasModel({
   }, [graph, onNodeContextMenu, onCloseContextMenu, tabId])
 
   const handleEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
+    // 节点模板格式刷激活时，连线属于「非节点内容」：直接退出，不选中连线、
+    // 也不应用连线格式刷（两者共用同一份光标，叠加会让「点连线」语义错乱）。
+    const ui = useGraphUiStore.getState()
+    if (ui.nodeTemplatePainterId !== null) {
+      ui.setNodeTemplatePainterId(null)
+      return
+    }
     graph.onEdgeClick(event, edge)
   }, [graph])
 
@@ -665,6 +707,33 @@ export function useGraphCanvasModel({
   }, [connectingSourceId, setConnectingTargetId])
 
   const isEdgeFormatPainterActive = useGraphUiStore((s) => s.edgeFormatPainterStyle !== null)
+  const isNodeTemplatePainterActive = useGraphUiStore((s) => s.nodeTemplatePainterId !== null)
+
+  /**
+   * 节点模板格式刷的 Esc 退出必须走 scope:'global'：用户刚点完左栏的格式刷按钮，
+   * 焦点在左栏，而左栏没有任何 data-shortcut-scope，scope:'canvas' 的 handler
+   * 会在 useShortcut 里直接 return，Esc 失效。
+   * keys 必须条件化：useShortcut 命中时先 consumedEscapeEvents.add(event) 再调回调，
+   * 恒定匹配的 global handler 会在捕获阶段抢先把 Esc 消费掉，废掉画布搜索框 /
+   * 连线格式刷 / 标题栏菜单。传 [] 即「不匹配、不消费」。
+   */
+  useShortcut(isNodeTemplatePainterActive ? ['Escape'] : [], () => {
+    useGraphUiStore.getState().setNodeTemplatePainterId(null)
+  }, { scope: 'global', preventDefault: false })
+
+  // 切 tab / 切房间 / 画布重挂载：格式刷不跨画布存活。
+  useEffect(() => {
+    useGraphUiStore.getState().setNodeTemplatePainterId(null)
+  }, [tabId, roomPath])
+
+  // 两个格式刷共用同一份 format-painter-active 光标：连线格式刷被激活时，
+  // 节点格式刷必须让位（反向互斥；正向互斥在左栏按钮侧清 edgeFormatPainterStyle）。
+  useEffect(() => {
+    const ui = useGraphUiStore.getState()
+    if (ui.edgeFormatPainterStyle !== null && ui.nodeTemplatePainterId !== null) {
+      ui.setNodeTemplatePainterId(null)
+    }
+  }, [isEdgeFormatPainterActive, isNodeTemplatePainterActive])
 
   const handleCanvasMouseEnter = useCallback((e: React.MouseEvent) => {
     setIsMouseOverCanvas(true)
@@ -746,6 +815,7 @@ export function useGraphCanvasModel({
       roomPath,
       selectedNodeId,
       isEdgeFormatPainterActive,
+      isNodeTemplatePainterActive,
       isShiftPressed,
       isMouseOverCanvas,
       isSearchOpen,

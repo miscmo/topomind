@@ -33,6 +33,31 @@ export function applyCanvasZoomPercent(displayPercent: number): boolean {
   return true
 }
 
+/**
+ * 【按房间恢复落盘倍率 2026-12-09】raw zoom 版本的同一入口。
+ *
+ * 为什么不能复用 applyCanvasZoomPercent：它按「显示百分比」入参，raw zoom 必须先
+ * 经 toDisplayPercent 四舍五入再换算回来，0.9326 这类落盘值会被压成 0.93，
+ * 每次重开房间都把用户比例悄悄改掉一点。恢复必须按 raw zoom 原值直达。
+ */
+export type CanvasRawZoomApplier = (rawZoom: number) => void
+
+let rawZoomApplier: CanvasRawZoomApplier | null = null
+
+export function registerCanvasRawZoomApplier(next: CanvasRawZoomApplier): () => void {
+  rawZoomApplier = next
+  return () => {
+    if (rawZoomApplier === next) rawZoomApplier = null
+  }
+}
+
+/** 返回是否由固定模式接管；false 表示当前是自由画布。 */
+export function applyCanvasRawZoom(rawZoom: number): boolean {
+  if (!rawZoomApplier) return false
+  rawZoomApplier(rawZoom)
+  return true
+}
+
 /** 程序化定位目标：世界坐标点 + 可选倍率 + 对齐方式。 */
 export interface FixedViewportTarget {
   world: { x: number; y: number }

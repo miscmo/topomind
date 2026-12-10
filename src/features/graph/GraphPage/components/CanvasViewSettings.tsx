@@ -157,9 +157,6 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
               >隐藏</button>
             </div>
           </div>
-          <div data-tm-canvas-ruler-hint="" className="tm-hint leading-relaxed">
-            顶部列标 A/B/C…、左侧行号 1/2/3…；标头固定不随内容滚走，缩小时自动隔格标注。
-          </div>
           {rulerError && (
             <div data-tm-canvas-ruler-error="" className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
               行列标头设置保存失败：{rulerError}
@@ -181,12 +178,6 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
             <option key={item.id} value={item.id}>{item.label}</option>
           ))}
         </select>
-      </div>
-      {/* 图型当前是自动推断还是用户指定：纯状态提示，真实生效图型仍由画布诊断属性暴露。 */}
-      <div data-tm-graph-profile-status="" className="tm-hint">
-        {profileId === 'auto'
-          ? '自动识别 · 按房间结构推断'
-          : `已指定 · ${GRAPH_PROFILE_DEFINITIONS.find((item) => item.id === profileId)?.label ?? profileId}`}
       </div>
 
       {profileSaveError && (

@@ -3,8 +3,9 @@
  *
  * 布局契约（勿回灌 flex 两栏）：与右栏一样 absolute 贴在 #app-layout 左侧、固定 z-30，
  * 画布 #graph-panel 仍是 absolute inset-0 isolate，宽度与 React Flow viewport 恒定。
- * 左栏展开时通过 `--tm-node-tree-offset` 让 top-left 画布状态抽屉横向让位，
- * 纯 CSS 完成；画布 React 代码不订阅本面板状态。
+ * 【2026-12-10】左栏只是**盖在画布上方的浮窗**：展开 / 收缩 / 拖宽都不改变画布层任何
+ * 元素的坐标与尺寸（画布层 CSS 禁止再读 `--tm-node-tree-offset` / 左边界 B）；
+ * 画布 React 代码同样不订阅本面板状态。
  *
  * 【2026-12-08】「节点结构」功能已整体下线：树数据源、按房间的展开态持久化、
  * 节点搜索、子房间懒加载与同级拖动排序全部删除。本文件只剩多页面共用外壳、

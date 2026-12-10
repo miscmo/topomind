@@ -37,6 +37,8 @@ const {
   normalizeRoomCanvasRulers, resolveCanvasRulerVisible,
   formatColumnLabel, formatRowLabel, rulerCellSizePx, pickRulerStep,
   computeRulerBands, computeCanvasRulerAxis,
+  CANVAS_RULER_SNAPSHOT_KEYS, CANVAS_RULER_PIXEL_EPSILON, CANVAS_RULER_ZOOM_EPSILON,
+  CANVAS_RULER_EPSILONS, canvasRulerValueChanged,
 } = await loadBundled('../src/domain/graph/canvasRuler.ts')
 const { scrollContentSizeForBounds, maxScrollOffset } =
   await loadBundled('../src/domain/graph/canvasPan.ts')
@@ -191,6 +193,12 @@ assert.ok(!/^import /m.test(rulerSrc), 'canvasRuler.ts 必须是零 import 的�
 assert.ok(runtimeSrc.includes('useSyncExternalStore') && runtimeSrc.includes('requestAnimationFrame(flush)')
   && runtimeSrc.includes('publishCanvasRuler') && runtimeSrc.includes('resetCanvasRuler'),
   '高频数据必须走外部订阅通道 + rAF 合并，不能每帧重渲染整个滚动外壳')
+// 【2026-12-10 回归】标尺不跟随画布缩放的根因：通道对五个键统一用 0.25 阈值，
+// 等价于「倍率变化不足 25 个百分点就丢弃」。阈值只允许来自领域层，通道里不许再出现像素阈值。
+assert.ok(!/< 0\.25/.test(runtimeSrc) && !/< 0\.25\b/.test(runtimeSrc),
+  '高频通道不得自带像素阈值：zoom 是无量纲比值，0.25 等于 25 个百分点')
+assert.ok(runtimeSrc.includes('canvasRulerValueChanged') && runtimeSrc.includes('CANVAS_RULER_SNAPSHOT_KEYS'),
+  '通道必须复用领域层的按量阈值判据与快照键清单，不许另写一份')
 assert.ok(headersSrc.includes('useCanvasRuler(')
   && headersSrc.includes('computeCanvasRulerAxis(')
   && headersSrc.includes('formatColumnLabel') && headersSrc.includes('formatRowLabel')
@@ -242,5 +250,49 @@ assert.ok(cssSrc.includes('var(--tm-canvas-ruler-row-width, 0px)')
   && cssSrc.includes('var(--tm-canvas-ruler-column-height, 0px)'),
   '让位厚度由 TS 常量注入，CSS 里不重复硬编码')
 assert.ok(verifyAllSrc.includes('verify:canvas:ruler'), '新门禁必须接入 npm run verify 全量链')
+
+// ---- 8) 高频通道阈值：像素量与倍率必须分开判（2026-12-10 标尺不跟随缩放）----
+assert.deepEqual([...CANVAS_RULER_SNAPSHOT_KEYS],
+  ['scrollLeft', 'scrollTop', 'zoom', 'viewportWidth', 'viewportHeight'],
+  '快照键清单与通道严格同源')
+assert.equal(CANVAS_RULER_PIXEL_EPSILON, 0.25, '像素量沿用 0.25px 抖动阈值')
+assert.ok(CANVAS_RULER_ZOOM_EPSILON > 0 && CANVAS_RULER_ZOOM_EPSILON <= 0.001,
+  '倍率阈值必须远小于 1：0.25 等于 25 个百分点，会把滑块 / 按钮 / 滚轮的每一步都吞掉')
+assert.deepEqual({ ...CANVAS_RULER_EPSILONS }, {
+  scrollLeft: 0.25, scrollTop: 0.25, zoom: CANVAS_RULER_ZOOM_EPSILON,
+  viewportWidth: 0.25, viewportHeight: 0.25,
+})
+
+// 左下角控件：+10% / −10% / 滑块 1% 一步 / Ctrl+滚轮小步进，全部必须算「变了」。
+for (const [from, to] of [[1, 1.1], [1, 0.9], [1, 1.01], [1, 0.99], [0.5, 0.51], [1.2, 1.21]]) {
+  assert.equal(canvasRulerValueChanged('zoom', from, to), true,
+    `倍率 ${from} → ${to} 必须被提交，否则标尺停在旧倍率上与格线错位`)
+}
+// 浮点尾数级别的噪声仍然丢弃，避免无意义的标签 DOM 重建。
+assert.equal(canvasRulerValueChanged('zoom', 1, 1.00001), false, '倍率尾数噪声丢弃')
+assert.equal(canvasRulerValueChanged('zoom', 1, 1 + CANVAS_RULER_ZOOM_EPSILON / 2), false)
+// 像素量保持 0.25px 语义，不因修倍率而放宽。
+assert.equal(canvasRulerValueChanged('scrollLeft', 100, 100.2), false, '亚像素滚动抖动丢弃')
+assert.equal(canvasRulerValueChanged('scrollLeft', 100, 100.3), true)
+assert.equal(canvasRulerValueChanged('viewportWidth', 800, 800.1), false)
+assert.equal(canvasRulerValueChanged('viewportHeight', 600, 601), true)
+// 脏值一律不算变化（与旧实现一致）。
+for (const dirty of [NaN, Infinity, -Infinity]) {
+  assert.equal(canvasRulerValueChanged('zoom', 1, dirty), false, `脏值 ${String(dirty)} 不提交`)
+  assert.equal(canvasRulerValueChanged('scrollTop', 0, dirty), false)
+}
+// 旧快照本身是脏值时，任何有限新值都要落地，否则永远收敛不了。
+assert.equal(canvasRulerValueChanged('zoom', NaN, 1), true)
+
+// 端到端：标尺格距必须与「房间格宽 × 画布真实倍率」一致（标尺与格线同源的可见后果）。
+for (const zoom of [0.3, 0.5, 0.9, 1, 1.1, 2]) {
+  const axis = computeCanvasRulerAxis({
+    offsetPx: 0, worldCellSize: 30, zoom, viewportSizePx: 900,
+    minSpacingPx: MIN_COLUMN_LABEL_SPACING, formatLabel: formatColumnLabel,
+  })
+  assert.ok(Math.abs(axis.cellSizePx - rulerCellSizePx(30, zoom)) < 1e-9,
+    `倍率 ${zoom} 下标尺格距必须等于画布格线格距`)
+  assert.ok(Math.abs(axis.bandSizePx - axis.cellSizePx * axis.step) < 1e-6)
+}
 
 console.log('Canvas ruler (frozen column / row headers) verified')
