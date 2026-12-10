@@ -1924,11 +1924,11 @@
 /* 画布左下角的瞬时缩放比例：只在镜头变化时淡入，停止缩放后自动隐藏。
    常驻 DOM + pointer-events-none，绝不拦画布手势；可见性由语义属性驱动，
    让 GUI 回归能直读状态，不必靠 opacity 反推。
-   左边界只跟随全局导航栏（--tm-rail-width），不跟随左侧面板宽度：
-   与状态抽屉用 --tm-workspace-left-boundary 让位的规则刻意分开。 */
+   【2026-12-10】左边界就是画布容器左缘：全局导航栏改为在 App 层挤压内容区，
+   画布容器本身已经让过导航栏，这里不再叠加任何边栏几何变量。 */
 .tm-zoom-indicator {
   position: absolute;
-  left: calc(var(--tm-rail-width, 0px) + var(--space-md));
+  left: var(--space-md);
   bottom: var(--space-md);
   z-index: var(--z-popover);
   display: inline-flex;
@@ -1961,23 +1961,23 @@
    画布层对左右栏状态零感知，几何只由 #graph-panel 自身决定。
    React Flow 住在尺寸恒等于视口的双向 sticky 层里，容器宽度、可见性裁剪、
    Panel 定位都不随内容尺寸变化；内容位移只由 viewport transform 完成一次。 */
+/* 【2026-12-10 覆盖式滚动条】原生滚动条整体隐藏：滚动能力（滚轮 / 键盘 / 拖滑块）
+   仍由 scrollHost 的 scrollLeft/Top 驱动，只是不再画系统滚动条。原生轨道覆盖整块宿主
+   （含行列标号条），行程与内容区错位一个标头厚度 —— 滑块顶端对齐内容区顶端时
+   scrollTop 其实还 > 0，正是「滚到最顶部时内容还没到最顶部」的来源；系统滚动条还带
+   上下三角按钮和按钮与滑块之间的空隙，内容不足一屏时也常驻。
+   现在视觉上只有 CanvasOverlayScrollbars 画的一个圆角滑块，轨道起点 = 内容区起点。
+   overflow 仍是 scroll：滚动上界 / clientWidth 的算法与门禁完全不变。 */
 .tm-canvas-scroll-host {
   position: absolute;
   inset: 0;
   overflow: scroll;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border) transparent;
+  /* 滚动位置完全由我们自己的双向同步驱动，禁掉浏览器的滚动锚定补偿。 */
+  overflow-anchor: none;
+  scrollbar-width: none;
 }
-.tm-canvas-scroll-host::-webkit-scrollbar { width: 12px; height: 12px; }
-.tm-canvas-scroll-host::-webkit-scrollbar-track,
-.tm-canvas-scroll-host::-webkit-scrollbar-corner { background: transparent; }
-.tm-canvas-scroll-host::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
-  border-radius: var(--control-radius-pill);
-  background: var(--color-border);
-  background-clip: padding-box;
-}
+.tm-canvas-scroll-host::-webkit-scrollbar { display: none; }
 .tm-canvas-scroll-spacer {
   position: relative;
   width: 100%;
@@ -2059,6 +2059,55 @@
   border-top: 1px solid var(--color-border-light);
 }
 
+/* ===== 固定左上角模式：覆盖式滚动条（2026-12-10）=====
+   轨道是透明命中区（比可见滑块宽，方便抓取），**起点紧贴内容区起点**：
+   纵向轨道从列标条下沿开始、横向轨道从行号条右沿开始，因此滚动条永远不会
+   骑到行列标号上，滑块顶端对齐内容区顶端时 scrollTop 恒为 0。
+   厚度 / 间距全部由 TS 常量经 --tm-canvas-scrollbar-* 注入，CSS 里不重复硬编码。
+   轨道本身不画底色、不画三角按钮；只有滑块一个可见元素。 */
+.tm-canvas-scrollbar {
+  position: absolute;
+  z-index: var(--z-popover);
+  touch-action: none;
+  user-select: none;
+  cursor: default;
+}
+.tm-canvas-scrollbar[data-tm-canvas-scrollbar='vertical'] {
+  top: calc(var(--tm-canvas-ruler-column-height, 0px) + var(--tm-canvas-scrollbar-gap, 3px));
+  bottom: var(--tm-canvas-scrollbar-gap, 3px);
+  right: var(--tm-canvas-scrollbar-gap, 3px);
+  width: var(--tm-canvas-scrollbar-thickness, 12px);
+}
+.tm-canvas-scrollbar[data-tm-canvas-scrollbar='horizontal'] {
+  left: calc(var(--tm-canvas-ruler-row-width, 0px) + var(--tm-canvas-scrollbar-gap, 3px));
+  right: var(--tm-canvas-scrollbar-gap, 3px);
+  bottom: var(--tm-canvas-scrollbar-gap, 3px);
+  height: var(--tm-canvas-scrollbar-thickness, 12px);
+}
+.tm-canvas-scrollbar-thumb {
+  position: absolute;
+  border-radius: var(--control-radius-pill);
+  background: var(--color-border-strong);
+  opacity: 0.38;
+  cursor: grab;
+  transition: opacity 140ms ease-out;
+}
+.tm-canvas-scrollbar[data-tm-canvas-scrollbar='vertical'] > .tm-canvas-scrollbar-thumb {
+  left: calc((var(--tm-canvas-scrollbar-thickness, 12px) - var(--tm-canvas-scrollbar-thumb-thickness, 6px)) / 2);
+  right: calc((var(--tm-canvas-scrollbar-thickness, 12px) - var(--tm-canvas-scrollbar-thumb-thickness, 6px)) / 2);
+}
+.tm-canvas-scrollbar[data-tm-canvas-scrollbar='horizontal'] > .tm-canvas-scrollbar-thumb {
+  top: calc((var(--tm-canvas-scrollbar-thickness, 12px) - var(--tm-canvas-scrollbar-thumb-thickness, 6px)) / 2);
+  bottom: calc((var(--tm-canvas-scrollbar-thickness, 12px) - var(--tm-canvas-scrollbar-thumb-thickness, 6px)) / 2);
+}
+.tm-canvas-scrollbar:hover > .tm-canvas-scrollbar-thumb {
+  opacity: 0.72;
+}
+.tm-canvas-scrollbar[data-tm-canvas-scrollbar-dragging='true'] > .tm-canvas-scrollbar-thumb {
+  opacity: 0.92;
+  cursor: grabbing;
+}
+
 /* 固定模式专用缩放控件：默认只读一行比例，hover / 键盘聚焦 / 拖动才展开工具区（2026-12-09）。
    常显的滑块 + 两个按钮会一直占据左下角并抢画布操作，改成「按需浮出」：
    折叠态 = 无边框、无阴影的一行小字；展开态才升成带底的工具条。
@@ -2068,7 +2117,8 @@
 .tm-canvas-zoom-control {
   position: absolute;
   left: var(--space-md);
-  bottom: var(--space-md);
+  /* 横向滚动条出现时不让它压住控件：恒定预留一条滚动条厚度，避免滚动条显隐造成位移。 */
+  bottom: calc(var(--space-md) + var(--tm-canvas-scrollbar-thickness, 0px) + var(--tm-canvas-scrollbar-gap, 0px));
   z-index: var(--z-popover);
   display: inline-flex;
   align-items: center;

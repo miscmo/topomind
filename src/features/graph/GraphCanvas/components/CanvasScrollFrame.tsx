@@ -43,6 +43,12 @@ import {
   type CanvasRulerThickness,
 } from '../../../../domain/graph/canvasRuler'
 import {
+  CANVAS_SCROLLBAR_EDGE_GAP,
+  CANVAS_SCROLLBAR_THICKNESS,
+  CANVAS_SCROLLBAR_THUMB_THICKNESS,
+  canvasScrollbarTrackLength,
+} from '../../../../domain/graph/canvasScrollbar'
+import {
   boundsAreEqual,
   clampFixedViewport,
   clampScrollOffset,
@@ -56,7 +62,9 @@ import {
 import { TM_UI } from '../../../../shared/ui/controlStyles'
 import { registerCanvasZoomApplier, registerCanvasRawZoomApplier, registerFixedViewportApplier } from '../model/canvasPanRuntime'
 import { publishCanvasRuler, resetCanvasRuler } from '../model/canvasRulerRuntime'
+import { publishCanvasScrollbar, resetCanvasScrollbar } from '../model/canvasScrollbarRuntime'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
+import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
 
 /** 滚动位置语义属性给 GUI 回归直读，不进 React state。 */
@@ -74,6 +82,44 @@ function publishRulerState(host: HTMLElement, zoom: number, ruler: CanvasRulerTh
     viewportWidth: Math.max(0, host.clientWidth - ruler.width),
     viewportHeight: Math.max(0, host.clientHeight - ruler.height),
   })
+}
+
+/**
+ * 覆盖式滚动条的滑块几何真源：轨道长度 / 内容区长度都扣掉标头让位量，
+ * 滚动上界与 applySpacerSize 用的是同一个 scrollContentSizeForBounds，
+ * 所以滑块行程与真实可滚距离永远一致（scroll = 0 ⇒ 滑块贴内容区顶端）。
+ */
+function publishScrollbarState(
+  host: HTMLElement,
+  bounds: ScrollContentBounds,
+  zoom: number,
+  ruler: CanvasRulerThickness,
+): void {
+  const size = { width: host.clientWidth, height: host.clientHeight }
+  const max = maxScrollOffset(bounds, zoom, size, ruler)
+  const viewportWidth = Math.max(0, size.width - ruler.width)
+  const viewportHeight = Math.max(0, size.height - ruler.height)
+  publishCanvasScrollbar({
+    scrollLeft: host.scrollLeft,
+    scrollTop: host.scrollTop,
+    maxScrollLeft: max.left,
+    maxScrollTop: max.top,
+    trackWidth: canvasScrollbarTrackLength(viewportWidth),
+    trackHeight: canvasScrollbarTrackLength(viewportHeight),
+    viewportWidth,
+    viewportHeight,
+  })
+}
+
+/** 标头刻度与滚动条滑块共用同一次发布（同一组 scroll / zoom / 尺寸读数）。 */
+function publishFrameState(
+  host: HTMLElement,
+  bounds: ScrollContentBounds,
+  zoom: number,
+  ruler: CanvasRulerThickness,
+): void {
+  publishRulerState(host, zoom, ruler)
+  publishScrollbarState(host, bounds, zoom, ruler)
 }
 
 interface CanvasScrollFrameProps {
@@ -186,7 +232,7 @@ function FixedCanvasScrollFrame({
       if (host.scrollLeft !== 0) host.scrollLeft = 0
       if (host.scrollTop !== 0) host.scrollTop = 0
       publishScrollAttrs(host)
-      publishRulerState(host, zoom, rulerRef.current)
+      publishFrameState(host, boundsRef.current, zoom, rulerRef.current)
       return
     }
     if (Math.abs(x - legal.viewport.x) > 0.5 || Math.abs(y - legal.viewport.y) > 0.5) {
@@ -195,7 +241,7 @@ function FixedCanvasScrollFrame({
     if (Math.abs(host.scrollLeft - legal.offset.left) > 0.5) host.scrollLeft = legal.offset.left
     if (Math.abs(host.scrollTop - legal.offset.top) > 0.5) host.scrollTop = legal.offset.top
     publishScrollAttrs(host)
-    publishRulerState(host, zoom, rulerRef.current)
+    publishFrameState(host, boundsRef.current, zoom, rulerRef.current)
   }, [applySpacerSize, scheduleLegalViewport])
 
   /** scroll → transform：滚动条被拖 / 滚轮滚动 / 键盘翻页后把 viewport 跟上。 */
@@ -216,7 +262,7 @@ function FixedCanvasScrollFrame({
     // 语义属性给 GUI 回归直读，不进 React state。
     publishScrollAttrs(host)
     // transform 差小于 0.5 时不会触发 store.subscribe，标头必须在这里自己同步。
-    publishRulerState(host, current.zoom, rulerRef.current)
+    publishFrameState(host, boundsRef.current, current.zoom, rulerRef.current)
   }, [reactFlow])
 
   /**
@@ -239,7 +285,7 @@ function FixedCanvasScrollFrame({
       void reactFlow.setViewport(legal.viewport, { duration: 0 })
     }
     publishScrollAttrs(host)
-    publishRulerState(host, desired.zoom, rulerRef.current)
+    publishFrameState(host, boundsRef.current, desired.zoom, rulerRef.current)
   }, [applySpacerSize, reactFlow])
 
   // 订阅 transform：程序化定位 / 缩放 / 手势后，滚动条与 spacer 尺寸都跟着收敛。
@@ -259,7 +305,7 @@ function FixedCanvasScrollFrame({
       setViewportSize((previous) => (
         previous.width === next.width && previous.height === next.height ? previous : next
       ))
-      publishRulerState(host, store.getState().transform[2], rulerRef.current)
+      publishFrameState(host, boundsRef.current, store.getState().transform[2], rulerRef.current)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -272,11 +318,14 @@ function FixedCanvasScrollFrame({
     const host = scrollHostRef.current
     if (!host) return
     syncFromTransform(store.getState().transform)
-    publishRulerState(host, store.getState().transform[2], rulerRef.current)
+    publishFrameState(host, boundsRef.current, store.getState().transform[2], rulerRef.current)
   }, [ruler.width, ruler.height, store, syncFromTransform])
 
-  // 卸载（切回自由画布 / 切房间）时清空通道，避免新标头短暂显示旧房间刻度。
-  useEffect(() => () => resetCanvasRuler(), [])
+  // 卸载（切回自由画布 / 切房间）时清空通道，避免新标头 / 新滚动条短暂显示旧房间状态。
+  useEffect(() => () => {
+    resetCanvasRuler()
+    resetCanvasScrollbar()
+  }, [])
   // 守卫回写的 rAF 不能越过卸载：那时可能已经切回自由画布，写回去会污染自由视口。
   useEffect(() => () => {
     if (legalViewportRafRef.current) cancelAnimationFrame(legalViewportRafRef.current)
@@ -343,16 +392,15 @@ function FixedCanvasScrollFrame({
 
   // 左下角控件与 GUI 桥共用的缩放入口：锚定视口左上角，30%~200% 钳制在 zoomModes。
   // 倍率一变滚动上界就变，所以必须走统一出口投影，不能只 setViewport。
+  // 【2026-12-10】锚点取 transform（精确浮点），不取 DOM scrollLeft/Top：后者会被浏览器
+  // 量化到设备像素，110%→100% 往返一次就把量化误差吃进世界点（实测漂 0.27~0.36px）。
   useEffect(() => registerCanvasZoomApplier((percent) => {
     const host = scrollHostRef.current
     if (!host) return
-    const fromZoom = store.getState().transform[2]
+    const [x, y, fromZoom] = store.getState().transform
     const toZoom = fromDisplayPercentForMode('normal', percent)
     if (Math.abs(toZoom - fromZoom) < 0.0005) return
-    const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
-      left: host.scrollLeft,
-      top: host.scrollTop,
-    })
+    const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
     applyLegalViewport(next.viewport)
   }), [applyLegalViewport, store])
 
@@ -363,13 +411,11 @@ function FixedCanvasScrollFrame({
   useEffect(() => registerCanvasRawZoomApplier((rawZoom) => {
     const host = scrollHostRef.current
     if (!host) return
-    const fromZoom = store.getState().transform[2] || 1
+    const [x, y, currentZoom] = store.getState().transform
+    const fromZoom = currentZoom || 1
     const toZoom = clampRawZoomForMode('normal', rawZoom)
     if (Math.abs(toZoom - fromZoom) < 0.0005) return
-    const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
-      left: host.scrollLeft,
-      top: host.scrollTop,
-    })
+    const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
     applyLegalViewport(next.viewport)
   }), [applyLegalViewport, store])
 
@@ -404,27 +450,27 @@ function FixedCanvasScrollFrame({
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('.nowheel, .react-flow__panel, [data-tm-container-surface="active"]')) return
       event.stopPropagation()
-      const fromZoom = store.getState().transform[2]
+      const [x, y, fromZoom] = store.getState().transform
       // 与 d3-zoom 同一套 delta 换算（deltaMode=1 是行、0 是像素），
       // 边界仍由 zoomModes 唯一钳制，自由 / 固定模式手感一致。
       const scale = event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002
       const factor = Math.pow(2, -clampWheelDelta(event.deltaY) * scale)
       const toZoom = clampRawZoomForMode('normal', fromZoom * factor)
       if (Math.abs(toZoom - fromZoom) < 0.0005) return
-      const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, {
-        left: host.scrollLeft,
-        top: host.scrollTop,
-      })
+      const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
       applyLegalViewport(next.viewport)
     }
     host.addEventListener('wheel', onWheel, { capture: true, passive: false })
     return () => host.removeEventListener('wheel', onWheel, { capture: true })
   }, [applyLegalViewport, store])
 
-  // CSS 变量把「标头厚度」这一真源从 TS 常量传给样式，避免 CSS 里再硬编码一份。
-  const rulerVars = useMemo(() => ({
+  // CSS 变量把「标头厚度 / 滚动条厚度」这两个真源从 TS 常量传给样式，避免 CSS 里再硬编码一份。
+  const frameVars = useMemo(() => ({
     '--tm-canvas-ruler-row-width': `${ruler.width}px`,
     '--tm-canvas-ruler-column-height': `${ruler.height}px`,
+    '--tm-canvas-scrollbar-thickness': `${CANVAS_SCROLLBAR_THICKNESS}px`,
+    '--tm-canvas-scrollbar-thumb-thickness': `${CANVAS_SCROLLBAR_THUMB_THICKNESS}px`,
+    '--tm-canvas-scrollbar-gap': `${CANVAS_SCROLLBAR_EDGE_GAP}px`,
   }) as CSSProperties, [ruler.width, ruler.height])
 
   return (
@@ -436,7 +482,7 @@ function FixedCanvasScrollFrame({
       onScroll={syncFromScroll}
     >
       <div ref={spacerRef} className={TM_UI.canvasScrollSpacer}>
-        <div ref={stickyRef} className={TM_UI.canvasScrollSticky} style={rulerVars}>
+        <div ref={stickyRef} className={TM_UI.canvasScrollSticky} style={frameVars}>
           {/* 内容区整体右下让位：世界 (0,0) 仍贴内容区左上角，节点不被标头压住。
               缩放控件也放进这一层，左下角自然落在行号条右侧。 */}
           <div className={TM_UI.canvasRulerContent} data-tm-canvas-ruler-content="">
@@ -444,6 +490,8 @@ function FixedCanvasScrollFrame({
             <FixedCanvasZoomControl />
           </div>
           {rulersVisible && <CanvasRulerHeaders grid={grid} />}
+          {/* 覆盖式滚动条：原生滚动条已隐藏，这里只画一个滑块，轨道起点 = 内容区起点。 */}
+          <CanvasOverlayScrollbars hostRef={scrollHostRef} />
         </div>
       </div>
     </div>

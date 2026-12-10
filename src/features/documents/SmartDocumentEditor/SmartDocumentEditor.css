@@ -1342,10 +1342,12 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
   border-radius: 4px;
 }
 
+/* 图片放大预览：2026-12-10 起不再 portal 到 body 做整窗 fixed 覆盖，
+   而是编辑器根（relative）的绝对定位子层 —— 预览范围 = 编辑器范围。 */
 .tm-image-preview {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 10000;
+  z-index: 2800;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1379,7 +1381,7 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
 }
 
 .tm-image-preview__close {
-  position: fixed;
+  position: absolute;
   top: 20px;
   right: 20px;
   z-index: 1;
@@ -1407,7 +1409,7 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
 }
 
 .tm-image-preview__hint {
-  position: fixed;
+  position: absolute;
   bottom: 22px;
   left: 50%;
   transform: translateX(-50%);

@@ -232,6 +232,17 @@ async function readCanvasState(page) {
         width: Math.round(r.width), height: Math.round(r.height) }
     }
     const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(vp?.style.transform ?? '')
+    const vTrack = document.querySelector('[data-tm-canvas-scrollbar="vertical"]')
+    const hTrack = document.querySelector('[data-tm-canvas-scrollbar="horizontal"]')
+    const vThumb = document.querySelector('[data-tm-canvas-scrollbar-thumb="vertical"]')
+    const hThumb = document.querySelector('[data-tm-canvas-scrollbar-thumb="horizontal"]')
+    const barState = (track, thumb) => (track && thumb ? {
+      track: rect(track),
+      thumb: rect(thumb),
+      offset: Number(thumb.getAttribute('data-tm-canvas-scrollbar-offset')),
+      length: Number(thumb.getAttribute('data-tm-canvas-scrollbar-length')),
+      dragging: track.getAttribute('data-tm-canvas-scrollbar-dragging'),
+    } : null)
     return {
       panMode: root?.getAttribute('data-tm-canvas-pan-mode') ?? null,
       zoomPercent: root?.getAttribute('data-tm-canvas-zoom-percent') ?? null,
@@ -278,6 +289,11 @@ async function readCanvasState(page) {
       } : null,
       contentRect: rect(content),
       hostRect: rect(host),
+      scrollbars: {
+        nativeScrollbarWidth: host ? getComputedStyle(host).scrollbarWidth : null,
+        vertical: barState(vTrack, vThumb),
+        horizontal: barState(hTrack, hThumb),
+      },
     }
   })
 }
@@ -330,11 +346,17 @@ async function main() {
     check('切到固定左上角：语义属性 + 原生滚动外壳 + 常驻缩放控件',
       fixed.panMode === 'fixed' && fixed.hasHost && fixed.hasZoomControl && !fixed.hasZoomIndicator,
       JSON.stringify({ panMode: fixed.panMode, hasHost: fixed.hasHost, hasZoomControl: fixed.hasZoomControl }))
-    check('滚动条是真原生且常驻（overflow: scroll），内容远大于视口',
+    check('滚动宿主仍是原生滚动（overflow: scroll），内容远大于视口',
       !!fixed.host && fixed.host.overflowX === 'scroll' && fixed.host.overflowY === 'scroll'
       && fixed.host.scrollWidth > fixed.host.clientWidth + 500
       && fixed.host.scrollHeight > fixed.host.clientHeight + 500,
       JSON.stringify(fixed.host))
+    check('原生滚动条已整体隐藏，改为覆盖式滚动条只画一个细滑块（无三角按钮 / 无轨道底色）',
+      fixed.scrollbars.nativeScrollbarWidth === 'none'
+      && !!fixed.scrollbars.vertical && !!fixed.scrollbars.horizontal
+      && fixed.scrollbars.vertical.thumb.width <= 8
+      && fixed.scrollbars.horizontal.thumb.height <= 8,
+      JSON.stringify(fixed.scrollbars))
     check('ReactFlow 住在尺寸恒等于视口的 sticky 层里（不撑大 pane）',
       !!fixed.host && Math.abs(fixed.host.stickyW - fixed.host.clientWidth) < 2
       && Math.abs(fixed.host.stickyH - fixed.host.clientHeight) < 2,
@@ -433,6 +455,20 @@ async function main() {
       && fixed.rulers.columnLabels[1] === 'B' && fixed.rulers.rowLabels[1] === '2',
       JSON.stringify({ columnStep: fixed.rulers?.columnStep, rowStep: fixed.rulers?.rowStep,
         column: fixed.rulers?.columnLabels.slice(0, 3), row: fixed.rulers?.rowLabels.slice(0, 3) }))
+
+    // ---- 滚动条不得越过行列标号（2026-12-10）----
+    // 原生滚动条的轨道覆盖整块宿主（含标号条），行程与内容区错位一个标头厚度：
+    // 滑块顶端对齐「内容区顶端」时 scrollTop 其实还 > 0。覆盖式滚动条把轨道起点
+    // 钉在内容区起点上，scroll = 0 ⇔ 滑块贴轨道起点。
+    check('滚动条不越过行列标号：纵向轨道从列标条下沿起、横向轨道从行号条右沿起',
+      !!fixed.rulers?.contentRect && !!fixed.scrollbars.vertical && !!fixed.scrollbars.horizontal
+      && fixed.scrollbars.vertical.track.top >= fixed.rulers.contentRect.top - 1
+      && fixed.scrollbars.horizontal.track.left >= fixed.rulers.contentRect.left - 1
+      && fixed.scrollbars.vertical.track.left >= fixed.rulers.contentRect.left
+      && fixed.scrollbars.vertical.offset === 0
+      && fixed.scrollbars.horizontal.offset === 0,
+      JSON.stringify({ content: fixed.rulers?.contentRect,
+        vertical: fixed.scrollbars.vertical, horizontal: fixed.scrollbars.horizontal }))
 
     // ---- 滚轮 = 上下滚动，且滚动条与 viewport 双向同步 ----
     const beforeWheel = await readCanvasState(page)
@@ -583,6 +619,52 @@ async function main() {
     check('左栏收起后画布层控件可被指针命中（面板不再夹窄画布，控件回到画布最左侧）',
       controlHit && !await page.evaluate(() => !!document.querySelector('[data-tm-node-tree-panel]')),
       JSON.stringify({ controlHit }))
+
+    // ---- 真实指针拖动覆盖式滑块（2026-12-10）----
+    // 右栏浮层会盖住画布右缘的滚动条，先幂等收起（与上面左栏同理）。
+    // 注意：overlay 元素收起后仍在 DOM 里（零尺寸），必须按 :not(.hidden) 判断，
+    // 否则会把「本来就收起」误判成「展开」而反向把它打开。
+    for (let i = 0; i < 3; i += 1) {
+      if (!(await page.evaluate(() =>
+        !!document.querySelector('[data-tm-right-panel-overlay]:not(.hidden)')))) break
+      await page.keyboard.down('Control')
+      await page.keyboard.press('Tab')
+      await page.keyboard.up('Control')
+      await sleep(500)
+    }
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) host.scrollTop = 600
+    })
+    await sleep(500)
+    const midBar = await readCanvasState(page)
+    const midThumb = midBar.scrollbars.vertical?.thumb
+    const midTrack = midBar.scrollbars.vertical?.track
+    const thumbHit = await page.evaluate((box) => {
+      if (!box) return null
+      const el = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return el ? `${el.tagName.toLowerCase()}${el.className ? '.' + String(el.className).split(' ')[0] : ''}` : null
+    }, midThumb ?? null)
+    let topBar = null
+    if (midThumb && midTrack) {
+      await page.mouse.move(midThumb.left + midThumb.width / 2, midThumb.top + midThumb.height / 2)
+      await page.mouse.down()
+      // 往上拖出轨道顶端：必须一路钳到 0，而不是停在「滑块顶端对齐内容区顶端」的错位位置
+      await page.mouse.move(midThumb.left + midThumb.width / 2, midTrack.top - 40, { steps: 14 })
+      await page.mouse.up()
+      await sleep(500)
+      topBar = await readCanvasState(page)
+    }
+    check('拖动滑块滚到轨道顶端：scrollTop 归零、内容回到最顶部、滑块贴住内容区顶端',
+      !!midThumb && !!midTrack && !!topBar
+      && midBar.host.scrollTop >= 500
+      && topBar.host.scrollTop === 0
+      && !!topBar.viewport && Math.abs(topBar.viewport.y) < 1
+      && topBar.scrollbars.vertical.offset === 0
+      && Math.abs(topBar.scrollbars.vertical.thumb.top - topBar.rulers.contentRect.top) <= 6,
+      JSON.stringify({ midScroll: midBar.host?.scrollTop, topScroll: topBar?.host?.scrollTop,
+        thumbHit, viewport: topBar?.viewport, thumb: topBar?.scrollbars.vertical?.thumb,
+        content: topBar?.rulers?.contentRect }))
     await page.mouse.move(800, 300)
     await sleep(260)
     const zoomIdle = await readZoomControlState(page)
@@ -701,6 +783,47 @@ async function main() {
       && Math.abs(reset.rulers.rowCell - beforeZoom.rulers.rowCell) < 0.01,
       JSON.stringify({ columnCell: [beforeZoom.rulers?.columnCell, reset.rulers?.columnCell],
         rowCell: [beforeZoom.rulers?.rowCell, reset.rulers?.rowCell] }))
+
+    // ---- 【2026-12-10 收紧】非零滚动位置下 100%→110%→100% 往返：左上角世界点零漂移 ----
+    // 旧实现把 DOM 的 scrollLeft/Top 当缩放锚点，而浏览器会把它量化到设备像素
+    // （dpr=1 时就是取整）：100% 滚到 137 → +10% 写出 150.7 → DOM 读回 151 →
+    // 回 100% 时按 151 反解世界点 = 137.2727，漂 0.27px 且逐次累积。
+    // 现在锚点取 transform（精确浮点），往返必须逐像素还原。
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 137; host.scrollTop = 93 }
+    })
+    await sleep(500)
+    const roundStart = await readCanvasState(page)
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
+    await sleep(500)
+    const roundMid = await readCanvasState(page)
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await sleep(500)
+    const roundEnd = await readCanvasState(page)
+    check('非零滚动位置 100%→110%→100% 往返：左上角锚定的世界点零漂移（锚点取 transform 而非被量化的 DOM scroll）',
+      !!roundStart.viewport && !!roundMid.viewport && !!roundEnd.viewport
+      && roundStart.host.scrollLeft > 0 && roundStart.host.scrollTop > 0
+      && roundStart.zoomPercent === '100%' && roundMid.zoomPercent === '110%' && roundEnd.zoomPercent === '100%'
+      && Math.abs((-roundStart.viewport.x / roundStart.viewport.zoom)
+        - (-roundEnd.viewport.x / roundEnd.viewport.zoom)) < 0.01
+      && Math.abs((-roundStart.viewport.y / roundStart.viewport.zoom)
+        - (-roundEnd.viewport.y / roundEnd.viewport.zoom)) < 0.01,
+      JSON.stringify({
+        start: { scroll: [roundStart.host?.scrollLeft, roundStart.host?.scrollTop], viewport: roundStart.viewport },
+        mid: { scroll: [roundMid.host?.scrollLeft, roundMid.host?.scrollTop], viewport: roundMid.viewport },
+        end: { scroll: [roundEnd.host?.scrollLeft, roundEnd.host?.scrollTop], viewport: roundEnd.viewport },
+        worldLeft: [-roundStart.viewport?.x / roundStart.viewport?.zoom,
+          -roundEnd.viewport?.x / roundEnd.viewport?.zoom],
+        worldTop: [-roundStart.viewport?.y / roundStart.viewport?.zoom,
+          -roundEnd.viewport?.y / roundEnd.viewport?.zoom],
+      }))
+    // 还原滚动位置，避免污染后面「缩到 50%」与标头开关的取样
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 0; host.scrollTop = 0 }
+    })
+    await sleep(400)
 
     // ---- 缩小时自动抽稀（格距 15×12px，步长自动升到 2）----
     await page.evaluate(() => {

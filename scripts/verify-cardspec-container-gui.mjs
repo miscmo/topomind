@@ -318,24 +318,31 @@ async function main() {
     const fullscreen = await page.evaluate((id) => {
       const host = document.querySelector('[data-tm-fullscreen-editor]')
       const node = document.querySelector(`[data-tm-container-card="${id}"]`)
-      if (!host) return { present: false }
+      const canvas = document.querySelector('#graph-panel')
+      if (!host || !canvas) return { present: false }
       const r = host.getBoundingClientRect()
+      const c = canvas.getBoundingClientRect()
       return {
         present: true,
         width: Math.round(r.width), height: Math.round(r.height),
+        canvasW: Math.round(c.width), canvasH: Math.round(c.height),
         viewportW: window.innerWidth, viewportH: window.innerHeight,
         insideFlowViewport: !!host.closest('.react-flow__viewport'),
+        parentIsCanvas: host.parentElement === canvas,
         parentIsBody: host.parentElement === document.body,
+        scope: host.getAttribute('data-tm-fullscreen-scope'),
         editorsInsideNode: node ? node.querySelectorAll('[data-tm-cardspec-editor="true"]').length : -1,
         hasSave: !!document.querySelector('[data-tm-fullscreen-save]'),
         hasClose: !!document.querySelector('[data-tm-fullscreen-close]'),
       }
     }, nodeId)
-    check('全屏宿主铺满工作区、脱离画布 transform、节点内零编辑器实例',
+    check('覆盖宿主以画布为范围铺满、不脱离到 body、不进画布 transform、节点内零编辑器实例',
       fullscreen.present
-      && fullscreen.width >= fullscreen.viewportW - 2
-      && fullscreen.height >= fullscreen.viewportH - 40
-      && fullscreen.insideFlowViewport === false && fullscreen.parentIsBody === true
+      && fullscreen.parentIsCanvas === true && fullscreen.parentIsBody === false
+      && fullscreen.scope === 'canvas'
+      && Math.abs(fullscreen.width - fullscreen.canvasW) <= 2
+      && Math.abs(fullscreen.height - fullscreen.canvasH) <= 2
+      && fullscreen.insideFlowViewport === false
       && fullscreen.editorsInsideNode === 0 && fullscreen.hasSave && fullscreen.hasClose,
       JSON.stringify(fullscreen))
 

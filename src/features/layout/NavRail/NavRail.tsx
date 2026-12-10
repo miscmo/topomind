@@ -1,10 +1,12 @@
 /**
- * 左侧全局导航栏（App 层单例，绝对定位浮层）
+ * 左侧全局导航栏（App 层单例，绝对定位竖条）
  *
- * 布局契约（与右侧面板 / 左栏一致，勿回灌 flex 两栏）：
+ * 布局契约（与左栏 / 右栏**不同**，勿回灌成浮层）：
  * - 挂在 App 的内容区里，与所有 tab 容器平级，因此多个知识库 tab 常驻挂载也只有一个实例；
- * - 自身 absolute inset-y-0 left-0，显隐只改它自身的宽度，
- *   `#graph-panel` 仍是 absolute inset-0 isolate，画布宽度与 React Flow Panel 坐标恒定；
+ * - 自身 absolute inset-y-0 left-0，显隐只改它自身的宽度；
+ * - 【2026-12-10】它**不覆盖内容**：展开时所有视图容器（首页 / 二级视图 / 画布标签页）
+ *   统一让出一个 rail 宽度（`html[data-tm-nav-rail-docked='true'] [data-tm-app-view]`），
+ *   内容区被挤压变窄，画布内容永远不会被导航栏盖住。左栏 / 右栏才是盖在画布上的浮层；
  * - 层级 z-40：高于画布浮层 z-30，低于 fixed 右键菜单 z-50 与全局弹窗。
  *
  * 显隐只由 layoutStore.railVisible 这一个全局状态决定，唯一控制入口是顶部标题栏按钮，
@@ -15,7 +17,7 @@
  * 日志与性能 / 设置连成一组沉到底部，紧贴账户与工作区之上。
  * 【2026-11-27】知识库列表入口改由标题栏 tab 尾部的「+」浮窗承载，不再占一个左栏页签。
  */
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useNodeTreePanelStore, type LeftDockPanelId } from '@/stores/nodeTreePanelStore'
@@ -153,11 +155,14 @@ export default memo(function NavRail() {
     indicator.style.height = `${rect.height}px`
   }, [isCanvasView, activePanelId, railVisible])
 
-  // 非画布视图里导航栏让内容区整体右移；画布页永远是覆盖式浮层，画布几何不变。
-  const docked = railVisible && !isCanvasView
+  // 【2026-12-10】导航栏不再区分视图：只要展开就挤压内容区（画布页也一样），
+  // 因此 docked 恒等于 railVisible，画布内容永远不会被导航栏盖住。
+  const docked = railVisible
 
   // 全局 dataset 只驱动 CSS 让位，不参与任何 React 布局计算。
-  useEffect(() => {
+  // 用 useLayoutEffect：让位必须和导航栏自身的宽度变化落在同一次提交里，
+  // 否则会有一帧「导航栏已展开、内容区还没让位」把画布盖住。
+  useLayoutEffect(() => {
     const root = document.documentElement
     root.dataset.tmNavRail = railVisible ? 'pinned' : 'hidden'
     root.dataset.tmNavRailDocked = docked ? 'true' : 'false'

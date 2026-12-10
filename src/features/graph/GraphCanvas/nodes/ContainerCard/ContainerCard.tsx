@@ -2,7 +2,7 @@
  * 容器节点（v1.5）：关系树上的普通节点，**只读预览**，永远不挂载编辑器。
  *
  * 双击只把会话写进 activeContainerStore，由 ContainerFullscreenEditorHost 在
- * document.body 上开全屏编辑器；宿主落盘后 bump revision，本节点据此重读一次
+ * 画布层（#graph-panel）内开覆盖式编辑器；宿主落盘后 bump revision，本节点据此重读一次
  * 磁盘并重建 SVG 预览。编辑与画布缩放彻底解耦，也不再受 React Flow transform
  * 影响 Excalidraw 的指针坐标。
  *

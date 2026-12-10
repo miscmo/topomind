@@ -324,20 +324,29 @@ export function compensateScrollOffsetForBounds(
 }
 
 /**
- * 「视口左上角世界点不动」的缩放：先由当前滚动位置反解那个世界点，再用新倍率
+ * 「视口左上角那个世界点不动」的缩放：先由**当前 viewport** 反解那个世界点，再用新倍率
  * 重算 viewport 与滚动位置。返回的 viewport 交给 xyflow，滚动条由反向同步自动跟上
  * （scrollOffsetForViewport(next.viewport) 恒等于 next.offset）。
+ *
+ * 【2026-12-10 收紧】锚点必须取 viewport（精确浮点），**绝不能取 DOM 的 scrollLeft/Top**：
+ * 浏览器会把滚动位置量化到设备像素（dpr=1 时就是取整，实测 137.4 → 137、124.5454 → 125），
+ * 而 transform 是精确浮点。用被量化的 scroll 反解世界点，110% → 100% 往返一次，
+ * 左上角锚定的世界点就会漂最多半个像素（实测 0.27~0.36px），且误差随每次往返累积。
+ * 固定模式的合法域里 viewport 才是唯一精确真源（clampFixedViewport 的投影结果），
+ * 因此这里**只接受 viewport 入参**，从签名上杜绝调用方再把 DOM scroll 当锚点传进来。
  */
 export function zoomAtViewportTopLeft(
   bounds: ScrollContentBounds,
   fromZoom: number,
   toZoom: number,
-  offset: ScrollOffset,
+  current: ViewportLike,
 ): { viewport: ViewportLike & { zoom: number }; offset: ScrollOffset } {
   const from = Number.isFinite(fromZoom) && fromZoom > 0 ? fromZoom : 1
   const to = Number.isFinite(toZoom) && toZoom > 0 ? toZoom : 1
-  const worldLeft = bounds.minX + Math.max(0, finiteOr(offset.left, 0)) / from
-  const worldTop = bounds.minY + Math.max(0, finiteOr(offset.top, 0)) / from
+  // 屏幕 0 位对应的世界点 = -viewport.x / zoom（与 offset 反解严格等价，但不受 DOM 量化影响）；
+  // 左上边界硬约束：viewport.x > 0 这类非法值一律贴回包围盒左上角。
+  const worldLeft = Math.max(bounds.minX, -finiteOr(current?.x, 0) / from)
+  const worldTop = Math.max(bounds.minY, -finiteOr(current?.y, 0) / from)
   const vx = -worldLeft * to
   const vy = -worldTop * to
   return {

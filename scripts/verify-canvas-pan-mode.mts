@@ -158,12 +158,16 @@ assert.deepEqual(scrollOffsetForViewport(big, { x: 500, y: 500, zoom: 1 }), { le
   '视口不可能滚到世界原点左侧之外')
 
 // ---- 5) 左上角锚定缩放：屏幕左上角那个世界点保持不变 ----
+// 【2026-12-10 收紧】锚点入参是**当前 viewport**（精确浮点），不再是 DOM 的 scrollLeft/Top：
+// 浏览器会把滚动位置量化到设备像素（dpr=1 时取整），用它反解世界点会让 110%→100%
+// 往返一次漂 0.27~0.36px，且误差逐次累积。
 for (const fromZoom of [0.5, 1, 1.4]) {
   for (const toZoom of [0.3, 1, 2]) {
     const offset = { left: 320, top: 180 }
+    const current = viewportForScrollOffset(big, fromZoom, offset)
     const worldLeftBefore = big.minX + offset.left / fromZoom
     const worldTopBefore = big.minY + offset.top / fromZoom
-    const next = zoomAtViewportTopLeft(big, fromZoom, toZoom, offset)
+    const next = zoomAtViewportTopLeft(big, fromZoom, toZoom, current)
     approx(worldLeftBefore * toZoom + next.viewport.x, 0, '缩放后世界点仍在屏幕 x=0')
     approx(worldTopBefore * toZoom + next.viewport.y, 0, '缩放后世界点仍在屏幕 y=0')
     const back = scrollOffsetForViewport(big, next.viewport)
@@ -173,9 +177,37 @@ for (const fromZoom of [0.5, 1, 1.4]) {
   }
 }
 // 滚动 0 位缩放：视口左上角内容点不动 ⇒ 滚动位置仍是 0
-const zeroZoom = zoomAtViewportTopLeft(big, 1, 2, { left: 0, top: 0 })
+const zeroZoom = zoomAtViewportTopLeft(big, 1, 2, { x: 0, y: 0, zoom: 1 })
 assert.deepEqual(zeroZoom.offset, { left: 0, top: 0 })
 assert.deepEqual(zeroZoom.viewport, { x: 0, y: 0, zoom: 2 }, '0 位缩放后 viewport 仍是世界原点')
+
+// ---- 5b) 往返零漂移：锚点取 viewport 时，110%→100%→110% 必须回到同一个世界点 ----
+// 旧实现锚点取 DOM scroll（被浏览器量化到设备像素），往返一次就漂；这里模拟浏览器量化，
+// 断言新实现完全不受影响。
+{
+  const quantize = (v: number) => Math.round(v) // dpr=1 时浏览器对 scrollLeft/Top 的量化
+  for (const startScroll of [0, 137, 93, 411, 1000, 2600.4]) {
+    // 100% 滚到 startScroll，+10% 到 110%，再回 100%
+    const at100 = viewportForScrollOffset(big, 1, { left: startScroll, top: startScroll })
+    const up = zoomAtViewportTopLeft(big, 1, 1.1, at100)
+    // 浏览器把写进去的 scroll 量化了，但 transform 保持精确 —— 下一轮锚点必须读 transform
+    const quantizedScroll = { left: quantize(up.offset.left), top: quantize(up.offset.top) }
+    const drifted = scrollOffsetForViewport(big, viewportForScrollOffset(big, 1.1, quantizedScroll))
+    assert.ok(Math.abs(drifted.left - up.offset.left) <= 0.5, '量化确实存在（否则这条断言没有意义）')
+    const down = zoomAtViewportTopLeft(big, 1.1, 1, up.viewport)
+    approx(down.viewport.x, at100.x, `往返后左上角世界点必须逐像素还原（startScroll=${startScroll}）`)
+    approx(down.viewport.y, at100.y, `往返后左上角世界点必须逐像素还原（startScroll=${startScroll}）`)
+    approx(down.offset.left, startScroll, '往返后滚动位置也必须还原')
+    approx(down.offset.top, startScroll)
+  }
+  // 非法 viewport（x > 0，autoPan 写出）锚点贴回包围盒左上角，不产生负世界点
+  const illegal = zoomAtViewportTopLeft(big, 1, 2, { x: 600, y: 120, zoom: 1 })
+  assert.deepEqual(illegal.viewport, { x: 0, y: 0, zoom: 2 }, '非法正偏移必须贴回原点')
+  assert.deepEqual(illegal.offset, { left: 0, top: 0 })
+  // 脏值保守归原点，不产生 NaN
+  const dirty = zoomAtViewportTopLeft(big, 1, 2, { x: NaN, y: -Infinity, zoom: 1 })
+  assert.deepEqual(dirty.viewport, { x: 0, y: 0, zoom: 2 })
+}
 
 // ---- 6) 左上定死后：右下扩展不改滚动位置，补偿链路退化为恒等 ----
 const grownRightDown = { ...big, maxX: big.maxX + 100, maxY: big.maxY + 50 }
@@ -213,7 +245,7 @@ assert.ok(viewSrc.includes('data-tm-canvas-pan-mode-fixed')
 
 // ---- 8) 源码接线契约：手势 / 滚动 / 视口回落 / 控件 ----
 const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, verifyAllSrc,
-  runtimeSrc, returnSrc, bannerSrc, cardModelSrc, persistSrc] = await Promise.all([
+  runtimeSrc, returnSrc, bannerSrc, cardModelSrc, persistSrc, panSrc] = await Promise.all([
   readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx'),
   readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
   readSrc('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx'),
@@ -227,6 +259,7 @@ const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, 
   readSrc('src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx'),
   readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts'),
   readSrc('src/domain/graph/canvasViewportPersistence.ts'),
+  readSrc('src/domain/graph/canvasPan.ts'),
 ])
 assert.ok(canvasSrc.includes('data-tm-canvas-pan-mode={panMode}'), '画布根容器必须暴露模式语义属性')
 assert.ok(canvasSrc.includes('<CanvasScrollFrame')
@@ -329,6 +362,22 @@ assert.ok(returnSrc.includes('applyFixedViewport(') && bridgeSrc.includes('apply
   '返回视野 / GUI 复位 / 恢复 100% 也必须走统一入口')
 assert.ok(modelSrc.includes('animationMs: jumped ? 0 : 300'),
   '固定模式定位无动画直达；自由模式保留 300ms 镜头动画')
+
+// ---- 8c) 缩放锚点必须取 transform，禁止取 DOM scroll（2026-12-10）----
+// 浏览器把 scrollLeft/Top 量化到设备像素（dpr=1 时取整），用它反解世界点会让
+// 110%→100% 往返一次漂 0.27~0.36px 且逐次累积。三个缩放入口都必须传 transform。
+{
+  const anchorCalls = [...frameSrc.matchAll(/zoomAtViewportTopLeft\(([^;]*?)\)\s*\n\s*applyLegalViewport/g)]
+  assert.equal(anchorCalls.length, 3, '三个缩放入口（左下角控件 / raw 倍率恢复 / Ctrl+滚轮）都必须走左上角锚定')
+  for (const call of anchorCalls) {
+    assert.ok(/\{ x, y, zoom: fromZoom \}/.test(call[1]),
+      `缩放锚点必须传当前 transform：${call[1].trim().slice(0, 80)}`)
+    assert.ok(!/scrollLeft|scrollTop/.test(call[1]),
+      `缩放锚点禁止读 DOM scrollLeft/Top（会被浏览器量化到设备像素）：${call[1].trim().slice(0, 80)}`)
+  }
+  assert.ok(panSrc.includes('current: ViewportLike'),
+    'zoomAtViewportTopLeft 的锚点入参类型必须是 ViewportLike，从签名上杜绝传 DOM scroll')
+}
 
 // ---- 9) 世界原点硬边界：所有 position 写入口 + 带备份的一次性迁移链路 ----
 const [gridSrc, nodeChangeSrc, roomLoaderSrc, loaderSrc, gridOpsSrc,

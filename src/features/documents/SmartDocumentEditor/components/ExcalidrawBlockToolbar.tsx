@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react'
 import { useSmartBlockNoteEditor } from '../smartDocumentEditorTypes'
+import {
+  getExcalidrawBlockFullscreenActive,
+  subscribeExcalidrawBlockFullscreen,
+} from '../excalidrawBlockFullscreenRuntime'
 
 /**
  * 智能文档「手绘流程图」块被点击后，在块上方弹出的对齐浮层。
@@ -13,7 +17,10 @@ import { useSmartBlockNoteEditor } from '../smartDocumentEditorTypes'
  * 块 id」存在 ref 里，updateBlock 重建节点视图后仍能按 id 重新找到 DOM。
  *
  * 浮层 portal 到 body 并按块矩形定位；顶部空间不足翻到下方，左右做视口钳制。
- * 全屏编辑层出现时立即隐藏（浮层 z-index 高于全屏层，否则会压在编辑器上）。
+ * 覆盖式编辑层出现时立即隐藏（浮层 z-index 高于编辑层，否则会压在编辑器上）。
+ *
+ * 【2026-12-10】覆盖层已收敛进编辑器根、不再挂 body，body 的 MutationObserver 收不到
+ * 它的挂载 / 卸载，改订阅模块级在场信号（同时保留 DOM 查询兜底）。
  */
 
 const TOOLBAR_HEIGHT = 38
@@ -58,8 +65,9 @@ export function ExcalidrawBlockToolbar() {
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => {
         const id = activeIdRef.current
-        // 全屏编辑期间隐藏，并清掉激活块：退出编辑后不该凭空再弹出浮层。
+        // 覆盖式编辑期间隐藏，并清掉激活块：退出编辑后不该凭空再弹出浮层。
         if (!id || !editor.isEditable
+          || getExcalidrawBlockFullscreenActive() !== null
           || document.querySelector('[data-tm-excalidraw-block-editor]')) {
           activeIdRef.current = null
           hide()
@@ -123,25 +131,15 @@ export function ExcalidrawBlockToolbar() {
       activeIdRef.current = null
       hide()
     }
-    // 只盯全屏编辑层的挂载 / 卸载：body 下其它浮层（含本工具栏）增删不能触发，
-    // 否则 setState → portal 子节点变化 → 再 setState 会形成自激循环。
-    const bodyObserver = new MutationObserver((records) => {
-      for (const record of records) {
-        const nodes = [...record.addedNodes, ...record.removedNodes]
-        if (nodes.some((node) => node instanceof Element
-          && (node.matches('[data-tm-excalidraw-block-editor]')
-            || node.querySelector('[data-tm-excalidraw-block-editor]')))) {
-          schedule()
-          return
-        }
-      }
-    })
+    // 覆盖式编辑层的挂载 / 卸载走模块级在场信号：它挂在编辑器根内，body 的
+    // childList 观察者收不到；用显式订阅也彻底避开「本浮层自己增删 → 再 setState」
+    // 的自激循环。
+    const unsubscribeFullscreen = subscribeExcalidrawBlockFullscreen(schedule)
 
     document.addEventListener('click', onClick, true)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('scroll', schedule, true)
     window.addEventListener('resize', schedule)
-    bodyObserver.observe(document.body, { childList: true })
     const unsubChange = editor.onChange?.(schedule)
     const unsubSelection = editor.onSelectionChange?.(schedule)
     // 首帧：打开文档时若块已被选中，也能补上浮层定位。
@@ -150,7 +148,7 @@ export function ExcalidrawBlockToolbar() {
     return () => {
       cancelAnimationFrame(raf)
       resizeObserver?.disconnect()
-      bodyObserver.disconnect()
+      unsubscribeFullscreen()
       document.removeEventListener('click', onClick, true)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('scroll', schedule, true)

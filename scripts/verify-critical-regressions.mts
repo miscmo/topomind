@@ -460,18 +460,26 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && cardSrc.includes('aria-label={title}')
     && cardSrc.includes('data-tm-container-active={isEditingThis'),
   '【容器外观】默认不渲染占位 header：节点只展示预览，节点名走 title / aria-label，编辑态仍由 data 属性暴露')
-  assert.ok(hostSrc.includes('createPortal(')
-    && hostSrc.includes('document.body')
-    && hostSrc.includes("position: 'fixed'")
+  // 负向断言必须剥掉注释：文件头注释里就写着「不再 portal 到 document.body」，
+  // 直接对原文 includes 会把说明文字当成真实代码误报。
+  const hostCode = hostSrc
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+  assert.ok(!hostCode.includes('createPortal(')
+    && !hostCode.includes('document.body')
+    && !hostCode.includes("position: 'fixed'")
+    && hostSrc.includes('absolute inset-0')
+    && hostSrc.includes('data-tm-fullscreen-scope="canvas"')
     && hostSrc.includes('data-tm-fullscreen-editor')
     && hostSrc.includes('registerTabSaver')
     && hostSrc.includes('bumpRevision()')
     && hostSrc.includes('writeTopoDocument')
     && hostSrc.includes('readTopoDocument'),
-  '【P4-v1.4】全屏宿主必须 portal 到 body、独占读写与 close-guard、并广播预览刷新')
+  '【P4-v1.4】覆盖宿主必须以画布为范围（#graph-panel 内 absolute inset-0，不得 portal 到 body / 整窗 fixed），并独占读写与 close-guard、广播预览刷新')
   assert.ok(graphPageSrc.includes('ContainerFullscreenEditorHost')
-    && graphPageSrc.includes('isActive={isActive}'),
-  '【P4-v1.4】宿主必须挂在 GraphPage 且与 GraphCanvas 同级，滚轮/按键不回流画布')
+    && graphPageSrc.includes('isActive={isActive}')
+    && graphPageSrc.includes('id="graph-panel"'),
+  '【P4-v1.4】宿主必须挂在 GraphPage 的 #graph-panel 内且与 GraphCanvas 同级：范围限画布、滚轮/按键不回流画布')
   assert.ok(storeSrc.includes('tabId') && storeSrc.includes('cardPath')
     && storeSrc.includes('revision') && storeSrc.includes('bumpRevision'),
   '【P4-v1.4】会话必须携带完整读写上下文 + 预览刷新信号')
@@ -507,16 +515,21 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && smartEditorSrcForBlock.includes('excalidrawItem')
     && smartEditorSrcForBlock.includes("type: 'excalidraw'"),
   '【文档流程图块】块规格、块菜单动作、content:none 插入例外、斜杠菜单入口必须四处齐备')
+  const blockSupportNoComments = blockSupportSrc
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
   assert.ok(blockSupportSrc.includes('createReactBlockSpec')
     && blockSupportSrc.includes("scene: { default: '' }")
     && blockSupportSrc.includes("content: 'none'")
     && blockSupportSrc.includes('createPortal(')
-    && blockSupportSrc.includes('document.body')
+    && blockSupportSrc.includes('EDITOR_SCOPE_SELECTOR')
+    && blockSupportSrc.includes('scopeHost,')
+    && !blockSupportNoComments.includes("position: 'fixed'")
     && blockSupportSrc.includes('lazy(() =>')
     && blockSupportSrc.includes('beginMathEditing()')
     && blockSupportSrc.includes('updateBlock(')
     && blockSupportSrc.includes('onDoubleClick'),
-  '【文档流程图块】场景内联 props.scene；全屏编辑期间不 updateBlock（setNodeMarkup 会重建节点视图卸载 portal），退出时一次性写回；编辑器必须 lazy')
+  '【文档流程图块】场景内联 props.scene；覆盖层必须 portal 到编辑器根（不得整窗 fixed）；编辑期间不 updateBlock（setNodeMarkup 会重建节点视图卸载 portal），退出时一次性写回；编辑器必须 lazy')
   // 两个新文件的头部注释都写了「刻意不复用 data-tm-container-* 契约」这句说明，
   // 直接 includes 会把注释当成真实 DOM 契约误报（C14 同款坑），先剥注释再查代码。
   const stripBlockComments = (src: string) => src
@@ -10493,10 +10506,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   assert.equal(app58.match(/<NavRail \/>/g)?.length ?? 0, 1,
     '【导航层】NavRail 只能是 App 层单例，放进 GraphPage 会随每个知识库标签页重复渲染')
-  assert.ok(app58.includes('data-tm-app-view="home"') && app58.includes('data-tm-app-view="secondary"'),
-    '【导航层】仅非画布视图标记让位，画布容器绝不左移')
+  assert.ok(app58.includes('data-tm-app-view="home"') && app58.includes('data-tm-app-view="secondary"')
+    && app58.includes('data-tm-app-view="kb"'),
+    '【导航层】所有视图容器（含画布标签页）都必须标记让位：导航栏展开时挤压内容区，绝不覆盖画布内容')
   assert.ok(rail58.includes('absolute inset-y-0 left-0 z-40') && !rail58.includes('flex-1'),
-    '【导航层】导航栏自身必须是 z-40 的 absolute 浮层，不参与 flex 两栏')
+    '【导航层】导航栏自身必须是 z-40 的 absolute 竖条，不参与 flex 两栏')
   assert.ok(!page58.includes('layoutStore') && !canvas58.includes('layoutStore'),
     '【导航层】画布 / GraphCanvas 不得订阅导航状态，否则展开收起会重算画布')
   assert.ok(page58.includes('id="app-layout" className="relative w-full h-full"')
@@ -10505,13 +10519,18 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(tokens58.includes('--nav-rail-width: 48px') && tokens58.includes('--z-nav-rail: 40'),
     '【导航层】宽度与层级必须走 tokens.css 设计变量')
   assert.ok(css58.includes("html[data-tm-nav-rail-docked='true'] [data-tm-app-view]"),
-    '【导航层】非画布视图的让位只能用 CSS 变量')
+    '【导航层】让位只能用 CSS 变量，且必须覆盖全部视图容器')
+  assert.ok(rail58.includes('const docked = railVisible'),
+    '【导航层】导航栏展开即挤压：docked 恒等于 railVisible，不得再按视图区分（画布页也必须让位）')
+  assert.ok(!css58.includes('--tm-rail-width')
+    && !css58.includes('#app-layout [data-tm-node-tree-panel]'),
+    '【导航层】导航栏已移出 #app-layout：几何不再发布 --tm-rail-width，左栏起点也不得再被导航栏偏移')
   assert.ok(!css58.includes('margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important')
     && !css58.includes('#app-layout .react-flow__panel.top.left'),
-  '【导航层】画布层 UI 不得因面板 / 导航开合而位移（面板与导航都只是盖在画布上方的浮层）')
+  '【导航层】画布层 UI 不得因面板开合而位移（左右栏只是盖在画布上方的浮层；导航栏只允许在 App 层挤压容器）')
   assert.ok(css58.includes("html[data-tm-nav-rail-open='true']")
     && rail58.includes('root.dataset.tmNavRailOpen'),
-  '【导航层】导航栏开合只驱动自身与左侧栏的起点，不触碰画布层')
+  '【导航层】导航栏开合只驱动自身宽度与内容区让位，不给画布层元素加偏移')
   // 左下角缩略图 / 缩放控件组已整体下线，bottom-left Panel 不复存在：
   // 对应的条件让位规则与组件内坐标换算也必须一并删除，不留孤儿 CSS。
   assert.ok(!css58.includes('#app-layout .react-flow__panel.bottom.left')
@@ -10980,6 +10999,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !editorCss66.includes('@keyframes tm-image-preview-fade-in')
     && !editorCss66.includes('animation: tm-image'),
     '【浮层动效统一】编辑器不得再手写浮层 keyframes，一律走 motion.css')
+
+  // ---- 2026-12-10：编辑器内的覆盖层一律以编辑器为范围，不得整窗 fixed ----
+  const smartEditorSrc66 = await read66('src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx')
+  assert.ok(/\.tm-image-preview \{\s*position: absolute;/.test(editorCss66)
+    && !/\.tm-image-preview \{\s*position: fixed;/.test(editorCss66)
+    && /\.tm-image-preview__close \{\s*position: absolute;/.test(editorCss66)
+    && /\.tm-image-preview__hint \{\s*position: absolute;/.test(editorCss66)
+    && smartEditorSrc66.includes('aria-label="图片放大预览"')
+    && !smartEditorSrc66.includes('aria-label="图片全屏预览"'),
+    '【编辑器范围】图片放大预览必须收敛为编辑器根内的绝对定位层（含关闭按钮 / 提示条），不得再 portal 到 body 做整窗 fixed')
 
   assert.ok(picker66.includes('function clampPickerPosition(')
     && picker66.includes('const position = clampPickerPosition(picker)')
@@ -12126,9 +12155,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【布局】知识库列表入口已迁到标题栏「+」浮窗，左栏不再有知识库列表页签')
 }
 
-// --- 第 75 组：三边栏水平互斥（2026-11-25 布局改造） ---
-// 纯函数真跑 + 集成接线静态锁：右栏左边缘恒 ≥ B，最大化停在左栏/导航栏边，
-// 且 desired 不被任何布局事件回写。
+// --- 第 75 组：左右两栏水平互斥（2026-11-25 布局改造 / 2026-12-10 导航栏退出模型） ---
+// 纯函数真跑 + 集成接线静态锁：右栏左边缘恒 ≥ B，最大化停在左栏边 / 工作区左边缘，
+// 且 desired 不被任何布局事件回写。导航栏在 App 层挤压 #app-layout，不参与本模型。
 {
   const { build } = await import('esbuild')
   const { fileURLToPath } = await import('node:url')
@@ -12142,38 +12171,37 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   const base75 = {
     viewportWidth: 1280,
-    railVisible: true,
     leftOpen: true,
     leftDesiredWidth: 280,
     rightDesiredWidth: 600,
     rightCollapsed: false,
     maximized: false,
   }
+  assert.equal(geometry75.NAV_RAIL_WIDTH, undefined,
+    '【边栏互斥】导航栏已移出 #app-layout，几何层不得再有导航栏宽度常量')
   const normal75 = geometry75.computeGeometry(base75)
-  assert.equal(normal75.boundary, 328, '【边栏互斥】B = 48px 导航栏 + 280px 左栏')
-  assert.equal(normal75.available, 952, '【边栏互斥】C = W − B')
+  assert.ok(!('railWidth' in normal75), '【边栏互斥】几何结果不得再带 railWidth')
+  assert.equal(normal75.boundary, 280, '【边栏互斥】B = 左栏宽度（导航栏在容器之外）')
+  assert.equal(normal75.available, 1000, '【边栏互斥】C = W − B')
   assert.equal(normal75.rightWidth, 600, '【边栏互斥】常态右栏用用户拖好的宽度')
   assert.equal(normal75.rightLeft, 680, '【边栏互斥】右栏左边缘不得越过 B')
-  assert.equal(normal75.canvasVisible, 352, '【边栏互斥】右栏左侧仍要留出画布')
+  assert.equal(normal75.canvasVisible, 400, '【边栏互斥】右栏左侧仍要留出画布')
 
   const max75 = geometry75.computeGeometry({ ...base75, maximized: true })
-  assert.equal(max75.rightWidth, 952, '【边栏互斥】最大化 width = C')
-  assert.equal(max75.rightLeft, 328, '【边栏互斥】最大化左边缘恰好停在左侧栏边')
+  assert.equal(max75.rightWidth, 1000, '【边栏互斥】最大化 width = C')
+  assert.equal(max75.rightLeft, 280, '【边栏互斥】最大化左边缘恰好停在左侧栏边')
   assert.equal(max75.canvasVisible, 0, '【边栏互斥】最大化铺满 B 右侧可用区')
 
   const leftClosed75 = geometry75.computeGeometry({ ...base75, leftOpen: false, maximized: true })
-  assert.equal(leftClosed75.boundary, 48, '【边栏互斥】左栏折叠后 B 只剩导航栏')
-  assert.equal(leftClosed75.rightLeft, 48, '【边栏互斥】左栏折叠时最大化停在导航栏边')
-
-  const noRail75 = geometry75.computeGeometry({ ...base75, railVisible: false, leftOpen: false, maximized: true })
-  assert.equal(noRail75.boundary, 0, '【边栏互斥】导航栏隐藏且左栏折叠时 B = 0')
-  assert.equal(noRail75.rightWidth, 1280, '【边栏互斥】此时最大化才是真正铺满工作区')
+  assert.equal(leftClosed75.boundary, 0, '【边栏互斥】左栏折叠后 B = 0（导航栏在容器之外）')
+  assert.equal(leftClosed75.rightLeft, 0, '【边栏互斥】左栏折叠时最大化铺满整个工作区')
+  assert.equal(leftClosed75.rightWidth, 1280, '【边栏互斥】此时最大化才是真正铺满工作区')
 
   const wideLeft75 = geometry75.computeGeometry({ ...base75, leftDesiredWidth: 700 })
   assert.equal(wideLeft75.leftWidth, 560, '【边栏互斥】左栏拖宽受统一上限约束')
   assert.ok(wideLeft75.rightLeft >= wideLeft75.boundary, '【边栏互斥】左栏变宽后右栏仍不重叠')
 
-  // 窄窗口：保导航栏、压缩两侧、留一段可见画布。
+  // 窄窗口：压缩两侧、留一段可见画布。
   const narrow75 = geometry75.computeGeometry({ ...base75, viewportWidth: 600 })
   assert.ok(narrow75.smallViewport, '【边栏互斥】窄窗口必须启用保护')
   assert.ok(narrow75.rightLeft >= narrow75.boundary, '【边栏互斥】窄窗口下右栏仍不重叠左侧栏')
@@ -12181,18 +12209,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 全矩阵不变量：任何组合下右栏都不越过 B，且宽度不超过 C。
   for (const viewportWidth of [400, 600, 800, 1024, 1280, 1920]) {
-    for (const railVisible of [true, false]) {
-      for (const leftOpen of [true, false]) {
-        for (const maximized of [true, false]) {
-          const g = geometry75.computeGeometry({
-            ...base75, viewportWidth, railVisible, leftOpen, maximized,
-            rightDesiredWidth: 1000,
-          })
-          assert.ok(g.rightLeft >= g.boundary, `【边栏互斥】右栏越过边界 W=${viewportWidth} rail=${railVisible} left=${leftOpen} max=${maximized}`)
-          assert.ok(g.rightWidth <= g.available, `【边栏互斥】右栏超过可用区 W=${viewportWidth} rail=${railVisible} left=${leftOpen} max=${maximized}`)
-          assert.ok(g.boundary <= viewportWidth && g.canvasVisible >= 0,
-            `【边栏互斥】边界与画布宽度必须合法 W=${viewportWidth} rail=${railVisible} left=${leftOpen} max=${maximized}`)
-        }
+    for (const leftOpen of [true, false]) {
+      for (const maximized of [true, false]) {
+        const g = geometry75.computeGeometry({
+          ...base75, viewportWidth, leftOpen, maximized,
+          rightDesiredWidth: 1000,
+        })
+        assert.ok(g.rightLeft >= g.boundary, `【边栏互斥】右栏越过边界 W=${viewportWidth} left=${leftOpen} max=${maximized}`)
+        assert.ok(g.rightWidth <= g.available, `【边栏互斥】右栏超过可用区 W=${viewportWidth} left=${leftOpen} max=${maximized}`)
+        assert.ok(g.boundary <= viewportWidth && g.canvasVisible >= 0,
+          `【边栏互斥】边界与画布宽度必须合法 W=${viewportWidth} left=${leftOpen} max=${maximized}`)
       }
     }
   }

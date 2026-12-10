@@ -301,15 +301,35 @@ async function main() {
     if (previewButton) await previewButton.click({ clickCount: 2 })
     const fullscreenReady = await waitFor(page, () =>
       !!document.querySelector('[data-tm-excalidraw-block-editor] [data-tm-excalidraw-block-surface="active"] .excalidraw'), 25000)
-    const fullscreen = await page.evaluate(() => ({
-      host: !!document.querySelector('[data-tm-excalidraw-block-editor]'),
-      scope: document.querySelector('[data-tm-excalidraw-block-surface="active"]')?.getAttribute('data-shortcut-scope') ?? null,
-      instances: document.querySelectorAll('.excalidraw').length,
-      closeButton: !!document.querySelector('[data-tm-excalidraw-block-close]'),
-    }))
-    check('双击块预览进入全屏 Excalidraw 编辑（快捷键隔离 + 唯一实例）',
+    const fullscreen = await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-excalidraw-block-editor]')
+      const editorRoot = host?.closest('[data-tm-editor]') ?? null
+      const r = host?.getBoundingClientRect()
+      const e = editorRoot?.getBoundingClientRect()
+      return {
+        host: !!host,
+        scope: document.querySelector('[data-tm-excalidraw-block-surface="active"]')?.getAttribute('data-shortcut-scope') ?? null,
+        instances: document.querySelectorAll('.excalidraw').length,
+        closeButton: !!document.querySelector('[data-tm-excalidraw-block-close]'),
+        // 范围契约：覆盖层必须落在编辑器根内、铺满编辑器，而不是整窗。
+        scopeAttr: host?.getAttribute('data-tm-fullscreen-scope') ?? null,
+        parentIsBody: host?.parentElement === document.body,
+        insideEditor: !!editorRoot,
+        width: r ? Math.round(r.width) : -1,
+        height: r ? Math.round(r.height) : -1,
+        editorW: e ? Math.round(e.width) : -1,
+        editorH: e ? Math.round(e.height) : -1,
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+      }
+    })
+    check('双击块预览进入覆盖式 Excalidraw 编辑（以编辑器为范围 + 快捷键隔离 + 唯一实例）',
       fullscreenReady && fullscreen.host && fullscreen.scope === 'excalidraw'
-      && fullscreen.instances === 1 && fullscreen.closeButton,
+      && fullscreen.instances === 1 && fullscreen.closeButton
+      && fullscreen.scopeAttr === 'editor' && fullscreen.insideEditor
+      && fullscreen.parentIsBody === false
+      && Math.abs(fullscreen.width - fullscreen.editorW) <= 2
+      && Math.abs(fullscreen.height - fullscreen.editorH) <= 2,
       JSON.stringify(fullscreen))
 
     // ---- 3. 真实鼠标画一个矩形 ----

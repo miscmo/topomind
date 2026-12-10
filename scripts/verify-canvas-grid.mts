@@ -276,11 +276,14 @@ const contractSrc = await readSrc('src/shared/ui/controlStyles.ts')
 assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*opacity: 0/, '默认不可见')
 assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*pointer-events: none/, '绝不拦画布手势')
 assert.match(controlsSrc,
-  /\.tm-zoom-indicator\s*\{[^}]*left:\s*calc\(var\(--tm-rail-width,\s*0px\)\s*\+\s*var\(--space-md\)\)/,
-  '左下角比例只跟随导航栏宽度')
+  /\.tm-zoom-indicator\s*\{[^}]*left:\s*var\(--space-md\)/,
+  '左下角比例贴画布容器左缘（导航栏已在 App 层挤压容器，控件不再叠加边栏几何）')
 assert.doesNotMatch(controlsSrc,
   /\.tm-zoom-indicator\s*\{[^}]*--tm-workspace-left-boundary/,
   '左下角比例不受左侧面板宽度影响')
+assert.doesNotMatch(controlsSrc,
+  /\.tm-zoom-indicator\s*\{[^}]*--tm-rail-width/,
+  '导航栏已退出 #app-layout 几何，控件不得再读 --tm-rail-width')
 assert.match(contractSrc, /zoomIndicator: 'tm-zoom-indicator'/, '新增类已在控件契约登记')
 
 // P4 起节点外观只由模板管理，「当前画布节点」批量样式分区已整体下线。

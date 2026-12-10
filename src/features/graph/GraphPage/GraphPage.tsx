@@ -110,6 +110,12 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
             ) : (
               <div className="h-full w-full bg-[var(--color-canvas-bg)]" aria-hidden="true" />
             )}
+            {/* v1.4 覆盖式编辑：与 GraphCanvas 同级（不是它的后代），React 事件不会回流到画布；
+                也不进 .react-flow__viewport，编辑层没有 CSS transform 祖先。
+                【2026-12-10】宿主挂在 #graph-panel 内用 absolute inset-0 铺满**画布**，
+                不再 portal 到 body 覆盖整窗：节点相关操作不逃离画布，标题栏 / 导航栏 /
+                左右栏浮层都留在原位。 */}
+            <ContainerFullscreenEditorHost tabId={tabId} isActive={isActive} />
           </div>
           <RightPanelContainer tabId={tabId} isActive={isActive} geometry={geometry} />
           {/* 【左侧 Dock 外壳】同样是 absolute 浮层：
@@ -140,9 +146,6 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
             onClose={pasteImportProps.onClose}
           />
         )}
-        {/* v1.4 全屏编辑：与 GraphCanvas 同级（不是它的后代），React 事件不会回流到画布。
-            组件内部 portal 到 document.body，彻底脱离 .react-flow__viewport 的 transform。 */}
-        <ContainerFullscreenEditorHost tabId={tabId} isActive={isActive} />
       </div>
     </GraphContextProvider>
   )

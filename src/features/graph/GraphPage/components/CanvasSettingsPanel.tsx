@@ -17,7 +17,7 @@
  *    连线样式与连线关系保持原位不动。
  */
 import { memo, useState, type ReactNode } from 'react'
-import { ChevronRight, Crosshair, Eye, LayoutGrid, Palette, Square, SquarePlus, type LucideIcon } from 'lucide-react'
+import { ChevronRight, Crosshair, Eye, LayoutGrid, Move, Palette, Square, SquarePlus, type LucideIcon } from 'lucide-react'
 import { useGraphUiStore } from '@/stores/graphUiStore'
 import { useStorage } from '@/core/storage'
 import { TM_UI } from '@/shared/ui/controlStyles'
@@ -27,9 +27,10 @@ import CanvasViewSettings from './CanvasViewSettings'
 import CanvasNodeTemplateSettings from './CanvasNodeTemplateSettings'
 import CanvasSelectedNodeSettings from './CanvasSelectedNodeSettings'
 import CanvasGridSettings from './CanvasGridSettings'
+import CanvasCellShiftSettings from './CanvasCellShiftSettings'
 import CanvasNewNodeSizeSettings from './CanvasNewNodeSizeSettings'
 
-type SectionId = 'view' | 'templates' | 'selectedNodes' | 'editing' | 'grid' | 'newNode' | 'style'
+type SectionId = 'view' | 'templates' | 'selectedNodes' | 'editing' | 'grid' | 'cellShift' | 'newNode' | 'style'
 
 interface SettingsSectionProps {
   id: SectionId
@@ -152,6 +153,7 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
     selectedNodes: true,
     editing: true,
     grid: true,
+    cellShift: true,
     newNode: true,
     style: false,
   })
@@ -180,6 +182,16 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
           onToggle={toggle('grid')}
         >
           <CanvasGridSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="cellShift"
+          title="区域平移"
+          icon={Move}
+          open={openSections.cellShift}
+          onToggle={toggle('cellShift')}
+        >
+          <CanvasCellShiftSettings tabId={tabId} />
         </SettingsSection>
 
         <SettingsSection

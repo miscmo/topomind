@@ -11,6 +11,11 @@ import { useGraph } from '../hooks/useGraph'
 import type { KnowledgeNodeData, EdgeRelation, EdgeWeight, EdgeStylePatch } from '../types'
 import type { EdgeAnchorPatch } from '../domain/graph/edgeAnchors'
 import type { CanvasGridSize } from '../domain/graph/canvasGrid'
+import type {
+  CellRegion,
+  CellRegionShiftDirection,
+  CellRegionShiftPlan,
+} from '../domain/graph/cellRegionShift'
 import type { Node, Edge, NodeChange, EdgeChange, Connection, FinalConnectionState } from '@xyflow/react'
 
 export interface GraphContextValue {
@@ -58,6 +63,14 @@ export interface GraphContextValue {
   flipSelectionHorizontally: () => Promise<boolean>
   /** 以传入节点（省略则用当前选中）为根选中整棵从属子树；返回 false = 无有效根 */
   selectSubtree: (rootIds?: readonly string[]) => boolean
+
+  // 按格子矩形整体定量平移（命令式，不做碰撞检测）
+  /** 只读预览：命中节点数 / 最多可移格数 / 会压到几个区域外节点；绝不写库 */
+  previewCellRegionShift: (region: CellRegion, direction: CellRegionShiftDirection, steps: number) => CellRegionShiftPlan
+  /** 预览辅助：把完全落在区域内的节点设为选中（替换式），返回命中数量；纯视图态 */
+  selectNodesInsideCellRegion: (region: CellRegion) => number
+  /** 执行平移：一步 undo + 落盘；被拒绝（越界 / 无命中 / 只读）时原样返回计划 */
+  shiftNodesInCellRegion: (region: CellRegion, direction: CellRegionShiftDirection, steps: number) => Promise<CellRegionShiftPlan>
 
   // Edge operations
   /** weight 省略时沿用该边原权重；切换关系会套用关系自带的默认样式 */
@@ -113,6 +126,9 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     createEdge: graph.createEdge,
     flipSelectionHorizontally: graph.flipSelectionHorizontally,
     selectSubtree: graph.selectSubtree,
+    previewCellRegionShift: graph.previewCellRegionShift,
+    selectNodesInsideCellRegion: graph.selectNodesInsideCellRegion,
+    shiftNodesInCellRegion: graph.shiftNodesInCellRegion,
     updateEdgeRelation: graph.updateEdgeRelation,
     updateEdgeRelationLabel: graph.updateEdgeRelationLabel,
     updateEdgeStyle: graph.updateEdgeStyle,

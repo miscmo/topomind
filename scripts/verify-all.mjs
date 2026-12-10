@@ -24,9 +24,11 @@ const STEPS = [
   ['npm', ['run', 'verify:zoom:mode']],
   ['npm', ['run', 'verify:canvas:grid']],
   ['npm', ['run', 'verify:canvas:new-node-size']],
+  ['npm', ['run', 'verify:canvas:cell-region-shift']],
   ['npm', ['run', 'verify:canvas:pan']],
   ['npm', ['run', 'verify:canvas:zoom:persistence']],
   ['npm', ['run', 'verify:canvas:ruler']],
+  ['npm', ['run', 'verify:canvas:scrollbar']],
   ['npm', ['run', 'verify:contracts']],
   // 节点样式模板化 P0~P4 专项（纯函数 + 静态契约，GUI 冒烟另跑，不进全量清单）。
   ['npm', ['run', 'verify:node:decoration:scale']],

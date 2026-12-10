@@ -2993,13 +2993,15 @@ async function main() {
       const ar = a.getBoundingClientRect()
       return { graph: [Math.round(gr.width), Math.round(gr.height)], app: [Math.round(ar.width), Math.round(ar.height)] }
     })
+    // 导航栏是挤压式的：先把它固定在「展开」态再取基准，否则前后两次实测的
+    // #app-layout 宽度会差一个 rail 宽度，后续所有几何对比都失去意义。
+    await page.evaluate(() => (() => { const r = document.querySelector('[data-tm-nav-rail-root]'); if (r?.getAttribute('data-tm-nav-rail-visible') === 'false') document.querySelector('button[aria-label="展开全局导航栏"]')?.click() })())
+    await sleep(350)
     const beforeAF = await rectAF()
-    check('【阶段 AF】画布绝对铺满 app-layout，导航层不改变画布尺寸',
+    check('【阶段 AF】画布绝对铺满 app-layout，导航层不改变画布与容器的相对尺寸',
       !!beforeAF && beforeAF.graph[0] === beforeAF.app[0] && beforeAF.graph[1] === beforeAF.app[1],
       JSON.stringify(beforeAF))
 
-    await page.evaluate(() => (() => { const r = document.querySelector('[data-tm-nav-rail-root]'); if (r?.getAttribute('data-tm-nav-rail-visible') === 'false') document.querySelector('button[aria-label="展开全局导航栏"]')?.click() })())
-    await sleep(350)
     const navItemsAF = await page.evaluate(() =>
       [...document.querySelectorAll('[data-tm-nav-item]')].map((el) => el.getAttribute('data-tm-nav-item')))
     check('【阶段 AF】宿主与插件导航项都已渲染，笔记库 / 专注模式入口已移除',
@@ -3050,15 +3052,19 @@ async function main() {
       return {
         edge: rail?.getAttribute('data-tm-nav-rail-edge') ?? null,
         railWidth: rail ? Math.round(rail.getBoundingClientRect().width) : null,
+        railRight: rail ? Math.round(rail.getBoundingClientRect().right) : null,
         noStatusDrawer: !document.querySelector('[data-tm-canvas-status-drawer]'),
         graphWidth: graph ? Math.round(graph.width) : null,
+        graphLeft: graph ? Math.round(graph.left) : null,
         open: document.documentElement.dataset.tmNavRailOpen ?? null,
       }
     })
-    check('【阶段 AF】画布页导航栏默认显示且为覆盖浮层，画布宽度恒定、旧状态抽屉已下线',
+    check('【阶段 AF】画布页导航栏展开时挤压内容区（画布左缘让出导航栏、绝不被覆盖），旧状态抽屉已下线',
       defaultAF.edge === 'false' && defaultAF.railWidth !== null && defaultAF.railWidth >= 40
       && defaultAF.noStatusDrawer
-      && defaultAF.graphWidth === beforeAF?.app?.[0],
+      && defaultAF.graphWidth === beforeAF?.app?.[0]
+      && defaultAF.railRight !== null && defaultAF.graphLeft !== null
+      && defaultAF.graphLeft >= defaultAF.railRight,
     JSON.stringify(defaultAF))
     await page.screenshot({ path: path.join(shotDirAF, '04-canvas-default.png') })
 
@@ -3105,18 +3111,23 @@ async function main() {
       && chromeAI.noManualRightPanel && chromeAI.focusAutoHide,
       JSON.stringify(chromeAI))
 
-    // 全局开关在画布页也必须生效
+    // 全局开关在画布页也必须生效：导航栏是挤压式，隐藏后画布变宽并回到 0 位
     await page.evaluate(() => document.querySelector('[data-tm-nav-rail-toggle]')?.click())
     await sleep(320)
-    const railHiddenAI = await page.evaluate(() => ({
-      visible: document.querySelector('[data-tm-nav-rail-root]')?.getAttribute('data-tm-nav-rail-visible') ?? null,
-      width: Math.round(document.querySelector('[data-tm-nav-rail-root]')?.getBoundingClientRect().width ?? -1),
-      graphWidth: Math.round(document.querySelector('#graph-panel')?.getBoundingClientRect().width ?? -1),
-    }))
-    check('【阶段 AI】画布页点击全局开关即可隐藏导航栏，画布宽度恒定',
+    const railHiddenAI = await page.evaluate(() => {
+      const graph = document.querySelector('#graph-panel')?.getBoundingClientRect()
+      return {
+        visible: document.querySelector('[data-tm-nav-rail-root]')?.getAttribute('data-tm-nav-rail-visible') ?? null,
+        width: Math.round(document.querySelector('[data-tm-nav-rail-root]')?.getBoundingClientRect().width ?? -1),
+        graphWidth: Math.round(graph?.width ?? -1),
+        graphLeft: Math.round(graph?.left ?? -1),
+      }
+    })
+    check('【阶段 AI】画布页点击全局开关即可隐藏导航栏，画布随之变宽并回到左边缘',
       railHiddenAI.visible === 'false' && railHiddenAI.width === 0
-      && railHiddenAI.graphWidth === beforeAF?.app?.[0],
-      JSON.stringify(railHiddenAI))
+      && railHiddenAI.graphLeft <= 1
+      && railHiddenAI.graphWidth > (defaultAF?.graphWidth ?? 0),
+      JSON.stringify({ railHiddenAI, before: defaultAF?.graphWidth }))
     await page.screenshot({ path: path.join(shotDirAF, '12-titlebar-rail-hidden.png') })
 
     await page.evaluate(() => document.querySelector('[data-tm-nav-rail-toggle]')?.click())

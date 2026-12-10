@@ -50,7 +50,7 @@ const RIGHT_PANEL_OVERLAY_SELECTOR = [
   .join(', ')
 
 /**
- * 拖拽区间与最大化宽度一律来自 geometry（B = 导航栏 + 左侧栏，C = W − B）：
+ * 拖拽区间与最大化宽度一律来自 geometry（B = 左侧栏宽度，C = W − B）：
  * 常态 clamp(desired, rightMin, C)，最大化 width = C 且 left = B。
  * 这里不再按整个窗口的比例另算一套边界。
  */
@@ -69,9 +69,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
   const containerRef = useRef<HTMLDivElement>(null)
   const hadFocusRef = useRef(false)
 
-  const boundaryName = geometry.leftWidth > 0
-    ? '左侧栏边界'
-    : geometry.railWidth > 0 ? '导航栏边界' : '工作区左边缘'
+  const boundaryName = geometry.leftWidth > 0 ? '左侧栏边界' : '工作区左边缘'
 
   const { isResizing, handleMouseDown: handleResizeMouseDown } = useResizePanel({
     initialWidth: geometry.rightWidth,

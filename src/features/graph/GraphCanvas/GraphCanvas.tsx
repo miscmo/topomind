@@ -15,6 +15,8 @@ import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
 import CanvasZoomIndicator from './components/CanvasZoomIndicator'
 import CanvasScrollFrame from './components/CanvasScrollFrame'
+import CellRegionShiftPreview from './components/CellRegionShiftPreview'
+import { useCellRegionShiftDraft } from '../../../stores/cellRegionShiftPreviewStore'
 import RoomBreadcrumb from './components/RoomBreadcrumb'
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
@@ -118,6 +120,9 @@ export default memo(function GraphCanvas({
   // 每次渲染都变会让 xyflow 每帧回写 store（见文件头注释）。
   const snapGrid = useMemo<[number, number]>(() => [grid.width, grid.height], [grid.width, grid.height])
   const backgroundGap = useMemo<[number, number]>(() => [grid.width, grid.height], [grid.width, grid.height])
+  // 区域平移预览草稿由左栏面板发布；按 tabId 隔离，只在本标签页的画布上画。
+  const cellRegionShiftDraft = useCellRegionShiftDraft()
+  const activeCellRegionShiftDraft = cellRegionShiftDraft?.tabId === tabId ? cellRegionShiftDraft : null
   const backgroundOffset = useMemo<[number, number]>(() => [grid.width / 2, grid.height / 2], [grid.width, grid.height])
   // 节点连线手柄开关（工作区 _config.json，缺省开启）：关闭时画布整体禁连，
   // 卡片 / 容器也会收起右侧手柄，不留下「看得见却拖不动」的死入口。
@@ -503,6 +508,9 @@ export default memo(function GraphCanvas({
           effectiveProfileId={lod.effectiveProfileId}
         />
         <ViewportReturnButton tabId={tabId} />
+        {activeCellRegionShiftDraft && (
+          <CellRegionShiftPreview grid={grid} draft={activeCellRegionShiftDraft} />
+        )}
         <CanvasZoomBridge
           hostRef={containerRef}
           zoomMode={zoomMode}

@@ -889,8 +889,10 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     if (!imagePreview) return
 
     const ownerDocument = editorRootRef.current?.ownerDocument ?? document
-    const previousBodyOverflow = ownerDocument.body.style.overflow
-    ownerDocument.body.style.overflow = 'hidden'
+    // 预览层已收敛进编辑器根：锁的是**编辑器滚动容器**，不再是整页 body。
+    const scrollContainer = scrollContainerRef.current
+    const previousOverflow = scrollContainer?.style.overflow ?? ''
+    if (scrollContainer) scrollContainer.style.overflow = 'hidden'
     imagePreviewCloseButtonRef.current?.focus()
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -900,7 +902,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     ownerDocument.addEventListener('keydown', handleKeyDown)
     return () => {
       ownerDocument.removeEventListener('keydown', handleKeyDown)
-      ownerDocument.body.style.overflow = previousBodyOverflow
+      if (scrollContainer) scrollContainer.style.overflow = previousOverflow
     }
   }, [closeImagePreview, imagePreview])
 
@@ -1416,12 +1418,14 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       >
         <ChevronUp size={24} />
       </button>
-      {imagePreview && typeof document !== 'undefined' ? createPortal(
+      {/* 图片放大预览：直接作为编辑器根的绝对定位子层，**不** portal 到 body ——
+          预览范围 = 编辑器范围（2026-12-10 收敛），不再盖住整个窗口。 */}
+      {imagePreview ? (
         <div
           className="tm-image-preview tm-fade-enter"
           role="dialog"
           aria-modal="true"
-          aria-label="图片全屏预览"
+          aria-label="图片放大预览"
           onClick={handleImagePreviewOverlayClick}
           onWheel={handleImagePreviewWheel}
           onMouseMove={handleImagePreviewMouseMove}
@@ -1456,8 +1460,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
           <div className="tm-image-preview__hint" aria-live="polite">
             滚轮缩放 · {Math.round(imagePreviewScale * 100)}%{imagePreviewScale > 1 ? ' · 拖拽平移' : ''}
           </div>
-        </div>,
-        document.body,
+        </div>
       ) : null}
       {linkMenu && typeof document !== 'undefined' ? createPortal(
         <div

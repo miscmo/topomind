@@ -297,32 +297,41 @@ async function main() {
           text: (document.querySelector(`[data-tm-container-card="${id}"]`)?.innerText || '').slice(0, 120),
         }), nodeId) }))
 
-    // 全屏层必须是 body 直属的 fixed 层：嵌在 .react-flow__viewport 的 CSS transform 内
-    // 会让 Excalidraw 的指针坐标整体偏移，正是「节点内编辑很难操作 / 鼠标定位不准」的根因。
+    // 覆盖层必须以**画布**为范围：挂在 #graph-panel 内、用 absolute 铺满画布，
+    // 既不 portal 到 body 盖住整窗（节点操作不逃离画布），也不嵌进
+    // .react-flow__viewport 的 CSS transform（那会让 Excalidraw 指针坐标整体偏移）。
     const fullscreen = await page.evaluate((id) => {
       const host = document.querySelector('[data-tm-fullscreen-editor]')
       const node = document.querySelector(`[data-tm-container-card="${id}"]`)
       const surface = document.querySelector('[data-tm-container-surface="active"]')
-      if (!host) return { present: false }
+      const canvas = document.querySelector('#graph-panel')
+      if (!host || !canvas) return { present: false }
       const r = host.getBoundingClientRect()
+      const c = canvas.getBoundingClientRect()
       return {
         present: true,
         width: Math.round(r.width),
         height: Math.round(r.height),
+        canvasW: Math.round(c.width),
+        canvasH: Math.round(c.height),
         viewportW: window.innerWidth,
         viewportH: window.innerHeight,
         insideFlowViewport: !!host.closest('.react-flow__viewport'),
+        parentIsCanvas: host.parentElement === canvas,
         parentIsBody: host.parentElement === document.body,
+        scope: host.getAttribute('data-tm-fullscreen-scope'),
         surfaceInsideHost: !!surface && host.contains(surface),
         excalidrawInsideNode: node ? node.querySelectorAll('.excalidraw').length : -1,
       }
     }, nodeId)
-    check('全屏编辑模式：铺满工作区、脱离画布 transform、节点内零编辑器实例',
+    check('覆盖式编辑：以画布为范围铺满、不脱离到 body、不进画布 transform、节点内零编辑器实例',
       fullscreen.present
-      && fullscreen.width >= fullscreen.viewportW - 2
-      && fullscreen.height >= fullscreen.viewportH - 40
+      && fullscreen.parentIsCanvas === true
+      && fullscreen.parentIsBody === false
+      && fullscreen.scope === 'canvas'
+      && Math.abs(fullscreen.width - fullscreen.canvasW) <= 2
+      && Math.abs(fullscreen.height - fullscreen.canvasH) <= 2
       && fullscreen.insideFlowViewport === false
-      && fullscreen.parentIsBody === true
       && fullscreen.surfaceInsideHost === true
       && fullscreen.excalidrawInsideNode === 0,
       JSON.stringify(fullscreen))

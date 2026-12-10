@@ -16,6 +16,7 @@ import { buildNodeChangeOperations } from './nodeChangeOperations'
 import { buildSelectionOperations } from './selectionOperations'
 import { buildSelectionMirrorOperations } from './selectionMirrorOperations'
 import { buildSelectionSubtreeOperations } from './selectionSubtreeOperations'
+import { buildCellRegionShiftOperations } from './cellRegionShiftOperations'
 import type { GraphState, GraphStoreApi } from '../../stores/graphStore'
 
 import type { GraphSession } from '../../stores/tabs/tabStore'
@@ -178,6 +179,15 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     storeApi,
   })
 
+  // ===== 按格子矩形整体定量平移（预览 / 标出命中节点 / 执行） =====
+
+  const cellRegionShiftOps = buildCellRegionShiftOperations({
+    getActiveGraphSession,
+    saveLater,
+    storeApi,
+    selectNodeIds: selectionOps.selectNodeIds,
+  })
+
   return {
     // Node CRUD
     ...nodeCrudOps,
@@ -193,6 +203,8 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     ...selectionSubtreeOps,
     // 房间格子尺寸
     ...gridOps,
+    // 按格子矩形整体平移
+    ...cellRegionShiftOps,
     updateNodeEmojis: nodeCrudOps.updateNodeEmojis,
     // Internal
     captureSaveSnapshot,

@@ -160,6 +160,7 @@ export default memo(function App() {
                   {tabs.filter(t => t.type === 'kb').map(tab => (
                     <div
                       key={tab.id}
+                      data-tm-app-view="kb"
                       className="absolute inset-0 transition-opacity duration-120 ease-in-out"
                       inert={activeTabId === tab.id ? undefined : true}
                       style={{
@@ -184,8 +185,9 @@ export default memo(function App() {
                       </Suspense>
                     </div>
                   ))}
-                  {/* 全局导航层：App 层单例浮层，多知识库标签页常驻挂载也只渲染一次。
-                      绝对定位，不参与任何画布布局计算；画布页默认自动收起。 */}
+                  {/* 全局导航层：App 层单例，多知识库标签页常驻挂载也只渲染一次。
+                      【2026-12-10】它不再覆盖内容：展开时所有视图容器（含画布标签页，
+                      带 data-tm-app-view）统一让出一个 rail 宽度，内容区被挤压变窄。 */}
                   <NavRail />
                 </div>
               </div>

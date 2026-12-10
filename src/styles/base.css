@@ -207,12 +207,16 @@ select:focus-visible {
   pointer-events: none !important;
 }
 
-/* 【画布层零让位 2026-12-10】左栏 / 右栏 / 导航栏都是**盖在画布上方的浮层**：
+/* 【画布层零让位 2026-12-10】左栏 / 右栏都是**盖在画布上方的浮层**：
    它们的展开、收缩、拖宽绝不能改变画布层任何元素的坐标或尺寸 —— 画布容器宽度、
    React Flow viewport、全部 Panel（top-left / top-center / bottom-center）定位恒定。
    2026-11-13 那条「左栏展开时把 top-left Panel 往右挤」的 margin-left 规则已删除：
    面板展开时该 Panel 原地不动，被浮层盖住即可（与自由画布 / 固定左上角两种模式一致）。
-   #app-layout 仍不得变成 flex 两栏。 */
+   #app-layout 仍不得变成 flex 两栏。
+
+   【2026-12-10 导航栏是例外】最左侧的全局导航栏**不是浮层**：它展开时挤压内容区
+   （画布容器整体右移一个 rail 宽度并变窄），折叠时内容区回到 0 位 —— 导航栏永远不盖
+   画布内容。让位发生在 App 层（#app-layout 之外），画布层 CSS 依旧不读任何边栏几何变量。 */
 
 /* ===== 窗口 chrome：右/下内侧细衬边 + 内容区交界圆角 =====
    衬边不是盖在内容上的装饰：.tm-window-content 把右/下边界收进衬边内缘，
@@ -266,24 +270,14 @@ html[data-tm-nav-rail-open='true'] .tm-window-corner--top-left {
   background: radial-gradient(circle at 0 0, transparent calc(var(--app-chrome-radius) - 0.5px), var(--titlebar-bg) var(--app-chrome-radius));
 }
 
-/* ===== 全局导航层（2026-11-21）=====
-   导航栏是 App 层 absolute 浮层，永远不参与 #app-layout 的 flex 计算。
-   下面几条只做「让位」，画布容器尺寸与 React Flow viewport 在任意状态下都恒定。
-   bottom-left 面板（原缩略图 / 缩放控件组）已整体移除，无需再让位。 */
-/* 1) 非画布视图（首页 / 设置 / 插件页）导航栏常驻时，内容区整体右移一个 rail 宽度；
-      画布标签页没有 data-tm-app-view，完全不受影响。 */
+/* ===== 全局导航层（2026-11-21 / 2026-12-10 改为挤压）=====
+   导航栏是 App 层的 absolute 竖条，但它**不覆盖内容**：只要展开，所有视图容器
+   （首页 / 二级视图 / 知识库画布标签页）一律左移一个 rail 宽度，内容区随之变窄。
+   画布因此永远不会被导航栏盖住；画布层自身 CSS 仍不读任何边栏几何变量。 */
+/* 1) 导航栏展开时所有视图容器统一让位（画布标签页同样带 data-tm-app-view）。 */
 html[data-tm-nav-rail-docked='true'] [data-tm-app-view] {
   left: var(--nav-rail-width) !important;
 }
-/* 2) 画布页导航栏展开时，只影响**左侧栏自身的起点**；画布层一律不动。
-   【2026-11-25 三边栏互斥】--tm-workspace-left-boundary / --tm-node-tree-offset
-   由 useWorkspaceGeometry 写在活跃标签页的 #app-layout 上（B = 导航栏 + 左栏），
-   只供左右栏自身定位与 AI 覆盖窗口贴边使用，**画布层 CSS 禁止再读它们**。 */
-/* 2a) 左栏起点恒等于导航栏宽度，直接读活跃标签页容器上的 --tm-rail-width，
-      不依赖 :root 的 dataset（dataset 在 useEffect 里写，会晚一帧）。 */
-#app-layout [data-tm-node-tree-panel] {
-  left: var(--tm-rail-width, 0px) !important;
-}
-html[data-tm-nav-rail-open='true'] #app-layout [data-tm-node-tree-panel] {
-  left: var(--tm-rail-width, var(--nav-rail-width)) !important;
-}
+/* 2) #app-layout 内部不再有导航栏：左栏起点恒为容器左边缘（自身已是 left-0），
+   右栏左边缘由 useWorkspaceGeometry 写在活跃标签页容器上的左边界变量约束。
+   这些变量只供左右栏自身与 AI 覆盖窗口贴边使用，**画布层 CSS 禁止再读它们**。 */

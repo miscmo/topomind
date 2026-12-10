@@ -1,8 +1,8 @@
 /**
- * 三边栏几何的 React / DOM 桥接层。
+ * 左右两栏几何的 React / DOM 桥接层。
  *
  * 唯一真源是 domain/layout/workspaceGeometry.ts 的纯函数；本模块只负责三件事：
- *  1) 订阅 layout / leftDock / rightPanel 三个既有 store，不复制任何状态；
+ *  1) 订阅 leftDock / rightPanel 两个既有 store，不复制任何状态；
  *  2) 用 ResizeObserver 实测**活跃知识库标签页自己的** #app-layout 宽度，
  *     把几何结果写成该容器上的 CSS 变量（绝不能写 :root：多标签页常驻挂载会串库）；
  *  3) 提供 applyGeometryPatch()，让拖拽期间只改这些 CSS 变量、不写 store、不触发
@@ -10,9 +10,11 @@
  *
  * 「desired / effective 分离」的关键：snapshot 里保存的是用户偏好，布局事件只会
  * 重新 computeGeometry，不回写偏好，因此左栏收起 / 窗口放大后右栏会恢复原宽度。
+ *
+ * 【2026-12-10】本层不再订阅 layoutStore.railVisible：全局导航栏在 App 层挤压内容区，
+ * 它开合只会让 #app-layout 的实测宽度变化，由下面的 ResizeObserver 统一吸收。
  */
 import { useLayoutEffect, useMemo, useState } from 'react'
-import { useLayoutStore } from '@/stores/layoutStore'
 import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import {
@@ -34,12 +36,11 @@ export function resolveWorkspaceContainer(element: Element | null): HTMLElement 
 export function writeGeometryVars(container: HTMLElement, input: GeometryInput): WorkspaceGeometry {
   const geometry = computeGeometry(input)
   const { style } = container
-  style.setProperty('--tm-rail-width', `${geometry.railWidth}px`)
   style.setProperty('--tm-left-dock-width', `${geometry.leftWidth}px`)
   style.setProperty('--tm-workspace-left-boundary', `${geometry.boundary}px`)
   style.setProperty('--tm-right-panel-width', `${geometry.rightWidth}px`)
   style.setProperty('--tm-right-panel-left', `${geometry.rightLeft}px`)
-  // 兼容既有状态抽屉让位规则；值改为完整左边界 B（含导航栏），不再三段叠加。
+  // 兼容既有状态抽屉让位规则；值就是左边界 B（导航栏在容器之外，不再计入）。
   style.setProperty('--tm-node-tree-offset', `${geometry.boundary}px`)
   SNAPSHOT.set(container, input)
   return geometry
@@ -66,7 +67,6 @@ interface UseWorkspaceGeometryOptions {
 }
 
 export function useWorkspaceGeometry({ containerRef, isActive }: UseWorkspaceGeometryOptions): WorkspaceGeometry {
-  const railVisible = useLayoutStore((state) => state.railVisible)
   const leftCollapsed = useNodeTreePanelStore((state) => state.collapsed)
   const leftDesiredWidth = useNodeTreePanelStore((state) => state.leftDockWidth)
   const rightDesiredWidth = useRightPanelStore((state) => state.rightPanelWidth)
@@ -89,13 +89,12 @@ export function useWorkspaceGeometry({ containerRef, isActive }: UseWorkspaceGeo
 
   const input = useMemo<GeometryInput>(() => ({
     viewportWidth,
-    railVisible,
     leftOpen: !leftCollapsed,
     leftDesiredWidth,
     rightDesiredWidth,
     rightCollapsed,
     maximized,
-  }), [viewportWidth, railVisible, leftCollapsed, leftDesiredWidth, rightDesiredWidth, rightCollapsed, maximized])
+  }), [viewportWidth, leftCollapsed, leftDesiredWidth, rightDesiredWidth, rightCollapsed, maximized])
 
   useLayoutEffect(() => {
     if (!isActive) return

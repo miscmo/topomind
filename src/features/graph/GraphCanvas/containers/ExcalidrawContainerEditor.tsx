@@ -4,7 +4,7 @@
  * 该组件不自己落盘：onChange 只把归一化后的载荷交给 ContainerFullscreenEditorHost，
  * 由后者做 debounce / close-guard flush，保证「退出 / 切房间 / 切标签 / 关窗」都能收口。
  *
- * v1.4：宿主 portal 到 document.body 的 fixed 层，本组件不再嵌在
+ * v1.4：宿主是画布层（#graph-panel）内的覆盖层，本组件不再嵌在
  * .react-flow__viewport 的 CSS transform 内，Excalidraw 的指针坐标与视口一致。
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'

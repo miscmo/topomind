@@ -4,8 +4,9 @@ Thumbs.db
 *.log
 .codebuddy/
 node_modules/
-dist/
-dist-electron/
+# 所有 dist* 构建产物都不入库（dist / dist-electron / dist.new …）。
+# 只锚定仓库根，避免误伤子目录里将来可能出现的 dist-xxx 源码目录。
+/dist*/
 release/
 auto_tasks/
 test-results/

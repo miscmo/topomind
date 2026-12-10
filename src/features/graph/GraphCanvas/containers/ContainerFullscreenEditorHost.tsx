@@ -1,16 +1,19 @@
 /**
  * 容器全屏编辑宿主：唯一允许挂载 Excalidraw 实例的地方。
  *
- * v1.4：编辑从「节点内嵌」改成「全屏覆盖」。节点永久退化为只读 SVG 预览，
- * 双击只负责把会话写进 store；本宿主 portal 到 document.body，用 fixed 覆盖
- * 工作区，因此**不再有 React Flow 的 .react-flow__viewport CSS transform 祖先**——
+ * v1.4：编辑从「节点内嵌」改成「覆盖层」。节点永久退化为只读 SVG 预览，
+ * 双击只负责把会话写进 store。
+ *
+ * 【2026-12-10 范围收敛】覆盖层**只铺满画布**（`#graph-panel` 内的 absolute inset-0），
+ * 不再 portal 到 document.body 做整窗 fixed 覆盖：节点相关操作不该逃离画布，
+ * 标题栏 / 导航栏 / 左右栏浮层都必须留在原位、照常可点。
+ * 宿主仍然**不是** `.react-flow__viewport` 的后代，所以依旧没有 CSS transform 祖先——
  * 这正是节点内编辑时 Excalidraw 指针坐标偏移、很难操作的根因。
  *
  * 数据所有权也随之上移：读盘 / 400ms debounce 落盘 / close-guard / 卸载 flush
  * 全部在这里收口，成功后 bump revision 通知节点重读磁盘重建预览。
  */
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useStorage } from '../../../../core/storage'
 import { registerTabSaver } from '../../../../core/close-guard'
 import { getContainerType } from '../../../../domain/container/containerTypes'
@@ -19,9 +22,10 @@ import { useActiveContainerStore, type ActiveContainerSession } from './activeCo
 
 /** 内容保存 debounce：比右栏 1500ms 更短，避免失焦 / 退出时丢笔画。 */
 const CONTAINER_SAVE_DELAY_MS = 400
-/** 自定义标题栏固定高度：全屏层从它下方开始，窗口拖拽区 / 菜单 / 关闭按钮始终可用。 */
-const TITLEBAR_HEIGHT = 32
-/** 低于标题栏菜单（z-3001/3002），高于所有工作区浮层。 */
+/**
+ * 画布层内的最高档：`#graph-panel` 自带 `isolate`，所以这个层级**只对画布内部生效**
+ * （盖住画布自身 z-[100] 的浮层），绝不会外溢去压左右栏（z-30）/ 导航栏 / 标题栏。
+ */
 const FULLSCREEN_Z_INDEX = 2800
 
 type SaveState = 'idle' | 'pending' | 'saved' | 'error'
@@ -158,20 +162,14 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
 
   useEffect(() => { hostRef.current?.focus({ preventScroll: true }) }, [])
 
-  return createPortal(
+  return (
     <div
       ref={hostRef}
       data-tm-fullscreen-editor={session.nodeId}
       data-tm-container-session={session.tabId}
-      className="tm-fade-enter flex flex-col bg-[var(--color-surface)] outline-none"
-      style={{
-        position: 'fixed',
-        top: TITLEBAR_HEIGHT,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        zIndex: FULLSCREEN_Z_INDEX,
-      }}
+      data-tm-fullscreen-scope="canvas"
+      className="tm-fade-enter absolute inset-0 flex flex-col bg-[var(--color-surface)] outline-none"
+      style={{ zIndex: FULLSCREEN_Z_INDEX }}
       tabIndex={-1}
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 text-[length:var(--font-size-base)]">
@@ -218,7 +216,6 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
           <FullscreenMessage text="容器缺少全屏编辑渲染器" />
         )}
       </div>
-    </div>,
-    document.body,
+    </div>
   )
 }

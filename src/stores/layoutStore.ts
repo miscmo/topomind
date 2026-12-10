@@ -1,9 +1,10 @@
 /**
  * 全局导航层状态
  *
- * 设计契约：这里的任何状态都**不参与画布布局计算**。
- * NavRail 是 App 层的 absolute 浮层，画布仍是
- * `#graph-panel { absolute inset-0 isolate }`，宽度与 React Flow Panel 定位恒定。
+ * 设计契约：这里的任何状态都**不参与画布内部布局计算**。
+ * NavRail 在 App 层挤压内容区（展开时所有视图容器让出一个 rail 宽度），
+ * 画布容器 `#graph-panel { absolute inset-0 isolate }` 仍铺满自己的容器，
+ * 画布层 CSS 不读任何边栏几何变量。
  *
  * 导航栏显隐收敛为**单一全局二态** `railVisible`。二级面板与临时视图态已移除；
  * 唯一控制入口是顶部标题栏的按钮，任何视图下都生效。
@@ -16,7 +17,7 @@ const STORAGE_KEY = 'topomind_navigation_v2'
 const LEGACY_STORAGE_KEY = 'topomind_navigation_v1'
 
 interface PersistedNavigation {
-  /** 全局导航栏是否显示。true = 所有视图（含画布）都显示 48px 浮层。 */
+  /** 全局导航栏是否显示。true = 所有视图（含画布）都让出 48px 导航栏。 */
   railVisible: boolean
 }
 

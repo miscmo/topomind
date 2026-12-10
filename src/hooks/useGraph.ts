@@ -26,6 +26,7 @@ import { generateId } from './useGraph/graphBuilder'
 import { DEFAULT_EDGE_RELATION_ID } from '../domain/graph/edgeRelations'
 import { filterReadOnlyEdgeChanges, filterReadOnlyNodeChanges } from '../domain/graph/canvasReadOnly'
 import { isCanvasReadOnly } from '../stores/canvasReadOnlyStore'
+import type { CellRegionShiftPlan } from '../domain/graph/cellRegionShift'
 
 /**
  * 【画布只读闸门 2026-11-11】所有编辑方法在返回给页面之前统一过这一层。
@@ -158,6 +159,17 @@ export function useGraph(tabId: string) {
     const noId = (): Promise<string | null> => Promise.resolve(null)
     const noResult = (): Promise<boolean> => Promise.resolve(false)
     const noIds = (): Promise<string[]> => Promise.resolve([])
+    // 只读写闸门拦下区域平移时回一个「不可执行」的计划，面板据此提示而不是误以为成功。
+    const noRegionShiftPlan = (): Promise<CellRegionShiftPlan> => Promise.resolve({
+      ok: false,
+      rejection: 'read-only',
+      requestedSteps: 0,
+      maxSteps: 0,
+      steps: 0,
+      affectedIds: [],
+      positions: new Map(),
+      outsideOverlapCount: 0,
+    })
     return {
     loadRoom,
     refreshCurrentRoom,
@@ -192,6 +204,10 @@ export function useGraph(tabId: string) {
     deselectNode: ops.deselectNode,
     // 选中子树只改运行时 selected 字段：与 selectNode 一样放行，只读远景下也能查看。
     selectSubtree: ops.selectSubtree,
+    // 按格子矩形整体平移：预览 / 标出命中节点是只读或视图态，一律放行；只有执行过写闸门。
+    previewCellRegionShift: ops.previewCellRegionShift,
+    selectNodesInsideCellRegion: ops.selectNodesInsideCellRegion,
+    shiftNodesInCellRegion: edit(ops.shiftNodesInCellRegion, noRegionShiftPlan),
     createEdge: edit(createEdge, noId),
     // 【多选镜像 2026-11-11】与其余写操作一样过唯一闸门：缩小/有隐藏节点时禁写。
     flipSelectionHorizontally: edit(ops.flipSelectionHorizontally, noResult),
@@ -234,6 +250,9 @@ export function useGraph(tabId: string) {
     ops.selectNode,
     ops.deselectNode,
     ops.selectSubtree,
+    ops.previewCellRegionShift,
+    ops.selectNodesInsideCellRegion,
+    ops.shiftNodesInCellRegion,
     createEdge,
     ops.flipSelectionHorizontally,
     ops.updateEdgeRelation,

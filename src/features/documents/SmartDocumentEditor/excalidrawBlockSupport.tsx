@@ -39,12 +39,17 @@ import {
 } from '../services/documentExternalWriteBus'
 import { requestOpenDocumentLink } from './docLinkBridge'
 import { getExcalidrawDocumentCardPathHint } from './excalidrawDocumentBridge'
+import { setExcalidrawBlockFullscreenActive } from './excalidrawBlockFullscreenRuntime'
 
 export const EXCALIDRAW_BLOCK_TYPE = 'excalidraw'
 export const EXCALIDRAW_BLOCK_TITLE = '手绘流程图'
-/** 与画布全屏宿主保持同一层级：在标题栏之下、所有工作区浮层之上。 */
-const TITLEBAR_HEIGHT = 32
+/**
+ * 覆盖层只铺满**编辑器根**（`[data-tm-editor]`），层级压在编辑器内部所有内容之上。
+ * 编辑器根的祖先（右键面板 z-30 / 文档工作区）自带层叠上下文，所以这个值不会外溢到全局。
+ */
 const FULLSCREEN_Z_INDEX = 2800
+/** 编辑器根的语义选择器：覆盖层必须 portal 到这里，才能「以编辑器范围全屏」。 */
+const EDITOR_SCOPE_SELECTOR = '[data-tm-editor]'
 
 /** 预览块尺寸约束：宽由父容器钳制，高给一个不至于撑爆版面的上限。 */
 const MIN_PREVIEW_WIDTH = 180
@@ -239,7 +244,7 @@ function ExcalidrawBlockPreview({
 }
 
 function ExcalidrawBlockFullscreenHost({
-  blockId, initialScene, onDraftChange, onClose, documentTitle, externalMode,
+  blockId, initialScene, onDraftChange, onClose, documentTitle, externalMode, scopeHost,
 }: {
   blockId: string
   initialScene: string
@@ -247,7 +252,15 @@ function ExcalidrawBlockFullscreenHost({
   onClose: () => void
   documentTitle?: string
   externalMode?: boolean
+  /** 覆盖层的范围宿主：最近的编辑器根元素（[data-tm-editor]）。 */
+  scopeHost: HTMLElement
 }) {
+  // 覆盖层在场信号：对齐浮层据此隐藏自己（覆盖层已不在 body 下，body 观察者收不到）。
+  useEffect(() => {
+    setExcalidrawBlockFullscreenActive(blockId)
+    return () => setExcalidrawBlockFullscreenActive(null)
+  }, [blockId])
+
   // 全屏刚打开时焦点还在文档块上；用 window 捕获阶段兜底，保证 Esc 一定能退出。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -266,15 +279,9 @@ function ExcalidrawBlockFullscreenHost({
   return createPortal(
     <div
       data-tm-excalidraw-block-editor={blockId}
-      className="tm-fade-enter flex flex-col bg-[var(--color-surface)] outline-none"
-      style={{
-        position: 'fixed',
-        top: TITLEBAR_HEIGHT,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        zIndex: FULLSCREEN_Z_INDEX,
-      }}
+      data-tm-fullscreen-scope="editor"
+      className="tm-fade-enter absolute inset-0 flex flex-col bg-[var(--color-surface)] outline-none"
+      style={{ zIndex: FULLSCREEN_Z_INDEX }}
       tabIndex={-1}
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 tm-excalidraw-block-text">
@@ -308,7 +315,7 @@ function ExcalidrawBlockFullscreenHost({
         </Suspense>
       </div>
     </div>,
-    document.body,
+    scopeHost,
   )
 }
 
@@ -393,6 +400,9 @@ function ExcalidrawBlockRenderer(rawProps: unknown) {
     maxW: number
   } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  // 覆盖层的范围宿主：块在 ProseMirror 里，拿不到编辑器组件树的上下文，只能在打开那一刻
+  // 沿 DOM 向上找最近的编辑器根。拿不到就不开覆盖层（绝不回退成整窗 portal）。
+  const [scopeHost, setScopeHost] = useState<HTMLElement | null>(null)
 
   const applyDraftSize = (size: BlockSize | null) => {
     draftSizeRef.current = size
@@ -509,13 +519,18 @@ function ExcalidrawBlockRenderer(rawProps: unknown) {
     if (!props.editor.isEditable || normalized === null) return
     // 外部文档没读回来之前不进编辑器，避免用空场景覆盖掉还没加载的内容。
     if (isRefMode && external.status !== 'ready') return
+    // 覆盖层必须落在编辑器根内；找不到宿主（块已脱离文档）就静默不开，绝不外溢到整窗。
+    const host = rootRef.current?.closest<HTMLElement>(EDITOR_SCOPE_SELECTOR) ?? null
+    if (!host) return
     draftRef.current = scene
     dirtyRef.current = false
+    setScopeHost(host)
     setEditing(true)
   }, [props.editor.isEditable, normalized, isRefMode, external.status, scene])
 
   const close = useCallback(() => {
     commitDraft()
+    setScopeHost(null)
     setEditing(false)
   }, [commitDraft])
 
@@ -600,7 +615,7 @@ function ExcalidrawBlockRenderer(rawProps: unknown) {
           ))}
         </>
       ) : null}
-      {editing ? (
+      {editing && scopeHost ? (
         <ExcalidrawBlockFullscreenHost
           blockId={props.block.id}
           initialScene={scene}
@@ -608,6 +623,7 @@ function ExcalidrawBlockRenderer(rawProps: unknown) {
           onClose={close}
           documentTitle={isRefMode ? displayTitle : undefined}
           externalMode={isRefMode}
+          scopeHost={scopeHost}
         />
       ) : null}
     </div>

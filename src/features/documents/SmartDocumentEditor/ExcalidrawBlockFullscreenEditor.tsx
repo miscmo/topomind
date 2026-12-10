@@ -117,7 +117,7 @@ export const ExcalidrawBlockFullscreenEditor = memo(function ExcalidrawBlockFull
       <Excalidraw
         initialData={initialData}
         onChange={handleChange as never}
-        // 全屏层是 body 直属层，焦点未必落在 Excalidraw 内部容器；交给它自己
+        // 覆盖层是编辑器根内的 absolute 层，焦点未必落在 Excalidraw 内部容器；交给它自己
         // 监听 document，工具快捷键（r/o/v…）才不会在刚打开时失灵。
         handleKeyboardGlobally
         theme={colorMode}

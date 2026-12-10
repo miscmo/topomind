@@ -208,6 +208,8 @@ export const CANVAS_OPERATIONS = {
   select: 'select',
   /** Shift 拖框：每帧选中集合变化都会派发一次，是多选卡顿的关键基线 */
   boxSelect: 'box_select',
+  /** 按格子矩形整体定量平移（命令式，一次一批节点） */
+  regionShift: 'region_shift',
 } as const
 
 export type CanvasOperationId = typeof CANVAS_OPERATIONS[keyof typeof CANVAS_OPERATIONS]
@@ -234,6 +236,7 @@ export const CANVAS_OPERATION_THRESHOLDS: Record<CanvasOperationId, number> = {
   subtree_select: 150,
   select: 30,
   box_select: 50,
+  region_shift: 300,
 }
 
 export const CANVAS_OPERATION_LABELS: Record<CanvasOperationId, string> = {
@@ -257,6 +260,7 @@ export const CANVAS_OPERATION_LABELS: Record<CanvasOperationId, string> = {
   subtree_select: '选中子树',
   select: '选中节点',
   box_select: '框选节点',
+  region_shift: '区域平移',
 }
 
 export function canvasOperationThreshold(operation: string): number | null {
