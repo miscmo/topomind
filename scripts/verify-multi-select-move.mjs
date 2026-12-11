@@ -69,7 +69,8 @@ try {
       setup(b) {
         b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'tm-stub' }))
         b.onLoad({ filter: /.*/, namespace: 'tm-stub' }, () => ({
-          contents: 'export const shell = { openPath: async () => {} };',
+          contents: 'export const shell = { openPath: async () => {} };'
+            + '\nexport const dialog = { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) };',
           loader: 'js',
         }))
       },
@@ -263,7 +264,7 @@ try {
   await build({
     stdin: {
       contents: [
-        "export { shouldResetSelectionOnContextMenu } from './src/hooks/useGraph/contextMenuSelection.ts'",
+        "export { shouldResetSelectionOnContextMenu, resolveContextMenuGroupScope } from './src/hooks/useGraph/contextMenuSelection.ts'",
         "export { buildSelectionOperations } from './src/hooks/useGraph/selectionOperations.ts'",
       ].join('\n'),
       resolveDir: projectRoot,
@@ -286,12 +287,17 @@ try {
       },
     }],
   })
-  const { shouldResetSelectionOnContextMenu, buildSelectionOperations } = await import(pathToFileURL(selectionOutfile).href)
+  const { shouldResetSelectionOnContextMenu, resolveContextMenuGroupScope, buildSelectionOperations } = await import(pathToFileURL(selectionOutfile).href)
   assert.equal(shouldResetSelectionOnContextMenu(['A', 'B', 'C'], 'B'), false,
     '右键落在多选集合内必须保留整批选中')
   assert.equal(shouldResetSelectionOnContextMenu(['A', 'B', 'C'], 'X'), true,
     '右键落在集合外才切到单选')
   assert.equal(shouldResetSelectionOnContextMenu([], 'A'), true, '没有选中时右键必须单选该节点')
+  // 决策链的第二段：多选保留住之后，编组动作也必须取整批，而不是右键那一个节点。
+  assert.equal(resolveContextMenuGroupScope(3, true), 'selection',
+    '多选集合内右键：编组作用域必须是整批冻结选区')
+  assert.equal(resolveContextMenuGroupScope(3, false), 'node', '集合外右键：编组只作用于该节点')
+  assert.equal(resolveContextMenuGroupScope(1, true), 'node', '单选：编组只作用于该节点')
 
   const makeSelectionStore = () => {
     const state = {
@@ -301,6 +307,10 @@ try {
       setNodes(next) {
         state.nodes = next
         state.selectedNodeIds = next.filter((n) => n.selected).map((n) => n.id)
+      },
+      // 选中态专用通道（selectionOperations 现在不再走 setNodes）。
+      applySelectionChanges(next) {
+        this.setNodes(next)
       },
     }
     return state
@@ -529,6 +539,11 @@ try {
   assert.ok(actions.includes('const singleId = selectedIds.length === 1'),
     '选区层在单选时必须回落到完整节点菜单，不能让菜单项变少')
 
+  assert.ok(menu.includes('resolveContextMenuGroupScope(selectedCount, targetInSelection)')
+    && /nodeItems[\s\S]*nodeGroupEntry/.test(menu),
+    '节点右键编组必须按作用域分流：多选集合内用整批快照，单选才传 targetId')
+  assert.ok(!/nodeItems[\s\S]*\n\s*nodeGroupItem,/.test(menu),
+    '不得把只编右键单节点的入口无条件挂回节点菜单（编组整批会退化成 1 个节点）')
   assert.ok(/selectionMenu\s*\?\s*selectionItems/.test(menu), '多选选区必须渲染批量菜单')
   assert.ok(menu.includes('onClearSelection'), '批量菜单必须提供取消选择')
   assert.ok(moveModel.includes('openMoveIdsToRoom'), '协调器必须支持按显式集合打开移动控件')
@@ -589,7 +604,8 @@ try {
 
   const roomLoader = read('src/hooks/useGraph/useGraphRoomLoader.ts')
   assert.ok(roomLoader.includes('preserveViewport = false'), 'loadRoom 必须支持保留视口')
-  assert.ok(roomLoader.includes('currentViewport ?? {'), '保留视口时不得套用磁盘里的旧 pan/zoom')
+  assert.ok(roomLoader.includes('currentViewport ?? migratedViewport')
+    || roomLoader.includes('currentViewport ?? {'), '保留视口时不得套用磁盘里的旧 pan/zoom')
   assert.ok(!roomLoader.includes('enterRoomInTab') && !roomLoader.includes('restoreRoomStateToTab'),
     'loadRoom 只换图状态，不得擅自改写 tab 会话房间')
 

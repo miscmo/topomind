@@ -180,8 +180,9 @@ async function main() {
     check('四个节点都可定位', Object.values(rects).every(Boolean), JSON.stringify(rects))
     if (!Object.values(rects).every(Boolean)) return
 
-    // xyflow 的选区包围盒只在「框选手势」后置 active（Shift 点选不会挂 rect），
-    // 所以这里必须用 Shift + 拖拽的框选，才能走 onSelectionContextMenu。
+    // 【2026-12-11 全模式统一】Shift + 拖拽走格区域选区（起手位置不限），
+    // 选区矩形（data-tm-cell-range-rect）只在拖拽期间可见，松手即收；
+    // regions 状态保留，所以右键落在选区内仍会走 onSelectionContextMenu。
     const box = {
       x1: Math.round(rects['node-a'].x - 20),
       y1: Math.round(rects['node-a'].y - 20),
@@ -193,14 +194,17 @@ async function main() {
     await page.mouse.down()
     await page.mouse.move(box.x2, box.y2, { steps: 14 })
     await sleep(120)
+    const rangeRectDuringDrag = await page.evaluate(() =>
+      !!document.querySelector('[data-tm-cell-range-rect]'))
     await page.mouse.up()
     await page.keyboard.up('Shift')
     await sleep(350)
     const selected = await page.evaluate(() =>
       [...document.querySelectorAll('.react-flow__node.selected')].map((n) => n.getAttribute('data-id')).sort())
     check('框选 A/B', JSON.stringify(selected) === '["node-a","node-b"]', JSON.stringify(selected))
-    check('选区包围盒已挂载', await page.evaluate(() =>
-      !!document.querySelector('.react-flow__nodesselection-rect')))
+    check('拖拽中格区域选区已挂载', rangeRectDuringDrag)
+    check('松手后选区矩形已收起', await page.evaluate(() =>
+      !document.querySelector('[data-tm-cell-range-rect]')))
 
     // 右键落在包围盒内、两节点之间的空隙：只有 onSelectionContextMenu 接得到事件。
     const between = {
@@ -278,19 +282,28 @@ async function main() {
         .every((p) => trashItems.some((t) => t.originalPath === p)),
       JSON.stringify(trashItems.map((t) => [t.originalPath, t.label])))
 
-    // Shift 点选没有选区包围盒：右键落在选区内某个节点上时也要有整批删除入口，
-    // 同时保留只删右键那一个的「删除节点」。
+    // 【2026-12-11 全模式统一】Shift 点选不再是「一次加一个」，改用统一的格区域
+    // 拖拽选 C/D；选区矩形是 pointer-events:none，右键落在选中节点上会走
+    // onNodeContextMenu，节点菜单仍要同时给整批删除与单删。
+    const rangeFrom = { x: Math.round(rects['node-c'].x + 10), y: Math.round(rects['node-c'].y + 10) }
+    const rangeTo = {
+      x: Math.round(rects['node-d'].x + rects['node-d'].w + 10),
+      y: Math.round(rects['node-d'].y + rects['node-d'].h + 10),
+    }
     await page.keyboard.down('Shift')
-    await page.mouse.click(rects['node-c'].cx, rects['node-c'].cy)
-    await page.mouse.click(rects['node-d'].cx, rects['node-d'].cy)
+    await page.mouse.move(rangeFrom.x, rangeFrom.y)
+    await page.mouse.down()
+    await page.mouse.move(rangeTo.x, rangeTo.y, { steps: 14 })
+    await sleep(120)
+    await page.mouse.up()
     await page.keyboard.up('Shift')
-    await sleep(300)
+    await sleep(350)
     const shiftSelected = await page.evaluate(() =>
       [...document.querySelectorAll('.react-flow__node.selected')].map((n) => n.getAttribute('data-id')).sort())
     await page.mouse.click(rects['node-c'].cx, rects['node-c'].cy, { button: 'right' })
     await waitFor(page, () => !!document.querySelector('[data-tm-context-menu-label]'), 6000)
     const nodeMenuLabels = await menuLabels(page)
-    check('Shift 点选后节点菜单同时给整批删除与单删',
+    check('格区域多选后节点菜单同时给整批删除与单删',
       JSON.stringify(shiftSelected) === '["node-c","node-d"]'
       && nodeMenuLabels.includes(DELETE_LABEL) && nodeMenuLabels.includes('删除节点'),
       JSON.stringify({ shiftSelected, nodeMenuLabels }))

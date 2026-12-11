@@ -172,7 +172,7 @@ assert.deepEqual(tiny, { width: 600, height: 400 }, '内容比视口小时仍然
 // ---- 7) 源码接线契约：纯函数真源 / 冻结层 / 配置白名单 / 语义宿主 ----
 const [rulerSrc, runtimeSrc, headersSrc, frameSrc, canvasSrc, viewSrc,
   uiStoreSrc, typesSrc, normalizeSrc, serviceSrc, configSrc,
-  cssSrc, tokensSrc, verifyAllSrc] = await Promise.all([
+  cssSrc, tokensSrc, verifyAllSrc, crumbSrc, panGuiSrc] = await Promise.all([
     readSrc('src/domain/graph/canvasRuler.ts'),
     readSrc('src/features/graph/GraphCanvas/model/canvasRulerRuntime.ts'),
     readSrc('src/features/graph/GraphCanvas/components/CanvasRulerHeaders.tsx'),
@@ -187,6 +187,8 @@ const [rulerSrc, runtimeSrc, headersSrc, frameSrc, canvasSrc, viewSrc,
     readSrc('src/styles/controls.css'),
     readSrc('src/shared/ui/controlStyles.ts'),
     readSrc('scripts/verify-all.mjs'),
+    readSrc('src/features/graph/GraphCanvas/components/RoomBreadcrumb.tsx'),
+    readSrc('scripts/verify-canvas-pan-mode-gui.mjs'),
   ])
 
 assert.ok(!/^import /m.test(rulerSrc), 'canvasRuler.ts 必须是零 import 的纯领域层')
@@ -294,5 +296,37 @@ for (const zoom of [0.3, 0.5, 0.9, 1, 1.1, 2]) {
     `倍率 ${zoom} 下标尺格距必须等于画布格线格距`)
   assert.ok(Math.abs(axis.bandSizePx - axis.cellSizePx * axis.step) < 1e-6)
 }
+
+// ---- 9) 固定模式：子房间面包屑贴顶部列标条（2026-12-11）----
+// 根因：ReactFlow 根容器 overflow:hidden，top-center Panel 里的内容无法向上跨进标头层，
+// 面包屑只能压在内容区顶部挡视野。因此固定模式把面包屑交给 sticky 层的列标槽位，
+// 自由模式仍留在原 Panel；一条胶囊只允许出现一次，绝不双份渲染。
+assert.ok(frameSrc.includes('data-tm-canvas-ruler-crumb-slot=""')
+  && frameSrc.includes('<RoomBreadcrumb tabId={tabId} />')
+  && frameSrc.includes("'--tm-canvas-crumb-band-height': `${CANVAS_RULER_COLUMN_HEIGHT}px`")
+  && frameSrc.includes('TM_UI.canvasRulerCrumbSlot'),
+  '固定模式外壳必须把面包屑挂进列标槽位，槽位高度取 TS 常量一份真源')
+assert.ok(canvasSrc.includes('tabId={tabId}')
+  && canvasSrc.includes('{!fixedPan && <RoomBreadcrumb tabId={tabId} />}'),
+  '自由模式仍由唯一 top-center Panel 托管面包屑，固定模式不再重复渲染第二份')
+assert.ok(tokensSrc.includes("canvasRulerCrumbSlot: 'tm-canvas-ruler-crumb-slot'")
+  && cssSrc.includes('.tm-canvas-ruler-crumb-slot {')
+  && cssSrc.includes('var(--tm-canvas-crumb-band-height, 26px)')
+  && cssSrc.includes('z-index: calc(var(--z-popover) + 1)')
+  && cssSrc.includes('pointer-events: none'),
+  '列标槽位必须走 TM_UI 统一类，与列标条同高同边界、层级高一层的纯覆盖层')
+assert.ok(cssSrc.includes('.tm-canvas-ruler-crumb-slot > .tm-crumb {')
+  && /\.tm-canvas-ruler-crumb-slot > \.tm-crumb \{[^}]*opacity: 0\.6/s.test(cssSrc)
+  && cssSrc.includes('.tm-canvas-ruler-crumb-slot > .tm-crumb:hover,')
+  && cssSrc.includes('.tm-canvas-ruler-crumb-slot > .tm-crumb:focus-within')
+  && cssSrc.includes('opacity: 1;')
+  && cssSrc.includes('transition: opacity 140ms ease-out'),
+  '胶囊默认半透明让标尺透出，hover / 聚焦恢复不透明，移开再回到半透明')
+assert.ok(crumbSrc.includes('data-tm-room-breadcrumb=""')
+  && crumbSrc.includes('if (items.length < 2) return null'),
+  '面包屑组件本身仍是唯一渲染入口，根房间不留任何浮层')
+assert.ok(panGuiSrc.includes('固定模式子房间面包屑贴在列标条上')
+  && panGuiSrc.includes('面包屑默认半透明，hover 取消透明、移开恢复'),
+  'GUI 必须端到端实测位置、透明度与 hover 往返')
 
 console.log('Canvas ruler (frozen column / row headers) verified')

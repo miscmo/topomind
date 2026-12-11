@@ -11,6 +11,7 @@ import { normalizeLinkedDocuments, type LinkedDocumentRef, type DocumentResoluti
 import { normalizeEdgeRelationLabel, readEdgeRelationId } from '../../domain/graph/edgeRelations'
 import { normalizeTreeOrder } from '../../domain/graph/treeOrder.ts'
 import { normalizeCanvasGridSize, type CanvasGridSize } from '../../domain/graph/canvasGrid.ts'
+import { normalizeNodeGroups, type NodeGroup } from '../../domain/graph/nodeGroups.ts'
 
 interface FSBGraphChild {
   name: string
@@ -34,6 +35,8 @@ interface FSBGraphChild {
   treeOrder?: number
   /** 节点正文文档（全库 docId）；必须写在双向 map 本体里，否则重开丢失 */
   primaryDocumentId?: string
+  /** 显式落盘的直接父组；必须写在双向 map 本体里，否则编入后刷新即丢 */
+  groupId?: string
 }
 
 interface FSBGraphEdge {
@@ -69,6 +72,8 @@ interface FSBGraphLike {
   pan?: { x: number; y: number } | null
   /** 房间级格子尺寸；写在该房间 _graph.json 顶层，v1/v2 分片都原样透传。 */
   grid?: CanvasGridSize | null
+  /** 房间级组表（矩形是落盘真源）；同样在顶层，v2 索引原样透传，主进程无需改动。 */
+  groups?: Record<string, NodeGroup> | null
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
@@ -133,6 +138,7 @@ export function convertFSBToGraph(raw: FSBGraphLike, _roomRef = ''): GraphMeta {
       linkedDocuments: normalizeLinkedDocuments(child.linkedDocuments),
       treeOrder: normalizeTreeOrder(child.treeOrder),
       primaryDocumentId: typeof child.primaryDocumentId === 'string' ? child.primaryDocumentId : undefined,
+      groupId: typeof child.groupId === 'string' && child.groupId ? child.groupId : undefined,
     }
   }
 
@@ -175,6 +181,7 @@ export function convertFSBToGraph(raw: FSBGraphLike, _roomRef = ''): GraphMeta {
         : { x: 0, y: 0 },
     },
     grid: normalizeCanvasGridSize(raw.grid),
+    groups: normalizeNodeGroups(raw.groups),
   }
 }
 
@@ -190,6 +197,7 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
   }>
   zoom?: number; pan?: { x: number; y: number }
   grid?: CanvasGridSize
+  groups?: Record<string, NodeGroup>
 } {
   const children: Record<string, FSBGraphChild> = {}
   for (const node of Object.values(meta.nodes)) {
@@ -217,6 +225,7 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
       treeOrder: normalizeTreeOrder(node.treeOrder),
       primaryDocumentId: node.primaryDocumentId,
+      groupId: node.groupId,
     }
   }
 
@@ -250,6 +259,8 @@ export function convertGraphToFSB(meta: GraphMeta, _roomRef = ''): {
     pan: meta.viewport.pan,
     // 房间级格子尺寸必须写在 map 本体里：只在返回类型加字段会「画面生效、刷新即丢」。
     grid: normalizeCanvasGridSize(meta.grid),
+    // 组表同理：v2 索引会原样透传这个顶层字段，主进程无需感知。
+    groups: meta.groups,
   }
 }
 

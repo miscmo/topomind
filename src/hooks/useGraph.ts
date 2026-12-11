@@ -159,6 +159,13 @@ export function useGraph(tabId: string) {
     const noId = (): Promise<string | null> => Promise.resolve(null)
     const noResult = (): Promise<boolean> => Promise.resolve(false)
     const noIds = (): Promise<string[]> => Promise.resolve([])
+    const noBool = (): boolean => false
+    // 结束整组拖动时若画布已变只读，仍必须收口事务：beginGroupMove 里暂停的
+    // 撤销历史与 moveSession 只能由 cancelGroupMove 恢复，否则整个 tab 的 undo 会一直停摆。
+    const noEndGroupMove = (): Promise<boolean> => {
+      ops.cancelGroupMove()
+      return Promise.resolve(false)
+    }
     // 只读写闸门拦下区域平移时回一个「不可执行」的计划，面板据此提示而不是误以为成功。
     const noRegionShiftPlan = (): Promise<CellRegionShiftPlan> => Promise.resolve({
       ok: false,
@@ -208,6 +215,19 @@ export function useGraph(tabId: string) {
     previewCellRegionShift: ops.previewCellRegionShift,
     selectNodesInsideCellRegion: ops.selectNodesInsideCellRegion,
     shiftNodesInCellRegion: edit(ops.shiftNodesInCellRegion, noRegionShiftPlan),
+    // 编组：全部是写操作，一律过唯一写闸门；选中整组成员是视图态，放行。
+    createGroup: edit(ops.createGroup, noId),
+    dissolveGroup: edit(ops.dissolveGroup, noResult),
+    renameGroup: edit(ops.renameGroup, noResult),
+    updateGroupFrame: edit(ops.updateGroupFrame, noResult),
+    updateGroupFrameStyle: edit(ops.updateGroupFrameStyle, noResult),
+    // 拖整组：逐帧位移同样过写闸门（事务中途切到只读时不能继续改内存）。
+    // 取消不过闸门，保证任何情况下都能把暂停的历史恢复回来。
+    beginGroupMove: edit(ops.beginGroupMove, noBool),
+    applyGroupMove: edit(ops.applyGroupMove, noBool),
+    endGroupMove: edit(ops.endGroupMove, noEndGroupMove),
+    cancelGroupMove: ops.cancelGroupMove,
+    selectNodeIds: ops.selectNodeIds,
     createEdge: edit(createEdge, noId),
     // 【多选镜像 2026-11-11】与其余写操作一样过唯一闸门：缩小/有隐藏节点时禁写。
     flipSelectionHorizontally: edit(ops.flipSelectionHorizontally, noResult),
@@ -253,6 +273,16 @@ export function useGraph(tabId: string) {
     ops.previewCellRegionShift,
     ops.selectNodesInsideCellRegion,
     ops.shiftNodesInCellRegion,
+    ops.createGroup,
+    ops.dissolveGroup,
+    ops.renameGroup,
+    ops.updateGroupFrame,
+    ops.updateGroupFrameStyle,
+    ops.beginGroupMove,
+    ops.applyGroupMove,
+    ops.endGroupMove,
+    ops.cancelGroupMove,
+    ops.selectNodeIds,
     createEdge,
     ops.flipSelectionHorizontally,
     ops.updateEdgeRelation,

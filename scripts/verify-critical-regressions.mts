@@ -4502,8 +4502,18 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // --- 「宽松居中 / 紧张靠边」策略（2026-12-08 第二轮）---
   // 两侧装饰段 flex:1 1 0 等分余量、段内装饰朝标题靠拢（宽松态）；紧张时它们
   // 被压回内容尺寸、自然贴边，标题段是唯一可收缩项。纯 flex，不做 JS 测量。
-  assert.equal((cardSource.match(/style=\{\{ flex: '1 1 0' \}\}/g) || []).length, 2,
-    '两侧装饰段必须恰好各一份等分弹性空间（标题才能精确居中）')
+  // 【2026-12-10 标题文字对齐】两段 flex 改由 titleAlign 派生，JSX 里不再有硬编码的
+  // `style={{ flex: '1 1 0' }}` 字面量；但「默认 / 竖向两侧等分、标题段唯一可收缩」
+  // 的几何契约不能破：左对齐只收左段、右对齐只收右段。
+  assert.ok(cardSource.includes("const leadingFlex = isVerticalTitle || titleAlign !== 'left' ? '1 1 0' : '0 0 auto'")
+    && cardSource.includes("const trailingFlex = isVerticalTitle || titleAlign !== 'right' ? '1 1 0' : '0 0 auto'"),
+    '默认 / 竖向两侧仍各一份等分弹性空间，左对齐只收左段、右对齐只收右段')
+  assert.ok(cardSource.includes('style={{ flex: leadingFlex }}')
+    && cardSource.includes('style={{ flex: trailingFlex }}'),
+    '两侧装饰段必须消费派生出来的伸缩权重')
+  assert.ok(cardSource.includes('resolveNodeTitleAlign(nodeStyle.headerTextAlign')
+    && cardSource.includes('data-tm-node-title-align'),
+    '对齐必须走真源（竖向恒居中），且结果暴露稳定语义选择器')
   assert.ok(cardSource.includes("flex: '0 1 auto'"), '标题段必须是唯一可收缩项、不抢占余量')
   assert.ok(cardSource.includes('justify-end') && cardSource.includes('justify-start'),
     '宽松态装饰必须朝标题靠拢，而不是各自贴边')
@@ -7878,7 +7888,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(layout32[0].data.nodeStyle.titleLayout, 'vertical',
     '【P4 模板批次】节点级排版两键仍可单独改')
   assert.equal(layout32[0].data.nodeStyle.headerFontSize, undefined,
-    '【P4 模板批次】外观 9 项不再有任何写入口')
+    '【P4 模板批次】外观 10 项不再有任何写入口')
 }
 
 // --- 第 33 组：连线终点轻量关系菜单 + 双击编辑自定义关系名（2026-11-12） ---
@@ -9812,7 +9822,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 2) 静态：加载链路的三次重复全量工作必须消失。
   const replaceBody48 = src48.graphStore.slice(
-    src48.graphStore.indexOf('replaceGraph: (nodes, edges, viewport)'),
+    src48.graphStore.indexOf('replaceGraph: (nodes, edges, viewport, groups)'),
     src48.graphStore.indexOf('setNodes: (nodes)'),
   )
   assert.ok(replaceBody48.includes('...buildDerivedGraphState(nodes, edges, state)'),
@@ -9956,7 +9966,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     src49.events.indexOf('const onNodeClick'),
     src49.events.indexOf('const onEdgeClick'),
   )
-  assert.ok(clickBody49.includes('ops.selectNode(node.id, event.shiftKey)')
+  assert.ok(clickBody49.includes('ops.selectNode(node.id)')
     && !clickBody49.includes('applyRightPanelAutoVisibility'),
   '【右栏】单击节点只做选中，不再触发面板显隐（展开改由文档图标按钮触发）')
   assert.ok(src49.store.includes('applyRightPanelAutoVisibility: (hasDocument: boolean) => void')
@@ -10153,7 +10163,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     events51.indexOf('const onEdgeClick'),
   )
 
-  assert.ok(clickBody51.includes('ops.selectNode(node.id, event.shiftKey)')
+  assert.ok(clickBody51.includes('ops.selectNode(node.id)')
     && !clickBody51.includes('applyRightPanelAutoVisibility')
     && !clickBody51.includes('setTimeout')
     && !clickBody51.includes('event.detail'),
@@ -12253,6 +12263,32 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !css75.includes('var(--tm-workspace-left-boundary')
     && !css75.includes('var(--tm-right-panel-width'),
   '【边栏互斥】画布层 CSS 禁止读左边界 B / 右栏宽度：左右栏只是盖在画布上方的浮层')
+
+  // 【2026-12-11 右栏拖宽死区】content-visibility:hidden 的后台标签页 / 布局中间帧会把
+  // #app-layout 实测成 0 宽：computeGeometry 于是得到 rightMin=rightMax=rightWidth=0，
+  // 而 CSS 变量仍显示正常宽度。此时拖手柄，任意 delta 都被钳成 desired=0，再被有效
+  // SNAPSHOT 钳到下限 280，两个方向都提示撞边界，mouseup 还把 0 写进偏好。
+  const zeroWidth75 = geometry75.computeGeometry({ ...base75, viewportWidth: 0 })
+  assert.equal(zeroWidth75.rightMin, 0)
+  assert.equal(zeroWidth75.rightMax, 0)
+  assert.equal(zeroWidth75.rightWidth, 0,
+    '【右栏拖宽】0 宽输入必然产生死区，必须在几何桥接层拦住而不是发布出去')
+  const deadZone75 = geometry75.computeGeometry({ ...base75, rightDesiredWidth: 0 })
+  assert.equal(deadZone75.rightWidth, 280,
+    '【右栏拖宽】desired=0 会被有效视口钳到下限，正是「面板突然变小且拖不动」的来源')
+  assert.ok(hook75.includes('if (width <= 0) return')
+    && hook75.includes('LAST_VALID_WIDTH')
+    && hook75.includes('const measured = Math.round(container.getBoundingClientRect().width)'),
+  '【右栏拖宽】ResizeObserver 不得发布 0 宽，拖拽 patch 必须用实测宽度刷新 SNAPSHOT')
+  assert.ok(hook75.includes('setViewportWidth(resolvedWidth)')
+    && hook75.includes('writeGeometryVars(container, { ...input, viewportWidth: resolvedWidth })'),
+  '【右栏拖宽】兜底实测宽度必须同步回 state，返回的 geometry 与 CSS 变量 / SNAPSHOT 同源')
+  assert.ok(container75.includes('computeGeometry({') && container75.includes('startWidth')
+    && container75.includes('minWidth: min, maxWidth: max'),
+  '【右栏拖宽】拖拽起点与区间必须按 mousedown 时的实测宽度重算，不用渲染快照')
+  const resizeHook75 = await read75('../src/hooks/useResizePanel.ts')
+  assert.ok(resizeHook75.includes('ResizeStartOptions') && resizeHook75.includes('boundsRef.current'),
+    '【右栏拖宽】useResizePanel 必须支持起点 / 区间覆盖，避免异常 min/max 造成死区')
 }
 
 // 工作目录自愈：logs 被 .gitignore 排除，跨系统迁移 / git clone 后必然缺失。

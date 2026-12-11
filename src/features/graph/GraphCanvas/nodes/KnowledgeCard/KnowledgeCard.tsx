@@ -23,6 +23,7 @@ import { useRightPanelStore } from '../../../../../stores/rightPanelStore'
 import { useDetailPanelStore } from '../../../../../features/right-panel/model/detailPanelStore'
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
+import { resolveNodeTitleAlign } from '../../../../../domain/style/nodeTitleAlign'
 import {
   getCollapsedCount,
   subscribeCollapsedCount,
@@ -319,6 +320,17 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   // 三段内容内部的主轴与标题栏主轴一致：竖版里多个表情 / 多个徽章也沿竖直方向排。
   const segmentAxis = isVerticalTitle ? 'flex-col' : 'flex-row'
 
+  // 【2026-12-10 标题文字对齐】模板新增 headerTextAlign，只对横向标题栏生效；
+  // 竖向恒回落 center（resolveNodeTitleAlign 真源），保持本次改动前的逐像素表现。
+  // 三段 DOM 结构不变，只改两侧装饰段的伸缩权重：
+  //  · center（默认 / 历史值）：两侧各 1 1 0 等分余量 → 标题精确居中，零跳变；
+  //  · left：左侧装饰收回内容宽、右侧吃满余量 → 标题贴左；
+  //  · right：反之 → 标题贴右。
+  // 装饰段始终完整可见，标题段仍是唯一可收缩项，不引入任何 JS 测量。
+  const titleAlign = resolveNodeTitleAlign(nodeStyle.headerTextAlign, titleLayout)
+  const leadingFlex = isVerticalTitle || titleAlign !== 'left' ? '1 1 0' : '0 0 auto'
+  const trailingFlex = isVerticalTitle || titleAlign !== 'right' ? '1 1 0' : '0 0 auto'
+
   const leadingDecorations = (
     <>
       {linkedDocumentCount > 0 && (
@@ -523,6 +535,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         <div
           data-tm-node-title={id}
           data-tm-node-title-layout={titleLayout}
+          data-tm-node-title-align={titleAlign}
           className={cn(
             isVerticalTitle
               ? "relative flex w-full shrink-0 min-h-0 flex-col items-stretch justify-start"
@@ -548,6 +561,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
             )}
             style={{
               ...titleFieldStyle,
+              // 覆盖 titleFieldStyle 里历史恒定的 center：横向按模板，竖向恒 center。
+              textAlign: titleAlign,
               flexDirection: isVerticalTitle ? 'column' : 'row',
               // 居中由两侧等分的装饰段承担，不能用 center：溢出时会首尾一起裁掉。
               justifyContent: 'flex-start',
@@ -565,7 +580,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
             <div
               data-tm-node-title-leading=""
               className={cn("flex items-center justify-end gap-[3px]", segmentAxis)}
-              style={{ flex: '1 1 0' }}
+              style={{ flex: leadingFlex }}
             >
               {leadingDecorations}
             </div>
@@ -573,8 +588,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
             {titleEditing ? (
               <input
                 ref={titleInputRef}
-                className="w-full px-[3px] py-[1px] border-none rounded-none bg-transparent text-inherit font-inherit leading-inherit outline-none box-border pointer-events-auto shadow-none caret-current transition-colors duration-75 nodrag nowheel text-center"
-                style={{ flex: '0 1 auto', minHeight: 0 }}
+                className="w-full px-[3px] py-[1px] border-none rounded-none bg-transparent text-inherit font-inherit leading-inherit outline-none box-border pointer-events-auto shadow-none caret-current transition-colors duration-75 nodrag nowheel"
+                style={{ flex: '0 1 auto', minHeight: 0, textAlign: titleAlign }}
                 defaultValue={titleDraftRef.current}
                 onChange={(event) => { titleDraftRef.current = event.target.value }}
                 onBlur={() => void confirmTitleEdit({ restoreFocus: false })}
@@ -599,10 +614,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
               <span
                 data-tm-node-title-label=""
                 className={cn(
-                  "min-w-0 break-words whitespace-pre-wrap text-center leading-[inherit] tracking-[-0.005em]",
+                  "min-w-0 break-words whitespace-pre-wrap leading-[inherit] tracking-[-0.005em]",
                   isVerticalTitle && "w-full"
                 )}
-                style={{ flex: '0 1 auto', minHeight: 0 }}
+                style={{ flex: '0 1 auto', minHeight: 0, textAlign: titleAlign }}
                 title={data.label}
               >{data.label}</span>
             )}
@@ -610,7 +625,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
             <div
               data-tm-node-title-trailing=""
               className={cn("tm-card-detail flex items-center justify-start gap-[2px]", segmentAxis)}
-              style={{ flex: '1 1 0' }}
+              style={{ flex: trailingFlex }}
             >
               {trailingDecorations}
             </div>

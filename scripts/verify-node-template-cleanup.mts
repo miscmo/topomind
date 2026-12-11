@@ -37,7 +37,7 @@ const planLegacyAppearanceCleanup = tpl.planLegacyAppearanceCleanup as (
 const APPEARANCE = {
   headerFontSize: 18, bodyFontSize: 13, headerColor: '#123456',
   headerBackgroundColor: '#abcdef', headerFontWeight: 'bold', headerFontStyle: 'italic',
-  borderColor: '#654321', borderWidth: 2, borderRadius: 6,
+  borderColor: '#654321', borderWidth: 2, borderRadius: 6, headerTextAlign: 'right',
 }
 
 // ── 1) stripLegacyNodeAppearance：只留节点级排版两键 ──────────────
@@ -45,7 +45,7 @@ assert.deepEqual(stripLegacyNodeAppearance({ ...APPEARANCE }), undefined, '纯�
 assert.deepEqual(
   stripLegacyNodeAppearance({ ...APPEARANCE, showNodeTitle: true, titleLayout: 'vertical' }),
   { showNodeTitle: true, titleLayout: 'vertical' },
-  '9 项外观全剥掉，排版两键原样保留',
+  '10 项外观全剥掉，排版两键原样保留',
 )
 assert.deepEqual(stripLegacyNodeAppearance({ titleLayout: 'horizontal' }), { titleLayout: 'horizontal' })
 assert.deepEqual(stripLegacyNodeAppearance({ titleLayout: 'diagonal' }), undefined, '非法排版值不保留')

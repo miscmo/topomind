@@ -3,6 +3,7 @@ import type { EdgeAnchor } from './edgeAnchors'
 import type { CurveControl } from './edgeCurve'
 import type { LinkedDocumentRef } from './linkedDocuments'
 import type { CanvasGridSize } from './canvasGrid.ts'
+import type { NodeGroup } from './nodeGroups'
 
 export interface CardInfo {
   ref: string
@@ -41,6 +42,8 @@ export interface RoomGraphNode {
   linkedDocuments?: LinkedDocumentRef[]
   /** 节点正文文档（全库 docId）：画布节点只读预览它，右栏文档列表置顶并标记 */
   primaryDocumentId?: string
+  /** 显式落盘的直接父组；只读不派生，漏放行会「编入后刷新即丢」 */
+  groupId?: string
   /** 落盘同级顺序字段；缺省 = 未排序 */
   treeOrder?: number
 }
@@ -98,6 +101,8 @@ export interface KBNode {
   linkedDocuments?: LinkedDocumentRef[]
   /** 节点正文文档（全库 docId）；随 GraphMeta 全链路往返 */
   primaryDocumentId?: string
+  /** 显式落盘的直接父组；随 GraphMeta 全链路往返 */
+  groupId?: string
   /** 落盘同级顺序字段；随 GraphMeta 全链路往返 */
   treeOrder?: number
 }
@@ -135,6 +140,12 @@ export interface GraphMeta {
   viewport: RoomGraphViewport
   /** 房间级格子尺寸（画布像素）。缺省/旧档 = DEFAULT_CANVAS_GRID_SIZE。 */
   grid?: CanvasGridSize
+  /**
+   * 房间级组表（组 id → 组元数据）。**矩形与归属都是落盘真源、互不派生**：
+   * 组矩形、组的 parentGroupId 在表内，节点的 groupId 在 nodes 里；
+   * 只在显式用户动作下写入，几何变化只读不写。
+   */
+  groups?: Record<string, NodeGroup>
 }
 
 export interface RoomGraph {
@@ -143,6 +154,7 @@ export interface RoomGraph {
   edges: RoomGraphEdge[]
   viewport: RoomGraphViewport
   grid?: CanvasGridSize
+  groups?: Record<string, NodeGroup>
 }
 
 export const DEFAULT_VIEWPORT: RoomGraphViewport = {

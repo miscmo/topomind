@@ -38,6 +38,7 @@ import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
 import { clampWheelDelta } from '../../../../domain/graph/zoomScale'
 import { clampRawZoomForMode, fromDisplayPercentForMode } from '../../../../domain/graph/zoomModes'
 import {
+  CANVAS_RULER_COLUMN_HEIGHT,
   CANVAS_RULER_THICKNESS,
   NO_CANVAS_RULER,
   type CanvasRulerThickness,
@@ -66,6 +67,7 @@ import { publishCanvasScrollbar, resetCanvasScrollbar } from '../model/canvasScr
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
+import RoomBreadcrumb from './RoomBreadcrumb'
 
 /** 滚动位置语义属性给 GUI 回归直读，不进 React state。 */
 function publishScrollAttrs(host: HTMLElement): void {
@@ -125,6 +127,8 @@ function publishFrameState(
 interface CanvasScrollFrameProps {
   /** false 时只渲染 Fragment：自由画布的 DOM 结构与性能热路径完全不变。 */
   enabled: boolean
+  /** 房间面包屑的路径订阅按 tab 隔离；只在固定模式的列标槽位里渲染。 */
+  tabId: string
   bounds: ScrollContentBounds | null
   /** 房间格子尺寸：标头刻度用它 × zoom，与画布格线严格同源。 */
   grid: CanvasGridSize
@@ -139,22 +143,24 @@ interface CanvasScrollFrameProps {
  * 且自由画布不该为了一个用不上的滚动容器去订阅每帧的 transform。
  */
 export default function CanvasScrollFrame({
-  enabled, bounds, grid, rulersVisible, children,
+  enabled, tabId, bounds, grid, rulersVisible, children,
 }: CanvasScrollFrameProps) {
   if (!enabled || !bounds) return <>{children}</>
   return (
-    <FixedCanvasScrollFrame bounds={bounds} grid={grid} rulersVisible={rulersVisible}>
+    <FixedCanvasScrollFrame tabId={tabId} bounds={bounds} grid={grid} rulersVisible={rulersVisible}>
       {children}
     </FixedCanvasScrollFrame>
   )
 }
 
 function FixedCanvasScrollFrame({
+  tabId,
   bounds,
   grid,
   rulersVisible,
   children,
 }: {
+  tabId: string
   bounds: ScrollContentBounds
   grid: CanvasGridSize
   rulersVisible: boolean
@@ -468,6 +474,9 @@ function FixedCanvasScrollFrame({
   const frameVars = useMemo(() => ({
     '--tm-canvas-ruler-row-width': `${ruler.width}px`,
     '--tm-canvas-ruler-column-height': `${ruler.height}px`,
+    // 面包屑带恒取列标条厚度：即使房间关掉标头，面包屑也仍在视口最上沿有自己的槽位，
+    // 不会退化成 0 高把胶囊挤到画布外。厚度仍只有 TS 常量一份真源。
+    '--tm-canvas-crumb-band-height': `${CANVAS_RULER_COLUMN_HEIGHT}px`,
     '--tm-canvas-scrollbar-thickness': `${CANVAS_SCROLLBAR_THICKNESS}px`,
     '--tm-canvas-scrollbar-thumb-thickness': `${CANVAS_SCROLLBAR_THUMB_THICKNESS}px`,
     '--tm-canvas-scrollbar-gap': `${CANVAS_SCROLLBAR_EDGE_GAP}px`,
@@ -490,6 +499,12 @@ function FixedCanvasScrollFrame({
             <FixedCanvasZoomControl />
           </div>
           {rulersVisible && <CanvasRulerHeaders grid={grid} />}
+          {/* 【2026-12-11】固定模式的房间面包屑抬到顶部列标条那一层：
+              盖在 A/B/C 刻度上而不是压住内容区，槽位本身不接指针事件，
+              胶囊半透明让标尺透出来，hover / 聚焦恢复不透明（见 controls.css）。 */}
+          <div className={TM_UI.canvasRulerCrumbSlot} data-tm-canvas-ruler-crumb-slot="">
+            <RoomBreadcrumb tabId={tabId} />
+          </div>
           {/* 覆盖式滚动条：原生滚动条已隐藏，这里只画一个滑块，轨道起点 = 内容区起点。 */}
           <CanvasOverlayScrollbars hostRef={scrollHostRef} />
         </div>

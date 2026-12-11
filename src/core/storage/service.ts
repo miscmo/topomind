@@ -422,6 +422,11 @@ export function createStore(backend: StorageBackend) {
         if (config.roomNewNodeSizes !== undefined) {
           nextConfig.roomNewNodeSizes = config.roomNewNodeSizes
         }
+        // 粘贴导入全局默认占格：normalizeConfig 会丢弃未列出的字段，必须显式透传，
+        // 否则预览面板里保存的设置写进 _config.json 后读回来凭空消失。
+        if (config.pasteImportNodeSize !== undefined) {
+          nextConfig.pasteImportNodeSize = config.pasteImportNodeSize
+        }
         const next = normalizeConfig(nextConfig)
         cachedConfig = next
         await backend.writeConfig(next)

@@ -308,7 +308,7 @@ async function main() {
       style: {
         headerFontSize: 24, bodyFontSize: 15, headerColor: '#112233',
         headerBackgroundColor: '#445566', headerFontWeight: 'bold', headerFontStyle: 'italic',
-        borderColor: '#778899', borderWidth: 3, borderRadius: 8,
+        borderColor: '#778899', borderWidth: 3, borderRadius: 8, headerTextAlign: 'right',
         showNodeTitle: true, titleLayout: 'vertical',
       },
     }
@@ -328,7 +328,7 @@ async function main() {
     check('P4 重载后老档散装外观快照被清理并落盘',
       reloadedForCleanup && cleaned !== null,
       `style=${JSON.stringify(cleaned)}`)
-    check('P4 清理只剥 9 项外观，节点级排版两键与 templateId 保留',
+    check('P4 清理只剥 10 项外观，节点级排版两键与 templateId 保留',
       cleaned?.showNodeTitle === true && cleaned?.titleLayout === 'vertical'
         && Object.keys(cleaned ?? {}).length === 2
         && JSON.parse(readGraphText()).children?.['tpl-node-b']?.templateId === 'preset-blue',
@@ -341,6 +341,76 @@ async function main() {
       Object.keys(stableStyle ?? {}).length === 2
         && !('headerFontSize' in (stableStyle ?? {})),
       `keys=${Object.keys(stableStyle ?? {}).join(',')}`)
+
+    // ===== 2026-12-10：标题文字对齐（仅横向生效，竖向恒居中） =====
+    const titleAlignOf = (nodeId) => page.evaluate((id) => {
+      const rf = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      return rf?.querySelector('[data-tm-node-title]')?.getAttribute('data-tm-node-title-align') ?? null
+    }, nodeId)
+    const savedAlignOf = (templateId) => readConfig().nodeStyleTemplates?.templates
+      ?.find((t) => t.id === templateId)?.style?.headerTextAlign ?? null
+
+    check('（前置）重新打开画布设置页', await openCanvasSettings(page))
+    const alignButtons = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-tm-node-template-align]')]
+        .map((btn) => `${btn.getAttribute('data-tm-node-template-align')}:${btn.getAttribute('aria-pressed')}`))
+    check('模板编辑区提供左 / 居中 / 右三档且默认居中',
+      alignButtons.join('|') === 'left:false|center:true|right:false', alignButtons.join('|'))
+
+    // 选中节点 A 引用的模板 preset-contrast，改对齐后 A 必须实时跟随。
+    await clickSel(page, '[data-tm-node-template-id="preset-contrast"]')
+    await sleep(500)
+    const alignBefore = await titleAlignOf('tpl-node-a')
+    await clickSel(page, '[data-tm-node-template-align="left"]')
+    await sleep(900)
+    check('点「左」→ 模板写盘且横向节点实时变左对齐',
+      alignBefore === 'center' && savedAlignOf('preset-contrast') === 'left'
+        && (await titleAlignOf('tpl-node-a')) === 'left',
+      `before=${alignBefore} cfg=${savedAlignOf('preset-contrast')} dom=${await titleAlignOf('tpl-node-a')}`)
+
+    // 把 A 切成竖向：DOM 对齐必须回落到 center（模板配置仍在），再切回横向恢复 left。
+    await page.evaluate(() => {
+      const node = document.querySelector('.react-flow__node[data-id="tpl-node-a"]')
+      if (!node) return
+      node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      node.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await sleep(700)
+    await clickSel(page, '[data-tm-selected-node-layout-vertical]')
+    await sleep(900)
+    const verticalLayout = await page.evaluate(() =>
+      document.querySelector('.react-flow__node[data-id="tpl-node-a"] [data-tm-node-title]')
+        ?.getAttribute('data-tm-node-title-layout') ?? null)
+    check('竖向排列保持现状居中（不读模板对齐）',
+      verticalLayout === 'vertical' && (await titleAlignOf('tpl-node-a')) === 'center',
+      `layout=${verticalLayout} align=${await titleAlignOf('tpl-node-a')}`)
+
+    await clickSel(page, '[data-tm-selected-node-layout-horizontal]')
+    await sleep(900)
+    check('切回横向 → 恢复模板里的左对齐', (await titleAlignOf('tpl-node-a')) === 'left')
+
+    await clickSel(page, '[data-tm-node-template-align="right"]')
+    await sleep(900)
+    check('点「右」→ 横向节点变右对齐',
+      (await titleAlignOf('tpl-node-a')) === 'right' && savedAlignOf('preset-contrast') === 'right',
+      `dom=${await titleAlignOf('tpl-node-a')} cfg=${savedAlignOf('preset-contrast')}`)
+
+    // ===== 未绑定模板的节点：面板按「默认模板」显示，渲染也必须跟随 =====
+    // 用户实测：大量老档节点没有 templateId，选中节点分区显示「清爽」，改清爽却不生效。
+    const unboundGraph = JSON.parse(readGraphText())
+    delete unboundGraph.children['tpl-node-a'].templateId
+    fs.writeFileSync(GRAPH_FILE, JSON.stringify(unboundGraph, null, 2), 'utf8')
+    await enterWorkspace(page)
+    await openCanvasSettings(page)
+    await clickSel(page, '[data-tm-node-template-id="preset-clean"]')
+    await sleep(400)
+    await clickSel(page, '[data-tm-node-template-align="right"]')
+    await sleep(900)
+    check('未绑定模板的节点跟随默认模板（改清爽即时生效）',
+      JSON.parse(readGraphText()).children?.['tpl-node-a']?.templateId === undefined
+        && savedAlignOf('preset-clean') === 'right'
+        && (await titleAlignOf('tpl-node-a')) === 'right',
+      `dom=${await titleAlignOf('tpl-node-a')} cfg=${savedAlignOf('preset-clean')}`)
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

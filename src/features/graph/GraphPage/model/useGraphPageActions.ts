@@ -150,6 +150,25 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     await graph.flipSelectionHorizontally()
   }, [graph])
 
+  /**
+   * 编组：默认读取「打开菜单时冻结的 selectedIds」，不回读实时选中态 —— 与批量移动 /
+   * 批量删除同一条契约，避免菜单期间选中变化让整批退化成单节点。
+   * 节点右键菜单按 resolveContextMenuGroupScope 分流：落在多选集合内走这条整批路径，
+   * 单选 / 落在集合外才显式把 targetId 传进来，避免节点未被选中时编组落空。
+   */
+  const groupSelection = useCallback(async (nodeIds?: readonly string[]) => {
+    const ids = nodeIds ?? contextMenuStore.getState().menu.selectedIds
+    if (ids.length === 0) return
+    const groupId = await graph.createGroup(ids)
+    if (!groupId) {
+      toast({
+        level: 'warn',
+        title: '编组未生效',
+        message: '选中节点可能已编组（矩形重合），或画布处于只读状态',
+      })
+    }
+  }, [graph, contextMenuStore])
+
   /** 右键「粘贴文本导入…」：只记下落点并开弹窗，真正建节点等用户确认预览后才做。 */
   const openPasteImport = useCallback((point: { x: number; y: number }) => {
     const flowPosition = screenToFlowPosition(point)
@@ -162,7 +181,7 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
   /**
    * 确认导入：一个非空单元格 = 一个节点，位置 = 落点 + (列/行 × 每单元格格数 × 格尺寸)。
    * 走正规 createChildNode operation（内部 saveLater 落盘、只读闸门、格点吸附），
-   * 显式的紧凑 size 保证整批 4×2 格节点不重叠；预览与这里共用 planToGridPlacements。
+   * 显式的 size 与预览共用 plan 的占格（可在预览面板里设全局默认），保证整批节点不重叠。
    */
   const handlePasteImport = useCallback(async (plan: PasteImportPlan) => {
     if (!pasteImportOrigin) return
@@ -327,6 +346,7 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     onRemoveNodeBody: removeNodeBody,
     onLinkDocument: openLinkDocument,
     onFlipSelection: flipSelection,
+    onGroupSelection: groupSelection,
     onPasteImport: openPasteImport,
     onClose: closeContextMenu,
   }), [
@@ -335,7 +355,8 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     handleEnterNode, graph, handleDelete, handleDeleteSelection,
     handleEdgeDelete, handleEdgeStyle, openMoveToRoom, openMoveIdsToRoom,
     openNodeDocument, editNodeBody, removeNodeBody, openLinkDocument,
-    flipSelection, openPasteImport, closeContextMenu, contextMenuStore,
+    flipSelection, groupSelection,
+    openPasteImport, closeContextMenu, contextMenuStore,
   ])
 
   useEffect(() => {

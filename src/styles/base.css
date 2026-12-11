@@ -93,6 +93,11 @@ body{display:flex;flex-direction:column}
 #root{width:100%;height:100%;display:flex;flex-direction:column;overflow:clip}
 .react-flow__pane{cursor:default!important}
 .react-flow__pane.dragging{cursor:grabbing!important}
+/* 【组选择层级 2026-12-11】按住 Space 进入组感知态：整块组矩形都是可选 / 可拖的二维面，
+   故把 pane 与节点光标统一为 grab，明确「此刻按下作用于组而不是节点」。
+   标记只在层级切换时写一次，pointermove 不做任何命中计算，零常驻视觉占用。 */
+.react-flow[data-tm-group-scope='true'] .react-flow__pane:not(.dragging),
+.react-flow[data-tm-group-scope='true'] .react-flow__node{cursor:grab!important}
 
 /* ===== 全局键盘焦点环 =====
    问题：全项目有 45 处 outline-none 移除了浏览器默认焦点环，但只有 10 个元素自己

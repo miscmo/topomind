@@ -11,6 +11,7 @@ import type { GraphMeta } from '../../core/storage'
 import { basenameRef, resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { graphMetaToRoomGraph, roomGraphToGraphMeta } from '../../domain/graph/graphMapper'
 import { type RoomGraph, type RoomGraphEdge, type RoomGraphNode } from '../../domain/graph/model'
+import type { NodeGroup } from '../../domain/graph/nodeGroups'
 import { STYLE_CONFIG_DEFAULTS } from '../../domain/style/styleDefaults'
 import { normalizeEdgeAnchor } from '../../domain/graph/edgeAnchors'
 import { normalizeCurveControl, type CurveControl } from '../../domain/graph/edgeCurve'
@@ -69,7 +70,8 @@ export function buildMetaFromNodesEdges(
   nodes: KnowledgeNode[],
   edges: KnowledgeEdge[],
   viewport?: { zoom: number; pan: { x: number; y: number } } | null,
-  grid?: CanvasGridSize
+  grid?: CanvasGridSize,
+  groups?: Record<string, NodeGroup>
 ): GraphMeta {
   const roomNodes: RoomGraph['nodes'] = {}
   const fallbackSize = gridCellsToDimensions(
@@ -110,6 +112,8 @@ export function buildMetaFromNodesEdges(
       treeOrder: normalizeTreeOrder(node.data.treeOrder),
       // 节点正文文档指针必须随节点写回 _graph.json；只放在 node.data 里刷新后会丢。
       primaryDocumentId: node.data.primaryDocumentId,
+      // 显式归属必须随节点写回 _graph.json；只放在 node.data 里刷新后会丢。
+      groupId: node.data.groupId,
     }
   }
   const roomEdges: RoomGraphEdge[] = edges.map((e) => ({
@@ -139,6 +143,8 @@ export function buildMetaFromNodesEdges(
     edges: roomEdges,
     viewport: viewport ?? { zoom: 1, pan: { x: 0, y: 0 } },
     grid,
+    // 组表是房间级顶层字段（矩形是落盘真源）：v2 索引原样透传，主进程无需感知。
+    groups,
   })
 }
 
@@ -163,6 +169,8 @@ export function buildCreatedKnowledgeNode(options: {
   grid?: CanvasGridSize
   /** 新建节点继承的模板（= 模板库当前默认模板），由调用方从 store 注入，保持本函数零 IO。 */
   templateId?: string
+  /** 「在组内新建」的显式归属：建好就属于该组，且随乐观插入的节点一起写盘。 */
+  groupId?: string
 }): KnowledgeNode {
   const { roomPath, kbPath, cardId, name, size, editTitle, fallbackIndex = 0 } = options
   const grid = options.grid ?? DEFAULT_CANVAS_GRID_SIZE
@@ -191,6 +199,7 @@ export function buildCreatedKnowledgeNode(options: {
         width: dimensions.width,
         height: dimensions.height,
         position,
+        ...(options.groupId ? { groupId: options.groupId } : {}),
       },
     },
     edges: [],
@@ -265,6 +274,7 @@ export function buildNodes(
         emojis: roomNode.emojis,
         linkedDocuments: roomNode.linkedDocuments,
         treeOrder: roomNode.treeOrder,
+        groupId: roomNode.groupId,
       },
     }
   })

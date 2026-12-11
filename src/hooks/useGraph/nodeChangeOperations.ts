@@ -9,6 +9,10 @@ import {
 import type { StoreApi } from 'zustand'
 import { computeIncrementalNodes } from '../../domain/graph/incrementalNodes'
 import { clampCanvasOriginPosition } from '../../domain/graph/canvasPan'
+import { getRoomGrid } from '../../stores/graphUiStore'
+import { nodeCellRect, planNodeOwnershipAfterDrag, resolveDropTargetGroup } from '../../domain/graph/nodeGroups'
+import { toGroupNodes } from '../../domain/graph/nodeGroupMembers'
+import { setGroupDropTargets } from '../../domain/graph/groupDropTargetRuntime'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import {
   PERFORMANCE_METRICS,
@@ -41,6 +45,8 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
   const graphStoreApi = storeApi as GraphStoreApi
   let dragHistoryBaseline: GraphHistorySnapshot | null = null
   let resizeHistoryBaseline: GraphHistorySnapshot | null = null
+  /** 拖动手势开始时的归属快照：用于区分「从组外拖入」与「组内挪动 / 拖出解除」。 */
+  let dragStartOwners: Map<string, string | undefined> | null = null
 
   // 手势按「一次会话」上报一条样本：逐帧只累加计数，帧内不写日志、不 await。
   // movedCount 同时区分单个移动与多选批量移动，无需拆成两个指标。
@@ -135,19 +141,91 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     const store = storeApi.getState()
     const graphSession = getActiveGraphSession()
     const currentRoomPath = graphSession.roomPath || graphSession.kbPath || ''
-    const changesById = new Map(changes.map((change) => [change.id, change]))
-    const result = computeIncrementalNodes(store.nodes, changesById, (node, change) => {
-      const cp = change.position
-      if (!cp) return { changed: false, node }
-      // 落盘层最后一道闸：整组钳制已在 applyCanvasGridSnap 做过，这里把
-      // 任何绕过手势链路的程序化 position change 也收敛到第一象限。
-      const nextPosition = clampCanvasOriginPosition(cp)
-      if (node.position.x === nextPosition.x && node.position.y === nextPosition.y) return { changed: false, node }
-      return { changed: true, node: { ...node, position: nextPosition } }
-    }, graphNodeIndexCache)
-
+    const grid = getRoomGrid(currentRoomPath)
+    const groups = store.groups
+    const changedIds = changes.map((change) => change.id)
     const isDragging = changes.some((change) => change.dragging === true)
     const isDragEnd = changes.some((change) => change.dragging === false)
+
+    // 手势起点归属只冻结一次；后续逐帧不再改，拖出 / 拖入判定才有稳定基线。
+    if (isDragging && !dragStartOwners) {
+      dragStartOwners = new Map(changedIds.map((id) => {
+        const owner = store.nodesMap.get(id)?.data.groupId
+        return [id, typeof owner === 'string' ? owner : undefined]
+      }))
+    }
+
+    // 拖动中高亮：只遍历**被拖的这几个节点**（O(拖拽数)），用与落盘完全相同的
+    // resolveDropTargetGroup 判定；runtime 只在目标组集合变化时通知订阅者。
+    if (isDragging) {
+      const targets = new Set<string>()
+      for (const change of changes) {
+        const node = store.nodesMap.get(change.id)
+        if (!node || !change.position) continue
+        const rect = nodeCellRect({
+          id: change.id,
+          position: change.position,
+          width: node.width ?? node.initialWidth ?? node.measured?.width,
+          height: node.height ?? node.initialHeight ?? node.measured?.height,
+        }, grid)
+        const target = resolveDropTargetGroup(rect, groups)
+        if (target) targets.add(target)
+      }
+      setGroupDropTargets([...targets])
+    }
+    if (isDragEnd) setGroupDropTargets([])
+
+    // 手势结束：按最终位置规划归属改写（拖入 / 拖出 / 跨组一次成型）。
+    // 只对被拖节点判定，绝不扫描组矩形范围内的其它节点。
+    let ownerPatch = new Map<string, string | undefined>()
+    if (isDragEnd) {
+      const finalNodes = toGroupNodes(store.nodes)
+      const indexById = new Map(finalNodes.map((node, index) => [node.id, index]))
+      for (const change of changes) {
+        if (!change.position) continue
+        const index = indexById.get(change.id)
+        if (index === undefined) continue
+        finalNodes[index] = { ...finalNodes[index], position: clampCanvasOriginPosition(change.position) }
+      }
+      ownerPatch = planNodeOwnershipAfterDrag(finalNodes, changedIds, groups, grid, dragStartOwners ?? new Map())
+      dragStartOwners = null
+    }
+
+    // 位置与归属在**同一次增量更新**里写完：跨组不会被拆成两条历史。
+    const changesById = new Map(changes.map((change) => [
+      change.id,
+      ownerPatch.has(change.id) ? { ...change, ownerGroupId: ownerPatch.get(change.id) } : change,
+    ]))
+    const result = computeIncrementalNodes(store.nodes, changesById, (node, change) => {
+      let next = node
+      const cp = (change as { position?: { x: number; y: number } }).position
+      if (cp) {
+        // 落盘层最后一道闸：整组钳制已在 applyCanvasGridSnap 做过，这里把
+        // 任何绕过手势链路的程序化 position change 也收敛到第一象限。
+        const nextPosition = clampCanvasOriginPosition(cp)
+        if (node.position.x !== nextPosition.x || node.position.y !== nextPosition.y) {
+          next = { ...next, position: nextPosition }
+        }
+      }
+      if ('ownerGroupId' in change) {
+        const owner = (change as { ownerGroupId?: string }).ownerGroupId
+        if (node.data.groupId !== owner) {
+          const data = { ...node.data }
+          if (owner) data.groupId = owner
+          else delete data.groupId
+          next = { ...next, data }
+        }
+      }
+      return { changed: next !== node, node: next }
+    }, graphNodeIndexCache)
+
+    // 单一真源顺序：先把位置与归属一起写回 store，再做历史收口 / 手势收口 / 落盘。
+    // captureSaveSnapshot 在 saveLater 调用瞬间就从 store.nodesMap 构建 GraphMeta，
+    // 若把写回排在 await 之后，落盘的永远是上一帧（上一手势）的旧状态：
+    // 表现为「拖入没落盘、下一次手势才落下上次的归属」。
+    if (result) {
+      store.setNodesPreservingSelection(result.nextNodes, result.changedIds)
+    }
 
     if (isDragging || isDragEnd) {
       beginGesture('drag', currentRoomPath)
@@ -164,10 +242,6 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     const shouldSaveNow = changes.some((change) => change.dragging === false)
     if (currentRoomPath && shouldSaveNow) {
       await saveLater(currentRoomPath)
-    }
-
-    if (result) {
-      store.setNodesPreservingSelection(result.nextNodes, result.changedIds)
     }
   }
 

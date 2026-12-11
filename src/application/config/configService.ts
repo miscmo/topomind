@@ -27,4 +27,5 @@ export function hydrateGraphUiConfig(config: AppConfig): void {
   graphUi.setRoomCanvasPanModes(normalizeRoomCanvasPanModes(config.roomCanvasPanModes))
   graphUi.setRoomCanvasRulers(normalizeRoomCanvasRulers(config.roomCanvasRulers))
   graphUi.setRoomNewNodeSizes(normalizeRoomNewNodeSizes(config.roomNewNodeSizes))
+  graphUi.setPasteImportNodeSize(config.pasteImportNodeSize ?? null)
 }

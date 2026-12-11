@@ -24,6 +24,7 @@ import {
   resolveRoomNewNodeCells,
   type NewNodeCells,
 } from '../domain/graph/roomNodeSize.ts'
+import { normalizePasteImportNodeSize } from '../domain/graph/pasteImportNodeSize.ts'
 import {
   DEFAULT_ZOOM_MODE,
   normalizeRoomZoomModes,
@@ -74,6 +75,8 @@ interface GraphUiStore {
   roomCanvasRulers: Record<string, boolean>
   /** 房间级「新建节点默认占格」（roomKey → 格数），缺省回落全局 defaultNodeSize */
   roomNewNodeSizes: Record<string, NewNodeCells>
+  /** 粘贴导入新建节点的全局默认占格；null = 未设置，UI 回落 4×2 */
+  pasteImportNodeSize: NewNodeCells | null
   /** 当前渲染中画布的模式；节点 / 连线这类拿不到 roomKey 的叶子组件只读这一份 */
   activeZoomMode: ZoomMode
   setSelectedEdgeId: (edgeId: string | null) => void
@@ -100,11 +103,12 @@ interface GraphUiStore {
   setRoomCanvasPanModes: (modes: Record<string, CanvasPanMode>) => void
   setRoomCanvasRulers: (rulers: Record<string, boolean>) => void
   setRoomNewNodeSizes: (sizes: Record<string, NewNodeCells>) => void
+  setPasteImportNodeSize: (cells: NewNodeCells | null) => void
   setActiveZoomMode: (mode: ZoomMode) => void
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasPanModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasPanModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
@@ -123,6 +127,7 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   roomCanvasPanModes: {},
   roomCanvasRulers: {},
   roomNewNodeSizes: {},
+  pasteImportNodeSize: null,
   activeZoomMode: DEFAULT_ZOOM_MODE,
 }
 
@@ -174,6 +179,9 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   }),
   setRoomNewNodeSizes: (roomNewNodeSizes) => set({
     roomNewNodeSizes: normalizeRoomNewNodeSizes(roomNewNodeSizes),
+  }),
+  setPasteImportNodeSize: (cells) => set({
+    pasteImportNodeSize: normalizePasteImportNodeSize(cells),
   }),
   setActiveZoomMode: (activeZoomMode) => set({ activeZoomMode: normalizeZoomMode(activeZoomMode) }),
   resetGraphUi: () => set({ ...GRAPH_UI_INITIAL_STATE }),

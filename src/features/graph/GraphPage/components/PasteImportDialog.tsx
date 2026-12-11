@@ -8,6 +8,10 @@
  * 推断过的行显式标出来，并让源文本始终可编辑 —— 给某行开头补一个 Tab 就能
  * 修正一列，比在预览里拖格子直观得多。源文本与预览共用同一份解析结果，
  * 实际导入也复用 planToGridPlacements，避免「预览一套、落盘另一套」。
+ *
+ * 【2026-12-10】预览面板可设置「新建节点默认占格」（列数 × 行数），草稿即时影响
+ * 预览与本次导入；点「保存为默认」写入 _config.json#pasteImportNodeSize，
+ * 全局生效、跨房间 / 重启保留，未设置时回落历史 4×2。
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ClipboardPaste } from 'lucide-react'
@@ -18,6 +22,10 @@ import {
   modalPanelEnterClassName,
 } from '../../../../shared/ui/modal'
 import { TM_UI } from '../../../../shared/ui/controlStyles'
+import { useStorage } from '@/core/storage'
+import { useGraphUiStore } from '@/stores/graphUiStore'
+import { PASTE_IMPORT_DEFAULT_CELLS } from '@/domain/graph/pasteImportNodeSize'
+import { NEW_NODE_CELLS_MAX, NEW_NODE_CELLS_MIN } from '@/domain/graph/roomNodeSize'
 import {
   parsePastedTable,
   planToGridPlacements,
@@ -27,6 +35,15 @@ import {
 interface PasteImportDialogProps {
   onConfirm: (plan: PasteImportPlan) => void | Promise<void>
   onClose: () => void
+}
+
+/** 空输入 / 非数字按「未修改」处理，与「画布设置 → 新建节点」输入口径一致。 */
+function readCellsDraft(value: string, fallback: number): number {
+  const trimmed = value.trim()
+  if (!trimmed) return fallback
+  const parsed = Number(trimmed)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.max(NEW_NODE_CELLS_MIN, Math.min(NEW_NODE_CELLS_MAX, Math.round(parsed)))
 }
 
 export const PasteImportDialog = memo(function PasteImportDialog({
@@ -39,9 +56,53 @@ export const PasteImportDialog = memo(function PasteImportDialog({
   const [submitting, setSubmitting] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
+  // 【2026-12-10 全局默认占格】真源是 _config.json#pasteImportNodeSize，由
+  // configService hydrate 到 graphUiStore；未设置时回落历史硬编码 4×2。
+  const storage = useStorage()
+  const savedCells = useGraphUiStore((s) => s.pasteImportNodeSize)
+  const setPasteImportNodeSize = useGraphUiStore((s) => s.setPasteImportNodeSize)
+  const effectiveCells = savedCells ?? PASTE_IMPORT_DEFAULT_CELLS
+  const [columnsDraft, setColumnsDraft] = useState(() => String(effectiveCells.columns))
+  const [rowsDraft, setRowsDraft] = useState(() => String(effectiveCells.rows))
+  const [sizeStatus, setSizeStatus] = useState('')
+  const [sizeError, setSizeError] = useState('')
+
+  // 别处（另一个弹窗 / 配置 hydrate）改了全局默认时，输入框跟着真源回正。
+  useEffect(() => {
+    setColumnsDraft(String(effectiveCells.columns))
+    setRowsDraft(String(effectiveCells.rows))
+  }, [effectiveCells.columns, effectiveCells.rows])
+
+  const draftCells = useMemo(() => ({
+    columns: readCellsDraft(columnsDraft, effectiveCells.columns),
+    rows: readCellsDraft(rowsDraft, effectiveCells.rows),
+  }), [columnsDraft, rowsDraft, effectiveCells.columns, effectiveCells.rows])
+
+  const saveSize = useCallback(async () => {
+    const next = { ...draftCells }
+    const previous = useGraphUiStore.getState().pasteImportNodeSize
+    // 乐观更新 + 写盘失败回滚，避免「界面显示已保存、刷新又变回去」。
+    setPasteImportNodeSize(next)
+    setSizeError('')
+    setSizeStatus('正在保存…')
+    try {
+      await storage.writeConfig({ pasteImportNodeSize: next })
+      setSizeStatus(`已保存：默认 ${next.columns} 列 × ${next.rows} 行，全局生效`)
+    } catch (cause) {
+      setPasteImportNodeSize(previous)
+      setSizeStatus('')
+      setSizeError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [draftCells, setPasteImportNodeSize, storage])
+
+  // 预览与确认导入共用同一份 plan：草稿占格实时影响预览，点「导入」时也用这份值。
   const plan = useMemo(
-    () => parsePastedTable(text, { padCategoryColumns }),
-    [text, padCategoryColumns],
+    () => parsePastedTable(text, {
+      padCategoryColumns,
+      cellColumns: draftCells.columns,
+      cellRows: draftCells.rows,
+    }),
+    [text, padCategoryColumns, draftCells.columns, draftCells.rows],
   )
   const placements = useMemo(() => planToGridPlacements(plan), [plan])
   const cellByKey = useMemo(
@@ -162,6 +223,52 @@ export const PasteImportDialog = memo(function PasteImportDialog({
                 每格占 {plan.cellColumns} × {plan.cellRows} 格
               </span>
             </div>
+
+            {/* 全局默认占格：改草稿即时影响预览与本次导入，点保存写入 _config.json。 */}
+            <div
+              data-tm-paste-import-size=""
+              data-tm-paste-import-size-current={`${plan.cellColumns}x${plan.cellRows}`}
+              data-tm-paste-import-size-saved={savedCells ? 'true' : 'false'}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="tm-hint shrink-0">新建节点占格</span>
+              <input
+                type="number"
+                aria-label="粘贴导入节点列数"
+                data-tm-paste-import-size-columns=""
+                min={NEW_NODE_CELLS_MIN}
+                max={NEW_NODE_CELLS_MAX}
+                step={1}
+                value={columnsDraft}
+                onChange={(event) => setColumnsDraft(event.target.value)}
+                className="tm-input w-14 shrink-0 px-1.5"
+              />
+              <span className="tm-hint">×</span>
+              <input
+                type="number"
+                aria-label="粘贴导入节点行数"
+                data-tm-paste-import-size-rows=""
+                min={NEW_NODE_CELLS_MIN}
+                max={NEW_NODE_CELLS_MAX}
+                step={1}
+                value={rowsDraft}
+                onChange={(event) => setRowsDraft(event.target.value)}
+                className="tm-input w-14 shrink-0 px-1.5"
+              />
+              <button
+                type="button"
+                data-tm-paste-import-size-save=""
+                onClick={() => void saveSize()}
+                className="tm-btn whitespace-nowrap"
+              >保存为默认</button>
+              <span
+                data-tm-paste-import-size-status=""
+                data-tm-paste-import-size-error={sizeError || ''}
+                className="tm-hint min-w-0 flex-1 truncate"
+                title={sizeError ? `保存失败：${sizeError}` : sizeStatus || '未保存时回落 4 × 2 格'}
+              >{sizeError ? `保存失败：${sizeError}` : sizeStatus || '全局默认'}</span>
+            </div>
+
             <div
               className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-canvas-bg)] p-2"
               data-tm-paste-import-preview

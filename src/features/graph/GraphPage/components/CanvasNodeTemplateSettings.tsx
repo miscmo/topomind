@@ -6,12 +6,16 @@
  * domain/style/nodeStyleTemplate 的纯函数，再经 useNodeTemplateLibrary 写
  * _config.json，编辑即时生效自动保存。删除被引用模板时二次确认并把当前画布
  * 引用节点回落到默认模板（其它房间的失效引用由解析层自动回落）。
+ *
+ * 【2026-12-10】格式刷是「在画布上点节点」的模式：激活时自动折叠左栏（它只是盖在
+ * 画布上的浮层，会挡住左侧节点），折叠后格式刷继续生效，Esc / 点空白 / 点连线退出。
  */
 import { memo, useCallback, useEffect, useState } from 'react'
 import { PaintRoller } from 'lucide-react'
 import { useGraphContext } from '@/contexts/GraphContext'
 import { useGraphStore, useGraphStoreApi } from '@/stores/graphStore'
 import { useGraphUiStore } from '@/stores/graphUiStore'
+import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '@/domain/style/styleConstraints'
 import { deriveNodeDecorationScale } from '@/domain/style/nodeDecorationScale'
@@ -31,6 +35,7 @@ import {
   type TemplateMutationResult,
 } from '@/domain/style/nodeStyleTemplate'
 import { TM_UI } from '@/shared/ui/controlStyles'
+import { NODE_TITLE_ALIGN_VALUES, type NodeTitleAlign } from '@/domain/style/nodeTitleAlign'
 import { nextTemplateName, useNodeTemplateLibrary } from '../model/useNodeTemplateLibrary'
 
 const ROW = 'flex items-center gap-2'
@@ -46,6 +51,10 @@ const NUMBER_FIELDS: Array<{
   { key: 'borderWidth', label: '边框宽' },
   { key: 'borderRadius', label: '圆角' },
 ]
+
+/** 标题文字对齐：模板级外观，只对横向标题栏生效（竖向恒居中，见 nodeTitleAlign）。 */
+const ALIGN_LABELS: Record<NodeTitleAlign, string> = { left: '左', center: '居中', right: '右' }
+const ALIGN_OPTIONS = NODE_TITLE_ALIGN_VALUES.map((value) => ({ value, label: ALIGN_LABELS[value] }))
 
 const COLOR_FIELDS: Array<{
   key: 'headerColor' | 'headerBackgroundColor' | 'borderColor'
@@ -85,7 +94,7 @@ function TemplatePreview({ style }: { style: DefaultNodeStyle }) {
           fontStyle: style.headerFontStyle,
         }}
       >
-        <span className="truncate">节点标题</span>
+        <span className="min-w-0 flex-1 truncate" style={{ textAlign: style.headerTextAlign }}>节点标题</span>
         <span
           className="inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[var(--color-accent)]"
           style={{ width: scale.badgeSize, height: scale.badgeSize, fontSize: scale.badgeFontSize }}
@@ -106,7 +115,11 @@ export default memo(function CanvasNodeTemplateSettings() {
   // 只订阅数量：节点拖动每帧改坐标，订阅整个 nodes 数组会让设置页跟着重渲染。
   const nodeCount = useGraphStore((state) => state.nodes.length)
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // 折叠后重新展开左栏会重新挂载本组件：选中模板要对齐仍在生效的格式刷，
+  // 否则会出现「刷的是 A 模板，编辑区却跳回默认模板」的错觉。
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => useGraphUiStore.getState().nodeTemplatePainterId,
+  )
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [restoreId, setRestoreId] = useState(NODE_STYLE_TEMPLATE_PRESETS[0].id)
   const [status, setStatus] = useState('')
@@ -136,11 +149,19 @@ export default memo(function CanvasNodeTemplateSettings() {
     // 两个格式刷共用同一份光标：进入节点格式刷前清掉连线格式刷
     ui.setEdgeFormatPainterStyle(null)
     ui.setNodeTemplatePainterId(active.id)
+    // 格式刷是「在画布上点节点」的模式，而左栏只是盖在画布上的浮层：不收起的话
+    // 左侧节点被面板挡住，根本点不到、也就没法套模板。折叠只走唯一入口
+    // collapseLeftDock，与竖 tab / 标题栏折叠按钮共用同一份 collapsed。
+    useNodeTreePanelStore.getState().collapseLeftDock()
   }, [active.id, readOnly])
 
-  // 左栏折叠 / 切 tab / 切到别的页都会卸载本组件：格式刷不跨挂载存活。
+  // 只有「真正离开画布设置页」才算退出格式刷：切到 AI Agent 页 / 切 tab / 切到别的视图
+  // 时清状态；点格式刷触发的自动折叠同样会卸载本组件，但那时格式刷必须继续在画布上
+  // 生效（否则刚收起就失效）。画布侧另有 Esc / 点空白 pane / 点连线 / 切房间兜底。
   useEffect(() => () => {
-    useGraphUiStore.getState().setNodeTemplatePainterId(null)
+    if (!useNodeTreePanelStore.getState().collapsed) {
+      useGraphUiStore.getState().setNodeTemplatePainterId(null)
+    }
   }, [])
 
   /** 当前画布里引用该模板的节点数（含未写 templateId、回落默认模板的节点）。 */
@@ -378,6 +399,23 @@ export default memo(function CanvasNodeTemplateSettings() {
               onClick={() => updateField({ headerFontStyle: active.style.headerFontStyle === 'italic' ? 'normal' : 'italic' })}
               className={active.style.headerFontStyle === 'italic' ? 'tm-btn tm-btn--active' : 'tm-btn'}
             >I</button>
+          </div>
+
+          {/* 标题文字对齐只作用于横向标题栏：竖向排列恒居中，不读这项配置。 */}
+          <div data-tm-node-template-align-group="" className="col-span-full flex items-center gap-1.5">
+            <span className="tm-hint w-[52px] shrink-0">对齐</span>
+            {ALIGN_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                data-tm-node-template-align={option.value}
+                aria-pressed={active.style.headerTextAlign === option.value}
+                title={`标题文字${option.label}（仅横向排列生效）`}
+                onClick={() => updateField({ headerTextAlign: option.value })}
+                className={active.style.headerTextAlign === option.value ? 'tm-btn tm-btn--active' : 'tm-btn'}
+              >{option.label}</button>
+            ))}
+            <span className="tm-hint ml-auto truncate">仅横向生效</span>
           </div>
         </div>
 

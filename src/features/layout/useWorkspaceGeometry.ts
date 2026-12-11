@@ -25,6 +25,8 @@ import {
 
 /** 每个 #app-layout 各自保存一份输入，供拖拽时的瞬时 patch 复用。 */
 const SNAPSHOT = new WeakMap<HTMLElement, GeometryInput>()
+/** 最近一次有效的实测宽度：0 宽（后台标签页 / 布局未生成）绝不写入，供兜底与 patch 复用。 */
+const LAST_VALID_WIDTH = new WeakMap<HTMLElement, number>()
 
 /** 从边栏内的任意元素找到当前标签页的几何容器（不能用 getElementById，标签页有多个）。 */
 export function resolveWorkspaceContainer(element: Element | null): HTMLElement | null {
@@ -43,6 +45,7 @@ export function writeGeometryVars(container: HTMLElement, input: GeometryInput):
   // 兼容既有状态抽屉让位规则；值就是左边界 B（导航栏在容器之外，不再计入）。
   style.setProperty('--tm-node-tree-offset', `${geometry.boundary}px`)
   SNAPSHOT.set(container, input)
+  if (input.viewportWidth > 0) LAST_VALID_WIDTH.set(container, input.viewportWidth)
   return geometry
 }
 
@@ -57,7 +60,12 @@ export function applyGeometryPatch(
   if (!container) return null
   const base = SNAPSHOT.get(container)
   if (!base) return null
-  return writeGeometryVars(container, { ...base, ...patch })
+  // 拖拽期间容器宽度可能已经变化（窗口 resize / 后台标签页从 content-visibility:hidden
+  // 恢复），而 SNAPSHOT 还停在旧值甚至 0：直接拿它重算会把右栏钳进
+  // rightMin == rightMax 的死区。以当前实测宽度为准，测不到才退回最近一次有效值。
+  const measured = Math.round(container.getBoundingClientRect().width)
+  const viewportWidth = measured > 0 ? measured : (LAST_VALID_WIDTH.get(container) ?? base.viewportWidth)
+  return writeGeometryVars(container, { ...base, viewportWidth, ...patch })
 }
 
 interface UseWorkspaceGeometryOptions {
@@ -79,6 +87,11 @@ export function useWorkspaceGeometry({ containerRef, isActive }: UseWorkspaceGeo
     if (!container) return
     const measure = () => {
       const width = Math.round(container.getBoundingClientRect().width)
+      // 0 宽只来自 App 层 content-visibility:hidden 的后台标签页或布局尚未生成的中间帧，
+      // 不是真实视口宽度。发布它会让 computeGeometry 得到 rightMin=rightMax=rightWidth=0：
+      // 此时右栏仍按旧变量显示正常宽度，一拖手柄就被钳到下限、两个方向都撞边界。
+      // 保留上一次有效宽度即可，等恢复可见时 ResizeObserver 会回调真实值。
+      if (width <= 0) return
       setViewportWidth((previous) => (previous === width ? previous : width))
     }
     measure()
@@ -101,10 +114,14 @@ export function useWorkspaceGeometry({ containerRef, isActive }: UseWorkspaceGeo
     const container = containerRef.current
     if (!container) return
     // 首帧 ResizeObserver 还没回调时用实测宽度兜底，避免右栏宽度为 0 闪一下。
-    const effectiveInput = input.viewportWidth > 0
-      ? input
-      : { ...input, viewportWidth: Math.round(container.getBoundingClientRect().width) }
-    writeGeometryVars(container, effectiveInput)
+    // 兜底值必须同步回 state：返回的 geometry、写进 CSS 变量的输入与 SNAPSHOT
+    // 三者一旦分叉，拖拽就会按塌陷的边界去钳制仍显示正常宽度的面板。
+    const measured = Math.round(container.getBoundingClientRect().width)
+    const resolvedWidth = input.viewportWidth > 0
+      ? input.viewportWidth
+      : (measured > 0 ? measured : (LAST_VALID_WIDTH.get(container) ?? input.viewportWidth))
+    if (resolvedWidth > 0 && resolvedWidth !== input.viewportWidth) setViewportWidth(resolvedWidth)
+    writeGeometryVars(container, { ...input, viewportWidth: resolvedWidth })
   }, [containerRef, input, isActive])
 
   return useMemo(() => computeGeometry(input), [input])

@@ -27,13 +27,21 @@ async function readLayoutOrEmpty(storage: CardNodeServiceStorage, roomRef: strin
   }
 }
 
-function createLayoutNode(id: string, cardRef: string, name: string, position?: { x: number; y: number }, size?: { width: number; height: number }): LayoutNode {
+function createLayoutNode(
+  id: string,
+  cardRef: string,
+  name: string,
+  position?: { x: number; y: number },
+  size?: { width: number; height: number },
+  groupId?: string,
+): LayoutNode {
   return {
     id,
     card: { ref: cardRef, name, updatedAt: undefined },
     height: size?.height ?? 52,
     width: size?.width ?? 120,
     position,
+    ...(groupId ? { groupId } : {}),
   }
 }
 
@@ -44,6 +52,8 @@ export interface CreateChildCardOptions {
   cardId: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  /** 「在组内新建」的显式归属；由调用方按最终落点算好，冷路径也要落盘。 */
+  groupId?: string
 }
 
 export interface CreateChildCardResult {
@@ -67,7 +77,7 @@ export async function createChildCardNode(
     ...parentLayout,
     nodes: {
       ...parentLayout.nodes,
-      [cardKey]: createLayoutNode(cardKey, cardKey, options.name, options.position, options.size),
+      [cardKey]: createLayoutNode(cardKey, cardKey, options.name, options.position, options.size, options.groupId),
     },
     edges: parentLayout.edges,
   })

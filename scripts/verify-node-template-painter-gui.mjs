@@ -5,7 +5,9 @@
  * 独立 CDP 端口 9264 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222 / 9263。
  *
  * 覆盖：
- *  - 进入：点左栏「格式刷」按钮 → 画布容器挂 format-painter-active 光标、按钮 aria-pressed
+ *  - 进入：点左栏「格式刷」按钮 → 画布设置页自动折叠（左栏是盖在画布上的浮层，
+ *    不收起就点不到被遮住的左侧节点），折叠后画布容器仍挂 format-painter-active 光标
+ *  - 遮挡节点：折叠前命中左栏 DOM、折叠后能点中并写回 _graph.json 的 templateId
  *  - 连续应用：连点两个节点 → 两个节点都写回 _graph.json 的 templateId，且格式刷不退出
  *  - 点空白 pane 退出；点连线退出（不选中连线、不应用连线格式刷）
  *  - 焦点在左栏时按 Esc 退出（scope:'global' 条件化 handler）
@@ -33,6 +35,7 @@ const CONFIG_FILE = path.join(WORKDIR, '_config.json')
 
 const NODE_A = 'painter-node-a'
 const NODE_B = 'painter-node-b'
+const NODE_C = 'painter-node-c'
 const EDGE_ID = 'painter-e1'
 
 const results = []
@@ -51,12 +54,14 @@ function setupWorkDir() {
   for (const d of [path.join(WORKDIR, 'kbs'), path.join(WORKDIR, 'logs')]) fs.mkdirSync(d, { recursive: true })
   fs.writeFileSync(CONFIG_FILE, JSON.stringify({ version: 1 }), 'utf8')
   fs.mkdirSync(KB_DIR, { recursive: true })
-  // 画布是全宽的、左栏浮在它上面：节点必须放在 x≥400 才不会被左栏盖住。
-  // 两个节点上下拉开：连线中点落在两者之间的空白里，真机点击不会打到节点上。
+  // 画布是全宽的、左栏浮在它上面：A/B 放在 x≥400 保证始终不被左栏盖住；
+  // C 故意放在 x=60（左栏覆盖区），用来验证「折叠后才能点中并套模板」。
+  // A/B 上下拉开：连线中点落在两者之间的空白里，真机点击不会打到节点上。
   fs.writeFileSync(GRAPH_FILE, JSON.stringify({
     children: {
       [NODE_A]: { name: '甲节点', kind: 'knowledge', x: 420, y: 60 },
       [NODE_B]: { name: '乙节点', kind: 'knowledge', x: 420, y: 420 },
+      [NODE_C]: { name: '被遮挡节点', kind: 'knowledge', x: 60, y: 180 },
     },
     edges: [{ id: EDGE_ID, source: NODE_A, target: NODE_B, relation: 'subordinate', weight: 'main' }],
     zoom: 1, pan: { x: 0, y: 0 },
@@ -164,6 +169,7 @@ const painterState = (page) => page.evaluate(() => {
     title: btn?.getAttribute('title') ?? null,
     disabled: btn?.hasAttribute('disabled') ?? null,
     canvasActive: !!host?.classList.contains('format-painter-active'),
+    dockOpen: !!document.querySelector('[data-tm-left-dock-panel="canvasSettings"]'),
   }
 })
 
@@ -179,6 +185,7 @@ const hitPointOf = (page, selector) => page.evaluate((sel) => {
   return {
     x, y,
     hitInside: !!hit && (hit === el || el.contains(hit)),
+    hitDock: !!hit?.closest('[data-tm-node-tree-panel]'),
     hitTag: hit ? `${hit.tagName}.${String(hit.className).slice(0, 50)}` : null,
   }
 }, selector)
@@ -255,13 +262,13 @@ async function main() {
   const browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null, protocolTimeout: 300000 })
   try {
     const page = await findRendererPage(browser)
-    check('进入工作空间并渲染两个节点 + 一条连线', await enterWorkspace(page)
+    check('进入工作空间并渲染三个节点 + 一条连线', await enterWorkspace(page)
       && await page.evaluate(() => document.querySelectorAll('.react-flow__edge').length >= 1))
     check('打开左栏画布设置并渲染格式刷按钮', await openCanvasSettings(page))
 
     const initial = await painterState(page)
-    check('初始态：按钮未激活、未禁用、画布无格式刷光标',
-      initial.exists && initial.pressed === 'false' && initial.title === '格式刷'
+    check('初始态：画布设置页展开、按钮未激活、未禁用、画布无格式刷光标',
+      initial.dockOpen && initial.exists && initial.pressed === 'false' && initial.title === '格式刷'
       && initial.disabled === false && initial.canvasActive === false,
       JSON.stringify(initial))
 
@@ -270,12 +277,19 @@ async function main() {
       () => document.querySelector('[data-tm-node-template-editor]')?.getAttribute('data-tm-node-template-editing') ?? null)
     check('模板编辑区给出当前模板 id', !!activeTemplateId, String(activeTemplateId))
 
-    // ── 进入 ────────────────────────────────────────────────
+    // 折叠前基线：C 节点的中心点确实被左栏 DOM 接住（说明它真的被遮挡）。
+    const coveredBefore = await hitPointOf(page, `.react-flow__node[data-id="${NODE_C}"]`)
+    check('（前置）左侧节点在展开态确实被画布设置页遮挡',
+      !!coveredBefore && coveredBefore.hitInside === false && coveredBefore.hitDock === true,
+      JSON.stringify(coveredBefore))
+
+    // ── 进入：自动折叠 + 格式刷继续生效 ─────────────────────
     await page.click('[data-tm-node-template-painter]')
     await sleep(400)
     const entered = await painterState(page)
-    check('点格式刷按钮 → 激活（aria-pressed / 光标类 / title 提示 Esc）',
-      entered.pressed === 'true' && entered.canvasActive === true && entered.title === '取消格式刷 (Esc)',
+    check('点格式刷按钮 → 画布设置页自动折叠（面板 DOM 全消失）',
+      entered.dockOpen === false && entered.exists === false, JSON.stringify(entered))
+    check('折叠后格式刷仍激活（画布光标类保持）', entered.canvasActive === true,
       JSON.stringify(entered))
 
     const visibleHint = await page.evaluate(() => {
@@ -288,13 +302,22 @@ async function main() {
     check('激活态不产生任何可见提示文字（无胶囊 / 画布内无「格式刷」文案）',
       visibleHint.capsule === false && visibleHint.canvasText === false, JSON.stringify(visibleHint))
 
+    // ── 被遮挡节点：折叠后能点中并套模板 ─────────────────────
+    const uncovered = await hitPointOf(page, `.react-flow__node[data-id="${NODE_C}"]`)
+    const clickedC = uncovered?.hitInside ? await clickNode(page, NODE_C) : false
+    await sleep(600)
+    const cOk = await waitTemplateId(NODE_C, activeTemplateId)
+    check('折叠后原本被左栏遮挡的节点可点中并套上当前模板',
+      clickedC && cOk && (await painterState(page)).canvasActive === true,
+      `pt=${JSON.stringify(uncovered)} C=${templateIdOf(NODE_C)} 期望 ${activeTemplateId}`)
+
     // ── 连续应用多节点 ──────────────────────────────────────
     const clickedA = await clickNode(page, NODE_A)
     await sleep(600)
-    const stillActiveAfterA = (await painterState(page)).pressed === 'true'
+    const stillActiveAfterA = (await painterState(page)).canvasActive === true
     const clickedB = await clickNode(page, NODE_B)
     await sleep(600)
-    const stillActiveAfterB = (await painterState(page)).pressed === 'true'
+    const stillActiveAfterB = (await painterState(page)).canvasActive === true
     const aOk = await waitTemplateId(NODE_A, activeTemplateId)
     const bOk = await waitTemplateId(NODE_B, activeTemplateId)
     check('连续点两个节点 → 两个节点都套上当前模板并落盘',
@@ -308,13 +331,15 @@ async function main() {
     await sleep(500)
     const afterPane = await painterState(page)
     check('点空白 pane → 退出格式刷',
-      paneMode !== null && afterPane.pressed === 'false' && afterPane.canvasActive === false,
+      paneMode !== null && afterPane.canvasActive === false,
       `mode=${paneMode} ${JSON.stringify(afterPane)}`)
 
     // ── 点连线退出 ──────────────────────────────────────────
+    // 格式刷入口在左栏：折叠态先重新展开，再激活（又会折叠）。
+    await openCanvasSettings(page)
     await page.click('[data-tm-node-template-painter]')
     await sleep(400)
-    const reactivatedForEdge = (await painterState(page)).pressed === 'true'
+    const reactivatedForEdge = (await painterState(page)).canvasActive === true
     const edgeBefore = JSON.stringify(readGraph().edges?.find((e) => e.id === EDGE_ID) ?? {})
     const edgePt = await edgeMidPoint(page, EDGE_ID)
     let edgeClicked = false
@@ -323,14 +348,24 @@ async function main() {
     const afterEdge = await painterState(page)
     const edgeAfter = JSON.stringify(readGraph().edges?.find((e) => e.id === EDGE_ID) ?? {})
     check('点连线 → 退出格式刷（不选中连线、不应用连线格式刷）',
-      reactivatedForEdge && edgeClicked && afterEdge.pressed === 'false' && afterEdge.canvasActive === false
+      reactivatedForEdge && edgeClicked && afterEdge.canvasActive === false
       && edgeBefore === edgeAfter,
       `reactivated=${reactivatedForEdge} clicked=${edgeClicked} edge=${JSON.stringify(edgePt)} ${JSON.stringify(afterEdge)}`)
 
-    // ── 焦点在左栏时按 Esc 退出 ─────────────────────────────
+    // ── 折叠态重新展开后，焦点在左栏时按 Esc 退出 ───────────
+    await openCanvasSettings(page)
     await page.click('[data-tm-node-template-painter]')
     await sleep(400)
+    // 再展开一次（不点按钮）：格式刷必须跨「折叠 → 展开」存活，按钮回到激活态。
+    await openCanvasSettings(page)
+    const restored = await painterState(page)
+    check('折叠后重新展开 → 格式刷状态与按钮激活态都还在',
+      restored.dockOpen === true && restored.pressed === 'true' && restored.canvasActive === true,
+      JSON.stringify(restored))
+    // 焦点必须落在左栏的非输入控件上：useShortcut 默认对 input / textarea / select
+    // 直接 return（enableInInput=false），focus 到输入框会让 Esc 永远收不到。
     const focusInLeftDock = await page.evaluate(() => {
+      document.querySelector('[data-tm-node-template-item]')?.focus()
       const active = document.activeElement
       return !!active && !!active.closest('[data-tm-left-dock-panel="canvasSettings"]')
     })
@@ -342,15 +377,30 @@ async function main() {
       focusInLeftDock && beforeEsc && afterEsc.pressed === 'false' && afterEsc.canvasActive === false,
       `focusInLeftDock=${focusInLeftDock} before=${beforeEsc} ${JSON.stringify(afterEsc)}`)
 
-    // ── 按钮 toggle 退出 ────────────────────────────────────
+    // 折叠态（左栏 DOM 全无、焦点落在画布）按 Esc 也要能退出：这是用户取消格式刷的主路径。
     await page.click('[data-tm-node-template-painter]')
     await sleep(350)
-    const reEntered = (await painterState(page)).pressed === 'true'
+    const foldedBeforeEsc = await painterState(page)
+    await page.keyboard.press('Escape')
+    await sleep(400)
+    const foldedAfterEsc = await painterState(page)
+    check('折叠态按 Esc 也能退出格式刷（焦点不在左栏）',
+      foldedBeforeEsc.dockOpen === false && foldedBeforeEsc.canvasActive === true
+      && foldedAfterEsc.canvasActive === false,
+      `${JSON.stringify(foldedBeforeEsc)} → ${JSON.stringify(foldedAfterEsc)}`)
+
+    // ── 按钮 toggle 退出（退出动作本身不折叠左栏） ──────────
+    await openCanvasSettings(page)
+    await page.click('[data-tm-node-template-painter]')
+    await sleep(350)
+    const reEntered = (await painterState(page)).canvasActive === true
+    await openCanvasSettings(page)
     await page.click('[data-tm-node-template-painter]')
     await sleep(350)
     const afterToggle = await painterState(page)
-    check('再点一次按钮 → toggle 退出',
-      reEntered && afterToggle.pressed === 'false' && afterToggle.canvasActive === false,
+    check('再点一次按钮 → toggle 退出（左栏保持展开）',
+      reEntered && afterToggle.pressed === 'false' && afterToggle.canvasActive === false
+      && afterToggle.dockOpen === true,
       `reEntered=${reEntered} ${JSON.stringify(afterToggle)}`)
 
     // ── resize 手柄守卫：既不套模板也不退出 ─────────────────
@@ -371,6 +421,7 @@ async function main() {
     check('（前置）选中乙节点并切到另一个模板已落盘', selectedB && bSwitched,
       `selectedB=${selectedB} B=${templateIdOf(NODE_B)} 期望 ${otherTemplateId}`)
 
+    await openCanvasSettings(page)
     await page.click('[data-tm-node-template-painter]')
     await sleep(400)
     const resizePt = await hitPointOf(page, '.react-flow__resize-control')
@@ -379,12 +430,13 @@ async function main() {
     await sleep(800)
     const afterResize = await painterState(page)
     check('点 resize 手柄 → 既不套模板也不退出',
-      resizeClicked && afterResize.pressed === 'true' && templateIdOf(NODE_B) === otherTemplateId,
+      resizeClicked && afterResize.canvasActive === true && templateIdOf(NODE_B) === otherTemplateId,
       `resizeClicked=${resizeClicked} pt=${JSON.stringify(resizePt)} B=${templateIdOf(NODE_B)} 期望保持 ${otherTemplateId} ${JSON.stringify(afterResize)}`)
 
-    // 收尾：退出格式刷
+    // 收尾：退出格式刷，再展开左栏读按钮状态
     await page.keyboard.press('Escape')
     await sleep(300)
+    await openCanvasSettings(page)
 
     // ── 只读禁用 ────────────────────────────────────────────
     // 画布当前恒可编辑（CANVAS_EDITABLE_STATE），只读态不可达：这里只断言按钮未被禁用。

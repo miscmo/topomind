@@ -7,6 +7,7 @@
  * 绝不改写、预览与导入共用同一份格位换算。末尾会打印样本的解析结果，便于人工核对。
  */
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 
@@ -96,6 +97,53 @@ const keys = placements.map((p: any) => `${p.colSteps}:${p.rowSteps}`)
 check('格位互不重叠', new Set(keys).size === keys.length)
 const first = placements.find((p: any) => p.text === '堆排序')
 check('格位 = 列号 × 每单元格列数', first.colSteps === 2 * PASTE_IMPORT_CELL_COLUMNS, `colSteps=${first.colSteps}`)
+
+// --- 2026-12-10：全局默认占格（预览面板可设置，写 _config.json） ---
+const sizeMod = await loadBundled('../src/domain/graph/pasteImportNodeSize.ts')
+check('全局默认占格仍是历史 4×2',
+  sizeMod.PASTE_IMPORT_DEFAULT_CELLS.columns === 4 && sizeMod.PASTE_IMPORT_DEFAULT_CELLS.rows === 2)
+check('缺字段 / 非法类型回落默认，数值越界 clamp 到 1..32',
+  sizeMod.resolvePasteImportNodeSize(null).columns === 4
+  && sizeMod.resolvePasteImportNodeSize(null).rows === 2
+  && sizeMod.resolvePasteImportNodeSize(undefined).rows === 2
+  && sizeMod.resolvePasteImportNodeSize({ columns: 'x', rows: 2 }).columns === 4
+  && sizeMod.resolvePasteImportNodeSize({ columns: 0, rows: 999 }).columns === 1
+  && sizeMod.resolvePasteImportNodeSize({ columns: 0, rows: 999 }).rows === 32,
+  JSON.stringify(sizeMod.resolvePasteImportNodeSize({ columns: 0, rows: 999 })))
+check('合法自定义占格被保留', sizeMod.normalizePasteImportNodeSize({ columns: 6, rows: 3 }).columns === 6)
+
+const custom = parsePastedTable('A\tB\nC\tD', {
+  padCategoryColumns: false, cellColumns: 6, cellRows: 3,
+})
+check('自定义占格写入 plan', custom.cellColumns === 6 && custom.cellRows === 3,
+  `${custom.cellColumns}x${custom.cellRows}`)
+const customPlacements = planToGridPlacements(custom)
+check('自定义占格同时影响列步长 / 行步长 / 节点尺寸',
+  customPlacements.find((p: any) => p.text === 'B')?.colSteps === 6
+  && customPlacements.find((p: any) => p.text === 'C')?.rowSteps === 3
+  && customPlacements.every((p: any) => p.widthSteps === 6 && p.heightSteps === 3),
+  JSON.stringify(customPlacements.slice(0, 3)))
+check('自定义占格下格位仍互不重叠',
+  new Set(customPlacements.map((p: any) => `${p.colSteps}:${p.rowSteps}`)).size === customPlacements.length)
+const dirtyCells = parsePastedTable('A', { cellColumns: 0, cellRows: 999 })
+check('越界占格被 clamp 到合法区间（绝不产生 0 格节点）',
+  dirtyCells.cellColumns >= 1 && dirtyCells.cellRows >= 1
+  && dirtyCells.cellColumns <= 32 && dirtyCells.cellRows <= 32,
+  `${dirtyCells.cellColumns}x${dirtyCells.cellRows}`)
+check('未传占格时保持历史 4×2', plan.cellColumns === 4 && plan.cellRows === 2)
+
+// --- 静态接线：_config.json 全链路白名单，漏一处就「保存了刷新即丢」 ---
+for (const [file, needle] of [
+  ['../src/core/storage/types.ts', 'pasteImportNodeSize?:'],
+  ['../src/core/storage/normalizeConfig.ts', 'normalizePasteImportNodeSize(c.pasteImportNodeSize)'],
+  ['../src/core/storage/service.ts', 'nextConfig.pasteImportNodeSize = config.pasteImportNodeSize'],
+  ['../src/application/config/configService.ts', 'setPasteImportNodeSize(config.pasteImportNodeSize'],
+  ['../src/stores/graphUiStore.ts', 'setPasteImportNodeSize: (cells) => set({'],
+  ['../src/features/graph/GraphPage/components/PasteImportDialog.tsx', 'storage.writeConfig({ pasteImportNodeSize: next })'],
+] as Array<[string, string]>) {
+  const source = await readFile(new URL(file, import.meta.url), 'utf-8')
+  check(`配置链路接线：${file.split('/').pop()}`, source.includes(needle), needle)
+}
 
 console.log(`\n样本解析结果（共 ${plan.cells.length} 个节点，${plan.rows} 行 × ${plan.cols} 列）`)
 for (const cell of plan.cells) {

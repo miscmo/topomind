@@ -31,6 +31,15 @@ import {
 import { resolveCanvasPanMode } from '../../../../domain/graph/canvasPan'
 import { planPersistedViewport } from '../../../../domain/graph/canvasViewportPersistence'
 import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
+import {
+  cellRangeSelectionRegions,
+  flowPointToCell,
+  isCellPointInsideRegions,
+} from '../../../../domain/graph/cellRangeSelection'
+import {
+  dismissCellRangeSelection,
+  getCellRangeSelectionForTab,
+} from '../../../../stores/cellRangeSelectionStore'
 import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
 import { publishCanvasZoom, resetCanvasZoom } from './canvasZoomRuntime'
@@ -92,10 +101,7 @@ export function useGraphCanvasModel({
     () => rebaseViewportForMode('normal', storedViewport),
     [storedViewport],
   )
-  const [isShiftPressed, setIsShiftPressed] = useState(false)
-  const [isMouseOverCanvas, setIsMouseOverCanvas] = useState(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
-  const [isInputFocused, setIsInputFocused] = useState(false)
   const [isCanvasPointerActive, setIsCanvasPointerActive] = useState(false)
   const pendingConnectionPointRef = useRef<{ x: number; y: number } | null>(null)
   const connectionFrameRef = useRef<number | null>(null)
@@ -103,55 +109,11 @@ export function useGraphCanvasModel({
   const previousBodyUserSelectRef = useRef<string | null>(null)
 
   useEffect(() => {
-    const checkFocus = () => {
-      const activeElement = document.activeElement
-      const isInput = activeElement?.tagName === 'INPUT' || activeElement?.tagName === 'TEXTAREA' || activeElement?.getAttribute('contenteditable') === 'true'
-      setIsInputFocused(!!isInput)
-    }
-    
-    const handleFocusIn = () => checkFocus()
-    const handleFocusOut = () => checkFocus()
-
-    checkFocus()
-    window.addEventListener('focusin', handleFocusIn)
-    window.addEventListener('focusout', handleFocusOut)
-
-    return () => {
-      window.removeEventListener('focusin', handleFocusIn)
-      window.removeEventListener('focusout', handleFocusOut)
-    }
-  }, [])
-
-  useEffect(() => {
     return () => {
       if (connectionFrameRef.current !== null) {
         cancelAnimationFrame(connectionFrameRef.current)
         connectionFrameRef.current = null
       }
-    }
-  }, [])
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setIsShiftPressed(true)
-      }
-    }
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setIsShiftPressed(false)
-      }
-    }
-    const handleBlur = () => setIsShiftPressed(false)
-
-    window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('keyup', handleKeyUp)
-    window.addEventListener('blur', handleBlur)
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('keyup', handleKeyUp)
-      window.removeEventListener('blur', handleBlur)
     }
   }, [])
 
@@ -622,8 +584,28 @@ export function useGraphCanvasModel({
       onCloseContextMenu?.()
       return
     }
+    // 【2026-12-11 全模式统一】选区矩形是 pointer-events:none 的标注层，右键会落到
+    // pane 上。命中任一格区域就走多选菜单，取代已下线的 .react-flow__nodesselection-rect。
+    const regions = cellRangeSelectionRegions(getCellRangeSelectionForTab(tabId))
+    if (regions.length > 0) {
+      // 同一条口径：右键落点判定也必须拿未吸附的连续世界坐标，
+      // 否则格中心右/下半边的右键会被算进相邻格（screenToFlowPosition 默认跟 snapToGrid）。
+      const world = reactFlow.screenToFlowPosition(
+        { x: event.clientX, y: event.clientY },
+        { snapToGrid: false },
+      )
+      const cell = flowPointToCell(world, getRoomGrid(roomPath))
+      if (isCellPointInsideRegions(cell, regions)) {
+        onSelectionContextMenu?.(
+          event.clientX,
+          event.clientY,
+          graphStoreApi.getState().selectedNodeIds,
+        )
+        return
+      }
+    }
     onPaneContextMenu?.(event.clientX, event.clientY)
-  }, [onPaneContextMenu, onCloseContextMenu, tabId])
+  }, [onPaneContextMenu, onSelectionContextMenu, onCloseContextMenu, tabId, reactFlow, roomPath, graphStoreApi])
 
   /**
    * 多选（框选 / 选中子树 / Shift 点选）后，xyflow 会在选中节点包围盒上盖一层
@@ -735,27 +717,17 @@ export function useGraphCanvasModel({
     }
   }, [isEdgeFormatPainterActive, isNodeTemplatePainterActive])
 
-  const handleCanvasMouseEnter = useCallback((e: React.MouseEvent) => {
-    setIsMouseOverCanvas(true)
-    setIsShiftPressed(e.shiftKey)
-  }, [])
-
-  const handleCanvasMouseLeave = useCallback((e: React.MouseEvent) => {
-    setIsMouseOverCanvas(false)
-    setIsShiftPressed(e.shiftKey)
+  const handleCanvasMouseLeave = useCallback(() => {
     if (connectingSourceId) {
       handleConnectionMouseLeave()
     }
   }, [connectingSourceId, handleConnectionMouseLeave])
 
   const handleCanvasMouseMove = useCallback((e: React.MouseEvent) => {
-    if (isShiftPressed !== e.shiftKey) {
-      setIsShiftPressed(e.shiftKey)
-    }
     if (connectingSourceId) {
       handleConnectionMouseMove(e)
     }
-  }, [isShiftPressed, connectingSourceId, handleConnectionMouseMove])
+  }, [connectingSourceId, handleConnectionMouseMove])
 
   const handleCanvasMouseDown = useCallback((event: React.MouseEvent) => {
     if (event.button !== 0) return
@@ -777,6 +749,7 @@ export function useGraphCanvasModel({
       module: 'canvasModel',
       params: { trigger: 'canvas-search', targetNodeId: node.id },
     })
+    dismissCellRangeSelection(tabId)
     graph.selectNode(node.id)
     setIsSearchOpen(false)
     // 程序化跳转前记下当前视野；手动平移 / 滚轮缩放不经过这里，不会污染返回历史。
@@ -799,7 +772,7 @@ export function useGraphCanvasModel({
     if (!jumped) reactFlow.setCenter(center.x, center.y, { zoom, duration: 300 })
     // 只量同步定位部分，动画时长如实记进上下文，不伪造耗时。
     perfSpan.end({ zoom: Number(zoom.toFixed(3)), animationMs: jumped ? 0 : 300 })
-  }, [graph, reactFlow, graphStoreApi])
+  }, [graph, reactFlow, graphStoreApi, tabId])
 
   return {
     state: {
@@ -816,10 +789,7 @@ export function useGraphCanvasModel({
       selectedNodeId,
       isEdgeFormatPainterActive,
       isNodeTemplatePainterActive,
-      isShiftPressed,
-      isMouseOverCanvas,
       isSearchOpen,
-      isInputFocused,
     },
     graph,
     actions: {
@@ -836,7 +806,6 @@ export function useGraphCanvasModel({
       handleCanvasContextMenuFallback,
       handleConnectionMouseMove,
       handleConnectionMouseLeave,
-      handleCanvasMouseEnter,
       handleCanvasMouseLeave,
       handleCanvasMouseMove,
       handleCanvasMouseDown,

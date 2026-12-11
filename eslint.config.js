@@ -11,6 +11,10 @@ export default tseslint.config(
     // Build output, stale artifacts, and dev tooling are out of scope.
     ignores: [
       'dist',
+      // 历史遗留的整份构建快照（dist.new/ 及其嵌套的 dist/），不是产品代码；
+      // 扫进 lint 基线会一次报出 5 万多条压缩产物的 error。
+      'dist.new',
+      'dist.new/**',
       'dist-electron',
       'node_modules',
       '.workbuddy',

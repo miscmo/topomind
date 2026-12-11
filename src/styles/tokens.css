@@ -232,6 +232,14 @@
   /* AI 设置窗口：必须高于右栏文档面板 / 左栏浮层（30），低于 fixed 右键菜单（50）
      与全局模态；与 NavRail 零重叠靠 --tm-workspace-left-boundary 保证。 */
   --z-ai-settings-window: 45;
+  /* 编组边框覆盖层：必须高于 xyflow 的 elevateNodesOnSelect（选中节点 z-index 1000），
+     否则选中成员后它的 resize 手柄会盖住组边框与组角手柄，组就点不到了。
+     整层 pointer-events: none，不会拦截节点交互。 */
+  --z-group-frames: 1001;
+  /* 组感知态淡色面：独立 portal，必须是负值才能稳定落在 .react-flow__nodes
+     （z-index:auto）与选中节点（1000）之下，不受 portal 的 DOM 顺序影响。
+     --z-group-frames 自己创建了 stacking context，淡色面不能挂在它里面。 */
+  --z-group-scope-tint: -1;
 
   /* ===== 控件级语义 token（统一设计契约，见 styles/controls.css）=====
      这些是别名而非新色值：深浅主题自动跟随，禁止在组件里另写一份字面值。

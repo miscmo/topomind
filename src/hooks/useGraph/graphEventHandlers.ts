@@ -12,6 +12,7 @@ import type { GraphOperations } from './graphOperations'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { useGraphUiStore } from '../../stores/graphUiStore'
 import { isCanvasReadOnly } from '../../stores/canvasReadOnlyStore'
+import { dismissCellRangeSelection } from '../../stores/cellRangeSelectionStore'
 import type { GraphState } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
 import {
@@ -135,8 +136,8 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
       }
       if (dimensionChanges.length) ops.applyNodeDimensionChanges(dimensionChanges)
       if (selectionChanges.length) {
-        // Multi-select via Shift is allowed natively by React Flow.
-        // The selectionChanges array will contain all selections/deselections.
+        // 选中态变化统一由 xyflow 的 select change 派发；多选的「范围」语义
+        // 在 cellRangeSelection 手势层，这里只做增量写回，不做任何 Shift 判断。
         ops.applyNodeSelectionChanges(selectionChanges)
         // 直接读 store 派生好的计数：框选取消选中时会一路扫到底，
         // 而 selectedNodeCount 是 setNodes 顺带算好的，O(1)。
@@ -260,12 +261,14 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
         view: 'graph',
         inputMode: 'pointer',
       })
-      if (!event.shiftKey) {
-        markPerformanceMetricStart(PERFORMANCE_METRICS.nodeSelect, node.id)
-      }
+      // 【2026-12-11 全模式统一】范围手势合成的 click 已在 window 捕获阶段吞掉，
+      // 这里是普通点击：清掉旧范围再单选，不让选区矩形盖在画布上。
+      markPerformanceMetricStart(PERFORMANCE_METRICS.nodeSelect, node.id)
+      // 普通点击是「程序化选中」入口：清掉旧范围，不让选区矩形盖在画布上。
+      dismissCellRangeSelection(tabId)
       // 单击节点只负责选中；右栏由卡片上的文档图标按钮显式展开，
-      // 避免浮层盖住节点导致双击标题重命名被打断。
-      ops.selectNode(node.id, event.shiftKey)
+      // 避免浮层盖住节点导致双击标题重命名被打断。Shift 不再参与单选。
+      ops.selectNode(node.id)
       setSelectedEdgeId(null)
       ops.setSelectedEdgeInGraph(null)
     },
@@ -283,6 +286,7 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
         ops.updateEdgeStyle(edge.id, edgeFormatPainterStyle)
         return
       }
+      dismissCellRangeSelection(tabId)
       ops.deselectNode()
       ops.setSelectedEdgeInGraph(edge.id)
       setSelectedEdgeId(edge.id)
@@ -303,11 +307,12 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
   )
 
   const onPaneClick = useCallback(() => {
+    dismissCellRangeSelection(tabId)
     ops.deselectNode()
     resetConnectTargetHighlight()
     ops.setSelectedEdgeInGraph(null)
     setSelectedEdgeId(null)
-  }, [ops, setSelectedEdgeId, resetConnectTargetHighlight])
+  }, [ops, setSelectedEdgeId, resetConnectTargetHighlight, tabId])
 
   const navigateToChildRoom = useCallback(async (childPath: string, childName: string) => {
     const graphSession = getActiveGraphSession()

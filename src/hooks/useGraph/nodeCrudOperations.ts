@@ -10,6 +10,7 @@ import {
   type NodeTemplatePatch,
 } from './graphBuilder'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
+import { nodeCellRect, resolveDropTargetGroup, type NodeGroup } from '../../domain/graph/nodeGroups'
 import { getRoomGrid, getRoomNewNodeCells, useGraphUiStore } from '../../stores/graphUiStore'
 import { gridCellsToDimensions, snapCanvasGridPosition } from '../../domain/graph/canvasGrid'
 import { createChildCardNode, renameCardNode } from '../../application/graph'
@@ -27,6 +28,25 @@ import type { GraphStoreApi } from '../../stores/graphStore'
 export interface CreatedNodeOptions {
   editTitle?: boolean
   size?: { width: number; height: number }
+  /** 「在组内新建」的归属：由 createChildNode 按最终落点算好，乐观/冷路径共用同一份。 */
+  groupId?: string
+}
+
+/**
+ * 新建归属的唯一判定点：按**最终吸附后的落点格矩形**完全落在哪个组里取最内层。
+ * 这是「创建时刻」的显式动作，不是几何变化后的隐式吸入；与拖入高亮共用
+ * resolveDropTargetGroup，口径完全一致。没给坐标（走默认排布）时不编入。
+ */
+function resolveCreatedNodeOwner(
+  roomPath: string,
+  position: { x: number; y: number } | undefined,
+  size: { width: number; height: number },
+  groups: Record<string, NodeGroup>,
+): string | undefined {
+  const snapped = resolveCreatedNodePosition(roomPath, position)
+  if (!snapped) return undefined
+  const rect = nodeCellRect({ id: '', position: snapped, width: size.width, height: size.height }, getRoomGrid(roomPath))
+  return resolveDropTargetGroup(rect, groups)
 }
 
 function resolveCreatedNodeSize(roomPath: string, options?: CreatedNodeOptions): { width: number; height: number } {
@@ -108,6 +128,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
         cardId,
         position: resolveCreatedNodePosition(graphSession.roomPath || reloadPath, position),
         size: resolveCreatedNodeSize(graphSession.roomPath || reloadPath, options),
+        groupId: options?.groupId,
       })
       logAction('node.create', 'graphOperations', {
         nodeName: name,
@@ -190,6 +211,7 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
         fallbackIndex: store.nodes.length,
         templateId: useGraphUiStore.getState().nodeStyleTemplates.defaultTemplateId,
         grid: getRoomGrid(roomPath),
+        groupId: options?.groupId,
       })
       // 唯一一次同步写入：未变更节点保持原引用，reconcileMap 只补一条。
       store.setNodes([...store.nodes, newNode])
@@ -242,12 +264,17 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
     }
 
     const reloadPath = currentRoomPath || getActiveGraphSession().kbPath || ''
+    // 「在组内新建」按最终落点判定一次，两条路径共用，避免乐观/冷路径两套口径。
+    const groupId = resolveCreatedNodeOwner(
+      currentRoomPath, position, resolveCreatedNodeSize(currentRoomPath, options), storeApi.getState().groups,
+    )
+    const resolvedOptions: CreatedNodeOptions = groupId ? { ...options, groupId } : { ...options }
     // 房间未加载完成时 captureSaveSnapshot 会丢弃快照，节点就会只停在内存里；
     // 这种情况下连同子房间分支一起退回旧链，保证磁盘一定被写入。
     if (!reloadPath || parentId || currentLoadedRoomPathRef.current !== reloadPath) {
-      return createChildNodeViaReload(name, targetPath, reloadPath, position, options)
+      return createChildNodeViaReload(name, targetPath, reloadPath, position, resolvedOptions)
     }
-    return createChildNodeOptimistic(name, reloadPath, position, options)
+    return createChildNodeOptimistic(name, reloadPath, position, resolvedOptions)
   }
 
   /**

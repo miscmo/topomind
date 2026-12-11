@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useMemo, type CSSProperties } from 'react'
 import { Background, Panel, ReactFlow, type BackgroundVariant, type Edge, type Node, type NodeTypes } from '@xyflow/react'
-import { useGraphStore } from '../../../stores/graphStore'
 import { PaintRoller } from 'lucide-react'
 import KnowledgeCard from './nodes/KnowledgeCard'
 import ContainerCard from './nodes/ContainerCard'
@@ -16,10 +15,13 @@ import CanvasZoomBridge from './components/CanvasZoomBridge'
 import CanvasZoomIndicator from './components/CanvasZoomIndicator'
 import CanvasScrollFrame from './components/CanvasScrollFrame'
 import CellRegionShiftPreview from './components/CellRegionShiftPreview'
+import CanvasGroupFrames from './components/CanvasGroupFrames'
 import { useCellRegionShiftDraft } from '../../../stores/cellRegionShiftPreviewStore'
 import RoomBreadcrumb from './components/RoomBreadcrumb'
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
+import { useCellRangeSelectionGesture } from './model/useCellRangeSelectionGesture'
+import CellRangeSelectionOverlay from './components/CellRangeSelectionOverlay'
 import { useSemanticLod } from './model/useSemanticLod'
 import { bindCanvasZoomPercentHost } from './model/canvasZoomRuntime'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
@@ -111,11 +113,19 @@ export default memo(function GraphCanvas({
     selectedNodeId,
     isEdgeFormatPainterActive,
     isNodeTemplatePainterActive,
-    isShiftPressed,
     isSearchOpen,
   } = state
   // 房间级格子尺寸：运行时镜像由 loadRoom 从 _graph.json 灌入，缺省回落 30×24。
   const grid = useGraphUiStore((s) => s.roomGrids[roomPath] ?? DEFAULT_CANVAS_GRID_SIZE)
+  // 【2026-12-11 全模式统一】Shift / Ctrl 一律进入「格区域选区」手势，与 panMode 无关。
+  // 捕获阶段掐断 xyflow 拖拽与卡片自身的 onPointerDownCapture，起手落在节点上也不会移动节点。
+  const rangeGesture = useCellRangeSelectionGesture({
+    tabId,
+    grid,
+    containerRef,
+    selectNodeIds: graph.selectNodeIds,
+    deselectNode: graph.deselectNode,
+  })
   // 格子数组必须在 [width, height] 上稳定：snapGrid / Background.gap 的引用
   // 每次渲染都变会让 xyflow 每帧回写 store（见文件头注释）。
   const snapGrid = useMemo<[number, number]>(() => [grid.width, grid.height], [grid.width, grid.height])
@@ -219,9 +229,6 @@ export default memo(function GraphCanvas({
   const hiddenNodeCount = lod.visibility.hiddenNodeIds.size
   const readOnlyState = CANVAS_EDITABLE_STATE
   const canvasReadOnly = readOnlyState.readOnly
-  // 选中态只用于 Shift 提示条的让位：顶部「已选 N 个节点」浮层已整体下线，
-  // 镜像与选中子树统一走右键菜单，这里不再有第二个功能入口。
-  const selectedNodeCount = useGraphStore((s) => s.selectedNodeCount)
   // 滚轮阻尼恒为 1：远景的密度自适应限速与「紧凑行程」已随该模式一起下线。
   const compactZoom = false
   const wheelSensitivity = 1
@@ -355,9 +362,9 @@ export default memo(function GraphCanvas({
       data-tm-canvas-ruler-visible={fixedPan && rulersVisible ? 'true' : 'false'}
       data-tm-canvas-wheel-sensitivity={wheelSensitivity.toFixed(3)}
       onMouseDown={actions.handleCanvasMouseDown}
+      onPointerDownCapture={rangeGesture.handlePointerDownCapture}
       onContextMenu={actions.handleCanvasContextMenuFallback}
       onWheelCapture={handleWheelCapture}
-      onMouseEnter={actions.handleCanvasMouseEnter}
       onMouseMove={actions.handleCanvasMouseMove}
       onMouseLeave={actions.handleCanvasMouseLeave}
       data-shortcut-scope="canvas"
@@ -377,19 +384,6 @@ export default memo(function GraphCanvas({
           </div>
           <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
             格式刷已激活，点击连线应用样式。按 Esc 退出
-          </span>
-        </div>
-      )}
-
-      {/* 有选中节点时不再叠一条 Shift 提示：选中的批量操作入口全在右键菜单。 */}
-      {isShiftPressed && state.isMouseOverCanvas && !isAnyFormatPainterActive && !state.isInputFocused
-        && !canvasReadOnly && selectedNodeCount === 0 && (
-        <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
-          <div className="bg-[var(--color-primary)] text-[var(--color-text-inverse)] p-1 px-2 rounded flex items-center justify-center font-bold text-[length:var(--font-size-base)]">
-            Shift
-          </div>
-          <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">
-            按住 Shift 并拖拽鼠标进行多选，多选后可批量移动节点
           </span>
         </div>
       )}
@@ -417,6 +411,7 @@ export default memo(function GraphCanvas({
           缩放热路径完全不变。常驻缩放控件也挂在它的 sticky 层里。 */}
       <CanvasScrollFrame
         enabled={fixedPan}
+        tabId={tabId}
         bounds={contentBounds}
         grid={grid}
         rulersVisible={rulersVisible}
@@ -458,8 +453,10 @@ export default memo(function GraphCanvas({
         // Ctrl/⌘+滚轮与捏合仍由 CanvasScrollFrame 捕获成「视口左上角锚定」缩放。
         preventScrolling={!fixedPan}
         panOnDrag={fixedPan ? false : PAN_ON_DRAG}
-        // 固定模式禁用空格 / 中键拖拽平移；节点拖拽与 Shift 框选照常可用。
-        panActivationKeyCode={fixedPan ? null : 'Space'}
+        // 【2026-12-11 组选择层级】空格已让给「按住切到组感知态」，两种平移模式统一
+        // 不再把 Space 当 xyflow 的临时平移激活键（panOnDrag 在自由模式由 PAN_ON_DRAG
+        // 提供，fixed 由原生滚动条驱动）；否则按住空格拖动会同时平移视口与移动整组。
+        panActivationKeyCode={null}
         // 【2026-12-09 第四轮】xyflow 的 autoPan 系列默认 true，拖节点 / 连线 /
         // 框选 / 节点 focus 到容器边缘会通过 panBy 直接写 transform，绕过滚动条真源：
         // 左 / 上方向的正偏移被 Math.max(0, …) 静默吞掉，永不触发 scroll 事件纠正，
@@ -478,9 +475,11 @@ export default memo(function GraphCanvas({
         snapToGrid={true}
         snapGrid={snapGrid}
 
+        // 【2026-12-11 全模式统一】Shift 不再交给 xyflow：框选 / toggle / 累加三套语义
+        // 全部下线，改由 cellRangeSelection 的单一状态机接管（见手势层注释）。
         selectionOnDrag={false}
-        selectionKeyCode="Shift"
-        multiSelectionKeyCode="Shift"
+        selectionKeyCode={null}
+        multiSelectionKeyCode={null}
         deleteKeyCode={null}
 
         nodesDraggable={!canvasReadOnly}
@@ -490,13 +489,15 @@ export default memo(function GraphCanvas({
         elevateNodesOnSelect
         style={FLOW_STYLE}
       >
-        {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条与房间面包屑。
+        {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条与（自由模式的）房间面包屑。
             「已选 N 个节点」浮层已整体下线：水平镜像翻转收进多选右键菜单，
-            选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。 */}
+            选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。
+            【2026-12-11】固定模式的面包屑改由 CanvasScrollFrame 挂到顶部列标条槽位：
+            ReactFlow 根容器 overflow:hidden，Panel 无法向上跨进标头层；这里再渲染就会挡视野。 */}
         <Panel position="top-center" className="!m-3">
           <div className="pointer-events-none flex flex-col items-center gap-2">
             <CanvasReadOnlyBanner state={readOnlyState} />
-            <RoomBreadcrumb tabId={tabId} />
+            {!fixedPan && <RoomBreadcrumb tabId={tabId} />}
           </div>
         </Panel>
         <CanvasDiagnostics
@@ -511,6 +512,16 @@ export default memo(function GraphCanvas({
         {activeCellRegionShiftDraft && (
           <CellRegionShiftPreview grid={grid} draft={activeCellRegionShiftDraft} />
         )}
+        {/* 编组框：框画落盘矩形、成员几何派生；整层不接指针事件，命中靠 window 捕获分发。 */}
+        <CanvasGroupFrames roomPath={roomPath} />
+        {/* 表格式选区：世界坐标矩形，边界恒贴格线，pointer-events:none 不挡任何交互。
+            只在拖拽期间可见：松手即收，不再留一层「停在原地」的矩形盖在画布上。
+            状态本身保留（Esc / Ctrl 追加 / 选区内右键多选菜单仍按它判定），
+            节点选中集合是独立真源，收起视觉不会回滚选中、也不触发命中重算。 */}
+        <CellRangeSelectionOverlay
+          regions={rangeGesture.selection?.dragging ? rangeGesture.regions : []}
+          grid={grid}
+        />
         <CanvasZoomBridge
           hostRef={containerRef}
           zoomMode={zoomMode}

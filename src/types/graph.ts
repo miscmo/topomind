@@ -170,6 +170,8 @@ export interface KnowledgeNodeData {
   hasDetail?: boolean
   /** 节点正文文档（全库 docId）：节点内只读预览；右栏列表置顶并标记「节点正文」 */
   primaryDocumentId?: string
+  /** 显式落盘的直接父组（单父）。只在编组 / 组内新建 / 明确拖入时写入。 */
+  groupId?: string
   /** 选中状态 */
   selected?: boolean
   /** 节点表情列表 */
@@ -202,6 +204,8 @@ export interface KnowledgeNodeStyle {
   headerBackgroundColor?: string
   headerFontWeight?: 'normal' | 'bold'
   headerFontStyle?: 'normal' | 'italic'
+  /** 标题文字水平对齐（模板级外观，老档散装快照里也要放行才能被惰性迁移识别） */
+  headerTextAlign?: 'left' | 'center' | 'right'
   borderColor?: string
   borderWidth?: number
   borderRadius?: number

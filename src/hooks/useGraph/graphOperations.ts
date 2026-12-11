@@ -17,6 +17,7 @@ import { buildSelectionOperations } from './selectionOperations'
 import { buildSelectionMirrorOperations } from './selectionMirrorOperations'
 import { buildSelectionSubtreeOperations } from './selectionSubtreeOperations'
 import { buildCellRegionShiftOperations } from './cellRegionShiftOperations'
+import { buildGroupOperations } from './groupOperations'
 import type { GraphState, GraphStoreApi } from '../../stores/graphStore'
 
 import type { GraphSession } from '../../stores/tabs/tabStore'
@@ -78,6 +79,8 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
         Array.from(store.edgesMap.values()),
         { zoom: store.viewport.zoom, pan: { x: store.viewport.x, y: store.viewport.y } },
         getRoomGrid(dirPath),
+        // 组表是房间级顶层字段：必须一起序列化，否则组只活在内存里、刷新即丢。
+        store.groups,
       )
       span.end({ metaNodeCount: Object.keys(meta.nodes ?? {}).length })
       return meta
@@ -188,6 +191,14 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     selectNodeIds: selectionOps.selectNodeIds,
   })
 
+  // ===== 编组（建组 / 解散 / 改名 / 改矩形 / 改样式；成员是派生的，没有成员调整） =====
+
+  const groupOps = buildGroupOperations({
+    getActiveGraphSession,
+    saveLater,
+    storeApi,
+  })
+
   return {
     // Node CRUD
     ...nodeCrudOps,
@@ -205,6 +216,10 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     ...gridOps,
     // 按格子矩形整体平移
     ...cellRegionShiftOps,
+    // 编组
+    ...groupOps,
+    // 替换式批量选中（组标题条点击 / 预览辅助共用）
+    selectNodeIds: selectionOps.selectNodeIds,
     updateNodeEmojis: nodeCrudOps.updateNodeEmojis,
     // Internal
     captureSaveSnapshot,

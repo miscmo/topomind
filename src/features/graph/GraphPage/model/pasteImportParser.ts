@@ -14,7 +14,11 @@
  * 最主要的校正手段，因此解析器刻意保持简单、可预测、零依赖。
  *
  * 纯领域层：零 React / DOM / IO，可被 Node 直跑验证。
+ *
+ * 【2026-12-10】单元格占格不再写死：调用方（导入预览面板）可传入全局默认占格，
+ * 由 domain/graph/pasteImportNodeSize 归一化；预览与落盘共用同一份 plan。
  */
+import { PASTE_IMPORT_DEFAULT_CELLS, resolvePasteImportNodeSize } from '../../../../domain/graph/pasteImportNodeSize'
 
 export interface PastedTableCell {
   text: string
@@ -41,15 +45,18 @@ export interface PasteImportPlan {
 export interface PasteImportParseOptions {
   /** 是否尽力补齐被吃掉的前导分类列，默认 true */
   padCategoryColumns?: boolean
+  /** 单个单元格占的列数 / 行数；非法值由 pasteImportNodeSize 回落全局默认（4×2） */
+  cellColumns?: number
+  cellRows?: number
   /** 补齐的列数，默认 2（大类 + 子类） */
   categoryColumnCount?: number
   /** 超过该字数视为长文本，默认 12 */
   longTextThreshold?: number
 }
 
-/** 一个单元格 = 4 列 × 2 行格子：默认 30×24 房间下即 120×48，紧凑且放得下短标签。 */
-export const PASTE_IMPORT_CELL_COLUMNS = 4
-export const PASTE_IMPORT_CELL_ROWS = 2
+/** 缺省单元格占格（4 列 × 2 行，30×24 房间下即 120×48）。常量保留给既有验收脚本。 */
+export const PASTE_IMPORT_CELL_COLUMNS = PASTE_IMPORT_DEFAULT_CELLS.columns
+export const PASTE_IMPORT_CELL_ROWS = PASTE_IMPORT_DEFAULT_CELLS.rows
 
 const DEFAULT_CATEGORY_COLUMN_COUNT = 2
 const DEFAULT_LONG_TEXT_THRESHOLD = 12
@@ -102,6 +109,11 @@ export function parsePastedTable(text: string, options: PasteImportParseOptions 
   const pad = options.padCategoryColumns !== false
   const categoryColumns = Math.max(0, Math.round(options.categoryColumnCount ?? DEFAULT_CATEGORY_COLUMN_COUNT))
   const longTextThreshold = Math.max(1, Math.round(options.longTextThreshold ?? DEFAULT_LONG_TEXT_THRESHOLD))
+  // 全局默认占格由预览面板注入；非法 / 缺省一律回落 4×2，绝不产生 0 格节点。
+  const cellSize = resolvePasteImportNodeSize({
+    columns: options.cellColumns ?? PASTE_IMPORT_DEFAULT_CELLS.columns,
+    rows: options.cellRows ?? PASTE_IMPORT_DEFAULT_CELLS.rows,
+  })
 
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n')
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
@@ -159,8 +171,8 @@ export function parsePastedTable(text: string, options: PasteImportParseOptions 
     rows: matrix.length,
     cols,
     warnings,
-    cellColumns: PASTE_IMPORT_CELL_COLUMNS,
-    cellRows: PASTE_IMPORT_CELL_ROWS,
+    cellColumns: cellSize.columns,
+    cellRows: cellSize.rows,
   }
 }
 

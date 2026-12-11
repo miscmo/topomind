@@ -11,6 +11,7 @@ import { useGraph } from '../hooks/useGraph'
 import type { KnowledgeNodeData, EdgeRelation, EdgeWeight, EdgeStylePatch } from '../types'
 import type { EdgeAnchorPatch } from '../domain/graph/edgeAnchors'
 import type { CanvasGridSize } from '../domain/graph/canvasGrid'
+import type { GroupCellRect } from '../domain/graph/nodeGroups'
 import type {
   CellRegion,
   CellRegionShiftDirection,
@@ -56,13 +57,35 @@ export interface GraphContextValue {
   setNodeBodyDocumentId: (nodeId: string, documentId: string) => Promise<void>
   /** 移除节点正文：只清指针，文档保留为 _docs 里的普通文档；同样走 saveLater */
   clearNodeBodyDocumentId: (nodeId: string) => Promise<void>
-  selectNode: (nodeId: string, multiSelect?: boolean) => void
+  selectNode: (nodeId: string) => void
   deselectNode: () => void
   createEdge: (source: string, target: string) => Promise<string | null>
   /** 多选 >=2 个节点时沿选区中轴水平镜像；只读 / 选区不足时返回 false */
   flipSelectionHorizontally: () => Promise<boolean>
   /** 以传入节点（省略则用当前选中）为根选中整棵从属子树；返回 false = 无有效根 */
   selectSubtree: (rootIds?: readonly string[]) => boolean
+  /** 替换式批量选中：只有 ids 里的节点保持选中，其余一律取消；纯视图态 */
+  selectNodeIds: (nodeIds: readonly string[]) => void
+
+  // 编组（矩形是落盘真源，成员与嵌套层级全部由矩形几何派生；组表是房间级顶层字段）
+  /**
+   * 编组：用选中节点的包围盒 + 外扩一格生成一个矩形落盘。返回组 id，失败为 null。
+   * 成员关系是派生的 —— 之后节点拖进 / 拖出框自动加入 / 脱离，不需要任何写操作。
+   */
+  createGroup: (nodeIds: readonly string[], name?: string) => Promise<string | null>
+  /** 解散组：只删组表条目，成员节点本身不动 */
+  dissolveGroup: (groupId: string) => Promise<boolean>
+  /** 改组名：矩形不变，只改组表 */
+  renameGroup: (groupId: string, name: string) => Promise<boolean>
+  /** 改组矩形（拉框 resize）；成员关系随之自动重算 */
+  updateGroupFrame: (groupId: string, frame: GroupCellRect) => Promise<boolean>
+  /** 改边框样式：纯渲染外观，判定恒以外沿矩形为准，不影响成员归属 */
+  updateGroupFrameStyle: (groupId: string, frameStyle: string) => Promise<boolean>
+  /** 拖整组：冻结基线并暂停历史；逐帧 applyGroupMove，松手 endGroupMove 才落盘 */
+  beginGroupMove: (groupId: string) => boolean
+  applyGroupMove: (dCol: number, dRow: number) => boolean
+  endGroupMove: () => Promise<boolean>
+  cancelGroupMove: () => boolean
 
   // 按格子矩形整体定量平移（命令式，不做碰撞检测）
   /** 只读预览：命中节点数 / 最多可移格数 / 会压到几个区域外节点；绝不写库 */
@@ -126,6 +149,16 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     createEdge: graph.createEdge,
     flipSelectionHorizontally: graph.flipSelectionHorizontally,
     selectSubtree: graph.selectSubtree,
+    selectNodeIds: graph.selectNodeIds,
+    createGroup: graph.createGroup,
+    dissolveGroup: graph.dissolveGroup,
+    renameGroup: graph.renameGroup,
+    updateGroupFrame: graph.updateGroupFrame,
+    updateGroupFrameStyle: graph.updateGroupFrameStyle,
+    beginGroupMove: graph.beginGroupMove,
+    applyGroupMove: graph.applyGroupMove,
+    endGroupMove: graph.endGroupMove,
+    cancelGroupMove: graph.cancelGroupMove,
     previewCellRegionShift: graph.previewCellRegionShift,
     selectNodesInsideCellRegion: graph.selectNodesInsideCellRegion,
     shiftNodesInCellRegion: graph.shiftNodesInCellRegion,

@@ -1,5 +1,6 @@
 import type { EdgeArrowPosition, EdgeArrowShape } from '../../types/graph'
 import type { CurveControl } from '../graph/edgeCurve'
+import type { NodeTitleAlign } from './nodeTitleAlign.ts'
 
 export interface DefaultEdgeStyle {
   lineMode: 'smoothstep' | 'straight' | 'curve'
@@ -25,6 +26,8 @@ export interface DefaultNodeStyle {
   headerBackgroundColor: string
   headerFontWeight: 'normal' | 'bold'
   headerFontStyle: 'normal' | 'italic'
+  /** 标题文字水平对齐；渲染时只对横向标题栏生效，竖向恒居中 */
+  headerTextAlign: NodeTitleAlign
   borderColor: string
   borderWidth: number
   borderRadius: number

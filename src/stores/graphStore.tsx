@@ -4,6 +4,7 @@ import { createContext, useContext, useRef, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type { KnowledgeEdge, KnowledgeNode } from '../types'
 import { createNodeIndexCache } from '../domain/graph/incrementalNodes'
+import { DEFAULT_NODE_GROUP_FRAME_STYLE, type NodeGroup } from '../domain/graph/nodeGroups'
 
 /**
  * 全图共享的 id→index 缓存（按 nodes 数组引用，不跨状态持久化）。
@@ -22,6 +23,14 @@ const selectionOnlyNodeArrays = new WeakSet<KnowledgeNode[]>()
 export interface GraphState {
   nodes: KnowledgeNode[]
   edges: KnowledgeEdge[]
+  /**
+   * 房间级组表（组 id → 名字 + 整格矩形）。
+   *
+   * 【矩形是落盘真源】成员关系与嵌套层级全部由矩形几何派生，节点上不存任何组字段，
+   * 所以删除节点 / 撤销 / 跨房间移动 / 新建节点落在框内都不需要任何同步动作。
+   * 【进 undo】矩形本身要能被撤销回退（编组 / 解散 / 拖框 / 改框都是用户动作）。
+   */
+  groups: Record<string, NodeGroup>
   loading: boolean
   viewport: { x: number; y: number; zoom: number }
   selectedNodeCount: number
@@ -38,8 +47,10 @@ export interface GraphState {
   derivedEdgesRef: KnowledgeEdge[]
   historyRevision: number
 
-  replaceGraph: (nodes: KnowledgeNode[], edges: KnowledgeEdge[], viewport?: { x: number; y: number; zoom: number }) => void
+  replaceGraph: (nodes: KnowledgeNode[], edges: KnowledgeEdge[], viewport?: { x: number; y: number; zoom: number }, groups?: Record<string, NodeGroup>) => void
   setNodes: (nodes: KnowledgeNode[]) => void
+  /** 组表唯一写入口（与 setNodes 同级，不进 undo 历史）。 */
+  setGroups: (groups: Record<string, NodeGroup>) => void
   /**
    * 选中态专用通道：nodes 数组已由 computeIncrementalNodes 增量构造好，
    * 这里只更新被改的 K 个 nodesMap 条目并重算选中派生，跳过 reconcileMap
@@ -183,6 +194,7 @@ function areEdgesEqual(edgeA: KnowledgeEdge, edgeB: KnowledgeEdge) {
 export interface GraphHistorySnapshot {
   nodes: KnowledgeNode[]
   edges: KnowledgeEdge[]
+  groups: Record<string, NodeGroup>
   historyRevision: number
 }
 
@@ -190,13 +202,41 @@ export type GraphStoreApi = StoreApi<GraphState> & {
   temporal: StoreApi<TemporalState<GraphHistorySnapshot>>
 }
 
+function areGroupsEqual(
+  a: Record<string, NodeGroup>,
+  b: Record<string, NodeGroup>,
+): boolean {
+  if (a === b) return true
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  return keysA.every((key) => {
+    const ga = a[key]
+    const gb = b[key]
+    return gb !== undefined
+      && !!ga.frame && !!gb.frame
+      && ga.name === gb.name
+      // 边框样式也是可撤销的用户动作：漏比它会让「改样式」被判成无变化，历史里根本没有这一步。
+      && (ga.frameStyle ?? DEFAULT_NODE_GROUP_FRAME_STYLE)
+        === (gb.frameStyle ?? DEFAULT_NODE_GROUP_FRAME_STYLE)
+      && ga.frame.col === gb.frame.col
+      && ga.frame.row === gb.frame.row
+      && ga.frame.columns === gb.frame.columns
+      && ga.frame.rows === gb.frame.rows
+      // 父子归属也是落盘真源：拖组编入 / 解除只改这一个字段，漏比会让
+      // 「组没位移但归属变了」的改写落盘却完全没有撤销记录。
+      && (ga.parentGroupId ?? undefined) === (gb.parentGroupId ?? undefined)
+  })
+}
+
 function areGraphHistorySnapshotsEqual(a: GraphHistorySnapshot, b: GraphHistorySnapshot) {
   if (a.historyRevision !== b.historyRevision) return false
-  if (a.nodes === b.nodes && a.edges === b.edges) return true
+  if (a.nodes === b.nodes && a.edges === b.edges && a.groups === b.groups) return true
   // 多选事务：nodes 引用变了但只改了 selected（运行时字段不进历史）。
   // 省掉万级节点下每帧一次 O(N) 引用比对 + K 次业务字段深比较。
-  if (selectionOnlyNodeArrays.has(b.nodes) && a.edges === b.edges
+  if (selectionOnlyNodeArrays.has(b.nodes) && a.edges === b.edges && a.groups === b.groups
     && a.nodes.length === b.nodes.length) return true
+  if (!areGroupsEqual(a.groups, b.groups)) return false
   if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return false
   // 每次 store 更新 zundo 都会跑一遍这个比较（见 zundo 的 equality 调用点），
   // 万级节点下"逐个引用比对 + 只对引用不同的做深比较"能把这里的开销压掉一个数量级。
@@ -217,6 +257,7 @@ export function captureGraphHistorySnapshot(state: GraphState): GraphHistorySnap
   return {
     nodes: state.nodes,
     edges: state.edges,
+    groups: state.groups,
     historyRevision: state.historyRevision,
   }
 }
@@ -236,12 +277,13 @@ export function replaceGraphSession(
   store: GraphStoreApi,
   nodes: KnowledgeNode[],
   edges: KnowledgeEdge[],
-  viewport?: { x: number; y: number; zoom: number }
+  viewport?: { x: number; y: number; zoom: number },
+  groups?: Record<string, NodeGroup>
 ) {
   const temporalState = store.temporal.getState()
   temporalState.pause()
   try {
-    store.getState().replaceGraph(nodes, edges, viewport)
+    store.getState().replaceGraph(nodes, edges, viewport, groups)
     temporalState.clear()
   } finally {
     temporalState.resume()
@@ -251,6 +293,7 @@ export function replaceGraphSession(
 export const createGraphStore = (): GraphStoreApi => createStore<GraphState>()(temporal((set) => ({
   nodes: [],
   edges: [],
+  groups: {},
   loading: false,
   viewport: { x: 0, y: 0, zoom: 1 },
   selectedNodeCount: 0,
@@ -263,9 +306,11 @@ export const createGraphStore = (): GraphStoreApi => createStore<GraphState>()(t
   derivedEdgesRef: [],
   historyRevision: 0,
 
-  replaceGraph: (nodes, edges, viewport) => set((state) => ({
+  replaceGraph: (nodes, edges, viewport, groups) => set((state) => ({
     nodes,
     edges,
+    // 换房间必须整体替换组表：组是房间级的，上一个房间的组不能残留到新房间。
+    groups: groups ?? {},
     viewport: viewport ?? state.viewport,
     // buildDerivedGraphState 已一次建好 nodesMap / edgesMap / 选中派生；
     // 不要在此重复构建 nodesMap，否则会丢弃前一次 O(N) 结果。
@@ -296,6 +341,8 @@ export const createGraphStore = (): GraphStoreApi => createStore<GraphState>()(t
       derivedNodesRef: nextNodes,
     }
   }),
+
+  setGroups: (groups) => set(() => ({ groups })),
 
   // Position/dimension updates already carry selection state from the current nodes.
   // Avoid rescanning every node just to derive the same selection arrays on the drag hot path.
@@ -381,7 +428,12 @@ export const createGraphStore = (): GraphStoreApi => createStore<GraphState>()(t
     }
   }),
 }), {
-  partialize: (state) => ({ nodes: state.nodes, edges: state.edges, historyRevision: state.historyRevision }),
+  partialize: (state) => ({
+    nodes: state.nodes,
+    edges: state.edges,
+    groups: state.groups,
+    historyRevision: state.historyRevision,
+  }),
   limit: 20, // Keep max 20 history steps to reduce memory usage
   onSave: (_pastState, _currentState) => {
     // Optional: hook for when a state is saved to history

@@ -2,8 +2,9 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { PanelRightClose } from 'lucide-react'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
+import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { applyGeometryPatch, resolveWorkspaceContainer } from '../layout/useWorkspaceGeometry'
-import type { WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
+import { computeGeometry, type WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
 import { TM_UI } from '@/shared/ui/controlStyles'
 import { useResizePanel } from '../../hooks/useResizePanel'
 import RightPanelShell from './RightPanelShell'
@@ -64,12 +65,15 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
   const collapse = useRightPanelStore((s) => s.collapseRightPanel)
   const [willAutoCollapse, setWillAutoCollapse] = useState(false)
   const [edgeHint, setEdgeHint] = useState<string | null>(null)
+  // 本次拖拽的边界按 mousedown 时的实测容器宽度重算，不用可能塌陷的渲染快照。
+  const [dragBounds, setDragBounds] = useState<{ min: number; max: number; leftWidth: number } | null>(null)
   const dragStartWidthRef = useRef(geometry.rightWidth)
-  const autoCollapseThreshold = Math.floor(dragStartWidthRef.current / 2)
   const containerRef = useRef<HTMLDivElement>(null)
   const hadFocusRef = useRef(false)
 
-  const boundaryName = geometry.leftWidth > 0 ? '左侧栏边界' : '工作区左边缘'
+  const resizeMin = dragBounds?.min ?? geometry.rightMin
+  const resizeMax = dragBounds?.max ?? geometry.rightMax
+  const boundaryName = (dragBounds?.leftWidth ?? geometry.leftWidth) > 0 ? '左侧栏边界' : '工作区左边缘'
 
   const { isResizing, handleMouseDown: handleResizeMouseDown } = useResizePanel({
     initialWidth: geometry.rightWidth,
@@ -79,19 +83,30 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
         rightDesiredWidth: nextWidth,
       })
     },
-    minWidth: geometry.rightMin,
-    maxWidth: geometry.rightMax,
+    minWidth: resizeMin,
+    maxWidth: resizeMax,
     onResizeChange: ({ rawWidth }) => {
-      setWillAutoCollapse(rawWidth <= autoCollapseThreshold)
-      if (rawWidth >= geometry.rightMax) setEdgeHint(`已到${boundaryName}`)
-      else if (rawWidth <= geometry.rightMin) setEdgeHint('已到右栏最小宽度')
+      // 折叠阈值必须实时取本次拖拽的起点宽度：ref 更新不触发渲染，用渲染快照
+      // 可能在第一次移动时还是上一次拖拽的旧值。
+      setWillAutoCollapse(rawWidth <= Math.floor(dragStartWidthRef.current / 2))
+      if (rawWidth >= resizeMax) setEdgeHint(`已到${boundaryName}`)
+      else if (rawWidth <= resizeMin) setEdgeHint('已到右栏最小宽度')
       else setEdgeHint(null)
     },
     onResizeEnd: ({ rawWidth, width: nextWidth }) => {
       setWillAutoCollapse(false)
       setEdgeHint(null)
-      if (rawWidth <= autoCollapseThreshold) {
+      setDragBounds(null)
+      if (rawWidth <= Math.floor(dragStartWidthRef.current / 2)) {
         collapse()
+        return
+      }
+      // 几何快照异常时宁可不提交：把 0 / 非法宽度写回偏好，会让面板从此一直卡在下限。
+      // 直接用当前偏好重算一次 CSS 变量，把这次误拖整体回滚。
+      if (!Number.isFinite(nextWidth) || nextWidth <= 0) {
+        applyGeometryPatch(resolveWorkspaceContainer(containerRef.current), {
+          rightDesiredWidth: useRightPanelStore.getState().rightPanelWidth,
+        })
         return
       }
       // 只有用户主动拖拽才写 desired；左栏开合 / rail 显隐 / 窗口 resize 都不会回写。
@@ -179,11 +194,36 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
   // 用户偏好宽度保持不动，窗口放大后右栏会自动恢复原来的宽度。
 
   const handleResizeStart = useCallback((event: MouseEvent<HTMLDivElement>) => {
-    dragStartWidthRef.current = geometry.rightWidth
+    // 拖拽一律以「此刻实际显示的宽度 + 此刻实测的容器宽度」为准。geometry 是 React
+    // 渲染快照，在视口宽度尚未测量出来的一帧（后台标签页从 content-visibility:hidden
+    // 恢复、固定左上角模式重挂载等）可能塌陷成 rightMin = rightMax = rightWidth = 0，
+    // 而 CSS 变量仍是正常宽度；用那份快照起步会把面板瞬间钳到下限，往大 / 往小都
+    // 提示撞边界、再也拖不动，mouseup 还会把错误宽度写进偏好。
+    const panel = containerRef.current
+    const panelWidth = panel ? Math.round(panel.getBoundingClientRect().width) : 0
+    const container = resolveWorkspaceContainer(panel)
+    const viewportWidth = container ? Math.round(container.getBoundingClientRect().width) : 0
+    const startWidth = panelWidth > 0 ? panelWidth : geometry.rightWidth
+    dragStartWidthRef.current = startWidth
+    const left = useNodeTreePanelStore.getState()
+    const right = useRightPanelStore.getState()
+    const live = viewportWidth > 0
+      ? computeGeometry({
+          viewportWidth,
+          leftOpen: !left.collapsed,
+          leftDesiredWidth: left.leftDockWidth,
+          rightDesiredWidth: right.rightPanelWidth,
+          rightCollapsed: right.rightPanelCollapsed,
+          maximized: right.rightPanelMaximized,
+        })
+      : null
+    const min = live?.rightMin ?? geometry.rightMin
+    const max = live?.rightMax ?? geometry.rightMax
+    setDragBounds({ min, max, leftWidth: live?.leftWidth ?? geometry.leftWidth })
     setWillAutoCollapse(false)
     setEdgeHint(null)
-    handleResizeMouseDown(event)
-  }, [geometry.rightWidth, handleResizeMouseDown])
+    handleResizeMouseDown(event, { startWidth, minWidth: min, maxWidth: max })
+  }, [geometry.rightWidth, geometry.rightMin, geometry.rightMax, geometry.leftWidth, handleResizeMouseDown])
 
   const handleResizeDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault()

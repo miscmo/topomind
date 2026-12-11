@@ -85,6 +85,8 @@ export interface ContextMenuActions {
   onLinkDocument: (nodeId: string) => void
   /** 多选水平镜像：唯一入口是右键菜单（顶部浮动菜单已整体下线） */
   onFlipSelection: () => Promise<void>
+  /** 编组：默认用打开菜单时冻结的选中集合；单选节点菜单会显式传入该节点 id */
+  onGroupSelection: (nodeIds?: readonly string[]) => Promise<void>
   onClose: () => void
 }
 
@@ -110,6 +112,7 @@ export const NOOP_CONTEXT_MENU_ACTIONS: ContextMenuActions = {
   onRemoveNodeBody: () => {},
   onLinkDocument: () => {},
   onFlipSelection: async () => {},
+  onGroupSelection: async () => {},
   onClose: () => {},
 }
 

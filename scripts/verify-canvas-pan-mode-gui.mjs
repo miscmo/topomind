@@ -58,6 +58,14 @@ function setupWorkDir() {
     },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 【2026-12-11】给原点节点挂一份子房间 _graph.json：末段要真机实测「固定模式进入
+  // 子房间后面包屑贴列标条」。只加子房间文件，不动根房间节点数 / 坐标 / 备份断言。
+  const childDir = path.join(KB_DIR, FIRST_NODE)
+  fs.mkdirSync(childDir, { recursive: true })
+  fs.writeFileSync(path.join(childDir, '_graph.json'), JSON.stringify({
+    children: { 'pan-child-a': { name: '子房间节点', kind: 'knowledge', x: 0, y: 0 } },
+    edges: [], zoom: 1, pan: { x: 0, y: 0 },
+  }, null, 2), 'utf8')
 }
 
 async function cdpReachable() {
@@ -929,6 +937,120 @@ async function main() {
       !!readConfig().roomCanvasRulers
       && Object.values(readConfig().roomCanvasRulers).some((v) => v === true),
       JSON.stringify(readConfig().roomCanvasRulers))
+
+    // ---- 固定模式进入子房间：面包屑贴在列标条上，半透明 + hover 往返（2026-12-11）----
+    check('末段再次打开左栏「画布设置」页', await openCanvasSettings(page))
+    await clickMode(page, 'fixed')
+    const crumbFixed = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
+      ?.getAttribute('data-tm-canvas-pan-mode') === 'fixed'
+      && !!document.querySelector('[data-tm-canvas-ruler-column]'), 8000)
+    check('末段根房间回到固定左上角且列标条在场', crumbFixed)
+
+    const menuOpenedCrumb = await page.evaluate(() => {
+      const n = document.querySelector('.react-flow__node[data-id="pan-node-a"]')
+      if (!n) return false
+      const r = n.getBoundingClientRect()
+      n.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, button: 2, buttons: 2,
+        clientX: Math.round(r.x + r.width / 2), clientY: Math.round(r.y + r.height / 2),
+      }))
+      return true
+    })
+    await sleep(500)
+    const enteredFromMenu = await page.evaluate(() => {
+      const item = [...document.querySelectorAll('[data-context-menu-item]')]
+        .find((el) => (el.textContent || '').trim().startsWith('进入节点'))
+      item?.click()
+      return !!item
+    })
+    const childReady = await waitFor(page, () =>
+      !!document.querySelector('.react-flow__node[data-id="pan-child-a"]')
+      && !!document.querySelector('[data-tm-room-breadcrumb]'), 10000)
+    check('固定模式下右键进入子房间后出现房间面包屑',
+      menuOpenedCrumb && enteredFromMenu && childReady,
+      JSON.stringify({ menuOpenedCrumb, enteredFromMenu, childReady }))
+    // 平移模式是按房间记忆的：新子房间缺省是自由画布，要在这个房间里也切到固定左上角，
+    // 才是「固定模式 + 子房间面包屑」的目标场景。
+    check('子房间内打开左栏「画布设置」页', await openCanvasSettings(page))
+    await clickMode(page, 'fixed')
+    const childFixed = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
+      ?.getAttribute('data-tm-canvas-pan-mode') === 'fixed'
+      && !!document.querySelector('[data-tm-canvas-ruler-column]')
+      && !!document.querySelector('[data-tm-canvas-ruler-crumb-slot]'), 8000)
+    check('子房间切到固定左上角：列标条与面包屑槽位同时出现', childFixed)
+
+    const readCrumb = () => page.evaluate(() => {
+      const el = document.querySelector('[data-tm-room-breadcrumb]')
+      if (!el) return null
+      const slot = el.closest('[data-tm-canvas-ruler-crumb-slot]')
+      const column = document.querySelector('[data-tm-canvas-ruler-column]')
+      const content = document.querySelector('[data-tm-canvas-ruler-content]')
+      const rect = (e) => {
+        if (!e) return null
+        const r = e.getBoundingClientRect()
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+          width: r.width, height: r.height }
+      }
+      return {
+        depth: Number(el.getAttribute('data-tm-room-depth') ?? '0'),
+        items: el.querySelectorAll('[data-tm-room-path-item]').length,
+        inPanel: !!el.closest('.react-flow__panel.top.center'),
+        inSlot: !!slot,
+        slotPointerEvents: slot ? getComputedStyle(slot).pointerEvents : null,
+        opacity: Number(getComputedStyle(el).opacity),
+        crumbRect: rect(el),
+        columnRect: rect(column),
+        contentRect: rect(content),
+      }
+    })
+    const crumb = await readCrumb()
+    check('固定模式子房间面包屑贴在列标条上（不再压内容区顶部）',
+      !!crumb && crumb.depth >= 2 && crumb.items === crumb.depth
+      && crumb.inSlot && !crumb.inPanel && crumb.slotPointerEvents === 'none'
+      && !!crumb.crumbRect && !!crumb.columnRect && !!crumb.contentRect
+      && crumb.crumbRect.top >= crumb.columnRect.top - 2
+      && crumb.crumbRect.bottom <= crumb.columnRect.bottom + 2
+      && crumb.crumbRect.left >= crumb.columnRect.left - 2
+      && crumb.crumbRect.right <= crumb.columnRect.right + 2
+      && crumb.crumbRect.bottom <= crumb.contentRect.top + 2,
+      JSON.stringify(crumb))
+    check('面包屑默认半透明让标尺透出来',
+      !!crumb && crumb.opacity > 0.3 && crumb.opacity < 0.9,
+      JSON.stringify({ opacity: crumb?.opacity }))
+
+    const hoverBox = crumb?.crumbRect
+      ? { x: crumb.crumbRect.left + crumb.crumbRect.width / 2,
+        y: crumb.crumbRect.top + crumb.crumbRect.height / 2 }
+      : null
+    if (hoverBox) {
+      await page.mouse.move(hoverBox.x, hoverBox.y)
+      await sleep(320)
+    }
+    const hoveredOpacity = await page.evaluate(() => {
+      const el = document.querySelector('[data-tm-room-breadcrumb]')
+      return el ? Number(getComputedStyle(el).opacity) : null
+    })
+    await page.mouse.move(900, 700)
+    await sleep(320)
+    const leftOpacity = await page.evaluate(() => {
+      const el = document.querySelector('[data-tm-room-breadcrumb]')
+      return el ? Number(getComputedStyle(el).opacity) : null
+    })
+    check('面包屑默认半透明，hover 取消透明、移开恢复',
+      !!hoverBox && hoveredOpacity !== null && hoveredOpacity > 0.99
+      && leftOpacity !== null && Math.abs(leftOpacity - (crumb?.opacity ?? 0)) < 0.02,
+      JSON.stringify({ base: crumb?.opacity, hoveredOpacity, leftOpacity }))
+
+    const rootClicked = await page.evaluate(() => {
+      const item = document.querySelector('[data-tm-room-breadcrumb] [data-tm-room-path-item]')
+      item?.click()
+      return !!item
+    })
+    const backToRoot = await waitFor(page, () =>
+      !document.querySelector('[data-tm-room-breadcrumb]')
+      && !!document.querySelector('.react-flow__node[data-id="pan-node-a"]'), 10000)
+    check('列标槽位里的面包屑仍可点：点根段回根房间且浮层消失',
+      rootClicked && backToRoot, JSON.stringify({ rootClicked, backToRoot }))
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

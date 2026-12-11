@@ -30,6 +30,7 @@ const graphMetaMod = await loadBundled('../src/domain/graph/normalizeGraphMeta.t
 const mapperMod = await loadBundled('../src/domain/graph/graphMapper.ts')
 const builderMod = await loadBundled('../src/hooks/useGraph/graphBuilder.ts')
 const gridMod = await loadBundled('../src/domain/graph/canvasGrid.ts')
+const alignMod = await loadBundled('../src/domain/style/nodeTitleAlign.ts')
 
 const {
   NODE_STYLE_TEMPLATE_PRESETS,
@@ -54,12 +55,12 @@ const baseStyle = {
   headerFontSize: 11, bodyFontSize: 12,
   headerColor: '#475569', headerBackgroundColor: '#f8fafc',
   headerFontWeight: 'normal', headerFontStyle: 'normal',
-  borderColor: '#e2e8f0', borderWidth: 1, borderRadius: 0,
+  borderColor: '#e2e8f0', borderWidth: 1, borderRadius: 0, headerTextAlign: 'center',
 }
 
 // ── 1) 预设与默认库 ──────────────────────────────────────────────
 assert.equal(NODE_STYLE_TEMPLATE_PRESETS.length, 5, '内置预设补足到 5 个')
-assert.equal(NODE_APPEARANCE_KEYS.length, 9, '模板只管 9 项外观')
+assert.equal(NODE_APPEARANCE_KEYS.length, 10, '模板只管 10 项外观')
 assert.equal(DEFAULT_NODE_STYLE_TEMPLATE_ID, 'preset-clean', '初始默认模板 = 清爽')
 const defaultLibrary = cloneDefaultTemplateLibrary()
 assert.equal(defaultLibrary.version, 1)
@@ -67,7 +68,7 @@ assert.equal(defaultLibrary.templates.length, 5)
 assert.equal(new Set(defaultLibrary.templates.map((t: any) => t.id)).size, 5, '预设 id 唯一')
 assert.equal(new Set(defaultLibrary.templates.map((t: any) => t.name)).size, 5, '预设名称唯一')
 for (const preset of NODE_STYLE_TEMPLATE_PRESETS) {
-  assert.equal(Object.keys(preset.style).length, 9, `${preset.name} 必须含完整 9 项外观快照`)
+  assert.equal(Object.keys(preset.style).length, 10, `${preset.name} 必须含完整 10 项外观快照`)
   assert.equal(preset.style.borderRadius, 0, '预设圆角归零，守住边框与格线重合契约')
   assert.equal(preset.builtinId, preset.id, '预设带 builtinId 以便恢复')
 }
@@ -95,8 +96,8 @@ assert.equal(dirty.version, 1, 'version 恒为 1')
 assert.equal(dirty.templates.length, 2, '重复 / 非法 id 被丢弃')
 assert.equal(dirty.defaultTemplateId, 'x', '无效默认 id 回落首个模板')
 assert.notEqual(dirty.templates[0].name, dirty.templates[1].name, '重名自动加序号')
-assert.equal(dirty.templates[0].style.bodyFontSize, baseStyle.bodyFontSize, 'style 缺项补齐到 9 项')
-assert.equal(Object.keys(dirty.templates[0].style).length, 9)
+assert.equal(dirty.templates[0].style.bodyFontSize, baseStyle.bodyFontSize, 'style 缺项补齐到 10 项')
+assert.equal(Object.keys(dirty.templates[0].style).length, 10)
 assert.ok(dirty.templates[1].style.borderWidth <= 8, '越界数值被 clamp')
 const userDeletedPreset = normalizeNodeStyleTemplateLibrary({
   templates: [{ id: 'custom', name: '我的模板', style: baseStyle }],
@@ -120,7 +121,7 @@ const created = createNodeStyleTemplate(defaultLibrary, {
 assert.equal(created.ok, true)
 assert.equal(created.library.templates.length, 6)
 assert.equal(created.library.templates.at(-1).style.headerColor, '#ff0000')
-assert.equal(created.library.templates.at(-1).style.headerFontSize, 11, '新建模板补齐 9 项')
+assert.equal(created.library.templates.at(-1).style.headerFontSize, 11, '新建模板补齐 10 项')
 assert.equal(
   createNodeStyleTemplate(created.library, { id: 'tpl-b', name: '我的模板' }).ok,
   false,
@@ -181,7 +182,7 @@ assert.equal(migratedTemplate.style.headerColor, '#123456')
 assert.equal(migratedTemplate.style.borderWidth, 2)
 assert.equal(migratedTemplate.style.bodyFontSize, baseStyle.bodyFontSize, '缺项按当前 defaultNodeStyle 补齐，外观不变')
 assert.equal(migratedTemplate.style.headerFontWeight, 'normal')
-assert.equal(Object.keys(migratedTemplate.style).length, 9)
+assert.equal(Object.keys(migratedTemplate.style).length, 10)
 assert.equal(migratedTemplate.name, '迁移样式 1')
 
 // 幂等：把 plan 结果写回后，再次规划应零迁移、库不变。
@@ -214,6 +215,31 @@ assert.equal(customTpl.style.borderColor, '#000000')
 assert.deepEqual(stripLegacyNodeAppearance(legacyA), { showNodeTitle: true, titleLayout: 'vertical' })
 assert.equal(stripLegacyNodeAppearance({ headerFontSize: 16 }), undefined)
 assert.equal(stripLegacyNodeAppearance(null), undefined)
+
+// ── 5b) 标题文字对齐：模板级外观，只对横向生效，竖向恒居中 ──────────
+const align = alignMod as Record<string, any>
+assert.deepEqual(align.NODE_TITLE_ALIGN_VALUES, ['left', 'center', 'right'])
+assert.equal(align.DEFAULT_NODE_TITLE_ALIGN, 'center', '默认居中 = 历史表现，老档零跳变')
+assert.equal(align.normalizeNodeTitleAlign('right'), 'right')
+assert.equal(align.normalizeNodeTitleAlign('justify'), 'center', '脏值回落居中')
+assert.equal(align.normalizeNodeTitleAlign(undefined), 'center', '缺省回落居中')
+assert.equal(align.resolveNodeTitleAlign('left', 'horizontal'), 'left', '横向读模板配置')
+assert.equal(align.resolveNodeTitleAlign('right', 'horizontal'), 'right')
+assert.equal(align.resolveNodeTitleAlign('left', 'vertical'), 'center', '竖向保持现状（不读模板配置）')
+assert.equal(align.resolveNodeTitleAlign('right', 'vertical'), 'center', '竖向保持现状（不读模板配置）')
+assert.equal(align.resolveNodeTitleAlign('left', undefined), 'left', '无 titleLayout 按横向处理')
+const alignUpdated = updateNodeStyleTemplateStyle(defaultLibrary, 'preset-clean', { headerTextAlign: 'right' })
+assert.equal(alignUpdated.library.templates[0].style.headerTextAlign, 'right', '改模板对齐即时写库')
+const alignDirty = normalizeNodeStyleTemplateLibrary({
+  templates: [{ id: 'align-x', name: '脏值', style: { headerTextAlign: 'justify' } }],
+  defaultTemplateId: 'align-x',
+})
+assert.equal(alignDirty.templates[0].style.headerTextAlign, 'center', '脏值读回回落居中')
+assert.deepEqual(
+  stripLegacyNodeAppearance({ headerTextAlign: 'right', showNodeTitle: true }),
+  { showNodeTitle: true },
+  '对齐属于外观键，老档清理时一并剥掉',
+)
 
 // ── 6) _config.json 白名单：模板库读写往返不丢字段 ────────────────
 const normalizedConfig = normalizeConfigMod.normalizeConfig({
@@ -296,6 +322,23 @@ const checks: Array<[string, string]> = [
   ['../src/hooks/useGraph/useGraphRoomLoader.ts', 'storage.writeConfig({ nodeStyleTemplates: templatePlan.library })'],
   ['../src/hooks/useGraph/useGraphRoomLoader.ts', 'nodesNeedSave'],
   ['../src/shared/observability/logContract.ts', 'room.node_template_migrate'],
+  // 【2026-12-10】headerTextAlign 全链路：真源 → 类型 / 默认 / 归一化 → 模板键
+  // → 配置白名单 → 老档放行 → 渲染（仅横向）→ 设置 UI。漏一处就会刷新即丢或竖向被误改。
+  ['../src/domain/style/nodeTitleAlign.ts', "titleLayout === 'vertical'"],
+  ['../src/domain/style/styleTypes.ts', 'headerTextAlign: NodeTitleAlign'],
+  ['../src/domain/style/styleDefaults.ts', "headerTextAlign: 'center'"],
+  ['../src/domain/style/normalizeStyleConfig.ts', 'normalizeNodeTitleAlign(style.headerTextAlign'],
+  ['../src/domain/style/nodeStyleTemplate.ts', "'headerTextAlign',"],
+  ['../src/core/storage/types.ts', "headerTextAlign?: 'left' | 'center' | 'right'"],
+  ['../src/types/graph.ts', "headerTextAlign?: 'left' | 'center' | 'right'"],
+  ['../src/domain/graph/normalizeGraphMeta.ts', 'style.headerTextAlign = value.headerTextAlign'],
+  ['../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx', 'resolveNodeTitleAlign(nodeStyle.headerTextAlign'],
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'data-tm-node-template-align={option.value}'],
+  // 【2026-12-10】「未绑定模板」两处口径必须一致：UI 按 `templateId ?? 默认模板`
+  // 显示 / 统计，渲染也必须回落默认模板（否则面板显示清爽、改清爽却不生效）。
+  ['../src/domain/style/nodeStyleTemplate.ts', 'lookupNodeAppearance(library, library.defaultTemplateId)'],
+  ['../src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx', 'node.data.templateId ?? library.defaultTemplateId'],
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', '(node.data.templateId ?? fallbackId)'],
 ]
 for (const [file, needle] of checks) {
   const source = await readSource(file)

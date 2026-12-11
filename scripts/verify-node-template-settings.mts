@@ -126,6 +126,7 @@ const selectedSource = await readSource('../src/features/graph/GraphPage/compone
 for (const banned of [
   'headerColor', 'headerBackgroundColor', 'borderColor', 'borderWidth',
   'borderRadius', 'headerFontSize', 'bodyFontSize', 'headerFontWeight', 'headerFontStyle',
+  'headerTextAlign',
 ]) {
   assert.ok(!selectedSource.includes(banned), `选中节点区不得出现外观控件 ${banned}`)
 }
@@ -135,5 +136,14 @@ const templateSource = await readSource('../src/features/graph/GraphPage/compone
 for (const key of tpl.NODE_APPEARANCE_KEYS as string[]) {
   assert.ok(templateSource.includes(key), `模板编辑区必须覆盖外观项 ${key}`)
 }
+
+// 【2026-12-10】格式刷是「在画布上点节点」的模式：左栏只是浮层，不收起会挡住左侧节点。
+// 激活必须走唯一入口 collapseLeftDock；折叠导致的组件卸载不能把格式刷状态清掉，
+// 否则刚收起就失效。真正离开画布设置页（collapsed=false）仍要清状态。
+assert.ok(templateSource.includes('useNodeTreePanelStore')
+  && templateSource.includes('collapseLeftDock()')
+  && templateSource.includes('if (!useNodeTreePanelStore.getState().collapsed) {')
+  && templateSource.includes('setNodeTemplatePainterId(null)'),
+  '节点模板格式刷：激活时自动折叠左栏，折叠态卸载不得退出格式刷')
 
 console.log('NODE_TEMPLATE_SETTINGS_VERIFIED: 写入纯函数 / 模板 CRUD / UI 接线 / 外观入口收敛 全部通过')

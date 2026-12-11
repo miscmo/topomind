@@ -83,6 +83,8 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
     headerBackgroundColor: '#f8fafc',
     headerFontWeight: 'normal',
     headerFontStyle: 'normal',
+    // 标题文字默认居中：与模板化改造前的横向三段等分表现逐像素一致，老档零跳变。
+    headerTextAlign: 'center',
     borderColor: '#e2e8f0',
     borderWidth: 1,
     // 边框层恒直角：圆角会让四角弯离直线格线，破坏与格线的重合契约。

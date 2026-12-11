@@ -38,15 +38,16 @@ export function buildSelectionOperations(deps: SelectionOpsDeps) {
     return true
   }
 
-  const selectNode = (nodeId: string, multiSelect = false) => {
-    const changed = applySelection((node) => node.id === nodeId || (multiSelect && !!node.selected))
+  /** 单选：替换式选中一个节点。多选一律走 cellRangeSelection → selectNodeIds，不再有第二套语义。 */
+  const selectNode = (nodeId: string) => {
+    const changed = applySelection((node) => node.id === nodeId)
 
     // P7：选中态是运行时视图字段（不落盘、不进 undo），不是一条需要落盘的事实。
     // 只记内存步骤，异常 / 诊断包导出时按需 dump，避免一次点击写 3 条 node.select。
     recordStep({
       name: 'node.select',
       outcome: changed ? 'changed' : 'unchanged',
-      params: { nodeId, multiSelect },
+      params: { nodeId },
     })
   }
 

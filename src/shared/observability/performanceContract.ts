@@ -210,6 +210,12 @@ export const CANVAS_OPERATIONS = {
   boxSelect: 'box_select',
   /** 按格子矩形整体定量平移（命令式，一次一批节点） */
   regionShift: 'region_shift',
+  /** 编组：新建组（只写一条组表，矩形是落盘真源） */
+  groupCreate: 'group_create',
+  /** 编组：改名 / 改矩形 / 改边框样式（同样只写组表） */
+  groupAssign: 'group_assign',
+  /** 编组：解散组（只删组表条目，成员节点不动） */
+  groupDissolve: 'group_dissolve',
 } as const
 
 export type CanvasOperationId = typeof CANVAS_OPERATIONS[keyof typeof CANVAS_OPERATIONS]
@@ -237,6 +243,9 @@ export const CANVAS_OPERATION_THRESHOLDS: Record<CanvasOperationId, number> = {
   select: 30,
   box_select: 50,
   region_shift: 300,
+  group_create: 200,
+  group_assign: 200,
+  group_dissolve: 250,
 }
 
 export const CANVAS_OPERATION_LABELS: Record<CanvasOperationId, string> = {
@@ -261,6 +270,9 @@ export const CANVAS_OPERATION_LABELS: Record<CanvasOperationId, string> = {
   select: '选中节点',
   box_select: '框选节点',
   region_shift: '区域平移',
+  group_create: '新建编组',
+  group_assign: '调整编组成员',
+  group_dissolve: '解散编组',
 }
 
 export function canvasOperationThreshold(operation: string): number | null {

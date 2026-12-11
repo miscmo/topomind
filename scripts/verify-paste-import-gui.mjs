@@ -5,8 +5,9 @@
  *   node scripts/verify-paste-import-gui.mjs
  *
  * 独立 CDP 端口 9246 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222。
- * 覆盖：空白右键菜单入口 → 弹窗 → 源文本实时预览 → 推断开关 → 确认导入 →
- * 36 个节点全部落在整格且尺寸紧凑 → 落盘 → reload 后仍在。
+ * 覆盖：空白右键菜单入口 → 弹窗 → 源文本实时预览 → 推断开关 →
+ * 预览面板设置全局默认占格（6×3）并保存 → 确认导入 → 36 个节点全部落在整格
+ * 且尺寸跟随全局设置 → 落盘 → reload 后仍在、配置仍保留。
  */
 import puppeteer from 'puppeteer'
 import fs from 'node:fs'
@@ -24,6 +25,7 @@ const PROFILE = path.join(ROOT, 'profile')
 const KB_NAME = '粘贴导入测试库'
 const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
 const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
+const CONFIG_FILE = path.join(WORKDIR, '_config.json')
 
 const SAMPLE = [
   '复杂度\tO表达法\t时间\t空间',
@@ -142,6 +144,18 @@ async function enterWorkspace(page) {
   return waitFor(page, () => !!document.querySelector('.react-flow__pane'), 12000)
 }
 
+async function setNumberInput(page, selector, value) {
+  await page.evaluate((sel, v) => {
+    const el = document.querySelector(sel)
+    if (!el) return
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(el, String(v))
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }, selector, value)
+  await sleep(250)
+}
+
 async function setTextarea(page, value) {
   await page.evaluate((text) => {
     const ta = document.querySelector('[data-tm-paste-import-textarea]')
@@ -190,6 +204,39 @@ async function main() {
     check('预览首格是「复杂度」', preview.first.includes('复杂度'), preview.first)
     check('推断补齐的行被标注', preview.inferred === 5, `inferred=${preview.inferred}`)
 
+    // ===== 预览面板：全局默认「新建节点占格」 =====
+    const initialSize = await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-paste-import-size]')
+      return {
+        exists: !!host,
+        current: host?.getAttribute('data-tm-paste-import-size-current') ?? null,
+        saved: host?.getAttribute('data-tm-paste-import-size-saved') ?? null,
+        columns: document.querySelector('[data-tm-paste-import-size-columns]')?.value ?? null,
+        rows: document.querySelector('[data-tm-paste-import-size-rows]')?.value ?? null,
+      }
+    })
+    check('预览面板提供全局默认占格设置且未设置时为 4×2',
+      initialSize.exists && initialSize.current === '4x2' && initialSize.saved === 'false'
+      && initialSize.columns === '4' && initialSize.rows === '2', JSON.stringify(initialSize))
+
+    await setNumberInput(page, '[data-tm-paste-import-size-columns]', 6)
+    await setNumberInput(page, '[data-tm-paste-import-size-rows]', 3)
+    const sizePreview = await page.evaluate(() => ({
+      current: document.querySelector('[data-tm-paste-import-size]')?.getAttribute('data-tm-paste-import-size-current') ?? null,
+      hint: [...document.querySelectorAll('span')].map((e) => e.textContent || '').find((t) => t.includes('每格占')) ?? '',
+    }))
+    check('改占格后预览实时跟随（6×3）',
+      sizePreview.current === '6x3' && sizePreview.hint.includes('6 × 3'), JSON.stringify(sizePreview))
+
+    await page.evaluate(() => document.querySelector('[data-tm-paste-import-size-save]')?.click())
+    await sleep(900)
+    const savedConfig = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
+    const savedFlag = await page.evaluate(() =>
+      document.querySelector('[data-tm-paste-import-size]')?.getAttribute('data-tm-paste-import-size-saved') ?? null)
+    check('点保存 → 写入 _config.json 且 UI 标记为已保存',
+      savedConfig.pasteImportNodeSize?.columns === 6 && savedConfig.pasteImportNodeSize?.rows === 3
+      && savedFlag === 'true', `cfg=${JSON.stringify(savedConfig.pasteImportNodeSize)} flag=${savedFlag}`)
+
     await page.evaluate(() => {
       const toggle = document.querySelector('[data-tm-paste-import-pad-toggle]')
       toggle?.click()
@@ -215,17 +262,19 @@ async function main() {
     })
     check('确认按钮可点击', confirmed)
     check('弹窗确认后关闭', await waitFor(page, () => !document.querySelector('[data-tm-paste-import-dialog]'), 12000))
-    // 画布有 LOD：视口外的节点不进 DOM，真源是落盘 children 数量，这里只要求
-    // 「绝大多数已渲染」，避免把虚拟化的 3 个节点误判成导入失败。
+    // 画布有 LOD：视口外的节点不进 DOM。本次全局默认占格调成 6×3，节点比历史
+    // 4×2 更大，视口内可见数量从 30+ 降到约 21；真源是下方落盘 children 数量，
+    // 这里只要求确实渲染出一批节点，避免把 LOD 误判成导入失败。
     check('画布渲染出导入的节点', await waitFor(page, () =>
-      document.querySelectorAll('.react-flow__node').length >= 30, 15000),
+      document.querySelectorAll('.react-flow__node').length >= 15, 15000),
       await page.evaluate(() => String(document.querySelectorAll('.react-flow__node').length)))
 
     const persisted = await waitForGraph(() => Object.keys(readGraph().children ?? {}).length === 36, 15000)
     const graph = readGraph()
     const nodes = Object.values(graph.children ?? {})
     check('36 个节点已落盘', persisted && nodes.length === 36, `count=${nodes.length}`)
-    check('节点尺寸统一为 4×2 格（120×48）', nodes.every((n) => n.width === 120 && n.height === 48),
+    check('节点尺寸跟随全局默认占格 6×3 格（180×72）',
+      nodes.every((n) => n.width === 180 && n.height === 72),
       JSON.stringify(nodes.slice(0, 2).map((n) => [n.width, n.height])))
     check('节点位置全部落在整格', nodes.every((n) => n.x % 30 === 0 && n.y % 24 === 0),
       JSON.stringify(nodes.slice(0, 3).map((n) => [n.x, n.y])))
@@ -240,9 +289,12 @@ async function main() {
       if (els.length) els[0].parentElement?.click()
     }, KB_NAME)
     const reloaded = await waitFor(page, () =>
-      document.querySelectorAll('.react-flow__node').length >= 30, 15000)
+      document.querySelectorAll('.react-flow__node').length >= 15, 15000)
     const afterReload = await page.evaluate(() => document.querySelectorAll('.react-flow__node').length)
-    check('reload 后节点仍在', reloaded && afterReload >= 30, `count=${afterReload}`)
+    check('reload 后节点仍在', reloaded && afterReload >= 15, `count=${afterReload}`)
+    check('reload 后全局默认占格仍保存在 _config.json',
+      JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')).pasteImportNodeSize?.columns === 6,
+      JSON.stringify(JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')).pasteImportNodeSize))
   } finally {
     await browser.disconnect()
     if (spawned) spawned.kill()

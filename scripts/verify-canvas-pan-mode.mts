@@ -269,7 +269,10 @@ assert.ok(canvasSrc.includes('<CanvasScrollFrame')
   && canvasSrc.includes('rulersVisible={rulersVisible}'),
   '外壳必须按模式条件挂载，且格子尺寸 / 标头开关与画布同源')
 assert.ok(canvasSrc.includes('panOnDrag={fixedPan ? false : PAN_ON_DRAG}')
-  && canvasSrc.includes("panActivationKeyCode={fixedPan ? null : 'Space'}"), '固定模式必须禁左键/中键/空格拖拽')
+  && canvasSrc.includes('panActivationKeyCode={null}'),
+  '固定模式禁左键/中键拖拽；空格恒不作为 xyflow 临时平移激活键（已让给组选择层级）')
+assert.ok(!canvasSrc.includes("panActivationKeyCode={fixedPan ? null : 'Space'}"),
+  '不得把空格还给 xyflow：按住空格拖动会同时平移视口与移动整组')
 assert.ok(canvasSrc.includes('zoomOnScroll={!fixedPan}') && canvasSrc.includes('preventScrolling={!fixedPan}'),
   '固定模式普通滚轮必须放行给原生滚动容器')
 assert.ok(canvasSrc.includes('if (fixedPan) return'), '固定模式必须跳过自由画布的滚轮缩放阻尼')

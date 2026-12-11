@@ -59,14 +59,33 @@ assert.deepEqual(tpl.lookupNodeAppearance(library, 'preset-blue'), blue.style, '
 assert.equal(tpl.lookupNodeAppearance(library, 'preset-blue'), library.templates.find((item: { id: string }) => item.id === 'preset-blue').style, '热路径返回库里的同一个 style 引用')
 assert.equal(tpl.lookupNodeAppearance(library, undefined), undefined)
 
-// 尚未惰性迁移的老档：按旧的 defaultNodeStyle + nodeStyle 规则解析，外观不跳变。
+// 未绑定模板的老档：自己散装的外观键优先（零跳变），缺项跟随默认模板。
 const legacy = tpl.resolveNodeAppearanceForNode(library, {
   nodeStyle: { headerFontSize: 20, showNodeTitle: true, titleLayout: 'vertical' },
 }, clean.style)
 assert.equal(legacy.headerFontSize, 20, '旧档自定义字号仍生效')
-assert.equal(legacy.headerFontWeight, clean.style.headerFontWeight, '旧档其余项取全局默认')
+assert.equal(legacy.headerFontWeight, clean.style.headerFontWeight, '旧档其余项取默认模板')
 assert.equal((legacy as Record<string, unknown>).titleLayout, undefined)
-assert.deepEqual(tpl.resolveNodeAppearanceForNode(library, {}, clean.style), clean.style, '无引用无自定义 → 全局默认')
+assert.deepEqual(tpl.resolveNodeAppearanceForNode(library, {}, clean.style), clean.style, '无引用无自定义 → 默认模板')
+
+// 【2026-12-10 口径对齐】UI 把未绑定模板的节点算作「默认模板引用」，渲染也必须跟随：
+// 改默认模板（含新增的标题对齐 / 边框色）后，未绑定节点必须立刻变化。故意传入与
+// 默认模板冲突的 fallback，证明不再读全局 defaultNodeStyle。
+const changedDefault = tpl.updateNodeStyleTemplateStyle(library, 'preset-clean', {
+  headerTextAlign: 'right', borderColor: '#112233',
+}).library
+const conflictFallback = { ...clean.style, headerTextAlign: 'center', borderColor: '#ff0000' }
+const unbound = tpl.resolveNodeAppearanceForNode(changedDefault, {}, conflictFallback)
+assert.equal(unbound.headerTextAlign, 'right', '改默认模板 → 未绑定节点跟随标题对齐')
+assert.equal(unbound.borderColor, '#112233', '改默认模板 → 未绑定节点跟随边框色')
+const legacyKeep = tpl.resolveNodeAppearanceForNode(
+  changedDefault,
+  { nodeStyle: { borderColor: '#abcdef', headerFontSize: 20 } },
+  conflictFallback,
+)
+assert.equal(legacyKeep.borderColor, '#abcdef', '节点自己散装的边框色仍优先')
+assert.equal(legacyKeep.headerFontSize, 20, '节点自己散装的字号仍优先')
+assert.equal(legacyKeep.headerTextAlign, 'right', '散装外观的缺项也跟随默认模板')
 
 // ── 2) 新建节点继承默认模板，且写盘链路能带回 templateId ─────────
 const created = builder.buildCreatedKnowledgeNode({
@@ -128,6 +147,10 @@ assert.ok(card.includes('getKnowledgeCardStyles(nodeStyle)'), '卡片样式必�
 assert.ok(!card.includes('fontColor='), '浮动工具栏的散装字色入口已下线')
 assert.ok(!card.includes('data.nodeStyle?.borderColor'), '边框色不得再读节点散装外观')
 assert.ok(!card.includes('data.domainColor ??'), '域色不得再抢边框色优先级')
+// 【2026-12-10】标题文字对齐：默认仍是历史居中，渲染必须走「竖向恒居中」的真源。
+assert.equal(tinted.titleFieldStyle.textAlign, 'center', '标题区默认对齐保持居中，老档零跳变')
+assert.ok(card.includes('resolveNodeTitleAlign(nodeStyle.headerTextAlign'), '渲染层必须走对齐解析真源')
+assert.ok(card.includes('data-tm-node-title-align={titleAlign}'), '对齐结果暴露到 DOM 供回归夹具读取')
 
 assert.ok(types.includes("'node.template'"), 'AgentPatch op 列表必须含 node.template')
 assert.ok(!types.includes("'node.style'"), 'AgentPatch 不得再开放 node.style')

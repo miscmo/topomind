@@ -2059,6 +2059,32 @@
   border-top: 1px solid var(--color-border-light);
 }
 
+/* ===== 固定左上角模式：房间面包屑贴列标条（2026-12-11）=====
+   进入子房间后的面包屑不再落在内容区顶部挡视野，而是抬到顶部列标条那一层：
+   槽位与列标条同高、同左右边界，层级高一层；胶囊默认半透明让 A/B/C 刻度透出来，
+   hover / 键盘聚焦恢复不透明，鼠标移开再回到半透明。槽位自身不接指针事件。 */
+.tm-canvas-ruler-crumb-slot {
+  position: absolute;
+  top: 0;
+  left: var(--tm-canvas-ruler-row-width, 0px);
+  right: 0;
+  height: var(--tm-canvas-crumb-band-height, 26px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: calc(var(--z-popover) + 1);
+  pointer-events: none;
+}
+.tm-canvas-ruler-crumb-slot > .tm-crumb {
+  height: calc(var(--tm-canvas-crumb-band-height, 26px) - 4px);
+  opacity: 0.6;
+  transition: opacity 140ms ease-out, background-color var(--control-transition);
+}
+.tm-canvas-ruler-crumb-slot > .tm-crumb:hover,
+.tm-canvas-ruler-crumb-slot > .tm-crumb:focus-within {
+  opacity: 1;
+}
+
 /* ===== 固定左上角模式：覆盖式滚动条（2026-12-10）=====
    轨道是透明命中区（比可见滑块宽，方便抓取），**起点紧贴内容区起点**：
    纵向轨道从列标条下沿开始、横向轨道从行号条右沿开始，因此滚动条永远不会

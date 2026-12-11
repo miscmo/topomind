@@ -6,6 +6,7 @@ import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes.ts'
 import { normalizeRoomCanvasPanModes } from '../../domain/graph/canvasPan.ts'
 import { normalizeRoomCanvasRulers } from '../../domain/graph/canvasRuler.ts'
 import { normalizeRoomNewNodeSizes } from '../../domain/graph/roomNodeSize.ts'
+import { normalizePasteImportNodeSize } from '../../domain/graph/pasteImportNodeSize.ts'
 import type { VaultConfig } from './types'
 
 export function normalizeConfig(configRaw: unknown): VaultConfig {
@@ -47,6 +48,9 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     roomCanvasRulers: normalizeRoomCanvasRulers(c.roomCanvasRulers),
     // 房间级新建节点占格同理：漏列会让每个画布独立设置的新建尺寸写盘后读不回来。
     roomNewNodeSizes: normalizeRoomNewNodeSizes(c.roomNewNodeSizes),
+    // 粘贴导入默认占格：字段白名单铁律。脏值归一化为 undefined（不写字段），
+    // 老档没有该字段时保持 undefined，UI 回落 4×2，零跳变。
+    pasteImportNodeSize: normalizePasteImportNodeSize(c.pasteImportNodeSize) ?? undefined,
     kbCovers,
     kbCoverOffsets,
     kbOrder,

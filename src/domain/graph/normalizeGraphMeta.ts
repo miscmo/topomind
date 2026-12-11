@@ -8,6 +8,7 @@ import { normalizeEdgeRelationLabel, readEdgeRelationId } from './edgeRelations.
 import { normalizeTreeOrder } from './treeOrder.ts'
 import { normalizeContainerRef } from './containerRef.ts'
 import { normalizeCanvasGridSize } from './canvasGrid.ts'
+import { normalizeNodeGroups } from './nodeGroups.ts'
 
 const DEFAULT_VIEWPORT = { zoom: 1, pan: { x: 0, y: 0 } }
 const DEFAULT_NODE_SIZE = { width: 120, height: 52 }
@@ -97,6 +98,8 @@ function normalizeNodeStyle(value: unknown): KnowledgeNodeStyle | undefined {
   if (typeof value.headerBackgroundColor === 'string') style.headerBackgroundColor = value.headerBackgroundColor
   if (value.headerFontWeight === 'normal' || value.headerFontWeight === 'bold') style.headerFontWeight = value.headerFontWeight
   if (value.headerFontStyle === 'normal' || value.headerFontStyle === 'italic') style.headerFontStyle = value.headerFontStyle
+  // 标题文字对齐也是模板级外观：老档散装快照放行后才能被惰性迁移识别并清理。
+  if (value.headerTextAlign === 'left' || value.headerTextAlign === 'center' || value.headerTextAlign === 'right') style.headerTextAlign = value.headerTextAlign
   if (typeof value.borderColor === 'string') style.borderColor = value.borderColor
   if (Number.isFinite(value.borderWidth)) style.borderWidth = value.borderWidth as number
   if (Number.isFinite(value.borderRadius)) style.borderRadius = value.borderRadius as number
@@ -109,6 +112,8 @@ function normalizeNodeStyle(value: unknown): KnowledgeNodeStyle | undefined {
 export function normalizeGraphMeta(input: unknown): GraphMeta {
   const raw = isRecord(input) ? input : {}
   const rawNodes = isRecord(raw.nodes) ? raw.nodes : {}
+  // 组表归一化：矩形脏的组整条丢弃（没有矩形就画不出框、也没有任何成员）。
+  const groups = normalizeNodeGroups(raw.groups)
   const nodes: GraphMeta['nodes'] = {}
 
   for (const [key, rawNode] of Object.entries(rawNodes)) {
@@ -143,6 +148,9 @@ export function normalizeGraphMeta(input: unknown): GraphMeta {
       primaryDocumentId: typeof rawNode.primaryDocumentId === 'string' && rawNode.primaryDocumentId
         ? rawNode.primaryDocumentId
         : undefined,
+      // 显式归属必须双向放行：只写不读会「编入后刷新即丢」，只读不写会画面生效却不落盘。
+      // 老档没有该字段时保持 undefined（= 不属于任何组），不做任何迁移。
+      groupId: typeof rawNode.groupId === 'string' && rawNode.groupId ? rawNode.groupId : undefined,
     }
   }
 
@@ -192,5 +200,7 @@ export function normalizeGraphMeta(input: unknown): GraphMeta {
     },
     // 房间级格子尺寸：顶层字段，读写两端都过这里，漏放行会让设置刷新即丢。
     grid: normalizeCanvasGridSize(raw.grid),
+    // 房间级组表：矩形是落盘真源，成员与嵌套层级全部由矩形几何派生。
+    groups,
   }
 }

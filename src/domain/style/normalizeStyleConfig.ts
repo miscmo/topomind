@@ -3,6 +3,7 @@ import { DEFAULT_CANVAS_GRID_SIZE } from '../graph/canvasGrid.ts'
 import { STYLE_CONFIG_DEFAULTS } from './styleDefaults.ts'
 import { CURVE_MODE_DEFAULT_CONTROL, normalizeCurveControl } from '../graph/edgeCurve.ts'
 import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, EDITOR_STYLE_NUMBER_LIMITS, NODE_STYLE_NUMBER_LIMITS, clampNumber, finiteNumber } from './styleConstraints.ts'
+import { normalizeNodeTitleAlign } from './nodeTitleAlign.ts'
 
 const PAPER_BACKGROUND_VALUES: EditorPaperBackground[] = ['plain', 'ruled', 'dot-grid', 'grid', 'kraft', 'manuscript']
 
@@ -58,6 +59,7 @@ export function normalizeDefaultNodeStyle(raw: unknown): DefaultNodeStyle {
     headerBackgroundColor: typeof style.headerBackgroundColor === 'string' ? style.headerBackgroundColor : defaults.headerBackgroundColor,
     headerFontWeight: style.headerFontWeight === 'bold' ? 'bold' : defaults.headerFontWeight,
     headerFontStyle: style.headerFontStyle === 'italic' ? 'italic' : defaults.headerFontStyle,
+    headerTextAlign: normalizeNodeTitleAlign(style.headerTextAlign ?? defaults.headerTextAlign),
     borderColor: typeof style.borderColor === 'string' ? style.borderColor : defaults.borderColor,
     borderWidth: clampNumber(finiteNumber(style.borderWidth, defaults.borderWidth), NODE_STYLE_NUMBER_LIMITS.borderWidth.min, NODE_STYLE_NUMBER_LIMITS.borderWidth.max),
     borderRadius: clampNumber(finiteNumber(style.borderRadius, defaults.borderRadius), NODE_STYLE_NUMBER_LIMITS.borderRadius.min, NODE_STYLE_NUMBER_LIMITS.borderRadius.max),

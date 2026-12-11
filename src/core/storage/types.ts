@@ -22,6 +22,8 @@ export interface VaultConfig {
     headerBackgroundColor?: string
     headerFontWeight?: 'normal' | 'bold'
     headerFontStyle?: 'normal' | 'italic'
+    /** 标题文字水平对齐；仅横向标题栏生效，竖向恒居中 */
+    headerTextAlign?: 'left' | 'center' | 'right'
     borderColor?: string
     borderWidth?: number
     borderRadius?: number
@@ -47,6 +49,8 @@ export interface VaultConfig {
   roomCanvasRulers?: Record<string, boolean>
   /** 房间级「新建节点默认占格」（roomKey → {columns, rows}），缺省回落全局 defaultNodeSize */
   roomNewNodeSizes?: Record<string, { columns: number; rows: number }>
+  /** 粘贴文本导入时新建节点的全局默认占格；缺省回落 4 列 × 2 行 */
+  pasteImportNodeSize?: { columns: number; rows: number }
   kbCovers?: Record<string, string>
   kbCoverOffsets?: Record<string, number>
   kbOrder?: string[]

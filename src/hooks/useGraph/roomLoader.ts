@@ -3,6 +3,7 @@ import type { KnowledgeEdge, KnowledgeNode } from '../../types'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
 import { graphMetaToRoomGraph } from '../../domain/graph/graphMapper'
 import { normalizeCanvasGridSize, rescaleNodesToGrid, type CanvasGridSize } from '../../domain/graph/canvasGrid'
+import type { NodeGroup } from '../../domain/graph/nodeGroups'
 import { buildEdges, buildNodes } from './graphBuilder'
 
 export interface RoomLoaderStorage {
@@ -23,6 +24,8 @@ export interface LoadedRoomGraph {
   grid: CanvasGridSize
   /** 本次打开是否把存量非整格节点对齐过（惰性迁移，幂等） */
   gridAligned: boolean
+  /** 房间级组表；旧档没有该字段时为空表，行为与现状一致。 */
+  groups: Record<string, NodeGroup>
 }
 
 /**
@@ -79,6 +82,9 @@ export async function loadRoomGraph(
     grid,
     gridAligned,
     savedPositions,
+    // 组表已在 normalizeGraphMeta 里归一化（矩形脏值 / 父子环 / 悬挂父引用）。
+    // 留白老档的「收紧到成员包围盒」在 useGraphRoomLoader 应用最终节点布局时做。
+    groups: meta.groups ?? {},
     nodes: buildNodes(dirPath, meta, summaries, kbPath, roomGraph),
     edges: buildEdges(meta, dirPath, roomGraph),
   }

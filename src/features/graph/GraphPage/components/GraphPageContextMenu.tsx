@@ -7,10 +7,11 @@ import {
   type ContextMenuViewState,
 } from '../model/contextMenuStore'
 import { useOverlayGeometry } from '@/shared/ui/overlayGeometry'
-import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste, FileMinus2 } from 'lucide-react'
+import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste, FileMinus2, Group } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
+import { resolveContextMenuGroupScope } from '@/hooks/useGraph/contextMenuSelection'
 import { MIRROR_MIN_SELECTED_NODES } from '@/domain/graph/mirrorSelection'
 import { requestAiEdit, targetForNode, targetForNodes } from '@/features/ai-agent/model/aiSelectionActions'
 
@@ -78,6 +79,7 @@ const ContextMenuBody = memo(function ContextMenuBody({
   onRemoveNodeBody,
   onLinkDocument,
   onFlipSelection,
+  onGroupSelection,
   onClose,
   settlement = false,
 }: GraphPageContextMenuProps) {
@@ -115,6 +117,35 @@ const ContextMenuBody = memo(function ContextMenuBody({
     },
   }
   const separatorItem: MenuSeparator = { separator: true }
+  // 编组：矩形 = 选中节点包围盒 + 外扩一格。成员关系是派生的，
+  // 之后节点拖进 / 拖出框自动加入 / 脱离，菜单里不需要「加入 / 移出」入口。
+  const groupItem: MenuItem = {
+    label: selectedCount > 1 ? `编组选中 ${selectedCount} 个节点` : '编组此节点',
+    icon: <Group className="w-4 h-4" />,
+    disabled: selectedCount === 0 || canvasReadOnly,
+    action: async () => {
+      // 先关菜单再 await：落盘期间菜单不能挂着，否则会吞掉下一次右键。
+      onClose()
+      await onGroupSelection()
+    },
+  }
+  // 单选节点右键走的不是 selection 菜单：显式把 targetId 交给编组动作，
+  // 否则「编组此节点」这个文案在单选路径下不可达（节点可能根本没进 selectedIds）。
+  const nodeGroupItem: MenuItem = {
+    ...groupItem,
+    label: '编组此节点',
+    disabled: !targetId || canvasReadOnly,
+    action: async () => {
+      onClose()
+      await onGroupSelection(targetId ? [targetId] : undefined)
+    },
+  }
+  // 【编组整批】右键落在多选集合内的某个节点上时，菜单文案是「编组选中 N 个节点」，
+  // 动作就必须同样覆盖整批：用 groupItem（读冻结的 selectedIds），而不是只传 targetId。
+  // 否则「Shift 多选 → 右键其中一个 → 编组」只会编到右键那一个节点。
+  const nodeGroupEntry: MenuItem = resolveContextMenuGroupScope(selectedCount, targetInSelection) === 'selection'
+    ? groupItem
+    : nodeGroupItem
   // 「选中子树」只在非空 / 非游离节点上出现；右键明确指定了根，与顶部旧菜单不同。
   const subtreeItem: MenuItem = {
     label: '选中子树',
@@ -198,6 +229,8 @@ const ContextMenuBody = memo(function ContextMenuBody({
         onClose()
       },
     })
+    paneItems.push({ separator: true })
+    paneItems.push(groupItem)
   }
 
   // 框选 / 选中子树 / Shift 点选后，xyflow 的选区包围盒覆盖在节点上方，
@@ -227,6 +260,8 @@ const ContextMenuBody = memo(function ContextMenuBody({
         onClose()
       },
     },
+    separatorItem,
+    groupItem,
     ...(canMirror ? [separatorItem, mirrorItem] : []),
     {
       label: '取消选择',
@@ -330,6 +365,8 @@ const ContextMenuBody = memo(function ContextMenuBody({
     ...(targetHasEdges ? [subtreeItem] : []),
     // 多选后右键落在选区内某个节点上：同样给镜像入口，不必非得点在包围盒空白处。
     ...(canMirror && targetInSelection ? [separatorItem, mirrorItem] : []),
+    separatorItem,
+    nodeGroupEntry,
     {
       label: '添加表情',
       icon: <SmilePlus className="w-4 h-4" />,

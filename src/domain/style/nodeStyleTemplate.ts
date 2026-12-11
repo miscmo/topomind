@@ -2,7 +2,7 @@
  * 节点样式模板库：全局唯一的外观真源（2026-12-09 模板化改造 P1）。
  *
  * 设计铁律：
- * 1. 节点不再保存散装外观，只保存 templateId；模板存 9 项外观快照，改模板即改所有引用节点。
+ * 1. 节点不再保存散装外观，只保存 templateId；模板存 10 项外观快照，改模板即改所有引用节点。
  * 2. 横向 / 竖向、显示标题是节点级排版配置，**不进模板**（见 planNodeStyleTemplateMigration）。
  * 3. 模板库存工作区 _config.json，跨房间 / 跨知识库共用；预设可编辑 / 重命名 / 删除 / 恢复。
  * 4. 存量迁移模板的 id 由外观签名确定性派生（FNV-1a），天然跨房间去重、天然幂等。
@@ -12,7 +12,7 @@ import type { DefaultNodeStyle } from './styleTypes.ts'
 import { STYLE_CONFIG_DEFAULTS } from './styleDefaults.ts'
 import { normalizeDefaultNodeStyle } from './normalizeStyleConfig.ts'
 
-/** 模板只管这 9 项外观；顺序固定，用作迁移去重的稳定签名。 */
+/** 模板只管这 10 项外观；顺序固定，用作迁移去重的稳定签名（新键一律追加末尾）。 */
 export const NODE_APPEARANCE_KEYS = [
   'headerFontSize',
   'bodyFontSize',
@@ -23,6 +23,8 @@ export const NODE_APPEARANCE_KEYS = [
   'borderColor',
   'borderWidth',
   'borderRadius',
+  // 【2026-12-10】标题文字对齐：模板级外观，渲染时只对横向标题栏生效。
+  'headerTextAlign',
 ] as const
 
 export type NodeAppearanceKey = (typeof NODE_APPEARANCE_KEYS)[number]
@@ -56,7 +58,8 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     style: {
       headerFontSize: 11, bodyFontSize: 12,
       headerColor: '#475569', headerBackgroundColor: '#f8fafc',
-      headerFontWeight: 'normal', headerFontStyle: 'normal',
+      headerFontWeight: 'normal',       headerFontStyle: 'normal',
+      headerTextAlign: 'center',
       borderColor: '#e2e8f0', borderWidth: 1, borderRadius: 0,
     },
   },
@@ -67,7 +70,8 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     style: {
       headerFontSize: 12, bodyFontSize: 12,
       headerColor: '#1d4ed8', headerBackgroundColor: '#eff6ff',
-      headerFontWeight: 'bold', headerFontStyle: 'normal',
+      headerFontWeight: 'bold',       headerFontStyle: 'normal',
+      headerTextAlign: 'center',
       borderColor: '#93c5fd', borderWidth: 1, borderRadius: 0,
     },
   },
@@ -78,7 +82,8 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     style: {
       headerFontSize: 13, bodyFontSize: 12,
       headerColor: '#ffffff', headerBackgroundColor: '#0f172a',
-      headerFontWeight: 'bold', headerFontStyle: 'normal',
+      headerFontWeight: 'bold',       headerFontStyle: 'normal',
+      headerTextAlign: 'center',
       borderColor: '#334155', borderWidth: 2, borderRadius: 0,
     },
   },
@@ -89,7 +94,8 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     style: {
       headerFontSize: 12, bodyFontSize: 12,
       headerColor: '#78350f', headerBackgroundColor: '#fffbeb',
-      headerFontWeight: 'normal', headerFontStyle: 'normal',
+      headerFontWeight: 'normal',       headerFontStyle: 'normal',
+      headerTextAlign: 'center',
       borderColor: '#fcd34d', borderWidth: 1, borderRadius: 0,
     },
   },
@@ -100,7 +106,8 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     style: {
       headerFontSize: 11, bodyFontSize: 12,
       headerColor: '#334155', headerBackgroundColor: '#ffffff',
-      headerFontWeight: 'normal', headerFontStyle: 'normal',
+      headerFontWeight: 'normal',       headerFontStyle: 'normal',
+      headerTextAlign: 'center',
       borderColor: '#cbd5e1', borderWidth: 1, borderRadius: 0,
     },
   },
@@ -138,7 +145,7 @@ export function cloneDefaultTemplateLibrary(): NodeStyleTemplateLibrary {
 }
 
 /**
- * _config.json 读回边界：id / name 去重、style 归一化补齐 9 项、默认 id 必须有效。
+ * _config.json 读回边界：id / name 去重、style 归一化补齐 10 项、默认 id 必须有效。
  * 空库 = 首次启用模板化，补齐 5 个预设；用户删过的预设不会被悄悄补回来
  * （要找回必须显式走 restoreNodeStyleTemplatePreset）。
  */
@@ -222,8 +229,10 @@ export function lookupNodeAppearance(
  *
  * - 节点持有 templateId → 外观一律听模板，**不再读取节点上的散装外观快照**。
  *   模板被删 / id 失效时回落默认模板，绝不返回 undefined。
- * - 尚无 templateId 的存量老档（未触发惰性迁移或迁移中止）→ 继续按旧的
- *   `defaultNodeStyle + nodeStyle` 规则解析，保证改造期间外观逐像素不跳变。
+ * - 尚无 templateId 的节点 → 节点自己散装的外观键仍优先（老档零跳变），**缺项
+ *   一律跟随默认模板**。UI 口径（「选中节点」当前模板、模板设置页影响节点数）都是
+ *   `templateId ?? library.defaultTemplateId`，渲染必须与它一致，否则会出现
+ *   「面板显示清爽、改清爽却不生效」（2026-12-10 实测 2198 节点中 1593 个未绑定）。
  * - 节点级排版（showNodeTitle / titleLayout）不在此返回，仍由节点自己持有。
  */
 export function resolveNodeAppearanceForNode(
@@ -240,7 +249,13 @@ export function resolveNodeAppearanceForNode(
   for (const key of NODE_APPEARANCE_KEYS) {
     if (legacy[key] !== undefined) picked[key] = legacy[key]
   }
-  return normalizeDefaultNodeStyle({ ...fallback, ...picked })
+  // 【2026-12-10 口径对齐】未绑定模板的节点，UI 一律按「跟随默认模板」显示，
+  // 渲染却长期拿全局 defaultNodeStyle 兜底：改默认模板（标题对齐 / 边框色 / 字号）
+  // 对这批节点完全不生效，而面板仍显示「清爽」。这里把补齐基底换成默认模板：
+  // 节点自己散装的外观键仍优先（老档零跳变），缺项听默认模板。
+  // fallback 只在模板库异常 / 为空时兜底，仍是同一份 DefaultNodeStyle。
+  const base = lookupNodeAppearance(library, library.defaultTemplateId) ?? fallback
+  return normalizeDefaultNodeStyle({ ...base, ...picked })
 }
 
 // ---------------- 模板库变更（供画布设置 UI 调用，全部为纯函数） ----------------
@@ -406,14 +421,14 @@ export function restoreNodeStyleTemplatePreset(
 export interface MigrationNodeInput {
   id: string
   templateId?: string | null
-  /** 老档散装样式（9 项外观 + 2 项节点级排版），只读 */
+  /** 老档散装样式（10 项外观 + 2 项节点级排版），只读 */
   nodeStyle?: Record<string, unknown> | null
 }
 
 export interface MigrationAssignment {
   templateId: string
   /**
-   * 清掉 9 项外观后的节点级排版；undefined 表示整个 nodeStyle 字段可以删除。
+   * 清掉 10 项外观后的节点级排版；undefined 表示整个 nodeStyle 字段可以删除。
    * P1 首载迁移只写 templateId、保留旧快照（渲染真源此时还没切换，避免外观跳变）；
    * P4 删旧入口时再用它惰性清理磁盘残留，天然幂等。
    */
@@ -429,7 +444,7 @@ export interface NodeStyleTemplateMigrationPlan {
 }
 
 /**
- * 从老档散装 nodeStyle 里剥掉 9 项外观，只留节点级排版。
+ * 从老档散装 nodeStyle 里剥掉 10 项外观，只留节点级排版。
  * 供 P4 惰性清理磁盘残留调用；undefined = 整个字段可删。
  */
 export function stripLegacyNodeAppearance(
@@ -449,12 +464,12 @@ export interface LegacyAppearanceCleanupPlan {
 }
 
 /**
- * P4 惰性清理：只处理**已经持有 templateId** 且 nodeStyle 里仍残留 9 项外观键的节点。
+ * P4 惰性清理：只处理**已经持有 templateId** 且 nodeStyle 里仍残留 10 项外观键的节点。
  *
  * 硬约束（丢一条都会让老档外观跳变）：
  *  - 没有 templateId 的节点一律跳过：它们还靠 legacy 规则（defaultNodeStyle + nodeStyle）
  *    渲染，删掉外观键会直接改变画面。P1 迁移失败 / 尚未迁移的档属于这一类。
- *  - 只删 9 项外观键，showNodeTitle / titleLayout 这两个节点级排版原样保留。
+ *  - 只删 10 项外观键，showNodeTitle / titleLayout 这两个节点级排版原样保留。
  *  - 清理后不再含任何外观键 → 下次加载命中不到，天然幂等，不做全库扫描。
  */
 export function planLegacyAppearanceCleanup(
@@ -485,7 +500,7 @@ function appearanceSignature(style: DefaultNodeStyle): string {
 }
 
 /**
- * 房间首载惰性迁移：按外观 9 项组合去重生成迁移模板，节点改写为引用。
+ * 房间首载惰性迁移：按外观 10 项组合去重生成迁移模板，节点改写为引用。
  *
  * - 已有 templateId 的节点直接跳过 → 天然幂等，不做全库扫描。
  * - 完全没有外观字段的节点不写盘（运行时回落默认模板）。

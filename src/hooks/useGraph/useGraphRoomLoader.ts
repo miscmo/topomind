@@ -10,6 +10,8 @@ import type { GraphSession } from '../../stores/tabs/tabStore'
 import { replaceGraphSession, type GraphState, type GraphStoreApi } from '../../stores/graphStore'
 import type { StoreApi } from 'zustand'
 import { applyCanvasMigrationOffset, computeCanvasMigrationOffset } from '../../domain/graph/canvasPan'
+import { tightenGroupFramesToMembers } from '../../domain/graph/nodeGroups'
+import { toGroupNodes } from '../../domain/graph/nodeGroupMembers'
 import {
   normalizeNodeStyleTemplateLibrary,
   planLegacyAppearanceCleanup,
@@ -275,11 +277,20 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
           logger.catch('useGraph', 'loadRoom:legacyAppearanceCleanup', error)
         }
 
-        replaceGraphSession(storeApi as GraphStoreApi, finalNodes, loaded.edges, currentViewport ?? migratedViewport)
+        /**
+         * 【老档组框收紧 2026-12-11】旧口径给成员包围盒外扩了一格留白，会把邻近节点
+         * 圈进框里。加载时按「直接成员 + 直接子组框」把每个框收紧到零留白包围盒：
+         * 用 finalNodes（本次真正应用的节点布局，含保留视口 / 原点迁移后的结果），
+         * 与 resize 下限 planMinimumGroupFrame 同源；收紧结果进 store 后走同一条
+         * debounced saveLater 落盘，下次打开命中不到，天然幂等、不做全库迁移。
+         */
+        const tightened = tightenGroupFramesToMembers(loaded.groups, toGroupNodes(finalNodes), loaded.grid)
+        const groupsTightened = tightened.changedIds.length > 0
+        replaceGraphSession(storeApi as GraphStoreApi, finalNodes, loaded.edges, currentViewport ?? migratedViewport, tightened.groups)
         currentLoadedRoomPathRef.current = dirPath
-        // 旧档惰性对齐 / 画布原点迁移 / 模板引用迁移 / 旧外观快照清理：
+        // 旧档惰性对齐 / 画布原点迁移 / 模板引用迁移 / 旧外观快照清理 / 组框收紧：
         // 都走正规 debounced 保存链路落盘，不做全库迁移。
-        if (loaded.gridAligned || originMigrated || nodesNeedSave) gridAlignedSaveRef.current?.(dirPath)
+        if (loaded.gridAligned || originMigrated || nodesNeedSave || groupsTightened) gridAlignedSaveRef.current?.(dirPath)
         store.setLoading(false)
         const applyMs = Math.round(performance.now() - applyStartedAt)
 
@@ -293,6 +304,7 @@ export function useGraphRoomLoader(options: UseGraphRoomLoaderOptions) {
           readMs,
           applyMs,
           preserveViewport,
+          groupsTightened,
         })
         void logPerformanceMetric(PERFORMANCE_METRICS.roomLoad, performance.now() - startedAt, {
           success: true,

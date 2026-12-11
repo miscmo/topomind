@@ -373,8 +373,10 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       confirmTitleEdit,
       cancelTitleEdit,
       startTitleEdit,
-      selectNode: (e: React.PointerEvent) => {
-        if (!selected) graph.selectNode(id, e.shiftKey)
+      // Shift 不再参与单选：多选统一由 cellRangeSelection 手势层接管，
+      // 这里的 pointerdown 只负责「点到未选中卡片时立即单选」。
+      selectNode: () => {
+        if (!selected) graph.selectNode(id)
       }
     },
     refs: {

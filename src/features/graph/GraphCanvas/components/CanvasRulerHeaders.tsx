@@ -25,29 +25,51 @@ import {
 } from '../../../../domain/graph/canvasRuler'
 import { TM_UI } from '../../../../shared/ui/controlStyles'
 import { useCanvasRuler } from '../model/canvasRulerRuntime'
+import { cellRangeSelectionRegions } from '../../../../domain/graph/cellRangeSelection'
+import { useActiveCellRangeSelection } from '../../../../stores/cellRangeSelectionStore'
 
-function RulerBands({ bands, axis }: {
+function RulerBands({ bands, axis, step, isSelected }: {
   bands: ReturnType<typeof computeCanvasRulerAxis>['bands']
   axis: 'column' | 'row'
+  step: number
+  isSelected: (index: number, step: number) => boolean
 }) {
-  return bands.map((band) => (
+  return bands.map((band) => {
+    const selected = isSelected(band.index, step)
+    return (
     <div
       key={`${axis}-${band.index}`}
       className={TM_UI.canvasRulerBand}
       data-tm-canvas-ruler-label={band.label}
       data-tm-canvas-ruler-index={band.index}
       data-tm-canvas-ruler-position={band.positionPx}
-      style={axis === 'column'
-        ? { left: `${band.positionPx}px`, width: `${band.sizePx}px` }
-        : { top: `${band.positionPx}px`, height: `${band.sizePx}px` }}
+      data-tm-canvas-ruler-selected={selected ? 'true' : 'false'}
+      style={{
+        ...(axis === 'column'
+          ? { left: `${band.positionPx}px`, width: `${band.sizePx}px` }
+          : { top: `${band.positionPx}px`, height: `${band.sizePx}px` }),
+        ...(selected ? { background: 'var(--color-accent-soft)', color: 'var(--color-accent)' } : {}),
+      }}
     >
       {band.label}
     </div>
-  ))
+    )
+  })
 }
 
 export default memo(function CanvasRulerHeaders({ grid }: { grid: CanvasGridSize }) {
   const snap = useCanvasRuler()
+  const selection = useActiveCellRangeSelection()
+  // 选区高亮是同一份 region 的派生：标头不自己算「谁被选中」。
+  // 与画布矩形同生命周期：只在拖拽期间高亮，松手即收，避免留下「框没了标头还亮着」的幽灵状态。
+  const regions = useMemo(
+    () => (selection?.dragging ? cellRangeSelectionRegions(selection) : []),
+    [selection],
+  )
+  const columnSelected = (index: number, step: number) =>
+    regions.some((r) => index <= r.endCol && index + step - 1 >= r.startCol)
+  const rowSelected = (index: number, step: number) =>
+    regions.some((r) => index <= r.endRow && index + step - 1 >= r.startRow)
   const columns = useMemo(() => computeCanvasRulerAxis({
     offsetPx: snap.scrollLeft,
     worldCellSize: grid.width,
@@ -80,7 +102,7 @@ export default memo(function CanvasRulerHeaders({ grid }: { grid: CanvasGridSize
         data-tm-canvas-ruler-cell={columns.cellSizePx}
         aria-hidden="true"
       >
-        <RulerBands bands={columns.bands} axis="column" />
+        <RulerBands bands={columns.bands} axis="column" step={columns.step} isSelected={columnSelected} />
       </div>
       <div
         className={TM_UI.canvasRulerRow}
@@ -90,7 +112,7 @@ export default memo(function CanvasRulerHeaders({ grid }: { grid: CanvasGridSize
         data-tm-canvas-ruler-cell={rows.cellSizePx}
         aria-hidden="true"
       >
-        <RulerBands bands={rows.bands} axis="row" />
+        <RulerBands bands={rows.bands} axis="row" step={rows.step} isSelected={rowSelected} />
       </div>
     </>
   )

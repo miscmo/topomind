@@ -28,7 +28,9 @@ const eslintBin = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')
 const run = spawnSync(process.execPath, [eslintBin, '.', '-f', 'json'], {
   cwd: root,
   encoding: 'utf8',
-  maxBuffer: 32 * 1024 * 1024,
+  // eslint 的 JSON 输出在 Windows 上按 UTF-8 计会明显大于字符数，且随文件数增长；
+  // 32MB 在 5966 模块的项目里已被打满（spawnSync ENOBUFS），放宽到 128MB。
+  maxBuffer: 128 * 1024 * 1024,
 })
 if (run.error) throw run.error
 // eslint 的退出码：0=无 error，1=有 error（预期），>1=配置或运行故障。

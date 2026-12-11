@@ -51,6 +51,7 @@ export function graphMetaToRoomGraph(roomRef: string, meta: GraphMeta): RoomGrap
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
       treeOrder: normalizeTreeOrder(node.treeOrder),
       primaryDocumentId: node.primaryDocumentId,
+      groupId: node.groupId,
     }
   }
 
@@ -83,6 +84,7 @@ export function graphMetaToRoomGraph(roomRef: string, meta: GraphMeta): RoomGrap
       pan: normalizePoint(meta.viewport?.pan, DEFAULT_VIEWPORT.pan),
     },
     grid: meta.grid,
+    groups: meta.groups,
   }
 }
 
@@ -111,6 +113,7 @@ export function roomGraphToGraphMeta(graph: RoomGraph): GraphMeta {
       linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
       treeOrder: normalizeTreeOrder(node.treeOrder),
       primaryDocumentId: node.primaryDocumentId,
+      groupId: node.groupId,
     }
   }
 
@@ -139,5 +142,6 @@ export function roomGraphToGraphMeta(graph: RoomGraph): GraphMeta {
     })),
     viewport: graph.viewport,
     grid: graph.grid,
+    groups: graph.groups,
   }
 }
