@@ -104,6 +104,8 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
                   <img
                     src={kb.coverUrl}
                     alt={kb.name}
+                    decoding="async"
+                    loading="lazy"
                     onError={(event) => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.querySelector('[data-cover-fallback]')?.classList.remove('hidden') }}
                     className="h-full w-full object-cover transition-transform duration-300 transform-gpu will-change-transform [backface-visibility:hidden] group-hover:scale-105"
                     style={{ objectPosition: `50% ${kb.coverOffset ?? 50}%` }}

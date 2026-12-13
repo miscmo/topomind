@@ -145,7 +145,6 @@ export default function StorageSettingsSection() {
         region: form.region,
         keyPrefix: form.keyPrefix,
         cacheEnabled: form.cacheEnabled,
-        legacyEnabled: false,
         credentialMode: form.credentialMode,
         secretId: form.secretId,
         secretKey: form.secretKey,

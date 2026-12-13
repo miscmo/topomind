@@ -2,7 +2,7 @@
  * SQLite 唯一真源核心门禁：真跑仓储层（不用 Electron、不用 COS 凭证）。
  *
  * 覆盖：建库 / schema / 事务 / 图往返 / 文档 / 配置 / 回收站 / FTS /
- * 冻结 assetScope / 旧目录迁移 golden 比对 / 备份与完整性。
+ * 冻结 assetScope / 备份与完整性 / AI 索引派生视图。
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,12 +13,9 @@ import { createDocumentRepository } from '../electron/db/documents.js'
 import { createAttachmentRepository } from '../electron/db/attachments.js'
 import { createAiIndexVirtualFs } from '../electron/db/ai-index-view.js'
 import { createAiIndexService } from '../electron/services/ai-index-service.js'
-import { importLegacyWorkspace, importLegacyKB } from '../electron/db/migrate-legacy.js'
-import { ensureLegacyWorkspaceMigrated, resetLegacyBootstrapCache } from '../electron/db/legacy-bootstrap.js'
 import { closeAllDatabases, inspectDatabase, backupDatabase } from '../electron/db/connection.js'
-import { storageKeyFromAttachmentRef } from '../electron/services/storage/storage-key.js'
 import { cardTreeKey } from '../electron/services/unified-document-tree-service.js'
-import { graphMetaComparisonKey, GRAPH_SHARD_COUNT } from '../electron/services/graph-meta-service.js'
+import { graphMetaComparisonKey } from '../electron/services/graph-meta-service.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-db-core-'))
 const WORK = path.join(ROOT, 'workdir')
@@ -46,9 +43,6 @@ const core = createRepository({
   getStorage: () => storage,
   shell: {},
   showDialog: async () => [],
-  readLegacyConfig: () => ({ version: 1, storage: { driver: 'cos' } }),
-  writeLegacyConfig: () => {},
-  ensureLegacy: (root) => ensureLegacyWorkspaceMigrated(root),
 })
 const docs = createDocumentRepository(core)
 const attachments = createAttachmentRepository(core)
@@ -102,11 +96,12 @@ await check('节点摘要 / 房间目标由 SQL 聚合得到', () => {
   assert.ok(targets.some((t) => t.path === '计算机/card-a'))
 })
 
-await check('配置写 SQLite，主进程独占段保留在 _config.json', async () => {
-  const patched = await core.patchAppConfig(WORK, { roomZoomModes: { 计算机: 'normal' }, defaultNodeSize: { width: 4 } })
+await check('配置唯一真源是 app_config 表，不混入文件主进程独占段', async () => {
+  const patched = await core.patchAppConfig(WORK, { roomZoomModes: { 计算机: 'normal' }, defaultNodeSize: { width: 4 }, storage: { driver: 'cos' } })
   assert.deepEqual(patched.roomZoomModes, { 计算机: 'normal' })
-  assert.equal(patched.storage.driver, 'cos')
+  assert.equal(patched.storage, undefined, 'storage 段不得从 _config.json 混进应用配置')
   assert.equal(core.db(WORK).prepare('SELECT value_json FROM app_config WHERE key = ?').get('defaultNodeSize')?.value_json, '{"width":4}')
+  assert.equal(core.db(WORK).prepare('SELECT 1 FROM app_config WHERE key = ?').get('storage'), undefined)
 })
 
 await check('文档 CRUD + FTS + 双链全部在库内', async () => {
@@ -257,109 +252,6 @@ await check('备份 / 完整性 / 关闭', () => {
   const target = backupDatabase(WORK, { dir: path.join(ROOT, 'backups') })
   assert.ok(fs.existsSync(target))
   assert.equal(inspectDatabase(WORK).valid, true)
-  closeAllDatabases()
-})
-
-// ---- 旧目录迁移 golden ----
-await check('旧目录一次性迁移：图/文档/附件 key 往返一致', () => {
-  const LEGACY = path.join(ROOT, 'legacy')
-  const kb = path.join(LEGACY, 'kbs', '旧库')
-  fs.mkdirSync(path.join(kb, '_docs'), { recursive: true })
-  fs.writeFileSync(path.join(LEGACY, '_config.json'), JSON.stringify({ version: 1, roomZoomModes: { 旧库: 'far' } }), 'utf8')
-  const meta = {
-    children: { 'card-x': { name: 'X', x: 1, y: 2, templateId: 'tpl', groupId: 'g' } },
-    edges: [{ id: 'edge-1', source: 'card-x', target: 'card-y', relation: 'subordinate', weight: 'minor' }],
-    zoom: 1, pan: { x: 0, y: 0 }, grid: { width: 32, height: 32 },
-  }
-  fs.writeFileSync(path.join(kb, '_graph.json'), JSON.stringify(meta), 'utf8')
-  const docId = 'doc_' + 'a'.repeat(32)
-  fs.writeFileSync(path.join(kb, '_docs', `${docId}.tdoc.json`),
-    JSON.stringify({ schema: 'topomind.smart-document', version: 1, title: '旧文档', blocks: [] }), 'utf8')
-  fs.writeFileSync(path.join(kb, '_docs', 'tree.json'), JSON.stringify({
-    version: 2, documents: { [docId]: { id: docId, type: 'smart', title: '旧文档', path: `${docId}.tdoc.json`, parentId: null, sortOrder: 0, createdAt: 1, updatedAt: 1, version: 1 } },
-  }), 'utf8')
-  const stats = importLegacyWorkspace(LEGACY, { verify: true, keyFor: (scope, ref) => `${scope}/${ref}` })
-  assert.equal(stats.mismatches.length, 0)
-  assert.ok(stats.nodes >= 1 && stats.edges >= 1 && stats.documents >= 1)
-  const database = core.conn(LEGACY).db
-  assert.equal(database.prepare('SELECT scope FROM nodes WHERE node_id = ?').get('card-x').scope, '旧库/card-x')
-  assert.equal(database.prepare('SELECT value_json FROM app_config WHERE key = ?').get('roomZoomModes')?.value_json, '{"旧库":"far"}')
-  assert.ok(database.prepare('SELECT 1 FROM documents WHERE id = ?').get(docId))
-  void GRAPH_SHARD_COUNT
-  closeAllDatabases()
-})
-
-// ---- 升级引导 / 外部知识库导入 ----
-await check('旧档进入工作区自动迁移且幂等（isValidWorkDir → SQLite）', () => {
-  const AUTO = path.join(ROOT, 'auto')
-  const kb = path.join(AUTO, 'kbs', '自动库')
-  fs.mkdirSync(path.join(kb, '_docs'), { recursive: true })
-  fs.writeFileSync(path.join(AUTO, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
-  fs.writeFileSync(path.join(kb, '_graph.json'), JSON.stringify({
-    children: { 'card-z': { name: 'Z', x: 3, y: 4 } }, edges: [], zoom: 1, pan: { x: 0, y: 0 },
-  }), 'utf8')
-  const docId = 'doc_' + 'b'.repeat(32)
-  fs.writeFileSync(path.join(kb, '_docs', `${docId}.tdoc.json`),
-    JSON.stringify({ schema: 'topomind.smart-document', version: 1, blocks: [{ url: '_attach/pic.png' }] }), 'utf8')
-  fs.writeFileSync(path.join(kb, '_docs', 'tree.json'), JSON.stringify({
-    version: 2,
-    documents: { [docId]: { id: docId, type: 'smart', title: '自动迁移文档', path: `${docId}.tdoc.json`, parentId: null, sortOrder: 0, updatedAt: 1 } },
-  }), 'utf8')
-  assert.equal(fs.existsSync(path.join(AUTO, 'topomind.db')), false, '旧档夹具不应预先建库')
-  assert.equal(core.isValidWorkDir(AUTO).valid, true, 'isValidWorkDir 应触发自动迁移并放行')
-  const database = core.conn(AUTO).db
-  assert.ok(database.prepare("SELECT value FROM meta WHERE key = 'legacy_migrated_at'").get()?.value)
-  assert.equal(database.prepare('SELECT scope FROM nodes WHERE node_id = ?').get('card-z').scope, '自动库/card-z')
-  assert.equal(database.prepare('SELECT blob_key FROM attachment_refs WHERE ref = ?').get('_attach/pic.png').blob_key,
-    '自动库/_attach/pic.png', 'COS key 必须保持 path-v1 不变')
-  assert.equal(ensureLegacyWorkspaceMigrated(AUTO), null, '有迁移戳时不得重复迁移')
-  resetLegacyBootstrapCache()
-  assert.equal(ensureLegacyWorkspaceMigrated(AUTO), null, '清缓存后仍由迁移戳保证幂等')
-  assert.equal(database.prepare('SELECT COUNT(*) n FROM nodes').get().n, 1, '不得重复插入节点')
-  closeAllDatabases()
-})
-
-await check('节点目录 _docs 无 _graph.json / 物理 _attach 也完整迁移', () => {
-  const NODEONLY = path.join(ROOT, 'node-docs')
-  const kb = path.join(NODEONLY, 'kbs', '节点库')
-  const docs = path.join(kb, 'plain-a', '_docs')
-  const attach = path.join(kb, 'plain-a', '_attach')
-  fs.mkdirSync(docs, { recursive: true })
-  fs.mkdirSync(attach, { recursive: true })
-  fs.writeFileSync(path.join(NODEONLY, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
-  fs.writeFileSync(path.join(kb, '_graph.json'), JSON.stringify({ children: {}, edges: [] }), 'utf8')
-  fs.writeFileSync(path.join(attach, 'pic.svg'), '<svg/>', 'utf8')
-  const docId = 'doc_' + 'c'.repeat(32)
-  fs.writeFileSync(path.join(docs, `${docId}.tdoc.json`),
-    JSON.stringify({ schema: 'topomind.smart-document', version: 1, blocks: [{ props: { url: '_attach/pic.svg' } }] }), 'utf8')
-  fs.writeFileSync(path.join(docs, 'tree.json'), JSON.stringify({
-    version: 2, documents: { [docId]: { id: docId, type: 'smart', title: '节点文档', path: `${docId}.tdoc.json`, parentId: null, sortOrder: 0, updatedAt: 1 } },
-  }), 'utf8')
-  const stats = importLegacyWorkspace(NODEONLY, { verify: true, keyFor: (scope, ref) => storageKeyFromAttachmentRef(scope, ref) })
-  assert.equal(stats.mismatches.length, 0)
-  const database = core.conn(NODEONLY).db
-  assert.equal(database.prepare('SELECT scope FROM documents WHERE id = ?').get(docId).scope, '节点库/plain-a')
-  assert.equal(database.prepare('SELECT blob_key FROM attachment_refs WHERE ref = ?').get('_attach/pic.svg').blob_key,
-    '节点库/plain-a/_attach/pic.svg')
-  assert.ok(stats.attachments >= 1, '物理附件目录必须登记引用')
-  closeAllDatabases()
-})
-
-await check('导入外部旧 KB 走 SQLite 且不盖本库迁移戳', () => {
-  const SRC = path.join(ROOT, 'external-kb')
-  fs.mkdirSync(SRC, { recursive: true })
-  fs.writeFileSync(path.join(SRC, '_graph.json'), JSON.stringify({
-    children: { 'card-e': { name: 'E', x: 5, y: 6 } }, edges: [],
-  }), 'utf8')
-  const target = path.join(ROOT, 'import-target')
-  core.createWorkDir(target)
-  const dest = importLegacyKB(target, SRC, core)
-  const database = core.conn(target).db
-  assert.equal(dest, 'external-kb')
-  assert.ok(database.prepare('SELECT 1 FROM kbs WHERE id = ?').get(dest))
-  assert.equal(database.prepare('SELECT scope FROM nodes WHERE node_id = ?').get('card-e').scope, `${dest}/card-e`)
-  assert.equal(database.prepare("SELECT 1 FROM meta WHERE key = 'legacy_migrated_at'").get(), undefined,
-    '导入外部 KB 不等于本工作区旧档迁移完成')
   closeAllDatabases()
 })
 

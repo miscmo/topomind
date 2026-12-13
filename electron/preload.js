@@ -18,7 +18,7 @@ const ALLOWED_CHANNELS = new Set([
   'db:listUnifiedTreeLevel', 'db:searchUnifiedDocuments', 'db:resolveUnifiedDocumentPath',
   'db:writeAttachmentBase64', 'db:downloadAttachment', 'db:readAttachmentDataUrl', 'db:listAttachments', 'db:importAttachment', 'db:deleteAttachment', 'db:listTrashAttachments', 'db:restoreTrashAttachment', 'db:clearTrashAttachments', 'db:openAttachment', 'db:showAttachmentInFolder', 'db:getAttachmentAbsoluteUrl',
   'db:readAppConfig', 'db:writeAppConfig', 'db:patchAppConfig', 'db:readLearningStatsData', 'db:readAllLearningStatsData', 'db:writeLearningStatsData', 'db:readLearningStatsSummary',
-  'db:isValidWorkDir', 'db:selectDirectory', 'db:createWorkDir', 'db:importKB',
+  'db:isValidWorkDir', 'db:selectDirectory', 'db:createWorkDir',
   // app
   'app:openExternal',
   'app:navigateHome',

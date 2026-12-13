@@ -329,11 +329,6 @@ export function createStore(backend: StorageBackend) {
       if (!kbPath) return false
       return layoutSaveCoordinator.hasPending(kbPath)
     },
-    async importKB(sourcePath: string) {
-      try {
-        return await backend.importKB(sourcePath)
-      } catch (e) { logger.catch('Store.importKB', `导入知识库失败: ${sourcePath}`, e); throw e }
-    },
     async countChildren(cardPath: string) {
       try {
         return (await backend.listCards(cardPath)).length

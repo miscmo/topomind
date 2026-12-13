@@ -53,7 +53,6 @@ const configs = {
     driver: 'local',
     common: { keyPrefix: '', maxFileBytes: 20 * 1024 * 1024, accessUrlTtlSeconds: 3600 },
     private: { local: { rootDir: workDir } },
-    legacy: { enabled: true, driver: 'local', probe: true },
   },
   cos: {
     driver: 'cos',
@@ -61,7 +60,6 @@ const configs = {
     private: {
       cos: { bucket: 'demo-1250000000', region: 'ap-guangzhou', secretId: 'demo', secretKey: 'demo', cosClient: fakeCosClient },
     },
-    legacy: { enabled: false },
   },
   // 同一个 cos 驱动，只是关掉公共的本地回源缓存：地址变成签名 URL，业务代码仍不变。
   'cos-signed': {
@@ -73,13 +71,11 @@ const configs = {
     private: {
       cos: { bucket: 'demo-1250000000', region: 'ap-guangzhou', secretId: 'demo', secretKey: 'demo', cosClient: fakeCosClient },
     },
-    legacy: { enabled: false },
   },
   memory: {
     driver: 'memory',
     common: { keyPrefix: '', maxFileBytes: 20 * 1024 * 1024, accessUrlTtlSeconds: 3600 },
     private: {},
-    legacy: { enabled: false },
   },
 };
 

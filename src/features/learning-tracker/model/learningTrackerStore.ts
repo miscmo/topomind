@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { DB } from '../../../core/db-backend'
 import { useWorkspaceStore } from '../../../stores/workspaceStore'
 import {
-  deriveSummaryFromDailyRecords,
+  deriveSummaryFromDurationByDate,
   type DailyRecord,
   type LearningSession,
 } from '../../../shared/utils/learningAnalytics'
@@ -46,6 +46,12 @@ interface LearningTrackerState {
 }
 
 const IDLE_THRESHOLD = 180 // 3 minutes
+
+/**
+ * 摘要派生只依赖「日期 → 当日时长」的轻量索引（主进程 json_extract 一次 SQL 产出）。
+ * 1000 天足够覆盖现有历史且不超过千行数字，避免把 5.7MB 明细跨 IPC 传回渲染层。
+ */
+const LEARNING_SUMMARY_LOOKBACK_DAYS = 1000
 
 const getTodayDateStr = () => {
   const d = new Date()
@@ -130,6 +136,35 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
 
   const resolveRootDir = (rootDirOverride?: string | null) => rootDirOverride ?? useWorkspaceStore.getState().currentWorkDir
 
+  /** 轻量摘要：只走「近 N 天时长索引」，绝不读回全量 sessions 明细。 */
+  const readDerivedSummary = async (rootDir: string) => {
+    const durationByDate = await DB.readLearningStatsSummary(rootDir, LEARNING_SUMMARY_LOOKBACK_DAYS)
+    return deriveSummaryFromDurationByDate(durationByDate)
+  }
+
+  const sameSummary = (a: LearningStatsMeta['summary'], b: LearningStatsMeta['summary']) =>
+    a.totalDuration === b.totalDuration && a.currentStreak === b.currentStreak
+    && a.longestStreak === b.longestStreak && a.lastActiveDate === b.lastActiveDate
+
+  /**
+   * 后台校正：meta 里的 summary 是持久化的统计结果，正常启动直接用它即可；
+   * 只有它与时长索引不一致（旧库缺 summary / 外部导入数据）时才重算并写回。
+   * 全程在首屏之后、只传千行数字，不阻塞用户界面。
+   */
+  const correctSummaryInBackground = async (rootDir: string, meta: LearningStatsMeta) => {
+    try {
+      const derived = await readDerivedSummary(rootDir)
+      if (sameSummary(meta.summary, derived)) return
+      const nextMeta = { ...meta, summary: derived }
+      await DB.writeLearningStatsData(rootDir, null, nextMeta)
+      if (useWorkspaceStore.getState().currentWorkDir === rootDir) {
+        set((current) => current.meta ? { meta: nextMeta } : {})
+      }
+    } catch (err) {
+      console.error('Failed to correct learning stats summary', err)
+    }
+  }
+
   const normalizeMeta = (meta: LearningStatsMeta | null | undefined): LearningStatsMeta => ({
     version: "1.0",
     settings: {
@@ -190,9 +225,9 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
         await DB.writeLearningStatsData(rootDir, dateStr, dayData)
       }
 
-      const allDailyRecords = await DB.readAllLearningStatsData(rootDir) as Record<string, DailyRecord>
-      const derivedSummary = deriveSummaryFromDailyRecords(allDailyRecords)
-      nextMeta.summary = derivedSummary
+      // 增量落盘：summary 只由时长索引派生（主进程一次 SQL），
+      // 不再每 60s 全量读回 5.7MB 明细做重算。
+      nextMeta.summary = await readDerivedSummary(rootDir)
 
       await DB.writeLearningStatsData(rootDir, null, nextMeta)
 
@@ -246,20 +281,14 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
       if (!rootDir) return
 
       try {
-        const rawMeta = normalizeMeta(await DB.readLearningStatsData(rootDir) as LearningStatsMeta)
-        const allDailyRecords = await DB.readAllLearningStatsData(rootDir) as Record<string, DailyRecord>
-        const meta = {
-          ...rawMeta,
-          summary: deriveSummaryFromDailyRecords(allDailyRecords)
-        }
-
+        // 首屏只等两次轻量读：meta（统计结果已持久化）与今日记录。
+        // 今日学习时长可以直接上屏；历史趋势 / 连续天数由插件按需读近 N 天索引。
+        const meta = normalizeMeta(await DB.readLearningStatsData(rootDir) as LearningStatsMeta)
         const todayStr = getTodayDateStr()
         let todayData = await DB.readLearningStatsData(rootDir, todayStr) as DailyRecord
         if (!todayData || !todayData.date) {
           todayData = { date: todayStr, totalDuration: 0, sessions: [] }
         }
-
-        await DB.writeLearningStatsData(rootDir, null, meta)
 
         set({
           isActive: false,
@@ -278,6 +307,8 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
           void get().flush()
         }), 60000)
 
+        // 统计结果的后台校正（含旧库缺 summary 的兼容），不参与首屏就绪。
+        void correctSummaryInBackground(rootDir, meta)
       } catch (err) {
         console.error("Failed to init learning tracker", err)
       }

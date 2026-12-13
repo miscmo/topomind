@@ -17,6 +17,8 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createStorageFacade } from '../electron/services/storage/storage-facade.js'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_SETTINGS_CDP_PORT || 9254)
@@ -51,7 +53,6 @@ const storage = await createStorageFacade({
     driver: 'cos',
     common: { keyPrefix: PREFIX, cache: { enabled: false } },
     private: { cos: { bucket, region, secretId, secretKey } },
-    legacy: { enabled: false },
   },
   workDir: os.tmpdir(),
 })
@@ -74,6 +75,9 @@ function setupWorkDir() {
     children: { 'node-a': { name: '节点', kind: 'knowledge', x: 160, y: 160, width: 120, height: 72 } },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {

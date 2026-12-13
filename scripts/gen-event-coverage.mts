@@ -66,6 +66,8 @@ const RESERVED: Record<string, string> = {
   'attachment.upload': '2026-12-07 右侧「附件列表」面板整体下线，唯一产生点 `AttachmentsTab` 已删除；编辑器内拖入 / 粘贴图片走文档写入链路，不再单独上报该意图事件。事件 id 保留仅为归一化历史日志',
   'attachment.delete': '2026-12-07 右侧「附件列表」面板整体下线，删除入口随之移除；云端附件目前不再提供 UI 删除。事件 id 保留仅为归一化历史日志',
   'attachment.open': '2026-12-07 右侧「附件列表」面板整体下线，「用系统程序打开 / 在文件夹中显示」入口随之移除（COS 驱动下本就返回 UNSUPPORTED）。事件 id 保留仅为归一化历史日志',
+  'kb.import': '2026-12-13 导入旧格式 KB 目录功能整体下线（`db:importKB` / `useHomeImportKB` / `ImportKBDialog` 已删除），不再有用户导入意图落盘。事件 id 保留仅为归一化历史日志',
+  'kb.import_dialog': '2026-12-13 首页「导入」按钮与弹窗随导入旧格式 KB 功能一并下线，不再产生打开弹窗的过程痕迹。事件 id 保留仅为归一化历史日志',
 }
 
 function needlesFor(id: string, owner: string): string[] {

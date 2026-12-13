@@ -79,7 +79,6 @@ const baseConfig = (driver, privateConfig, extra = {}) => ({
   driver,
   common: { keyPrefix: '', maxFileBytes: 1024, accessUrlTtlSeconds: 600 },
   private: privateConfig,
-  legacy: { enabled: false },
   ...extra,
 });
 
@@ -184,7 +183,6 @@ async function main() {
       driver: 'cos',
       common: { keyPrefix: 'topomind', cache: { enabled: false } },
       private: { cos: { bucket: 'b-1250000000', region: 'ap-beijing', secretId: 'i', secretKey: 'k' } },
-      legacy: { enabled: false },
     };
     const facade = await createStorageFacade({ config, adapterExtras: { cosClient: fakeCosClient() } });
     const url = await facade.callExtension('objectUrl', 'getCanonicalUrl', '计算机/card-1/_attach/图 1.png');
@@ -204,9 +202,9 @@ async function main() {
   });
 
   // 要求 4：配置驱动
-  await check('配置区分公共/私有且默认值兼容旧档', () => {
+  await check('配置区分公共/私有且无历史旁路段', () => {
     assert.equal(storageConfigFromAppConfig({}).driver, 'local');
-    assert.equal(storageConfigFromAppConfig({}).legacy.enabled, true);
+    assert.equal('legacy' in storageConfigFromAppConfig({}), false);
     const config = resolveStorageConfig(baseConfig('cos', cosPrivate(fakeCosClient())));
     assert.equal(config.driver, 'cos');
     assert.equal(config.common.maxFileBytes, 1024);
@@ -318,24 +316,18 @@ async function main() {
     assert.equal(leftovers.length, 0);
   });
 
-  // 要求 7：存量平滑兼容
-  await check('历史文件走原地址，新文件写当前驱动', async () => {
-    const legacyKey = '计算机/_attach/old.png';
+  // 要求 7：单驱动路由，历史旁路已下线
+  await check('所有 key 只走当前驱动，本地遗留文件不再被路由命中', async () => {
     const newKey = '计算机/_attach/new.png';
     nodeFs.mkdirSync(nodePath.join(tmp, '计算机/_attach'), { recursive: true });
-    nodeFs.writeFileSync(nodePath.join(tmp, legacyKey), 'legacy');
+    nodeFs.writeFileSync(nodePath.join(tmp, '计算机/_attach/old.png'), 'local-only');
     const client = fakeCosClient();
-    const config = baseConfig('cos', cosPrivate(client), {
-      legacy: { enabled: true, driver: 'local', probe: true },
-    });
+    const config = baseConfig('cos', cosPrivate(client));
     config.private.local = { rootDir: tmp };
     const facade = await createStorageFacade({ config, workDir: tmp });
-    assert.equal((await facade.describeKey(legacyKey)).driver, 'local');
-    assert.match(await facade.getAccessUrl(legacyKey), /^local-file:\/\//);
-    assert.equal((await facade.download(legacyKey)).toString(), 'legacy');
+    assert.equal((await facade.describeKey('计算机/_attach/old.png')).driver, 'cos');
     await facade.upload(newKey, Buffer.from('fresh'));
     assert.equal((await facade.describeKey(newKey)).driver, 'cos');
-    assert.match(await facade.getAccessUrl(newKey), /^local-file:\/\//);
     assert.equal(client.data.size, 1);
     await facade.dispose();
   });
@@ -374,24 +366,6 @@ async function main() {
     assert.equal(again, '_attach/a-1.png');
     await service.deleteAttachment(tmp, card, ref);
     assert.equal(await facade.exists('接入测试/_attach/a.png'), false);
-    await facade.dispose();
-  });
-  await check('附件服务在 cos + legacy 下读写分流', async () => {
-    const card = '分流测试';
-    nodeFs.mkdirSync(nodePath.join(tmp, card, '_attach'), { recursive: true });
-    nodeFs.writeFileSync(nodePath.join(tmp, card, '_attach/old.png'), 'legacy-bytes');
-    const client = fakeCosClient();
-    const config = baseConfig('cos', cosPrivate(client), {
-      legacy: { enabled: true, driver: 'local', probe: true },
-    });
-    config.private.local = { rootDir: tmp };
-    const facade = await createStorageFacade({ config, workDir: tmp });
-    const service = makeAttachmentService(async () => facade);
-    assert.match(await service.readAttachmentDataUrl(tmp, card, '_attach/old.png'), /^data:image\/png;base64,/);
-    const fresh = await service.writeAttachmentBase64(tmp, card, 'new.png', 'image/png', Buffer.from('fresh').toString('base64'));
-    assert.equal(fresh, '_attach/new.png');
-    assert.ok(client.data.has(`${card}/_attach/new.png`));
-    assert.equal((await service.listAttachments(tmp, card)).length, 2);
     await facade.dispose();
   });
   await check('COS 临时密钥：stsUrl 驱动真实 SDK 完成读写', async () => {

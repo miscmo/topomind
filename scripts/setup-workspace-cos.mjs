@@ -91,7 +91,7 @@ try {
     driver: 'cos', bucket, region,
     keyPrefix: String(section.common?.keyPrefix || ''),
     cacheEnabled: section.common?.cache?.enabled !== false,
-    legacyEnabled: false, credentialMode: 'device',
+    credentialMode: 'device',
     secretId, secretKey, passphrase: '',
   });
   if (!saved.ready || !saved.credentials?.hasCredentials || saved.driver !== 'cos') {

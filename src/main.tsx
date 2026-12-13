@@ -4,6 +4,8 @@
 // 必须最先执行：给 BlockNote 默认块规格注入 lastModified 属性。
 // @blocknote/react 在自身模块加载时就把 defaultBlockSpecs 的 propSchema 捕获进渲染闭包，
 // 若注入晚于它，core 会写入 lastModified 而渲染层不认识 → 渲染崩溃。
+// 曾尝试移到 SmartDocumentEditor 的 lazy 入口以摘掉首屏 1.11MB editor preload：
+// 生产构建里 editor chunk 是静态依赖，必然先于 lazy 本模块体求值，顺序无法保证，故保留在此。
 import './features/documents/SmartDocumentEditor/patchBlockSpecs'
 // Excalidraw 在**子组件渲染时**就构造 FontFace 并固化 URL 列表（自托管 + esm.sh fallback）。
 // 放在容器组件的 useEffect 会晚于子 effect，导致动态字体全部回落 CDN、离线缺字。

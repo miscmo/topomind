@@ -248,7 +248,6 @@ export interface DB {
   isValidWorkDir: (dirPath: string) => Promise<DBResult>
   selectDirectory: () => Promise<DBResult>
   createWorkDir: (dirPath: string) => Promise<DBResult>
-  importKB: (rootDir: string, sourcePath: string) => Promise<string>
   listAllTrashItems: (rootDir: string) => Promise<DBTrashItem[]>
   restoreGlobalTrashItem: (rootDir: string, category: string, trashName: string) => Promise<unknown>
   clearAllTrashItems: (rootDir: string) => Promise<void>
@@ -368,7 +367,6 @@ const DBImpl: DB = {
   isValidWorkDir: (dirPath) => _call('db:isValidWorkDir', dirPath) as Promise<DBResult>,
   selectDirectory: () => _call('db:selectDirectory') as Promise<DBResult>,
   createWorkDir: (dirPath) => _call('db:createWorkDir', dirPath) as Promise<DBResult>,
-  importKB: (rootDir, sourcePath) => _call('db:importKB', rootDir, sourcePath) as Promise<string>,
   listAllTrashItems: (rootDir) => _call('db:listAllTrashItems', rootDir) as Promise<DBTrashItem[]>,
   restoreGlobalTrashItem: (rootDir, category, trashName) => _call('db:restoreGlobalTrashItem', rootDir, category, trashName),
   clearAllTrashItems: (rootDir) => _call('db:clearAllTrashItems', rootDir) as Promise<void>,

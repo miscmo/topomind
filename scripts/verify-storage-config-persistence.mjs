@@ -43,7 +43,6 @@ function freshStorage() {
     driver: 'cos',
     common: { keyPrefix: 'topomind', cache: { enabled: true } },
     private: { cos: { bucket: 'topomind-1253409625', region: 'ap-beijing' } },
-    legacy: { enabled: false },
   };
 }
 function setup() {

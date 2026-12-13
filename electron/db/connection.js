@@ -17,6 +17,22 @@ export const dbFilePath = (workDir) => nodePath.join(workDir, DB_FILE_NAME)
 
 const active = new Map()
 
+/**
+ * full integrity_check 是整库同步扫描（81MB 库实测约 300ms），而
+ * requireValidWorkDir 会被每一个 db:* IPC 调用。进程内按「库文件 stat + 短 TTL」
+ * 缓存探测结果：同一份未被改动的库在 TTL 内只做一次全库校验，避免主进程事件循环
+ * 被反复占满、把所有 IPC 与自定义协议响应一起饿死。
+ * - stat 变化（size / mtime / ctime）立即失效，外部替换或 schema 变更不会被掩盖；
+ * - WAL 写入不必然改主库文件 mtime，因此用 TTL 兜底，最多 60s 重校验一次；
+ * - 只缓存有效结果，异常/损坏的库每次都重新探测，绝不把 valid:true 长期钉死。
+ */
+const INSPECT_CACHE_TTL_MS = 60_000
+const inspectCache = new Map()
+
+export function resetInspectDatabaseCache() {
+  inspectCache.clear()
+}
+
 export function requireWorkDir(workDir) {
   if (typeof workDir !== 'string' || !workDir.trim()) throw new Error('工作目录路径无效')
   const resolved = nodePath.resolve(workDir)
@@ -74,15 +90,29 @@ export function openDatabase(workDir, options = {}) {
 export function inspectDatabase(workDir) {
   const root = requireWorkDir(workDir)
   const file = dbFilePath(root)
-  if (!nodeFs.existsSync(file)) return { exists: false, version: 0, valid: false }
+  let stat
+  try { stat = nodeFs.statSync(file) } catch {
+    inspectCache.delete(root)
+    return { exists: false, version: 0, valid: false }
+  }
+  const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+  const cached = inspectCache.get(root)
+  if (cached && cached.stamp === stamp && cached.result.valid
+    && Date.now() - cached.at < INSPECT_CACHE_TTL_MS) {
+    return { ...cached.result }
+  }
   let database = null
   try {
     database = new DatabaseSync(file, { open: true, readOnly: true })
     const row = database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
     const version = Number(row?.value ?? 0)
     const check = database.prepare('PRAGMA integrity_check').get()
-    return { exists: true, version, valid: check?.integrity_check === 'ok' && version === SCHEMA_VERSION }
+    const result = { exists: true, version, valid: check?.integrity_check === 'ok' && version === SCHEMA_VERSION }
+    if (result.valid) inspectCache.set(root, { stamp, at: Date.now(), result })
+    else inspectCache.delete(root)
+    return result
   } catch (error) {
+    inspectCache.delete(root)
     return { exists: true, version: 0, valid: false, error: error?.message }
   } finally {
     try { database?.close() } catch { /* 忽略 */ }

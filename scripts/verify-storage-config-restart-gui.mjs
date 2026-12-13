@@ -14,6 +14,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createRepository } from '../electron/db/repository.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_CONFIG_RESTART_CDP_PORT || 9265)
@@ -39,13 +41,18 @@ function config() {
 function setupWorkDir() {
   if (!ROOT.includes('tm-gui-storage-config-restart')) throw new Error('拒绝重建非测试目录: ' + ROOT)
   if (fs.existsSync(ROOT)) fs.rmSync(ROOT, { recursive: true, force: true })
-  fs.mkdirSync(path.join(WORKDIR, 'kbs', KB_NAME), { recursive: true })
+  fs.mkdirSync(WORKDIR, { recursive: true })
   fs.mkdirSync(path.join(WORKDIR, 'logs'), { recursive: true })
   fs.writeFileSync(CONFIG_FILE, JSON.stringify({ version: 1 }, null, 2), 'utf8')
-  fs.writeFileSync(path.join(WORKDIR, 'kbs', KB_NAME, '_graph.json'), JSON.stringify({
+  // 旧档自动迁移已下线：夹具直接按 SQLite 唯一真源建库，不再造 kbs/ 目录树。
+  const core = createRepository({ getStorage: () => null, shell: {}, showDialog: async () => [] })
+  core.createWorkDir(WORKDIR)
+  core.createKbsDir(WORKDIR, KB_NAME)
+  core.setGraphMeta(WORKDIR, KB_NAME, {
     children: { 'node-a': { name: '节点', kind: 'knowledge', x: 160, y: 160, width: 120, height: 72 } },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
-  }, null, 2), 'utf8')
+  })
+  closeAllDatabases()
 }
 
 async function reachable() {

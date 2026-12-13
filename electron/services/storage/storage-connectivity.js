@@ -37,7 +37,6 @@ export async function testCosConnection(options = {}) {
     driver: 'cos',
     common: { keyPrefix, cache: { enabled: false } },
     private: { cos: { bucket, region, ...credentials } },
-    legacy: { enabled: false },
   };
   const probeKey = `__connectivity__/${Date.now()}-${Math.random().toString(36).slice(2)}.txt`;
   const body = Buffer.from('topomind-storage-connectivity-probe');

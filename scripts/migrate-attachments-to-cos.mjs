@@ -129,7 +129,6 @@ const storage = await createStorageFacade({
     driver: 'cos',
     common: { ...common, cache: { ...(common.cache || {}), enabled: false } },
     private: { cos: { ...cosPrivate, bucket, region, secretId, secretKey } },
-    legacy: { enabled: false },
   },
   workDir: WORK_DIR,
 });

@@ -17,6 +17,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createRepository } from '../electron/db/repository.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_CDP_PORT || 9271)
@@ -25,8 +27,6 @@ const ROOT = path.join(os.tmpdir(), 'tm-diag-context-menu')
 const WORKDIR = path.join(ROOT, 'workdir')
 const PROFILE = path.join(ROOT, 'profile')
 const KB_NAME = '延迟诊断库'
-const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
-const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
 const NODE_ID = 'probe-node'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -34,10 +34,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function setupWorkDir() {
   if (!ROOT.includes('tm-diag-context-menu')) throw new Error('拒绝重建非测试目录: ' + ROOT)
   if (fs.existsSync(ROOT)) fs.rmSync(ROOT, { recursive: true, force: true })
-  fs.mkdirSync(path.join(WORKDIR, 'kbs'), { recursive: true })
+  fs.mkdirSync(WORKDIR, { recursive: true })
   fs.mkdirSync(path.join(WORKDIR, 'logs'), { recursive: true })
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
-  fs.mkdirSync(KB_DIR, { recursive: true })
   const nodeCount = Math.max(1, Number(process.env.TM_DIAG_NODES || 1))
   const children = { [NODE_ID]: { name: '探针节点', kind: 'knowledge', x: 600, y: 300, width: 120, height: 72 } }
   for (let i = 1; i < nodeCount; i += 1) {
@@ -47,10 +46,13 @@ function setupWorkDir() {
       width: 120, height: 72,
     }
   }
-  fs.writeFileSync(GRAPH_FILE, JSON.stringify({
-    children,
-    edges: [], zoom: 1, pan: { x: 0, y: 0 },
-  }, null, 2), 'utf8')
+  // 直接按 SQLite 唯一真源装配测试知识库：旧档自动迁移已下线，
+  // 夹具不再造 kbs/ 目录树与 _graph.json，也不再依赖进入工作区时的迁移钩子。
+  const core = createRepository({ getStorage: () => null, shell: {}, showDialog: async () => [] })
+  core.createWorkDir(WORKDIR)
+  core.createKbsDir(WORKDIR, KB_NAME)
+  core.setGraphMeta(WORKDIR, KB_NAME, { children, edges: [], zoom: 1, pan: { x: 0, y: 0 } })
+  closeAllDatabases()
 }
 
 async function cdpReachable() {

@@ -328,10 +328,6 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
       await DB.renameKB(requireRootDir(), kbPath, newName)
     },
 
-    importKB: async (sourcePath: string): Promise<string> => {
-      return DB.importKB(requireRootDir(), sourcePath)
-    },
-
     listCards: async (parentCardPath: string): Promise<CardInfo[]> => {
       const children = await DB.readCardChildren(requireRootDir(), parentCardPath)
       return Object.entries(children)

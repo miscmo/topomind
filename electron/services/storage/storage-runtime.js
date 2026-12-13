@@ -76,7 +76,7 @@ function configSignature(config, fingerprint) {
 /** 获取当前工作目录的存储门面；同一工作区 + 同一配置 + 同一凭证复用实例。 */
 export async function getStorageFacade(workDir, options = {}) {
   const root = nodePath.resolve(String(workDir || '').trim() || process.cwd());
-  // 生产装配点强制云驱动并关闭 legacy；测试可显式传 requiredDriver:null 保留可插拔语义。
+  // 生产装配点强制云驱动；测试可显式传 requiredDriver:null 保留可插拔语义。
   const requiredDriver = options.requiredDriver === undefined ? REQUIRED_STORAGE_DRIVER : options.requiredDriver;
   const providerState = credentialProvider ? credentialProvider(root) : null;
   // 先定驱动再注入凭证：否则老配置 driver=local 会让凭证注入被跳过。

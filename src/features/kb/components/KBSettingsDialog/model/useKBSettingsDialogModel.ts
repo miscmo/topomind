@@ -223,8 +223,9 @@ export function useKBSettingsDialogModel({ visible, kb, onClose, refreshKBList }
 
         const ref = await storage.writeAttachmentBase64('__ROOT__', fileName, file.type, base64)
         
-        const dataUrl = await storage.readAttachmentDataUrl('__ROOT__', ref)
-        setCoverUrl(dataUrl)
+        // 上传后的预览同样走稳定地址，别把刚写上去的封面再以 base64 拉回渲染层。
+        const coverUrl = await storage.getAttachmentAbsoluteUrl('__ROOT__', ref)
+        setCoverUrl(coverUrl ?? '')
         setCoverRef(ref)
         
         setLoading(false)

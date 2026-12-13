@@ -2,13 +2,11 @@
  * 首页：知识库列表
  */
 import { useState } from 'react'
-import { Plus, Download, Book, Trash2 } from 'lucide-react'
+import { Plus, Book, Trash2 } from 'lucide-react'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useHomeKnowledgeBases, type KBItem } from './model/useHomeKnowledgeBases'
 import { useHomeCreateKB } from './model/useHomeCreateKB'
-import { useHomeImportKB } from './model/useHomeImportKB'
 import { CreateKBDialog } from './components/CreateKBDialog'
-import { ImportKBDialog } from './components/ImportKBDialog'
 import { KBSettingsDialog } from './components/KBSettingsDialog'
 import { KnowledgeBaseGrid } from './components/KnowledgeBaseGrid'
 import { TrashDialog } from './components/TrashDialog'
@@ -40,18 +38,6 @@ export default function HomePage() {
     closeCreateSheet,
     handleCreateKB,
   } = useHomeCreateKB({ refreshKBList })
-  const {
-    showImportSheet,
-    importDir,
-    importLoading,
-    selectingImportDir,
-    importError,
-    openImportSheet,
-    closeImportSheet,
-    handleSelectImportDir,
-    handleImportKB,
-  } = useHomeImportKB({ refreshKBList })
-
   const [settingsKB, setSettingsKB] = useState<KBItem | null>(null)
   const [showTrashDialog, setShowTrashDialog] = useState(false)
 
@@ -82,13 +68,6 @@ export default function HomePage() {
                 回收站
               </button>
               <button
-                onClick={openImportSheet}
-                className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-md border border-input bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground  disabled:pointer-events-none disabled:opacity-50"
-              >
-                <Download className="mr-2 h-4 w-4" />
-                导入
-              </button>
-              <button
                 onClick={openCreateSheet}
                 className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90  disabled:pointer-events-none disabled:opacity-50"
               >
@@ -110,7 +89,7 @@ export default function HomePage() {
                 size="lg"
                 icon={<Book className="h-10 w-10" strokeWidth={1.5} />}
                 title="暂无知识库"
-                description="您还没有创建任何知识库。创建一个新的知识库或导入现有内容，开始构建您的知识网络。"
+                description="您还没有创建任何知识库。创建一个新的知识库，开始构建您的知识网络。"
                 action={
                   <>
                     <button
@@ -119,13 +98,6 @@ export default function HomePage() {
                     >
                       <Plus className="mr-2 h-4 w-4" />
                       新建知识库
-                    </button>
-                    <button
-                      onClick={openImportSheet}
-                      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-[var(--color-bg-muted)]"
-                    >
-                      <Download className="mr-2 h-4 w-4" />
-                      导入知识库
                     </button>
                   </>
                 }
@@ -151,17 +123,6 @@ export default function HomePage() {
         onErrorClear={() => setCreateError('')}
         onClose={closeCreateSheet}
         onSubmit={handleCreateKB}
-      />
-
-      <ImportKBDialog
-        visible={showImportSheet}
-        dir={importDir}
-        loading={importLoading}
-        selectingDir={selectingImportDir}
-        error={importError}
-        onClose={closeImportSheet}
-        onSelectDir={handleSelectImportDir}
-        onSubmit={handleImportKB}
       />
 
       <KBSettingsDialog

@@ -21,6 +21,7 @@ import { createStorageCredentialStore } from './services/storage/storage-credent
 import { REQUIRED_STORAGE_DRIVER, resolveStorageConfig } from './services/storage/storage-config.js';
 import { testCosConnection } from './services/storage/storage-connectivity.js';
 import { storageKeyFromAttachmentRef } from './services/storage/storage-key.js';
+import { readAppConfigFile, patchAppConfigFile } from './services/workspace-config-io.js';
 import { dialogService } from './dialog-service.js';
 import LogService from './log-service.js';
 import { mainLog, mainLifecycle } from './main-log.js';
@@ -206,7 +207,10 @@ function requireActiveWorkDir(rootDir) {
   var requested = requireValidWorkDir(rootDir);
   var active = LogService.getCurrentWorkDir();
   if (!active) throw new Error('尚未进入工作目录');
-  var activeRoot = requireValidWorkDir(active);
+  // 当前会话目录在 app:enterWorkDir / currentAiWorkDir 时已做过完整校验，且它不是
+  // 渲染层传入的用户输入；这里只需规范化后比对路径，不再重复一次全库 integrity_check。
+  // 配合 connection.js 的探测缓存，单次启动每个 db:* 通道不再反复整库扫描。
+  var activeRoot = nodePath.resolve(active);
   if (normalizedPathForCompare(requested) !== normalizedPathForCompare(activeRoot)) {
     throw new Error('工作目录与当前会话不一致');
   }
@@ -665,12 +669,6 @@ function registerIPC() {
     }
     return result;
   });
-  ipcMain.handle('db:importKB', function(e, rootDir, sourcePath) {
-    var result = dbService.importKB(requireActiveWorkDir(rootDir), sourcePath);
-    mainLog.info('kb', '知识库导入成功', { sourcePath, importedPath: result }, 'kb.import');
-    return result;
-  });
-
   ipcMain.handle('db:listAllTrashItems', function(e, rootDir) { return dbService.listAllTrashItems(requireActiveWorkDir(rootDir)); });
   ipcMain.handle('db:restoreGlobalTrashItem', function(e, rootDir, category, trashName) { return dbService.restoreGlobalTrashItem(requireActiveWorkDir(rootDir), category, trashName); });
   ipcMain.handle('db:clearAllTrashItems', function(e, rootDir) { return dbService.clearAllTrashItems(requireActiveWorkDir(rootDir)); });
@@ -897,19 +895,19 @@ function registerIPC() {
     try { return currentAiWorkDir(); } catch { return null; }
   }
 
+  // storage / windowState 是主进程独占段，真源是 _config.json，绝不经过 app_config 表。
   function readStorageSection() {
     const workDir = storageWorkDir();
     if (!workDir) return {};
-    const config = dbService.readAppConfig(workDir) || {};
-    const section = config.storage;
+    const section = readAppConfigFile(workDir).storage;
     return section && typeof section === 'object' && !Array.isArray(section) ? section : {};
   }
 
   function writeStorageSection(section) {
     const workDir = storageWorkDir();
     if (!workDir) throw new Error('请先进入工作目录');
-    const config = dbService.readAppConfig(workDir) || {};
-    dbService.writeAppConfig(workDir, { ...config, storage: section });
+    // 按字段合并写入：只覆盖 storage 段，windowState 与未知扩展原样保留。
+    patchAppConfigFile(workDir, { storage: section });
   }
 
   function envReference(value) {
@@ -932,7 +930,6 @@ function registerIPC() {
       region: String(cos.region || '').trim(),
       keyPrefix: String(common.keyPrefix || '').trim(),
       cacheEnabled: common.cache?.enabled !== false,
-      legacyEnabled: false,
       stsUrl: String(cos.stsUrl || '').trim(),
       credentials,
       // 环境变量引用是兼容老配置的兜底，不回显值。
@@ -954,7 +951,6 @@ function registerIPC() {
     const common = { ...(section.common && typeof section.common === 'object' ? section.common : {}) };
     const privateConfig = { ...(section.private && typeof section.private === 'object' ? section.private : {}) };
     const cos = { ...(privateConfig.cos && typeof privateConfig.cos === 'object' ? privateConfig.cos : {}) };
-    const legacy = { ...(section.legacy && typeof section.legacy === 'object' ? section.legacy : {}) };
     // 无论历史配置里残留了什么，都从这里清掉明文凭证。
     delete cos.secretId;
     delete cos.secretKey;
@@ -972,8 +968,6 @@ function registerIPC() {
       cache.enabled = input.cacheEnabled !== false;
       common.cache = cache;
     }
-    // 全量上云后不再有「历史附件继续本地」的旁路。
-    legacy.enabled = false;
     const driver = REQUIRED_STORAGE_DRIVER;
 
     // 有提交新密钥就写凭证库；只改保存位置时把已有凭证重新加密迁移过去。
@@ -995,7 +989,8 @@ function registerIPC() {
     }
     section.driver = driver;
     section.common = common;
-    section.legacy = { ...legacy, enabled: false };
+    // 历史配置里可能残留 legacy 旁路段，保存时一并清掉。
+    delete section.legacy;
     privateConfig.cos = cos;
     section.private = privateConfig;
     // 落盘前用同一套归一化 + 凭证注入做一次完整校验，避免写出装不上的配置。
@@ -1481,6 +1476,11 @@ function handleRendererSchemeRequest(request) {
     if (!nodeFs.existsSync(resolvedTarget) || !nodeFs.statSync(resolvedTarget).isFile()) {
       return new Response('Not found', { status: 404 });
     }
+    // Vite 产物 assets/ 下带内容 hash 的文件永不变更，交给 Chromium 长期缓存 +
+    // V8 code cache：实测「重新编译后首次冷启动」first-frame 7~15s、紧接着再启
+    // 只有 ~600ms，差额基本是重复解析求值。index.html 与无 hash 资源仍必须
+    // no-cache，否则新构建的入口会被旧缓存挡住导致白屏。
+    const immutableAsset = rel.startsWith('assets/') && /-[A-Za-z0-9_-]{6,}\.[A-Za-z0-9]+$/.test(rel);
     // nodeFs 支持 asar，打包后也能读到 app.asar/dist 下的资源。
     const data = nodeFs.readFileSync(resolvedTarget);
     // 关键修复：Node 对 <8KB 小文件（恰是 index.html 与若干小 chunk）的
@@ -1493,7 +1493,7 @@ function handleRendererSchemeRequest(request) {
       headers: {
         'Content-Type': mimeFromPath(resolvedTarget),
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': immutableAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
       },
     });
   } catch (err) {

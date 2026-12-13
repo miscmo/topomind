@@ -45,7 +45,6 @@ const config = {
   driver: 'cos',
   common: { keyPrefix, cache: { enabled: false } },
   private: { cos: { bucket, region, ...(stsUrl ? { stsUrl } : { secretId, secretKey }) } },
-  legacy: { enabled: false },
 };
 const probeKey = `__connectivity__/${Date.now()}-${Math.random().toString(36).slice(2)}.txt`;
 const body = Buffer.from('topomind-cos-connectivity-probe');

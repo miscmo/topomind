@@ -1,5 +1,9 @@
 /**
- * 旧目录 → SQLite 一次性导入器（迁移期专用，运行时不参与）。
+ * 旧目录 → SQLite 一次性导入器（离线迁移工具专用）。
+ *
+ * 已归档到 scripts/legacy/：electron/ 运行时**不再 import 本文件**，也不再有
+ * 任何「旧档自动迁移」「导入旧格式 KB」的运行时入口。仅 scripts/migrate-to-sqlite.mjs
+ * 等离线工具可调用；一般用户不再需要它。
  *
  * 这是全项目**唯一**允许按旧目录语义读知识库数据的地方：迁移完成后
  * `_config.json` 只保留 storage / windowState 等主进程独占段，`kbs/` 目录树
@@ -9,11 +13,10 @@
  */
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
-import { createGraphMetaService, graphMetaComparisonKey } from '../services/graph-meta-service.js'
-import { readAppConfigFile } from '../services/workspace-config-io.js'
-import { storageKeyFromAttachmentRef } from '../services/storage/storage-key.js'
-import { openDatabase } from './connection.js'
-import { childToRow, edgeToRow, indexDocumentContent, readGraphMeta, normalizeRoomKey, now, NODE_UPSERT_SQL } from './util.js'
+import { createGraphMetaService, graphMetaComparisonKey } from '../../electron/services/graph-meta-service.js'
+import { readAppConfigFile } from '../../electron/services/workspace-config-io.js'
+import { openDatabase } from '../../electron/db/connection.js'
+import { childToRow, edgeToRow, indexDocumentContent, readGraphMeta, normalizeRoomKey, now, NODE_UPSERT_SQL } from '../../electron/db/util.js'
 
 const CONFIG_WHITELIST = [
   'edgeDefaultsVersion', 'defaultEdgeStyle', 'defaultNodeStyle', 'defaultNodeSize',
@@ -266,57 +269,11 @@ export function importLegacyWorkspace(workDir, options = {}) {
       }
     }
     database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('legacy_rooms', ?)").run(String(tasks.length))
-    if (options.markMigrated !== false) {
-      database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('legacy_migrated_at', ?)").run(new Date().toISOString())
-    }
+    database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('legacy_migrated_at', ?)").run(new Date().toISOString())
   })
   if (options.verify && stats.mismatches.length) {
     throw new Error(`SQLite 迁移往返校验失败: ${stats.mismatches.join(', ')}`)
   }
   conn.checkpoint()
   return { ...stats, rooms: tasks.length }
-}
-
-/** 从外部旧知识库目录导入一份副本（对应旧 importKB），只写 SQLite。 */
-export function importLegacyKB(workDir, sourcePath, core) {
-  const root = nodePath.resolve(workDir)
-  const source = nodePath.resolve(String(sourcePath ?? ''))
-  if (!nodeFs.existsSync(source) || !nodeFs.statSync(source).isDirectory()) throw new Error('源目录不存在')
-  if (!nodeFs.existsSync(nodePath.join(source, '_graph.json'))) throw new Error('不是有效的知识库目录')
-  const name = nodePath.basename(source)
-  const database = core.db(workDir)
-  let destName = name
-  let index = 1
-  while (database.prepare('SELECT 1 FROM kbs WHERE id = ? AND deleted_at IS NULL').get(destName)) {
-    destName = `${name}-${index}`
-    index += 1
-  }
-  // 复用整库导入器：临时 kbs 根下放一份源目录副本，导入时统一补目标库名前缀。
-  const tempRoot = nodePath.join(root, '.topomind', 'import-staging', destName)
-  nodeFs.mkdirSync(nodePath.join(tempRoot, 'kbs'), { recursive: true })
-  try {
-    const walkCopy = (src, dest) => {
-      nodeFs.mkdirSync(dest, { recursive: true })
-      for (const entry of nodeFs.readdirSync(src, { withFileTypes: true })) {
-        if (entry.isSymbolicLink()) continue
-        const s = nodePath.join(src, entry.name), d = nodePath.join(dest, entry.name)
-        if (entry.isDirectory()) walkCopy(s, d)
-        else nodeFs.copyFileSync(s, d)
-      }
-    }
-    walkCopy(source, nodePath.join(tempRoot, 'kbs', destName))
-    const target = core.db(workDir)
-    target.prepare('INSERT OR IGNORE INTO kbs(id, name, sort_order, created_at) VALUES (?, ?, ?, ?)')
-      .run(destName, destName, target.prepare('SELECT COUNT(*) n FROM kbs').get().n, now())
-    importLegacyWorkspace(tempRoot, {
-      targetWorkDir: workDir,
-      // 导入外部知识库不等于「本工作区已完成旧档迁移」，不能盖迁移戳。
-      markMigrated: false,
-      verify: true,
-      keyFor: (scope, ref) => storageKeyFromAttachmentRef(scope, ref),
-    })
-  } finally {
-    try { nodeFs.rmSync(tempRoot, { recursive: true, force: true }) } catch { /* 清理失败不影响导入 */ }
-  }
-  return destName
 }

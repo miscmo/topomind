@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { importLegacyWorkspace } from '../electron/db/migrate-legacy.js'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
 import { openDatabase, closeAllDatabases, inspectDatabase } from '../electron/db/connection.js'
 import { readGraphMeta } from '../electron/db/util.js'
 import { createGraphMetaService, graphMetaComparisonKey } from '../electron/services/graph-meta-service.js'

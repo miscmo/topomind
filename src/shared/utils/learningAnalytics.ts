@@ -660,18 +660,22 @@ export const computeGoalAnalytics = (
   }
 }
 
-export const deriveSummaryFromDailyRecords = (dailyRecords: Record<string, DailyRecord>): DerivedLearningSummary => {
-  const activeDates = Object.entries(dailyRecords)
-    .filter(([date, record]) => {
-      const safeRecord = ensureDailyRecord(date, record)
-      return safeRecord.totalDuration > 0
-    })
+/**
+ * 只依赖「日期 → 当日总时长」的轻量摘要派生。
+ * 启动 / 每次 flush 用 SQL 侧 json_extract 产出的小索引即可算 streak，
+ * 无需把几百天的 sessions 明细读进渲染进程。
+ */
+export const deriveSummaryFromDurationByDate = (
+  durationByDate: Record<string, number>,
+): DerivedLearningSummary => {
+  const activeDates = Object.entries(durationByDate)
+    .filter(([, duration]) => Number.isFinite(duration) && duration > 0)
     .map(([date]) => date)
     .sort()
 
   let totalDuration = 0
-  Object.entries(dailyRecords).forEach(([date, record]) => {
-    totalDuration += ensureDailyRecord(date, record).totalDuration || 0
+  Object.values(durationByDate).forEach((duration) => {
+    if (Number.isFinite(duration)) totalDuration += duration
   })
 
   let longestStreak = 0
@@ -713,6 +717,14 @@ export const deriveSummaryFromDailyRecords = (dailyRecords: Record<string, Daily
     longestStreak,
     lastActiveDate,
   }
+}
+
+export const deriveSummaryFromDailyRecords = (dailyRecords: Record<string, DailyRecord>): DerivedLearningSummary => {
+  const durationByDate: Record<string, number> = {}
+  Object.entries(dailyRecords).forEach(([date, record]) => {
+    durationByDate[date] = ensureDailyRecord(date, record).totalDuration || 0
+  })
+  return deriveSummaryFromDurationByDate(durationByDate)
 }
 
 export const buildTrendPoints = (

@@ -32,10 +32,6 @@ export function createRepository(options = {}) {
   const conn = (workDir) => openDatabase(workDir)
   const db = (workDir) => conn(workDir).db
   const getStorage = options.getStorage
-  const readLegacyConfig = options.readLegacyConfig || (() => ({}))
-  const writeLegacyConfig = options.writeLegacyConfig || (() => {})
-  // 升级兼容钩子：由门面注入，只在 isValidWorkDir 时做一次性旧档导入。
-  const ensureLegacy = options.ensureLegacy || (() => {})
 
   const requireStorage = (workDir) => {
     if (typeof getStorage !== 'function') throw new Error('未装配附件字节仓（COS）')
@@ -44,7 +40,7 @@ export function createRepository(options = {}) {
   const storageKeyFor = (scope, ref) => storageKeyFromAttachmentRef(scope, ref)
   const cardKeyFor = (scope, rel) => cardAssetStorageKey(scope, rel)
 
-  // ---------- 配置（知识库相关字段进 app_config；storage / windowState 仍归 _config.json） ----------
+  // ---------- 配置（知识库相关字段唯一真源是 app_config 表） ----------
 
   function readAppConfig(workDir) {
     const database = db(workDir)
@@ -52,7 +48,7 @@ export function createRepository(options = {}) {
     for (const row of database.prepare('SELECT key, value_json FROM app_config').all()) {
       result[row.key] = jsonParse(row.value_json, null)
     }
-    return { ...readLegacyConfig(workDir), ...result, version: 1 }
+    return { ...result, version: 1 }
   }
 
   function writeAppConfig(workDir, content) {
@@ -65,12 +61,8 @@ export function createRepository(options = {}) {
         if (key === 'storage' || key === 'windowState' || key === 'version') continue
         insert.run(key, JSON.stringify(value), now())
       }
-      // 主进程独占的 storage / windowState 段继续由 _config.json 持有。
-      const legacy = { ...readLegacyConfig(workDir) }
-      for (const [key, value] of Object.entries(data)) {
-        if (key === 'storage' || key === 'windowState') legacy[key] = value
-      }
-      writeLegacyConfig(workDir, legacy)
+      // storage / windowState 是主进程独占段，只由 storage:config:save /
+      // writeWindowState 经 workspace-config-io 写 _config.json，绝不从这里回写。
       return readAppConfig(workDir)
     })
   }
@@ -104,25 +96,82 @@ export function createRepository(options = {}) {
     }
     return result
   }
+  /** 历史明细保留天数：更早的日期只留每日 totalDuration（统计结果），删掉 sessions 明细。 */
+  const LEARNING_STATS_RETENTION_DAYS = 90
+  const LEARNING_DATE_GLOB = "date_key GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+  const dateKeyOf = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+  /**
+   * 轻量「每日时长索引」：一次 SQL + json_extract 只回日期与数字，
+   * 不再把 131 天 / 5.7MB 的 payload_json 解析或跨 IPC 传给渲染层。
+   * 形状与旧实现一致（近 days 天，含 totalDuration 为 0 的日期）。
+   */
   function readLearningStatsSummary(workDir, days) {
     const result = {}
+    const count = Math.max(0, Number(days) || 0)
+    if (count === 0) return result
     const today = new Date()
-    for (let i = 0; i < Math.max(0, Number(days) || 0); i += 1) {
-      const date = new Date(today)
-      date.setDate(today.getDate() - i)
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-      const value = jsonParse(db(workDir).prepare('SELECT payload_json FROM learning_stats WHERE date_key = ?').get(key)?.payload_json, null)
-      if (value && typeof value.totalDuration === 'number') result[key] = value.totalDuration
+    const from = new Date(today)
+    from.setDate(today.getDate() - (count - 1))
+    const rows = db(workDir).prepare(
+      `SELECT date_key, json_extract(payload_json, '$.totalDuration') AS total
+       FROM learning_stats WHERE date_key >= ? AND date_key <= ? AND ${LEARNING_DATE_GLOB}`,
+    ).all(dateKeyOf(from), dateKeyOf(today))
+    for (const row of rows) {
+      if (typeof row.total === 'number' && Number.isFinite(row.total)) result[row.date_key] = row.total
     }
     return result
   }
+
+  /**
+   * 按天幂等的历史明细压缩：保留每日统计结果，删除超过保留期的 sessions 明细。
+   * 挂在「meta 落盘」链路（每次 flush 末尾）触发，标记写在 meta 行的 compactedAt，
+   * 不新增 db:* 通道、不跨 IPC 传大对象、不做全库扫描。
+   */
+  function maybeCompactLearningStatsData(workDir) {
+    const connection = conn(workDir)
+    const database = connection.db
+    const today = dateKeyOf(new Date())
+    const meta = jsonParse(
+      database.prepare("SELECT payload_json FROM learning_stats WHERE date_key = 'meta'").get()?.payload_json,
+      {},
+    )
+    if (meta?.compactedAt === today) return 0
+    const cutoff = new Date()
+    cutoff.setDate(cutoff.getDate() - LEARNING_STATS_RETENTION_DAYS)
+    return connection.transaction(() => {
+      const compacted = database.prepare(
+        `UPDATE learning_stats
+         SET payload_json = json_set(payload_json, '$.sessions', json('[]')), updated_at = ?
+         WHERE date_key < ? AND ${LEARNING_DATE_GLOB}
+           AND json_type(payload_json, '$.sessions') = 'array'
+           AND json_array_length(json_extract(payload_json, '$.sessions')) > 0`,
+      ).run(now(), dateKeyOf(cutoff)).changes
+      database.prepare(
+        "UPDATE learning_stats SET payload_json = json_set(payload_json, '$.compactedAt', ?) WHERE date_key = 'meta'",
+      ).run(JSON.stringify(today))
+      return compacted
+    })
+  }
+
   function writeLearningStatsData(workDir, dateStr, content) {
     const key = dateStr ? String(dateStr).replace(/[^0-9-]/g, '').slice(0, 10) : 'meta'
-    const value = typeof content === 'string' ? JSON.parse(content) : content
-    requireObject(value, '学习统计数据')
-    db(workDir).prepare(`INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)
+    const raw = typeof content === 'string' ? JSON.parse(content) : content
+    const value = { ...requireObject(raw, '学习统计数据') }
+    const database = db(workDir)
+    if (key === 'meta') {
+      // 压缩标记由主进程独占：渲染层写回 meta 时不能把它抹掉，否则每天每次 flush
+      // 都会重跑压缩检查。
+      const previous = jsonParse(
+        database.prepare("SELECT payload_json FROM learning_stats WHERE date_key = 'meta'").get()?.payload_json,
+        {},
+      )
+      if (previous?.compactedAt && !('compactedAt' in value)) value.compactedAt = previous.compactedAt
+    }
+    database.prepare(`INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(date_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`)
       .run(key, JSON.stringify(value), now())
+    if (key === 'meta') maybeCompactLearningStatsData(workDir)
   }
 
   // ---------- 工作区引导（目录只用于放 _config.json / 日志；知识库数据全在 DB） ----------
@@ -136,7 +185,6 @@ export function createRepository(options = {}) {
       if (!nodeFs.existsSync(nodePath.join(root, '_config.json'))) {
         return { valid: false, error: '缺少工作目录配置文件 _config.json' }
       }
-      ensureLegacy(root)
       const info = inspectDatabase(root)
       if (!info.exists) return { valid: false, error: '缺少 SQLite 知识库 topomind.db' }
       if (!info.valid) return { valid: false, error: 'SQLite 知识库版本或完整性校验失败' }

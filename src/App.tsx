@@ -26,6 +26,7 @@ import { LinkDocumentDialog } from './features/graph/components/LinkDocumentDial
 import NavRail from './features/layout/NavRail/NavRail'
 import DebugHudHost from './features/debug/DebugHudHost'
 import { HOST_VIEW_IDS } from './features/layout/NavRail/navModel'
+import { isHomeKBListReady, onHomeKBListReady } from './features/kb/model/homeKBListReady'
 
 const HomePage = lazy(() => import('./features/kb/HomePage'))
 const GraphPage = lazy(() => import('./features/graph/GraphPage'))
@@ -43,7 +44,7 @@ type IdleCapableWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number
   cancelIdleCallback?: (handle: number) => void
 }
-/** 首屏数据加载完仍没空闲时，最多等这么久也开始预热；后台标签页也能兜底。 */
+/** 首页列表已就绪、但主线程一直没空闲时的兜底；后台标签页节流时也不会饿死预热。 */
 const GRAPH_WARMUP_IDLE_TIMEOUT_MS = 1200
 
 export default memo(function App() {
@@ -87,12 +88,15 @@ export default memo(function App() {
   const isSetup = view === 'setup'
   const activeSecondaryViewId = activeTab?.type === 'secondary-view' ? activeTab.viewId : null
 
-  // 首屏空闲才发起预热：不能和首页知识库列表 / 封面读取抢主线程。
+  // 首页知识库列表就绪 + 首屏空闲才发起预热：不能和列表加载 / 封面读取抢主线程。
   // 用户若在预热开始前就点开知识库，GraphPage 自己仍会完成结算（in-flight 复用），
   // 行为与改动前一致，只是拿不到这笔提前量。
+  const [homeKBListReady, setHomeKBListReady] = useState(isHomeKBListReady)
+  useEffect(() => onHomeKBListReady(() => setHomeKBListReady(true)), [])
+
   const [graphWarmupReady, setGraphWarmupReady] = useState(false)
   useEffect(() => {
-    if (isSetup) return
+    if (isSetup || !homeKBListReady) return
     const win = window as IdleCapableWindow
     if (typeof win.requestIdleCallback === 'function') {
       const handle = win.requestIdleCallback(
@@ -103,7 +107,7 @@ export default memo(function App() {
     }
     const timer = window.setTimeout(() => setGraphWarmupReady(true), GRAPH_WARMUP_IDLE_TIMEOUT_MS)
     return () => window.clearTimeout(timer)
-  }, [isSetup])
+  }, [isSetup, homeKBListReady])
 
   return (
     // 最外层兜底：即使各区域都有自己的边界，这里仍能接住漏网的错误，避免白屏

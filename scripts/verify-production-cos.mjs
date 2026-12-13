@@ -109,7 +109,7 @@ try {
   const config = await page.evaluate(async () => window.electronAPI.invoke('storage:config:get'));
   check('凭证库已解锁且强制 COS', config.ready && config.driver === 'cos' && !config.credentials.locked,
     `${config.driver} / ${config.credentials.mode} / ready=${config.ready}`);
-  check('legacy 本地旁路已关闭', config.legacyEnabled === false);
+  check('存储配置不再暴露 legacy 旁路字段', !('legacyEnabled' in config));
   check('附件反推路径与统一解析层一致',
     assetStorageKey(picked.cardPath, picked.ref) === `${picked.cardPath}/${picked.ref}`);
 

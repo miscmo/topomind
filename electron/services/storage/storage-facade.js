@@ -1,9 +1,8 @@
 /**
- * 可插拔存储层：业务门面 + 存量文件平滑兼容路由。
+ * 可插拔存储层：业务门面。
  *
  * 业务层只拿到这个门面，它实现与适配器相同的 5 项能力，外加：
  *   - 公共 keyPrefix 统一处理；
- *   - legacy 路由：历史文件继续走原有存储地址，新文件只写当前驱动；
  *   - 本地回源缓存：远程驱动读到的文件落一份本地副本，返回稳定地址、断网可读；
  *   - getExtension：厂商高级能力的单独出口；
  *   - 配置热切换：reload(config) 重新装配适配器。
@@ -70,18 +69,11 @@ export async function createStorageFacade(options = {}) {
     }
     return id;
   }
-  const activeStoreIds = () => [current, legacy].filter(Boolean).filter((a) => !a.local).map(identityOf);
+  const activeStoreIds = () => current.local ? [] : [identityOf(current)];
 
   let current = await createStorageAdapter(
     config.driver, commonAdapterOptions(config, config.driver, { workDir, ...adapterExtras })
   );
-  let legacy = null;
-  if (config.legacy.enabled && config.legacy.driver !== config.driver) {
-    legacy = await createStorageAdapter(
-      config.legacy.driver, commonAdapterOptions(config, config.legacy.driver, { workDir, ...adapterExtras })
-    );
-  }
-
   function withPrefix(key) {
     const normalized = normalizeStorageKey(key);
     return config.common.keyPrefix
@@ -91,26 +83,15 @@ export async function createStorageFacade(options = {}) {
 
   function adapterByDriver(driver) {
     if (driver === config.driver) return current;
-    if (legacy && driver === config.legacy.driver) return legacy;
     throw storageError(StorageErrorCode.DRIVER_NOT_FOUND, `未装配的存储驱动: ${driver}`);
   }
 
-  /**
-   * 路由规则（业务层无需感知）：
-   *   1. 显式传 driver 时用它；
-   *   2. 命中缓存时用它；
-   *   3. legacy.probe 开启时探测历史驱动，存在则继续用原地址；
-   *   4. 否则落到当前驱动。
-   */
+  /** 单驱动路由：只有显式指定别的 driver 才会报错，其余一律落到当前驱动。 */
   async function resolveAdapter(key, routeOptions = {}) {
     const prefixed = withPrefix(key);
     if (routeOptions.driver) return adapterByDriver(routeOptions.driver);
     const cached = cache.get(prefixed);
     if (cached) return adapterByDriver(cached);
-    if (legacy && config.legacy.probe && await legacy.exists(prefixed)) {
-      cache.set(prefixed, legacy.driver);
-      return legacy;
-    }
     cache.set(prefixed, current.driver);
     return current;
   }
@@ -173,19 +154,16 @@ export async function createStorageFacade(options = {}) {
       return (await resolveAdapter(key, routeOptions)).exists(withPrefix(key), routeOptions);
     },
 
-    /** 通用可选能力：合并当前驱动与历史驱动的文件清单，对业务只暴露业务 key。 */
+    /** 通用可选能力：列出当前驱动的清单，对业务只暴露业务 key。 */
     async list(prefix, listOptions = {}) {
       const prefixed = prefix ? withPrefix(prefix) : (config.common.keyPrefix || '');
-      const collect = (adapter) => typeof adapter.list === 'function' ? adapter.list(prefixed, listOptions) : [];
-      const [primary, historical] = await Promise.all([
-        collect(current), legacy ? collect(legacy) : Promise.resolve([]),
-      ]);
+      const items = typeof current.list === 'function' ? await current.list(prefixed, listOptions) : [];
       const strip = (key) => config.common.keyPrefix && key.startsWith(config.common.keyPrefix + '/')
         ? key.slice(config.common.keyPrefix.length + 1)
         : key;
       const wanted = prefix ? normalizeStorageKey(prefix) : '';
       const seen = new Map();
-      for (const item of [...historical, ...primary]) {
+      for (const item of items) {
         const key = strip(item.key);
         if (wanted && !(key.startsWith(wanted + '/') || key === wanted)) continue;
         if (!seen.has(key)) seen.set(key, { ...item, key });
@@ -196,7 +174,7 @@ export async function createStorageFacade(options = {}) {
     /** 探测但不抛错，供诊断/日志使用。 */
     async describeKey(key, routeOptions = {}) {
       const adapter = await resolveAdapter(key, routeOptions);
-      return { key: withPrefix(key), driver: adapter.driver, legacy: adapter === legacy };
+      return { key: withPrefix(key), driver: adapter.driver };
     },
 
     /** 厂商专属能力的唯一出口，主流程不引用。 */
@@ -207,10 +185,7 @@ export async function createStorageFacade(options = {}) {
       return current.extensions[name];
     },
 
-    /**
-     * 按 key 的实际路由调用扩展能力；key 会自动补公共前缀。
-     * 用于历史文件仍落在本地驱动时访问本地专属能力（如回收站）。
-     */
+    /** 在当前驱动上调用扩展能力；key 会自动补公共前缀。 */
     async callExtension(name, method, key, ...args) {
       const adapter = await resolveAdapter(key);
       const extension = adapter.extensions && adapter.extensions[name];
@@ -243,11 +218,7 @@ export async function createStorageFacade(options = {}) {
       const replacement = await createStorageAdapter(
         next.driver, commonAdapterOptions(next, next.driver, { workDir, ...adapterExtras })
       );
-      const nextLegacy = next.legacy.enabled && next.legacy.driver !== next.driver
-        ? await createStorageAdapter(next.legacy.driver, commonAdapterOptions(next, next.legacy.driver, { workDir, ...adapterExtras }))
-        : null;
       current = replacement;
-      legacy = nextLegacy;
       config = next;
       fileCache = buildFileCache(next);
       cache.clear();
@@ -259,7 +230,6 @@ export async function createStorageFacade(options = {}) {
 
     async dispose() {
       if (typeof current.dispose === 'function') await current.dispose();
-      if (legacy && typeof legacy.dispose === 'function') await legacy.dispose();
       cache.clear();
     },
   };

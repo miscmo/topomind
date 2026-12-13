@@ -1,7 +1,7 @@
 /**
  * 可插拔存储层：敏感凭证库（仅主进程）。
  *
- * 非敏感配置（driver / bucket / region / keyPrefix / cache / legacy）仍在工作目录
+ * 非敏感配置（driver / bucket / region / keyPrefix / cache）仍在工作目录
  * `_config.json` 的 storage 段，可随工作区同步；SecretId / SecretKey / token 一律
  * 不写入它，也不进入渲染层、日志或环境变量。
  *

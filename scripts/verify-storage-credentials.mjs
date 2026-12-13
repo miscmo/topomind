@@ -132,7 +132,6 @@ await check('硬门槛：有密钥或 STS 时可装配', async () => {
   }).driver, 'cos');
   assert.equal(resolveStorageConfig({
     driver: 'cos', private: { cos: { bucket: 'b', region: 'r', secretId: 'i', secretKey: 'k' } },
-    legacy: { enabled: false },
   }).driver, 'cos');
 });
 
@@ -140,7 +139,6 @@ await check('运行时注入：_config.json 不含明文，凭证变化触发重
   const section = {
     driver: 'cos',
     private: { cos: { bucket: 'b-1250000000', region: 'ap-beijing' } },
-    legacy: { enabled: false },
   };
   nodeFs.writeFileSync(appConfigFile, `${JSON.stringify({ storage: section }, null, 2)}\n`);
   configureStorageRuntime({ readAppConfig: () => JSON.parse(nodeFs.readFileSync(appConfigFile, 'utf8')) });
@@ -165,14 +163,13 @@ await check('运行时注入：_config.json 不含明文，凭证变化触发重
   resetStorageRuntime();
 });
 
-await check('生产强制 COS：忽略 driver=local 与 legacy 请求', async () => {
+await check('生产强制 COS：忽略 driver=local，配置不含 legacy 旁路', async () => {
   const cfg = resolveStorageConfig({
     driver: 'local',
     private: { cos: { bucket: 'b-1250000000', region: 'ap-beijing', secretId: 'id', secretKey: 'key' } },
-    legacy: { enabled: true, driver: 'local', probe: true },
   }, { requiredDriver: 'cos' });
   assert.equal(cfg.driver, 'cos');
-  assert.equal(cfg.legacy.enabled, false, '全量上云后不得再有本地旁路');
+  assert.equal('legacy' in cfg, false, '全量上云后不得再有本地旁路');
   const unrestricted = resolveStorageConfig({ driver: 'local' }, { requiredDriver: null });
   assert.equal(unrestricted.driver, 'local', '显式关闭强制时仍能装配本地驱动（代码保留）');
 });
@@ -180,7 +177,6 @@ await check('生产强制 COS：忽略 driver=local 与 legacy 请求', async ()
 await check('运行时默认按强制策略装配，老配置无需改盘', async () => {
   nodeFs.writeFileSync(appConfigFile, `${JSON.stringify({ storage: {
     driver: 'local', private: { cos: { bucket: 'b-1250000000', region: 'ap-beijing' } },
-    legacy: { enabled: true, driver: 'local' },
   } }, null, 2)}\n`);
   configureStorageRuntime({ readAppConfig: () => JSON.parse(nodeFs.readFileSync(appConfigFile, 'utf8')) });
   const store = makeStore();
@@ -191,7 +187,7 @@ await check('运行时默认按强制策略装配，老配置无需改盘', asyn
   }));
   const facade = await getStorageFacade(workDir);
   assert.equal(facade.driver, 'cos');
-  assert.equal(facade.config.legacy.enabled, false);
+  assert.equal('legacy' in facade.config, false);
   assert.equal(facade.config.private.cos.secretId, SECRET_ID, '凭证必须注入强制后的驱动');
   await facade.dispose();
   configureStorageCredentials(null);

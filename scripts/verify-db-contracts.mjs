@@ -27,8 +27,7 @@ const util = read('electron/db/util.js')
 const repository = read('electron/db/repository.js')
 const documents = read('electron/db/documents.js')
 const attachments = read('electron/db/attachments.js')
-const migrate = read('electron/db/migrate-legacy.js')
-const bootstrap = read('electron/db/legacy-bootstrap.js')
+const migrate = read('scripts/legacy/migrate-legacy.js')
 const unifiedTree = read('electron/db/unified-tree.js')
 const pkg = JSON.parse(read('package.json'))
 
@@ -37,11 +36,11 @@ const mainChannels = channels(main, /ipcMain\.handle\('(db:[^']+)'/g)
 const preloadChannels = channels(preload, /'(db:[^']+)'/g)
 const backendChannels = channels(backend, /_call\('(db:[^']+)'/g)
 
-check('69 个 db:* 能力在 main / preload / db-backend 三处一一对应', () => {
-  assert.equal(mainChannels.length, 69, `main.js handler 数: ${mainChannels.length}`)
-  assert.equal(new Set(mainChannels).size, 69)
-  assert.equal(new Set(preloadChannels).size, 69)
-  assert.equal(new Set(backendChannels).size, 69)
+check('68 个 db:* 能力在 main / preload / db-backend 三处一一对应', () => {
+  assert.equal(mainChannels.length, 68, `main.js handler 数: ${mainChannels.length}`)
+  assert.equal(new Set(mainChannels).size, 68)
+  assert.equal(new Set(preloadChannels).size, 68)
+  assert.equal(new Set(backendChannels).size, 68)
   for (const channel of mainChannels) {
     assert.ok(preloadChannels.includes(channel), `preload 白名单缺少 ${channel}`)
     assert.ok(backendChannels.includes(channel), `db-backend 缺少 ${channel}`)
@@ -126,26 +125,27 @@ check('assetScope 冻结：写图复用已有 scope，path-v1 规则不漂移', 
   assert.ok(read('electron/services/storage/storage-key.js').includes("ROOT_ASSET_SCOPE = '__ROOT__'"))
 })
 
-check('旧目录语义只允许存在于迁移器 / legacy 文件', () => {
+check('旧目录语义只保留在离线迁移工具，electron 运行时彻底无目录语义', () => {
   const runtime = [dbService, connection, schema, util, repository, documents, attachments]
   for (const [index, source] of runtime.entries()) {
     assert.ok(!/readdirSync\([^)]*'kbs'|_graph\.json|tree\.json/.test(source.replace(/\*[^*]*\*\//g, '')),
       `运行时 DB 模块 ${index} 仍含目录语义`)
   }
-  assert.ok(migrate.includes('唯一'), '迁移器必须显式声明迁移期专用')
+  assert.ok(migrate.includes('唯一'), '归档迁移器必须显式声明离线专用')
+  assert.ok(!fs.existsSync(path.join(ROOT, 'electron/db/migrate-legacy.js')),
+    '旧目录导入器必须归档在 scripts/legacy/，不得留在 electron/')
 })
 
-check('旧档升级引导是唯一运行时迁移入口，且只迁移一次', () => {
-  assert.ok(dbService.includes('ensureLegacyWorkspaceMigrated'))
-  assert.ok(dbService.includes('ensureLegacy: (root)'))
-  assert.ok(repository.includes('ensureLegacy(root)'), 'isValidWorkDir 必须先跑升级引导')
-  assert.ok(bootstrap.includes('legacy_migrated_at') && bootstrap.includes('importLegacyWorkspace'))
-  assert.ok(bootstrap.includes('checked.has(root)') && bootstrap.includes('storageKeyFromAttachmentRef'))
-  assert.ok(migrate.includes('markMigrated !== false'), '导入外部 KB 不得盖本库迁移戳')
+check('旧档升级引导与导入旧格式 KB 已从运行时下线', () => {
+  assert.ok(!fs.existsSync(path.join(ROOT, 'electron/db/legacy-bootstrap.js')))
+  assert.ok(!fs.existsSync(path.join(ROOT, 'src/features/kb/model/useHomeImportKB.ts')))
+  assert.ok(!main.includes("ipcMain.handle('db:importKB'"))
+  assert.ok(!preload.includes("'db:importKB'"))
+  assert.ok(!backend.includes("'db:importKB'"))
   const runtime = [dbService, connection, schema, util, repository, documents, attachments]
   for (const [index, source] of runtime.entries()) {
-    assert.ok(!/importLegacyWorkspace\(|legacy_migrated_at/.test(source),
-      `运行时 DB 模块 ${index} 不得自行触发迁移（只能经升级引导）`)
+    assert.ok(!/importLegacyWorkspace\(|legacy_migrated_at|ensureLegacy/.test(source),
+      `运行时 DB 模块 ${index} 不得再触发旧档迁移`)
   }
 })
 

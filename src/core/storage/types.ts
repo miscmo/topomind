@@ -206,7 +206,6 @@ export interface KnowledgeBaseStorageBackend {
   createKB: (name: string) => Promise<void>
   deleteKB: (kbPath: string) => Promise<void>
   renameKB: (kbPath: string, newName: string) => Promise<void>
-  importKB: (sourcePath: string) => Promise<string>
   listAllTrashItems: () => Promise<DBTrashItem[]>
   restoreGlobalTrashItem: (category: string, trashName: string) => Promise<unknown>
   clearAllTrashItems: () => Promise<void>

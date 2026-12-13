@@ -18,6 +18,8 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createStorageFacade } from '../electron/services/storage/storage-facade.js'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_COS_CDP_PORT || 9253)
@@ -54,7 +56,6 @@ const config = {
   driver: 'cos',
   common: { keyPrefix: PREFIX, cache: { enabled: true } },
   private: { cos: { bucket, region, secretId: '${ENV:TOPOMIND_COS_SECRET_ID}', secretKey: '${ENV:TOPOMIND_COS_SECRET_KEY}' } },
-  legacy: { enabled: false },
 }
 // 脚本侧用临时 workDir，缓存不会落进 GUI 工作区，强制 GUI 首次访问真的回源。
 const storage = await createStorageFacade({ config, workDir: os.tmpdir() })
@@ -109,6 +110,9 @@ function setupWorkDir() {
     ],
     metadata: { createdAt: Date.now(), updatedAt: Date.now(), editor: 'blocknote', blocknoteVersion: '0.51.2' },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {

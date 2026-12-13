@@ -16,10 +16,10 @@
 | 指标 | 数值 |
 | ---- | ---- |
 | 事件总数 | 111 |
-| 已接入（静态引用） | 104 |
-| 保留未启用（有书面理由） | 7 |
+| 已接入（静态引用） | 102 |
+| 保留未启用（有书面理由） | 9 |
 | 仅登记待核对（缺口） | 0 |
-| 多产生点事件（需核对） | 52 |
+| 多产生点事件（需核对） | 49 |
 
 ## error
 
@@ -89,7 +89,7 @@
 | `perf.detail_save` | 性能 · 详情文档保存 | metric | per-event | 0.2 | 已接入 | 2 | 1 处：`src/features/right-panel/model/useDetailDocumentSession.ts` |
 | `perf.document_export` | 性能 · 导出文档 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/features/right-panel/model/useDetailDocuments.ts` |
 | `perf.attachment_upload` | 性能 · 上传附件 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/core/performance-log.ts` |
-| `perf.kb_import` | 性能 · 导入知识库 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/features/kb/model/useHomeImportKB.ts` |
+| `perf.kb_import` | 性能 · 导入知识库 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/core/performance-log.ts` |
 | `perf.document_search` | 性能 · 文档检索 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/documents/unifiedTree/useUnifiedTreeSearch.ts` |
 | `perf.document_relations` | 性能 · 引用关系查询 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDocumentRelations.ts` |
 | `perf.long_task` | 性能 · 主线程长任务 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/core/performance-runtime.ts` |
@@ -109,8 +109,8 @@
 | `kb.open` | 打开知识库 | intent | per-interaction | 1 | 已接入 | 4（多入口需核对） | 3 处：`src/features/kb/components/KnowledgeBaseGrid.tsx`、`src/features/kb/model/useHomeKnowledgeBases.ts`、`src/features/layout/TabBar/KnowledgeBasePicker.tsx` |
 | `kb.create` | 创建知识库 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 1 处：`src/features/kb/model/useHomeCreateKB.ts` |
 | `kb.create_dialog` | 新建知识库弹窗 | process | per-event | 1 | 已接入 | 2 | 1 处：`src/features/kb/model/useHomeCreateKB.ts` |
-| `kb.import` | 导入知识库 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 2 处：`src/features/kb/model/useHomeImportKB.ts`、`electron/main.js` |
-| `kb.import_dialog` | 导入知识库弹窗 | process | per-event | 1 | 已接入 | 2 | 1 处：`src/features/kb/model/useHomeImportKB.ts` |
+| `kb.import` | 导入知识库 | intent | per-interaction | 1 | 保留未启用 | 0 | 2026-12-13 导入旧格式 KB 目录功能整体下线（`db:importKB` / `useHomeImportKB` / `ImportKBDialog` 已删除），不再有用户导入意图落盘。事件 id 保留仅为归一化历史日志 |
+| `kb.import_dialog` | 导入知识库弹窗 | process | per-event | 1 | 保留未启用 | 0 | 2026-12-13 首页「导入」按钮与弹窗随导入旧格式 KB 功能一并下线，不再产生打开弹窗的过程痕迹。事件 id 保留仅为归一化历史日志 |
 | `kb.sort` | 知识库排序 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/model/useHomeKnowledgeBases.ts` |
 | `kb.settings_save` | 保存知识库设置 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/KBSettingsDialog/model/useKBSettingsDialogModel.ts` |
 | `kb.delete` | 删除知识库 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/KBSettingsDialog/model/useKBSettingsDialogModel.ts` |
@@ -154,7 +154,7 @@
 
 ## 结论
 
-- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：111 个事件中 104 个有产生点、7 个书面保留、0 个待核对。
+- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：111 个事件中 102 个有产生点、9 个书面保留、0 个待核对。
 - 当前没有「仅登记待核对」项；目录中的每个事件要么有产生点，要么有明文的保留理由。
 - 运行时是否真的每条事件都会产生，仍需 P2 的拦截行为用例（C10）与人工按上表逐项走查共同证明；本表不冒充运行时覆盖率。
 - 新增事件只需登记到 `LOG_ACTIONS` / `PERFORMANCE_METRIC_SPECS`，重新运行 `npm run gen:events && npm run gen:coverage` 即可同步类型、分类产物与本表。

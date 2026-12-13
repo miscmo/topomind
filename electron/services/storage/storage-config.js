@@ -13,8 +13,7 @@
  *     "private": {                          // 私有：各驱动独有参数
  *       "local": { "rootDir": "" },
  *       "cos":   { "bucket": "...", "region": "...", ... }
- *     },
- *     "legacy": { "enabled": true, "driver": "local", "probe": true }
+ *     }
  *   }
  * }
  *
@@ -47,7 +46,6 @@ export const DEFAULT_STORAGE_CONFIG = Object.freeze({
     cache: Object.freeze({ enabled: true, dir: DEFAULT_CACHE_DIR, maxBytes: DEFAULT_MAX_CACHE_BYTES }),
   }),
   private: Object.freeze({}),
-  legacy: Object.freeze({ enabled: true, driver: 'local', probe: true }),
 });
 
 const ENV_LITERAL = /^(?:\$\{ENV:([A-Za-z_][A-Za-z0-9_]*)\}|env:([A-Za-z_][A-Za-z0-9_]*))$/;
@@ -80,18 +78,17 @@ function plainObject(value, label) {
   return value;
 }
 
-/** 生产策略收口：驱动固定、legacy 路由关闭，返回新对象不改调用方配置。 */
+/** 生产策略收口：驱动固定，返回新对象不改调用方配置。 */
 export function enforceRequiredStorageDriver(raw, requiredDriver = REQUIRED_STORAGE_DRIVER) {
   if (!requiredDriver) return raw;
   const base = raw === undefined || raw === null ? {} : plainObject(raw, 'storage 配置');
-  const legacy = base.legacy === undefined ? {} : plainObject(base.legacy, 'storage.legacy');
-  return { ...base, driver: requiredDriver, legacy: { ...legacy, enabled: false } };
+  return { ...base, driver: requiredDriver };
 }
 
 /**
  * 归一化并校验配置。返回冻结后的新对象，不修改调用方持有的配置。
  * 未知驱动不在这里拒绝，交给 registry 报 DRIVER_NOT_FOUND，便于扩展新驱动。
- * options.requiredDriver 非空时强制该驱动并关闭 legacy（生产装配点传入）。
+ * options.requiredDriver 非空时强制该驱动（生产装配点传入）。
  */
 export function resolveStorageConfig(raw, options = {}) {
   const env = options.env || process.env;
@@ -145,17 +142,9 @@ export function resolveStorageConfig(raw, options = {}) {
     privateConfig[name] = Object.freeze(resolveEnvReferences(plainObject(value, `storage.private.${name}`), env));
   }
 
-  const rawLegacy = normalized.legacy === undefined ? {} : plainObject(normalized.legacy, 'storage.legacy');
-  const legacy = Object.freeze({
-    enabled: rawLegacy.enabled !== false,
-    driver: String(rawLegacy.driver ?? 'local').trim() || 'local',
-    probe: rawLegacy.probe !== false,
-  });
-
   // 硬门槛：COS 驱动必须先在设置页配置密钥（或 STS 服务地址）。
   // 凭证由主进程凭证库注入内存中的配置，不写进 _config.json；这里只认展开后的结果。
-  for (const activeDriver of new Set([driver, legacy.enabled ? legacy.driver : null])) {
-    if (activeDriver !== 'cos') continue;
+  if (driver === 'cos') {
     const cosOptions = privateConfig.cos || {};
     const hasStaticKeys = Boolean(cosOptions.secretId && cosOptions.secretKey);
     const hasSts = Boolean(cosOptions.stsUrl) || typeof cosOptions.getAuthorization === 'function';
@@ -171,7 +160,6 @@ export function resolveStorageConfig(raw, options = {}) {
     driver,
     common,
     private: Object.freeze(privateConfig),
-    legacy,
   });
 }
 

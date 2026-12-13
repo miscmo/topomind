@@ -12,7 +12,7 @@
  *   exists(key, options?)       -> boolean
  *
  * 可选成员：
- *   driver         {string}  驱动标识，日志与 legacy 路由使用
+ *   driver         {string}  驱动标识，日志与配置校验使用
  *   local          {boolean} 可选，声明适配器本身就是本地文件（门面据此跳过回源缓存）
  *   extensions     {object}  厂商专属高级能力，主流程不感知
  *   dispose()      {function} 释放连接/定时器等资源

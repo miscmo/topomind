@@ -1,24 +1,50 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useLearningTrackerStore } from './model/learningTrackerStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { isHomeKBListReady, onHomeKBListReady } from '../kb/model/homeKBListReady'
 
 export function LearningTrackerProvider({ children }: { children: React.ReactNode }) {
   const { init, recordActivity, setIdle, shutdown } = useLearningTrackerStore()
   const workspacePath = useWorkspaceStore(s => s.currentWorkDir)
 
+  // shutdown 只跟工作区生命周期走，不因下面的首屏就绪状态变化被误触发。
   useEffect(() => {
     if (!workspacePath) return
-
-    void init().catch((error) => {
-      console.error('Failed to init learning tracker:', error)
-    })
-
     return () => {
       shutdown(workspacePath).catch((error) => {
         console.error('Failed to shutdown learning tracker:', error)
       })
     }
-  }, [workspacePath, init, shutdown])
+  }, [workspacePath, shutdown])
+
+  /**
+   * 启动期实测：init 的 readAllLearningStatsData 会一次读回 132 天 / 5.7MB
+   * 学习统计 JSON，主进程解析 + 跨 IPC 结构化克隆要占住近 10 秒事件循环，
+   * 把同一批发出的 db:listKBs / getAttachmentAbsoluteUrl 全部拖成慢调用。
+   * 统计与首页列表无关，改成「首页就绪 + 空闲」后再初始化。
+   */
+  const [homeReady, setHomeReady] = useState(isHomeKBListReady)
+  useEffect(() => onHomeKBListReady(() => setHomeReady(true)), [])
+  useEffect(() => {
+    if (!workspacePath || !homeReady) return
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    let cancelled = false
+    const start = () => {
+      if (cancelled) return
+      void init().catch((error) => {
+        console.error('Failed to init learning tracker:', error)
+      })
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      const handle = win.requestIdleCallback(start, { timeout: 2000 })
+      return () => { cancelled = true; win.cancelIdleCallback?.(handle) }
+    }
+    const timer = window.setTimeout(start, 0)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [workspacePath, homeReady, init])
 
   useEffect(() => {
     if (!workspacePath) return

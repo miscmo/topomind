@@ -8307,7 +8307,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     roomLoader: '../src/hooks/useGraph/useGraphRoomLoader.ts',
     session: '../src/features/right-panel/model/useDetailDocumentSession.ts',
     kbList: '../src/features/kb/model/useHomeKnowledgeBases.ts',
-    kbImport: '../src/features/kb/model/useHomeImportKB.ts',
     nodeCrud: '../src/hooks/useGraph/nodeCrudOperations.ts',
     edgeOps: '../src/hooks/useGraph/edgeOperations.ts',
     detailDocs: '../src/features/right-panel/model/useDetailDocuments.ts',
@@ -8367,7 +8366,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['session', 'PERFORMANCE_METRICS.detailRead'],
     ['session', 'PERFORMANCE_METRICS.nodeSelect'],
     ['kbList', 'PERFORMANCE_METRICS.kbListLoad'],
-    ['kbImport', 'PERFORMANCE_METRICS.kbImport'],
     ['nodeCrud', 'PERFORMANCE_METRICS.nodeCreate'],
     ['nodeCrud', 'PERFORMANCE_METRICS.nodeDelete'],
     ['edgeOps', 'PERFORMANCE_METRICS.edgeCreate'],
@@ -8378,8 +8376,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   for (const [key, needle] of instrumentation38) {
     assert.ok(has38(key, needle), `【P0】${key} 必须接入 ${needle}`)
   }
-  assert.equal(new Set(instrumentation38.map(([, n]) => n)).size, 12,
-    '【P0】12 条业务链路埋点不得重复占坑')
+  assert.equal(new Set(instrumentation38.map(([, n]) => n)).size, 11,
+    '【P0】11 条业务链路埋点不得重复占坑')
 
   // 4) 页面分层与渲染契约：拆分为数据 / 工具条 / 概览 / 表格 / 图表 / 明细。
   const viewContracts38: Array<[keyof typeof files38, string]> = [
@@ -11139,7 +11137,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     'src/shared/ui/ConfirmModal/ConfirmModal.tsx',
     'src/shared/ui/PromptModal/PromptModal.tsx',
     'src/features/kb/components/TrashDialog.tsx',
-    'src/features/kb/components/ImportKBDialog.tsx',
     'src/features/kb/components/CreateKBDialog.tsx',
     'src/features/kb/components/KBSettingsDialog/KBSettingsDialog.tsx',
     'src/features/documents/components/DocumentMoveToNodeDialog.tsx',
