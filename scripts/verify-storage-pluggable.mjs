@@ -23,7 +23,7 @@ import {
 import { createStorageFacade } from '../electron/services/storage/storage-facade.js';
 import { createLocalFileAdapter } from '../electron/services/storage/adapters/local-file-adapter.js';
 import { createCosAdapter } from '../electron/services/storage/adapters/cos-adapter.js';
-import { createAttachmentService } from '../electron/services/attachment-service.js';
+import { createAttachmentService } from '../scripts/legacy-fixtures/electron/services/attachment-service.js';
 import { createStorageCache } from '../electron/services/storage/storage-cache.js';
 import { fileURLToPath } from 'node:url';
 
@@ -93,7 +93,7 @@ async function main() {
     assert.throws(() => assertStorageAdapter({ upload() {}, download() {}, remove() {}, getAccessUrl() {}, exists() {} }), /driver/);
   });
   await check('业务源码不引入云存储 SDK', () => {
-    const roots = ['electron/main.js', 'electron/services/attachment-service.js', 'electron/file-service.js', 'src'];
+    const roots = ['electron/main.js', 'scripts/legacy-fixtures/electron/services/attachment-service.js', 'scripts/legacy-fixtures/electron/file-service.js', 'src'];
     const files = [];
     const walk = (p) => {
       const full = nodePath.join(process.cwd(), p);

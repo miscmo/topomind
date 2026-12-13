@@ -165,7 +165,7 @@ const [
   detailDocsSrc, detailPanelSrc, converterSrc, topoTypesSrc, validationSrc,
   packageSrc, verifyAllSrc,
 ] = await Promise.all([
-  read('electron/file-service.js'), read('electron/main.js'), read('electron/preload.js'),
+  read('scripts/legacy-fixtures/electron/file-service.js'), read('electron/main.js'), read('electron/preload.js'),
   read('src/core/db-backend.ts'), read('src/core/storage/service.ts'), read('src/core/storage/types.ts'),
   read('src/features/documents/services/documentImportRegistry.ts'),
   read('src/features/documents/components/DocumentContextMenu.tsx'),

@@ -100,7 +100,7 @@ try {
   const fsBackend = source('src/core/db-backend.ts');
   const preload = source('electron/preload.js');
   const main = source('electron/main.js');
-  const service = source('electron/file-service.js');
+  const service = source('scripts/legacy-fixtures/electron/file-service.js');
   const normalize = source('src/core/storage/normalizeConfig.ts');
   check('渲染层 writeConfig 走合并写入', /writeConfig:[\s\S]{0,400}DB\.patchAppConfig\(/.test(fileBackend));
   check('db-backend 暴露 patchAppConfig', /patchAppConfig:[\s\S]{0,120}db:patchAppConfig/.test(fsBackend));

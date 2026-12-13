@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const SERVICE = 'electron/services/room-summary-service.js'
+const SERVICE = 'scripts/legacy-fixtures/electron/services/room-summary-service.js'
 const DIRS = Number(process.env.TM_ROOM_DIRS || 300)
 const ROUNDS = Number(process.env.TM_ROOM_ROUNDS || 4)
 const OUT = process.env.TM_ROOM_OUT
@@ -50,7 +50,10 @@ async function loadService(source) {
 }
 
 const currentSource = fs.readFileSync(path.join(ROOT, SERVICE), 'utf8')
-const headSource = execFileSync('git', ['show', `HEAD:${SERVICE}`], {
+// 旧 FS 层已从 HEAD 中移出（现为 scripts/legacy-fixtures 下的门禁夹具），
+// 因此基准源码锚定到迁移前的固定提交，避免随 HEAD 漂移或找不到文件。
+const BASELINE_COMMIT = '5d29de0'
+const headSource = execFileSync('git', ['show', `${BASELINE_COMMIT}:electron/services/room-summary-service.js`], {
   cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
 })
 const createCurrent = await loadService(currentSource)

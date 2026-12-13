@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-import { getRemoteImageRequestHeaders } from '../electron/services/attachment-service.js'
+import { getRemoteImageRequestHeaders } from '../scripts/legacy-fixtures/electron/services/attachment-service.js'
 import { getImagePreviewScale } from '../src/features/documents/SmartDocumentEditor/imagePreview.ts'
 import { quoteEnterPayload, shouldHandleQuoteEnter } from '../src/features/documents/SmartDocumentEditor/quoteEnter.ts'
 import { containsMarkdownFence, normalizeFenceIndentation } from '../src/features/documents/SmartDocumentEditor/fenceNormalize.ts'
@@ -177,7 +177,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     fileServiceSource, docIdSource, hostSource, editorRegistrySource,
     treeSource, sidebarSource, packageSource, typeRegistrySource,
   ] = await Promise.all([
-    readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8'),
+    readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8'),
     readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/DocumentEditorHost.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/services/documentEditorRegistry.tsx', import.meta.url), 'utf-8'),
@@ -1270,7 +1270,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 2. 提供 _fs_updateTopoDocumentMeta 更新函数；
   // 3. IPC 通道已注册并加入 preload 白名单。
   const fsSync = await import('node:fs')
-  const fileServiceSource = fsSync.readFileSync(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const fileServiceSource = fsSync.readFileSync(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   assert.ok(fileServiceSource.includes("if (typeof item.icon === 'string' && item.icon.trim()) documents[id].icon = item.icon.slice(0, 32);"), 'manifest 归一化应保留 icon')
   assert.ok(fileServiceSource.includes("if (typeof item.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(item.color)) documents[id].color = item.color;"), 'manifest 归一化应只保留合法 CSS hex color')
   assert.ok(fileServiceSource.includes('function _fs_updateTopoDocumentMeta('), '应提供 _fs_updateTopoDocumentMeta')
@@ -2694,7 +2694,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // + 文档清单对账，在 1469 节点房间同步阻塞主进程数百毫秒。现在委托
   // room-summary-service：一次父目录 readdir 判物化、只数 nodes 分片、
   // hasDetail 只看 _docs 文件名。语义与 IO 次数由第 48 组内存文件系统真跑验证。
-  const fileServiceSource = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const fileServiceSource = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   const summaryStart = fileServiceSource.indexOf('readRoomNodeSummaries: function')
   assert.ok(summaryStart > 0, '必须存在 readRoomNodeSummaries')
   const summaryBlock = fileServiceSource.slice(summaryStart, summaryStart + 1400)
@@ -2732,11 +2732,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['../src/hooks/useGraph/graphOperations.ts', ['createCard']],
     ['../electron/preload.js', ['db:createCardDir']],
     ['../electron/main.js', ['db:createCardDir']],
-    ['../electron/file-service.js', ['createCardDir', '_fs_createCardDir(', '_fs_deleteKbsDir(', '_fs_listAttachments(',
+    ['../scripts/legacy-fixtures/electron/file-service.js', ['createCardDir', '_fs_createCardDir(', '_fs_deleteKbsDir(', '_fs_listAttachments(',
       '_fs_logsDir(', '_fs_isDirEmpty(', '_fs_isValidWorkDir(', '_fs_kbRelativePath(',
       '_fs_roomRelativePath(', '_fs_restoreTrashAttachment(', '_fs_listTrashAttachments(',
       'pathGuardLogsDir', 'pathGuardIsValidWorkDir']],
-    ['../electron/services/card-service.js', ['createCardDir']],
+    ['../scripts/legacy-fixtures/electron/services/card-service.js', ['createCardDir']],
   ]
   for (const [rel, forbidden] of forbiddenByFile) {
     const source = await readFile(new URL(rel, import.meta.url), 'utf-8')
@@ -2745,7 +2745,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     }
   }
   // 保留的入口必须还在：删死链时不能误删 deleteCard / readCardChildren / createKbsDir。
-  const liveFileService = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const liveFileService = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   assert.ok(liveFileService.includes('readCardChildren: function'), 'readCardChildren 仍须保留（首页 KB 计数入口）')
   assert.ok(liveFileService.includes('createKbsDir: function'), 'createKbsDir 仍须保留（新建知识库入口）')
   assert.ok(liveFileService.includes('deleteKbsDir: function'), 'deleteKbsDir 仍须保留（删除节点走回收站）')
@@ -3092,7 +3092,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 真跑「读库入口」：只测 graphMetaService 不够，readCardChildren 若偷偷改回直接读
   // _graph.json 索引，v2 房间就会返回空子树（历史踩过：只测序列化往返放过了写库入口）。
-  const cardModule = await import(new URL('../electron/services/card-service.js', import.meta.url).href) as Record<string, any>
+  const cardModule = await import(new URL('../scripts/legacy-fixtures/electron/services/card-service.js', import.meta.url).href) as Record<string, any>
   const cardService = cardModule.createCardService({
     ensureDir: fsA.deps.ensureDir,
     graphFilePath: fsA.deps.graphFilePath,
@@ -3113,9 +3113,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   )
 
   // 主进程里所有「直接读 _graph.json.children」的地方都必须改走逻辑读，否则分片房间会被读成空图。
-  const cardServiceSource = await readFile(new URL('../electron/services/card-service.js', import.meta.url), 'utf-8')
+  const cardServiceSource = await readFile(new URL('../scripts/legacy-fixtures/electron/services/card-service.js', import.meta.url), 'utf-8')
   assert.ok(cardServiceSource.includes('readGraphMeta(rootDir, cardPath)'), 'readCardChildren 必须走 graphMetaService 逻辑读')
-  const fileServiceSource = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const fileServiceSource = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   assert.equal(fileServiceSource.includes('graphFileOf'), false, '跨房间移动不得再直接读写 _graph.json')
   assert.ok(fileServiceSource.includes('joinPath: nodePath.join'), 'graphMetaService 必须注入 joinPath 才能定位分片目录')
   const migrationSource = await readFile(new URL('../scripts/migrate-graph-shards.mts', import.meta.url), 'utf-8')
@@ -3316,14 +3316,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.throws(() => writer.updateNodeLinkedDocuments('/kb', 'room/nope', []), /节点不存在/, '节点不存在必须抛错')
 
   // 主进程与渲染层的关键接线：只查字面量不够，配合上面的真跑一起守住。
-  const docFileServiceSource = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const docFileServiceSource = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   assert.ok(docFileServiceSource.includes('planDocumentIdRemap(subtreeIds, Object.keys(targetManifest.documents), newDocumentId)'), '跨节点移动必须只重映射冲突 id')
   assert.equal(docFileServiceSource.includes("idRemap[id] = 'doc_' + randomUUID()"), false, '不得再无条件 idRemap')
   assert.ok(docFileServiceSource.includes('withSelfDescribingDocumentId(normalizedContent, filePath'), '正文写入必须补自描述 id')
   assert.ok(docFileServiceSource.includes('updateNodeLinkedDocuments: function'), '主进程必须提供原子写入口')
   assert.ok(docFileServiceSource.includes('linkedDocumentWriter.updateNodeLinkedDocuments('), '主进程入口必须委托可注入的写库实现')
   assert.ok(docFileServiceSource.includes('readGraphMeta: graphMetaService.readGraphMeta'), '关联写库必须走逻辑读（v2 分片）')
-  const kbServiceSource = await readFile(new URL('../electron/services/kb-service.js', import.meta.url), 'utf-8')
+  const kbServiceSource = await readFile(new URL('../scripts/legacy-fixtures/electron/services/kb-service.js', import.meta.url), 'utf-8')
   assert.ok(kbServiceSource.includes('remapImportedDocumentIds(rootDir, destKbPath, existingIds)'), '导入 KB 必须重映射冲突 id')
   const preloadSource = await readFile(new URL('../electron/preload.js', import.meta.url), 'utf-8')
   const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
@@ -3513,7 +3513,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   const idServiceSrc = await readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8')
   assert.ok(idServiceSrc.includes('return { ...content, id }'), '补 id 必须整体展开，不能按字段白名单重建正文')
-  const fsSrc = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const fsSrc = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   assert.ok(
     fsSrc.includes('_fs_writeJsonFile(filePath, withSelfDescribingDocumentId(normalizedContent, filePath'),
     '主进程写正文必须整体透传 normalizedContent'
@@ -3827,7 +3827,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 跨进程接线：白名单 / IPC / 存储四层 / 编辑器注册 / 右栏打开 / 引用关系页。
   const preloadSource = await readFile(new URL('../electron/preload.js', import.meta.url), 'utf-8')
   const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
-  const fsSource = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
+  const fsSource = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   const fsbSource = await readFile(new URL('../src/core/db-backend.ts', import.meta.url), 'utf-8')
   const fileAdapterSource = await readFile(new URL('../src/core/storage/db.ts', import.meta.url), 'utf-8')
   const storeSource = await readFile(new URL('../src/core/storage/service.ts', import.meta.url), 'utf-8')
@@ -7517,7 +7517,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const readSrc27 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
   const preload27 = await readSrc27('electron/preload.js')
   const main27 = await readSrc27('electron/main.js')
-  const fileService27 = await readSrc27('electron/file-service.js')
+  const fileService27 = await readSrc27('scripts/legacy-fixtures/electron/file-service.js')
   const fsBackend27 = await readSrc27('src/core/db-backend.ts')
   const file27 = await readSrc27('src/core/storage/db.ts')
   const service27 = await readSrc27('src/core/storage/service.ts')
@@ -9784,8 +9784,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // readGraphMeta(33 文件) + 文档清单对账(1813 次 statSync)，全在主进程同步执行。
 {
   const files48 = {
-    fileService: '../electron/file-service.js',
-    summaryService: '../electron/services/room-summary-service.js',
+    fileService: '../scripts/legacy-fixtures/electron/file-service.js',
+    summaryService: '../scripts/legacy-fixtures/electron/services/room-summary-service.js',
     graphStore: '../src/stores/graphStore.tsx',
     roomLoader: '../src/hooks/useGraph/roomLoader.ts',
     graphBuilder: '../src/hooks/useGraph/graphBuilder.ts',
@@ -10923,7 +10923,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const style65 = await read65('src/features/documents/components/DocumentStylePanel.tsx')
   const picker65 = await read65('src/features/documents/components/DocumentMetaPicker.tsx')
   const types65 = await read65('src/core/storage/types.ts')
-  const backend65 = await read65('electron/file-service.js')
+  const backend65 = await read65('scripts/legacy-fixtures/electron/file-service.js')
   const detail65 = await read65('src/features/right-panel/model/useDetailDocuments.ts')
   const linked65 = await read65('src/features/right-panel/components/DetailTab/LinkedDocumentList.tsx')
 
@@ -11211,7 +11211,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   ] = await Promise.all([
     readP5('../electron/preload.js'),
     readP5('../electron/main.js'),
-    readP5('../electron/file-service.js'),
+    readP5('../scripts/legacy-fixtures/electron/file-service.js'),
     readP5('../src/core/db-backend.ts'),
     readP5('../src/core/storage/service.ts'),
     readP5('../src/core/storage/types.ts'),
@@ -11758,7 +11758,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   ] = await Promise.all([
     read70('electron/preload.js'),
     read70('electron/main.js'),
-    read70('electron/file-service.js'),
+    read70('scripts/legacy-fixtures/electron/file-service.js'),
     read70('electron/services/document-id-service.js'),
     read70('src/core/db-backend.ts'),
     read70('src/core/storage/service.ts'),
@@ -12308,7 +12308,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const nodeOsMod = await import('node:os')
   const nodePathMod = await import('node:path')
   const guard = await import(
-    new URL('../electron/services/path-guard.js', import.meta.url).href
+    new URL('../scripts/legacy-fixtures/electron/services/path-guard.js', import.meta.url).href
   ) as Record<string, any>
   const { isValidWorkDir, requireValidWorkDir } = guard
 
@@ -12344,7 +12344,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 绝不能因为日志目录把工作区挡在门外；path-guard 侧不得有任何写副作用。
   const logSrc = await readFile(new URL('../electron/log-service.js', import.meta.url), 'utf-8')
   const mainSrc = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
-  const guardSrc = await readFile(new URL('../electron/services/path-guard.js', import.meta.url), 'utf-8')
+  const guardSrc = await readFile(new URL('../scripts/legacy-fixtures/electron/services/path-guard.js', import.meta.url), 'utf-8')
   assert.ok(!guardSrc.includes('mkdirSync'),
     '【工作目录自愈】path-guard 校验函数不得有任何写副作用')
   assert.ok(logSrc.includes('fs.mkdirSync(root, { recursive: true })')

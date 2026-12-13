@@ -105,7 +105,6 @@
     "verify:ai:tools:gui": "node scripts/verify-ai-agent-tools-gui.mjs",
     "clean": "node -e \"const fs=require('fs');['dist','dist-electron'].forEach(p=>fs.rmSync(p,{recursive:true,force:true}))\"",
     "build": "node ./scripts/build.mjs",
-    "bench:wheel": "node scripts/bench-wheel-gesture.mjs",
     "bench:room:summary": "node scripts/bench-room-summary-legacy.mjs",
     "prebuild:mac": "npm run build",
     "build:mac": "electron-builder --mac",
@@ -113,11 +112,7 @@
     "build:win": "node ./scripts/build-win.mjs",
     "prebuild:linux": "npm run build",
     "build:linux": "electron-builder --linux",
-    "preview": "vite preview",
-    "poc:pi": "node scripts/poc/pi-agent-poc.mjs",
-    "poc:pi:phase1": "node scripts/poc/pi-agent-phase1-poc.mjs",
-    "poc:pi:phase2": "node scripts/poc/pi-agent-phase2-poc.mjs",
-    "poc:pi:phase2b": "node scripts/poc/pi-agent-phase2b-poc.mjs"
+    "preview": "vite preview"
   },
   "build": {
     "appId": "com.topomind.app",

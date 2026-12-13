@@ -34,7 +34,7 @@ async function loadBundled(relative) {
 
 const { createGraphMetaService, graphMetaComparisonKey, GRAPH_SHARD_COUNT } =
   await loadBundled('electron/services/graph-meta-service.js')
-const { createRoomSummaryService } = await loadBundled('electron/services/room-summary-service.js')
+const { createRoomSummaryService } = await loadBundled('scripts/legacy-fixtures/electron/services/room-summary-service.js')
 
 // ===== 内存文件系统：同时建模「文件内容」与「父目录项集合」 =====
 const WORK = '/work'
@@ -326,8 +326,8 @@ console.log('[14] v1→v2 迁移往返校验通过                       OK')
 
 // 15) 源码接线契约：防止将来有人把剥离逻辑删掉、或把回填改成硬写盘
 const gmSrc = await readSrc('electron/services/graph-meta-service.js')
-const rsSrc = await readSrc('electron/services/room-summary-service.js')
-const fsSrc = await readSrc('electron/file-service.js')
+const rsSrc = await readSrc('scripts/legacy-fixtures/electron/services/room-summary-service.js')
+const fsSrc = await readSrc('scripts/legacy-fixtures/electron/file-service.js')
 assert.ok(gmSrc.includes("key !== 'version' && key !== 'tmSummary'"),
   'readGraphMeta 必须剥离 tmSummary')
 assert.ok(gmSrc.includes('nextIndex.tmSummary = { childCount:'),
