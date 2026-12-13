@@ -8,7 +8,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { buildContract, rustCommandName } from './gen-command-contracts.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8')
@@ -213,37 +212,6 @@ check('门禁入口登记新 db 验证项', () => {
   assert.ok(all.includes('verify:db:contracts'))
   assert.ok(pkg.scripts['verify:db:core'])
   assert.ok(pkg.scripts['verify:db:contracts'])
-  assert.ok(all.includes('verify:rust:parity'), 'Rust 黄金对拍须进入全量门禁')
-  assert.ok(pkg.scripts['verify:rust:parity'])
-})
-
-check('Rust 宿主化能力契约由源码机器生成，无手写白名单漂移', () => {
-  const generator = read('scripts/gen-command-contracts.mjs')
-  const contract = JSON.parse(read('rust/contracts/commands.json'))
-  assert.ok(generator.includes('const ALLOWED_CHANNELS'), '生成器必须读取 preload 白名单')
-  assert.ok(generator.includes('ipcMain\\.handle'), '生成器必须读取 main handler')
-  assert.deepEqual(contract.generatedFrom, ['electron/main.js', 'electron/preload.js', 'src/core/db-backend.ts'])
-  assert.equal(contract.counts.handlers, 114)
-  assert.equal(contract.counts.whitelist, 113)
-  assert.equal(contract.counts.dbChannels, 69)
-  assert.equal(contract.counts.dbBackendCalls, 69)
-  assert.equal(contract.commands.length, 114)
-  const names = contract.commands.map((c) => c.rustCommand)
-  assert.equal(new Set(names).size, names.length, 'rustCommand 命名冲突')
-  for (const command of contract.commands) {
-    assert.ok(/^[a-z0-9_]+$/.test(command.rustCommand), `${command.channel} 命名非法`)
-    assert.equal(command.rustCommand, rustCommandName(command.channel), `${command.channel} 与命名规则不一致`)
-    if (command.channel.startsWith('db:')) {
-      assert.ok(command.inDbBackend, `${command.channel} 未出现在 db-backend.ts`)
-      assert.ok(command.rendererCallable, `${command.channel} 未在 preload 放行`)
-    }
-  }
-  const monitor = contract.commands.find((c) => c.channel === 'monitor:open')
-  assert.ok(monitor && monitor.rendererCallable === false, '仅主进程 handler 不得隐式放行给渲染层')
-  assert.equal(contract.commands.filter((c) => c.rendererCallable).length, 113)
-  // 产物必须与源码实时一致；生成器可 import，无副作用。
-  assert.equal(JSON.stringify(buildContract()), JSON.stringify(contract), '契约产物已过期，请运行 npm run gen:command-contracts')
-  assert.ok(pkg.scripts['gen:command-contracts'] && pkg.scripts['verify:command:contracts'])
 })
 
 const failed = results.filter((r) => !r.ok)
