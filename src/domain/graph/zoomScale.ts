@@ -143,6 +143,41 @@ export function clampPendingWheelDelta(deltaY: number): number {
   return Math.min(MAX_PENDING_WHEEL_DELTA, Math.max(-MAX_PENDING_WHEEL_DELTA, value))
 }
 
+/* ---------------------------------------------------------------------------
+ * 【2026-12-13 P0】固定左上角模式的镜头更新节流
+ *
+ * 自由画布下线后，Ctrl/⌘+滚轮与捏合由 CanvasScrollFrame 的捕获层直接写
+ * applyLegalViewport：一次 wheel 事件 = 一次 transform 更新。触控板捏合会以
+ * 高于刷新率的频率派发 wheel，而每次 transform 变化都要让 Blink 对可见节点做
+ * style recalc / layout / Layerize（实测关绘制无效、visibility:hidden 无效、
+ * display:none 才减半）。因此「一次手势触发多少次镜头更新」仍是唯一可直接
+ * 压缩的自变量，只是压缩方式从 12-08 的「一格拆成多帧」变成「同窗多事件
+ * 合并成一次」，方向正好相反：旧链是逐帧缓动，新链是帧内合并。
+ *
+ * 缩放因子 2^(-delta·scale) 是可乘的 ⇒ 把不同 deltaMode 的滚轮量归一到同一
+ * 像素口径后累加，与逐事件应用严格等价，总缩放量守恒、落盘倍率不漂移。
+ * 小房间恒返回 1 帧（同步即时应用），所有既有 GUI 夹具与手感逐值不变。
+ * ------------------------------------------------------------------------- */
+export const ZOOM_THROTTLE_RAMP_FROM = 600
+export const ZOOM_THROTTLE_RAMP_TO = 1600
+/** 大房间最多每 2 帧应用一次；再大只会牺牲跟手度，不换来更多帧预算。 */
+export const ZOOM_THROTTLE_MAX_FRAMES = 2
+
+/** 按房间节点数给出镜头更新的最小帧间隔；非有限值回退到不节流。 */
+export function canvasZoomThrottleFramesForGraph(nodeCount: number): number {
+  const n = Number.isFinite(nodeCount) ? Math.max(0, nodeCount) : 0
+  if (n <= ZOOM_THROTTLE_RAMP_FROM) return 1
+  const span = ZOOM_THROTTLE_RAMP_TO - ZOOM_THROTTLE_RAMP_FROM
+  const t = Math.min(1, (n - ZOOM_THROTTLE_RAMP_FROM) / span)
+  return 1 + Math.round(t * (ZOOM_THROTTLE_MAX_FRAMES - 1))
+}
+
+/** deltaMode 归一到 scale=0.002 的像素口径，使多次滚轮增量可直接相加。 */
+export function normalizeWheelDelta(deltaY: number, scale: number): number {
+  const factor = Number.isFinite(scale) && scale > 0 ? scale / 0.002 : 1
+  return clampWheelDelta(deltaY) * factor
+}
+
 export interface ViewportLike {
   x: number
   y: number

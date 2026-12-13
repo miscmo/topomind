@@ -28,6 +28,7 @@ import {
   getCollapsedCount,
   subscribeCollapsedCount,
 } from '../../model/lodCollapseStore'
+import { DEFAULT_ZOOM_MODE, lodModeForZoomMode } from '../../../../../domain/graph/zoomModes'
 
 type KnowledgeCardProps = NodeProps<KnowledgeNode>
 
@@ -38,6 +39,18 @@ type AddEmojiListener = (event: AddEmojiEvent) => void
 // 只有点击选中（xyflow 的 selected + elevateNodesOnSelect 抬层）才出现
 // 高亮描边 / 快捷工具条 / 四角 resize 控件。旧版 hover 瞬间的 z-index 抬层、
 // 描边换色、控件挂载会让卡片看起来「动一下」，已整体下线。
+
+/**
+ * 【2026-12-13 P1】LOD 恒 off 时不再为每张可见卡片挂折叠徽标。
+ *
+ * `LodCollapseBadge` 即使 count<=0 返回 null，也仍会为**每个**可见节点建立一个
+ * useSyncExternalStore 订阅 + 两个 useCallback + 一次 getSnapshot，而
+ * `lodModeForZoomMode()` 在当前单一普通缩放模式下恒返回 'off'，
+ * `useSemanticLod` 广播的 collapsedCounts 恒为空 ⇒ 徽标永远不可能出现。
+ * 用同一份模式真源在模块级短路：零视觉变化、零 data-tm 宿主变化，
+ * 未来若恢复语义缩放（lodMode 不再恒 off），徽标链路自动复原。
+ */
+const LOD_COLLAPSE_BADGE_ENABLED = lodModeForZoomMode(DEFAULT_ZOOM_MODE, 'auto') !== 'off'
 
 const addEmojiListeners = new Map<string, AddEmojiListener>()
 
@@ -641,7 +654,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
           />
         )}
       </div>
-        <LodCollapseBadge nodeId={id} />
+        {LOD_COLLAPSE_BADGE_ENABLED && <LodCollapseBadge nodeId={id} />}
         {/* 描边层必须是视觉壳的最后一个子节点：它要盖在标题栏 / 正文之上，
             否则内容层会吃掉 inset 那一半，只剩外扩 0.5px，接缝处就偏 1px。
             pointer-events-none 保证不拦拖拽 / resize / 手柄命中。 */}

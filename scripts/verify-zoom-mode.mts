@@ -236,4 +236,48 @@ assert.ok(!canvasSrc.includes('wheelSmoothTauForGraph(')
   && !canvasSrc.includes('wheelTauRef'),
   '画布不得再接旧滚轮缩放缓动链')
 
+// 【2026-12-13 P0】固定左上角模式的镜头更新节流：纯函数真跑 + 外壳接线形状。
+// 与上面 12-08 的分级缓动是两代链路：旧链逐帧缓动已随自由画布下线移除，
+// 新链在滚动外壳把同窗 wheel 事件合并成一次镜头更新，总缩放量仍严格守恒。
+const {
+  ZOOM_THROTTLE_RAMP_FROM, ZOOM_THROTTLE_RAMP_TO, ZOOM_THROTTLE_MAX_FRAMES,
+  canvasZoomThrottleFramesForGraph, normalizeWheelDelta,
+  MAX_WHEEL_DELTA, clampPendingWheelDelta,
+} = await loadBundled('../src/domain/graph/zoomScale.ts')
+
+let prevThrottleFrames = 0
+for (const count of [0, 1, 100, 600, 800, 1200, 1600, 4000, 10000]) {
+  const frames = canvasZoomThrottleFramesForGraph(count)
+  assert.ok(Number.isInteger(frames) && frames >= 1 && frames <= ZOOM_THROTTLE_MAX_FRAMES,
+    `节点数 ${count} 的节流帧间隔必须落在 [1, ${ZOOM_THROTTLE_MAX_FRAMES}]`)
+  assert.ok(frames >= prevThrottleFrames, `节流帧间隔必须随节点数单调不减（${count}）`)
+  prevThrottleFrames = frames
+}
+assert.equal(canvasZoomThrottleFramesForGraph(ZOOM_THROTTLE_RAMP_FROM), 1, '600 节点以下零行为变化')
+assert.equal(canvasZoomThrottleFramesForGraph(ZOOM_THROTTLE_RAMP_TO), ZOOM_THROTTLE_MAX_FRAMES,
+  '1600 节点以上全量节流')
+assert.equal(canvasZoomThrottleFramesForGraph(Number.NaN), 1, '非有限节点数回退不节流')
+// 归一化守恒：任一 deltaMode 下 2^(-normalized·0.002) 必须等于原 2^(-clamped·scale)。
+for (const [deltaY, scale] of [[220, 0.002], [3, 0.002], [5, 0.05], [1, 1], [-220, 0.002]]) {
+  const normalized = normalizeWheelDelta(deltaY, scale)
+  const expected = Math.pow(2, -Math.min(MAX_WHEEL_DELTA, Math.max(-MAX_WHEEL_DELTA, deltaY)) * scale)
+  assert.ok(Math.abs(Math.pow(2, -normalized * 0.002) - expected) < 1e-12,
+    `归一后缩放因子必须与原口径严格相等（deltaY=${deltaY}, scale=${scale}）`)
+}
+assert.equal(clampPendingWheelDelta(normalizeWheelDelta(220, 0.002) * 10), MAX_WHEEL_DELTA * 2,
+  '连续捏合的积压增量必须被钳住，不能让镜头一次跳太多')
+const frameSrcThrottle = await readSrc('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx')
+assert.ok(frameSrcThrottle.includes('canvasZoomThrottleFramesForGraph(nodeCount)')
+  && frameSrcThrottle.includes('clampPendingWheelDelta(pendingDelta + normalized)')
+  && frameSrcThrottle.includes('applyLegalViewport(next.viewport)')
+  && frameSrcThrottle.includes('cancelAnimationFrame(raf)'),
+  '滚动外壳必须接按规模分级的镜头节流，仍走统一合法视口投影，且卸载时丢弃残留增量')
+
+// 【2026-12-13 P1】LOD 恒 off 时不得为每张可见卡片建立折叠徽标订阅。
+assert.equal(lodModeForZoomMode('normal', 'auto'), 'off', '单一普通缩放模式下 LOD 必须恒 off')
+const cardSrcThrottle = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
+assert.ok(cardSrcThrottle.includes('LOD_COLLAPSE_BADGE_ENABLED && <LodCollapseBadge nodeId={id} />')
+  && cardSrcThrottle.includes("lodModeForZoomMode(DEFAULT_ZOOM_MODE, 'auto') !== 'off'"),
+  '徽标必须用模式真源短路；恢复语义缩放后链路须自动复原')
+
 console.log('ZOOM_MODE_VERIFIED')

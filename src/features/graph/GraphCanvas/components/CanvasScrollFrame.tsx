@@ -35,7 +35,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useReactFlow, useStoreApi } from '@xyflow/react'
 import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
-import { clampWheelDelta } from '../../../../domain/graph/zoomScale'
+import {
+  canvasZoomThrottleFramesForGraph,
+  clampPendingWheelDelta,
+  normalizeWheelDelta,
+} from '../../../../domain/graph/zoomScale'
+import { useGraphStore } from '../../../../stores/graphStore'
 import { clampRawZoomForMode, fromDisplayPercentForMode } from '../../../../domain/graph/zoomModes'
 import {
   CANVAS_RULER_COLUMN_HEIGHT,
@@ -425,29 +430,72 @@ export default function CanvasScrollFrame({
   // 绝不开 xyflow 的 panOnDrag（会直接写 transform 绕过滚动条）。
   useFixedCanvasPanGesture(scrollHostRef)
 
+  // 【2026-12-13 P0 镜头节流】房间规模只用来决定「同一窗口内多少次 wheel 事件
+  // 合并成一次镜头更新」；小房间恒同步即时应用（历史手感与全部 GUI 夹具逐值不变），
+  // 大房间用 rAF 合并，减少 transform 变化次数。缩放因子 2^(-delta·scale) 可乘，
+  // 归一到同一口径后累加与逐事件应用严格等价（见 zoomScale 的分级节流段）。
+  const nodeCount = useGraphStore((s) => s.nodes.length)
+
   // Ctrl/⌘+滚轮与捏合：拦在捕获阶段，阻止浏览器页面缩放 / xyflow 朝光标缩放。
   useEffect(() => {
     const host = scrollHostRef.current
     if (!host) return
+    const throttleFrames = canvasZoomThrottleFramesForGraph(nodeCount)
+    let pendingDelta = 0
+    let raf = 0
+    let frameCursor = 0
+    let lastAppliedFrame = 0
+
+    /** 三个缩放入口共用的形状：锚点取 transform，落点仍只走 applyLegalViewport。 */
+    const applyWheelZoom = (delta: number) => {
+      const [x, y, fromZoom] = store.getState().transform
+      const toZoom = clampRawZoomForMode('normal', fromZoom * Math.pow(2, -delta * 0.002))
+      if (Math.abs(toZoom - fromZoom) < 0.0005) return
+      const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
+      applyLegalViewport(next.viewport)
+    }
+
+    const step = () => {
+      raf = 0
+      frameCursor += 1
+      if (pendingDelta !== 0 && frameCursor - lastAppliedFrame >= throttleFrames) {
+        lastAppliedFrame = frameCursor
+        const delta = pendingDelta
+        pendingDelta = 0
+        applyWheelZoom(delta)
+      }
+      if (pendingDelta !== 0) raf = requestAnimationFrame(step)
+    }
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(step)
+    }
+
     const onWheel = (event: WheelEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('.nowheel, .react-flow__panel, [data-tm-container-surface="active"]')) return
       event.stopPropagation()
-      const [x, y, fromZoom] = store.getState().transform
       // 与 d3-zoom 同一套 delta 换算（deltaMode=1 是行、0 是像素），
       // 边界由 zoomModes 唯一钳制，与左下角控件的缩放手感一致。
       const scale = event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002
-      const factor = Math.pow(2, -clampWheelDelta(event.deltaY) * scale)
-      const toZoom = clampRawZoomForMode('normal', fromZoom * factor)
-      if (Math.abs(toZoom - fromZoom) < 0.0005) return
-      const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
-      applyLegalViewport(next.viewport)
+      const normalized = normalizeWheelDelta(event.deltaY, scale)
+      if (throttleFrames === 1) {
+        applyWheelZoom(normalized)
+        return
+      }
+      pendingDelta = clampPendingWheelDelta(pendingDelta + normalized)
+      schedule()
     }
     host.addEventListener('wheel', onWheel, { capture: true, passive: false })
-    return () => host.removeEventListener('wheel', onWheel, { capture: true })
-  }, [applyLegalViewport, store])
+    return () => {
+      host.removeEventListener('wheel', onWheel, { capture: true })
+      // 与守卫回写同一约定：卸载后不得再把残留增量写进新房间的视口。
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      pendingDelta = 0
+    }
+  }, [applyLegalViewport, store, nodeCount])
 
   // CSS 变量把「标头厚度 / 滚动条厚度」这两个真源从 TS 常量传给样式，避免 CSS 里再硬编码一份。
   const frameVars = useMemo(() => ({
