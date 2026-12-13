@@ -10,7 +10,7 @@
  * 且尺寸跟随全局设置 → 落盘 → reload 后仍在、配置仍保留。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

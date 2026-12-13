@@ -1,9 +1,9 @@
 import React from 'react'
-import type { FSBTrashTopoDocumentItem } from '../../../core/fs-backend'
+import type { DBTrashTopoDocumentItem } from '../../../core/db-backend'
 import { topoDocumentTypeIcon } from '../types/documentTypes'
 
 interface DocumentTrashItemProps {
-  item: FSBTrashTopoDocumentItem
+  item: DBTrashTopoDocumentItem
   isBusy?: boolean
   onRestore: (trashName: string) => void
 }

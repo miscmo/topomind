@@ -10,7 +10,7 @@
  * 只剩入口引导且可一键跳回画布、零未捕获渲染异常。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

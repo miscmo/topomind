@@ -410,10 +410,6 @@ export function createStore(backend: StorageBackend) {
         if (config.roomZoomModes !== undefined) {
           nextConfig.roomZoomModes = config.roomZoomModes
         }
-        // 房间画布平移模式（自由画布 / 固定左上角）同样是对象映射，必须显式透传。
-        if (config.roomCanvasPanModes !== undefined) {
-          nextConfig.roomCanvasPanModes = config.roomCanvasPanModes
-        }
         // 房间行列标头开关（显示 / 隐藏）也是对象映射，同一条白名单铁律。
         if (config.roomCanvasRulers !== undefined) {
           nextConfig.roomCanvasRulers = config.roomCanvasRulers

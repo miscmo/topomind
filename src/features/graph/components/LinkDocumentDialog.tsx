@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Search, SearchX, X } from 'lucide-react'
 import { useStorage } from '../../../core/storage'
-import type { FSBDocumentCandidate, UnifiedTreeNode } from '../../../core/fs-backend'
+import type { DBDocumentCandidate, UnifiedTreeNode } from '../../../core/db-backend'
 import { MAX_LINKED_DOCUMENTS, type LinkedDocumentRef } from '../../../domain/graph/linkedDocuments'
 import {
   modalOverlayBaseClassName,
@@ -52,7 +52,7 @@ const LinkDocumentDialogBody = memo(function LinkDocumentDialogBody({ dialog }: 
   const [saving, setSaving] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   /** 见过的候选（树层 / 搜索结果）留作保存时的 cardRef / 标题来源。 */
-  const knownCandidates = useRef(new Map<string, FSBDocumentCandidate>())
+  const knownCandidates = useRef(new Map<string, DBDocumentCandidate>())
 
   // Body 每次打开都是全新挂载：useUnifiedTree 已恰好加载一次 root 层，这里只做表单
   // 初始化。刻意不再调用刷新方法，否则打开瞬间会并发两次 listUnifiedTreeLevel

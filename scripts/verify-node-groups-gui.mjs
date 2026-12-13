@@ -24,7 +24,7 @@
  *       组内拖动整组 / 组内空白右键新建节点不受影响 / 拖角手柄 / 层级导航 / 解散。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import type { FSBTrashTopoDocumentItem } from '../../../core/fs-backend'
+import type { DBTrashTopoDocumentItem } from '../../../core/db-backend'
 import type { TopoDocumentManifestItem } from '../../../core/storage'
 import type { DetailSidebarTab } from '../../documents/types/workspaceTypes'
 
@@ -13,11 +13,11 @@ interface DetailPanelStore {
   detailViewsByNodeId: Record<string, DetailView>
   setDetailViewForNode: (nodeId: string, view: DetailView) => void
   documentListsByNodePath: Record<string, TopoDocumentManifestItem[]>
-  trashDocumentListsByNodePath: Record<string, FSBTrashTopoDocumentItem[]>
+  trashDocumentListsByNodePath: Record<string, DBTrashTopoDocumentItem[]>
   setActiveDocumentPathForNode: (nodeId: string, path: string) => void
   setDetailSidebarTabForNode: (nodeId: string, tab: DetailSidebarTab) => void
   setDocumentListForNodePath: (nodePath: string, documents: TopoDocumentManifestItem[]) => void
-  setTrashDocumentListForNodePath: (nodePath: string, documents: FSBTrashTopoDocumentItem[]) => void
+  setTrashDocumentListForNodePath: (nodePath: string, documents: DBTrashTopoDocumentItem[]) => void
   clearNodeDocumentCache: (nodePath: string) => void
 }
 

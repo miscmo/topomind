@@ -138,12 +138,12 @@ const searchRoot = makeNode({
   id: 'fs', type: 'session_info', children: [mainHead, hidden],
 })
 const noSearch = m.buildTimeline([searchRoot], {
-  ...base, forkExpanded: { fs: false }, branchPage: { 'fs:hit-1': 1 },
+  ...base, forkExpanded: { fs: false }, branchPage: { 'db:hit-1': 1 },
 })
 assert.equal(entries(noSearch).filter((item) => item.side === true).length, 0, '收起时旁路不可见')
 
 const searched = m.buildTimeline([searchRoot], {
-  ...base, forkExpanded: { fs: false }, branchPage: { 'fs:hit-1': 1 },
+  ...base, forkExpanded: { fs: false }, branchPage: { 'db:hit-1': 1 },
   query: '隐藏关键词',
 })
 assert.equal(forks(searched)[0].fork.expanded, true, '搜索强制展开分叉点')

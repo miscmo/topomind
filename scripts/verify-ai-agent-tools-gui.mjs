@@ -24,7 +24,7 @@
  */
 import puppeteer from 'puppeteer'
 import http from 'node:http'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

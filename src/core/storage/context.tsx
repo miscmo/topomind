@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react'
-import { createFileStorageBackend } from './file'
+import { createDbStorageBackend } from './db'
 import { createStore, type Store as StoreType, type StorageBackend } from './service'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 
@@ -11,7 +11,7 @@ export interface StorageProviderProps {
 }
 
 export function StorageProvider({ children, backend }: StorageProviderProps) {
-  const store = useMemo(() => createStore(backend ?? createFileStorageBackend(() => useWorkspaceStore.getState().currentWorkDir)), [backend])
+  const store = useMemo(() => createStore(backend ?? createDbStorageBackend(() => useWorkspaceStore.getState().currentWorkDir)), [backend])
   return <StorageContext.Provider value={store}>{children}</StorageContext.Provider>
 }
 

@@ -490,9 +490,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && editorSrc.includes("UIOptions={{ tools: { image: false } }}")
     && editorSrc.includes('handleKeyboardGlobally'),
   '【P4】编辑态必须隔离快捷键、阻断滚轮、禁图片、并用 viewMode/全局键盘双保险')
-  assert.ok(canvasSrc.includes('[data-tm-container-surface="active"]')
-    && canvasSrc.includes('deactivateActiveContainer')
-    && !canvasSrc.includes('!isAtMaxZoom(zoomLevel)'),
+  // 【2026-12-12】滚轮阻尼链下线后，active-surface 防御由滚动外壳的 Ctrl/⌘+wheel
+  // 捕获层保留（见 CanvasScrollFrame）；画布本体只留切房间收口。
+  assert.ok(canvasSrc.includes('deactivateActiveContainer')
+    && !canvasSrc.includes('!isAtMaxZoom(zoomLevel)')
+    && (await readFile(new URL('../src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx', import.meta.url), 'utf8'))
+      .includes('[data-tm-container-surface="active"]'),
   '【P4-v1.4】外层保留 active-surface 防御与切房间收口，但不得再按缩放强制失活')
 
   // ---- 2026-11-24：智能文档「手绘流程图」块。场景内联在块 props.scene，
@@ -1277,10 +1280,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(fileServiceSource.includes('return documentService.updateTopoDocumentMeta(rootDir, cardPath, documentId, patch);'), 'fileService 转发应调用 documentService.updateTopoDocumentMeta')
 
   const mainSource = fsSync.readFileSync(new URL('../electron/main.js', import.meta.url), 'utf-8')
-  assert.ok(mainSource.includes("ipcMain.handle('fs:updateTopoDocumentMeta'"), 'main.js 应注册 fs:updateTopoDocumentMeta IPC')
+  assert.ok(mainSource.includes("ipcMain.handle('db:updateTopoDocumentMeta'"), 'main.js 应注册 db:updateTopoDocumentMeta IPC')
 
   const preloadSource = fsSync.readFileSync(new URL('../electron/preload.js', import.meta.url), 'utf-8')
-  assert.ok(preloadSource.includes("'fs:updateTopoDocumentMeta'"), 'preload.js 白名单应包含 fs:updateTopoDocumentMeta')
+  assert.ok(preloadSource.includes("'db:updateTopoDocumentMeta'"), 'preload.js 白名单应包含 db:updateTopoDocumentMeta')
 
   // 2. 前端 hex 颜色校验与图标回退逻辑。
   assert.equal(isValidHexColor('#e74c3c'), true)
@@ -1550,7 +1553,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 铁律：新增/删除边字段时，读写、映射、渲染各层必须同步，否则锚点会静默丢失
   const anchorWhitelistFiles = [
-    'src/core/storage/file.ts',
+    'src/core/storage/db.ts',
     'src/domain/graph/normalizeGraphMeta.ts',
     'src/domain/graph/graphMapper.ts',
     'src/hooks/useGraph/graphBuilder.ts',
@@ -1569,7 +1572,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const { build } = await import('esbuild')
   const { fileURLToPath } = await import('node:url')
   const bundled = await build({
-    entryPoints: [fileURLToPath(new URL('../src/core/storage/file.ts', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL('../src/core/storage/db.ts', import.meta.url))],
     bundle: true,
     platform: 'node',
     format: 'esm',
@@ -1579,11 +1582,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const storageModule = await import(
     `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`
   ) as {
-    convertGraphToFSB: (graphMeta: ReturnType<typeof normalizeGraphMeta>) => { edges?: Array<Record<string, unknown>> }
-    convertFSBToGraph: (raw: unknown) => { edges: Array<Record<string, unknown>> }
+    convertGraphToDB: (graphMeta: ReturnType<typeof normalizeGraphMeta>) => { edges?: Array<Record<string, unknown>> }
+    convertDBToGraph: (raw: unknown) => { edges: Array<Record<string, unknown>> }
   }
   // 序列化一次，模拟真正落盘成 JSON 再读回来
-  const written = JSON.parse(JSON.stringify(storageModule.convertGraphToFSB(meta)))
+  const written = JSON.parse(JSON.stringify(storageModule.convertGraphToDB(meta)))
   assert.deepEqual(
     (written.edges?.[0] as Record<string, unknown>).sourceAnchor,
     { u: 0.2, v: 0.8 },
@@ -1594,7 +1597,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     { u: 1, v: 0 },
     '末端锚点必须真的写进磁盘 JSON（越界值先夹回边框）'
   )
-  const reloaded = storageModule.convertFSBToGraph(written)
+  const reloaded = storageModule.convertDBToGraph(written)
   assert.deepEqual(reloaded.edges[0].sourceAnchor, { u: 0.2, v: 0.8 }, '写盘往返后起端锚点不能丢')
   assert.deepEqual(reloaded.edges[0].targetAnchor, { u: 1, v: 0 }, '写盘往返后末端锚点不能丢')
   assert.equal(reloaded.edges[2].sourceAnchor, undefined, '老存档无锚点字段时不应凭空生成')
@@ -1733,16 +1736,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(meta.edges[2].curveControl, null, '缺失控制点的曲线边应回落为 null')
   assert.ok(meta.edges[3].curveControl, '旧版 curveBend 存档应被兼容映射成控制点')
 
-  const storageModule = await loadBundle('../src/core/storage/file.ts') as {
-    convertGraphToFSB: (graphMeta: ReturnType<typeof normalizeGraphMeta>) => { edges?: Array<Record<string, unknown>> }
-    convertFSBToGraph: (raw: unknown) => { edges: Array<Record<string, unknown>> }
+  const storageModule = await loadBundle('../src/core/storage/db.ts') as {
+    convertGraphToDB: (graphMeta: ReturnType<typeof normalizeGraphMeta>) => { edges?: Array<Record<string, unknown>> }
+    convertDBToGraph: (raw: unknown) => { edges: Array<Record<string, unknown>> }
   }
   // 序列化一次，模拟真正落盘成 JSON 再读回来
-  const written = JSON.parse(JSON.stringify(storageModule.convertGraphToFSB(meta)))
+  const written = JSON.parse(JSON.stringify(storageModule.convertGraphToDB(meta)))
   assert.equal((written.edges?.[0] as Record<string, unknown>).lineMode, 'curve', '曲线模式必须写进磁盘 JSON')
   assert.deepEqual((written.edges?.[0] as Record<string, unknown>).curveControl, { u: 0.3, v: 0.4 }, '控制点必须真的写进磁盘 JSON')
   assert.deepEqual((written.edges?.[1] as Record<string, unknown>).curveControl, { u: 0.72, v: -0.6 }, '弯曲位置变化必须写进磁盘 JSON')
-  const reloaded = storageModule.convertFSBToGraph(written)
+  const reloaded = storageModule.convertDBToGraph(written)
   assert.equal(reloaded.edges[0].lineMode, 'curve', '写盘往返后曲线模式不能丢')
   assert.deepEqual(reloaded.edges[0].curveControl, { u: 0.3, v: 0.4 }, '写盘往返后控制点不能丢')
   assert.deepEqual(reloaded.edges[1].curveControl, { u: 0.72, v: -0.6 }, '写盘往返后弯曲位置不能丢')
@@ -2622,7 +2625,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 }
 
 // P0 节点轻量化：新建节点只写父 _graph.json.children，绝不 mkdir / 写空 _graph.json。
-// createCard / createCardDir 整条 Store→FSB→IPC→主进程链已删除；下面先在 fakeStorage 里
+// createCard / createCardDir 整条 Store→DB→IPC→主进程链已删除；下面先在 fakeStorage 里
 // 放一个会抛错的 createCard「诱饵」，再真跑 createChildCardNode 断言它一次都没被调用，
 // 这样即使将来有人把接口加回来，也拦得住「新建节点又回去建目录」的退化。
 {
@@ -2722,13 +2725,13 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const forbiddenByFile: Array<[string, string[]]> = [
     ['../src/core/storage/types.ts', ['createCard:']],
     ['../src/core/storage/service.ts', ['createCard(', 'Store.createCard']],
-    ['../src/core/storage/file.ts', ['createCard:', 'FSB.createCardDir', 'version?: number']],
-    ['../src/core/fs-backend.ts', ['createCardDir', 'version?: number']],
+    ['../src/core/storage/db.ts', ['createCard:', 'DB.createCardDir', 'version?: number']],
+    ['../src/core/db-backend.ts', ['createCardDir', 'version?: number']],
     ['../src/types/graph.ts', ['version?: number']],
     ['../src/hooks/useGraph/useGraphStorageApi.ts', ['createCard']],
     ['../src/hooks/useGraph/graphOperations.ts', ['createCard']],
-    ['../electron/preload.js', ['fs:createCardDir']],
-    ['../electron/main.js', ['fs:createCardDir']],
+    ['../electron/preload.js', ['db:createCardDir']],
+    ['../electron/main.js', ['db:createCardDir']],
     ['../electron/file-service.js', ['createCardDir', '_fs_createCardDir(', '_fs_deleteKbsDir(', '_fs_listAttachments(',
       '_fs_logsDir(', '_fs_isDirEmpty(', '_fs_isValidWorkDir(', '_fs_kbRelativePath(',
       '_fs_roomRelativePath(', '_fs_restoreTrashAttachment(', '_fs_listTrashAttachments(',
@@ -2934,7 +2937,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   }
 
   // kind 端到端真跑：React Flow → buildMeta → normalize → 磁盘 JSON → convert → normalize → RoomGraph → buildNodes。
-  // 任一白名单漏写都会在这条链上暴露（历史踩过：只在返回类型加字段、convertGraphToFSB 的 map 本体没写）。
+  // 任一白名单漏写都会在这条链上暴露（历史踩过：只在返回类型加字段、convertGraphToDB 的 map 本体没写）。
   const bundle = async (rel: string) => {
     const result = await build({
       entryPoints: [fileURLToPath(new URL(rel, import.meta.url))],
@@ -2943,7 +2946,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     })
     return await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`) as Record<string, any>
   }
-  const fileAdapter = await bundle('../src/core/storage/file.ts')
+  const fileAdapter = await bundle('../src/core/storage/db.ts')
   const normalizer = await bundle('../src/domain/graph/normalizeGraphMeta.ts')
   const mapper = await bundle('../src/domain/graph/graphMapper.ts')
   const builder = await bundle('../src/hooks/useGraph/graphBuilder.ts')
@@ -2956,11 +2959,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(built.nodes['n-shape'].kind, 'shape', 'buildMetaFromNodesEdges 必须写出 kind')
   const normalizedOut = normalizer.normalizeGraphMeta(built)
   assert.equal(normalizedOut.nodes['n-shape'].kind, 'shape', 'normalizeGraphMeta（写侧最后一道）不得吞掉 kind')
-  const disk = JSON.parse(JSON.stringify(fileAdapter.convertGraphToFSB(normalizedOut, '')))
+  const disk = JSON.parse(JSON.stringify(fileAdapter.convertGraphToDB(normalizedOut, '')))
   assert.equal(disk.children['n-shape'].kind, 'shape', 'kind 必须真的出现在 _graph.json 序列化结果里')
   assert.equal(disk.children['n-know'].kind, 'knowledge', '显式 knowledge 也必须落盘')
-  const restored = normalizer.normalizeGraphMeta(fileAdapter.convertFSBToGraph(disk, ''))
-  assert.equal(restored.nodes['n-shape'].kind, 'shape', 'convertFSBToGraph → normalize 读回不得丢 kind')
+  const restored = normalizer.normalizeGraphMeta(fileAdapter.convertDBToGraph(disk, ''))
+  assert.equal(restored.nodes['n-shape'].kind, 'shape', 'convertDBToGraph → normalize 读回不得丢 kind')
   const room = mapper.graphMetaToRoomGraph('', restored)
   assert.equal(room.nodes['n-shape'].kind, 'shape', 'graphMetaToRoomGraph 不得丢 kind')
   assert.equal(mapper.roomGraphToGraphMeta(room).nodes['n-shape'].kind, 'shape', 'roomGraphToGraphMeta 不得丢 kind')
@@ -2981,10 +2984,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const sizedMeta = builder.buildMetaFromNodesEdges(sizedInput, [], { zoom: 1, pan: { x: 0, y: 0 } })
   assert.equal(sizedMeta.nodes['n-sized'].widthMode, 'manual', 'buildMetaFromNodesEdges 必须写出 widthMode')
   assert.equal(sizedMeta.nodes['n-sized'].heightMode, 'manual', 'buildMetaFromNodesEdges 必须写出 heightMode')
-  const sizedDisk = JSON.parse(JSON.stringify(fileAdapter.convertGraphToFSB(normalizer.normalizeGraphMeta(sizedMeta), '')))
+  const sizedDisk = JSON.parse(JSON.stringify(fileAdapter.convertGraphToDB(normalizer.normalizeGraphMeta(sizedMeta), '')))
   assert.equal(sizedDisk.children['n-sized'].widthMode, 'manual', 'widthMode 必须真的出现在 _graph.json 里')
   assert.equal(sizedDisk.children['n-sized'].heightMode, 'manual', 'heightMode 必须真的出现在 _graph.json 里')
-  const sizedRestored = normalizer.normalizeGraphMeta(fileAdapter.convertFSBToGraph(sizedDisk, ''))
+  const sizedRestored = normalizer.normalizeGraphMeta(fileAdapter.convertDBToGraph(sizedDisk, ''))
   assert.equal(sizedRestored.nodes['n-sized'].widthMode, 'manual', '读回 normalize 不得吞掉 widthMode')
   const sizedRoom = mapper.graphMetaToRoomGraph('', sizedRestored)
   const sizedRf = builder.buildNodes('', mapper.roomGraphToGraphMeta(sizedRoom), {}, '')
@@ -3011,8 +3014,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['../src/domain/graph/model.ts', 'container?: ContainerRef', 2],
     ['../src/domain/graph/graphMapper.ts', 'container: normalizeContainerRef(', 2],
     ['../src/domain/graph/normalizeGraphMeta.ts', 'container: normalizeContainerRef(', 1],
-    ['../src/core/storage/file.ts', 'container: normalizeContainerRef(', 2],
-    ['../src/core/fs-backend.ts', 'container?: ContainerRef', 1],
+    ['../src/core/storage/db.ts', 'container: normalizeContainerRef(', 2],
+    ['../src/core/db-backend.ts', 'container?: ContainerRef', 1],
     ['../src/hooks/useGraph/graphBuilder.ts', 'container: normalizeContainerRef(', 1],
   ] as const
   for (const [rel, needle, expected] of containerWhitelist) {
@@ -3039,11 +3042,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.deepEqual(builtContainer.nodes['n-shape'].container, sampleContainer, 'buildMetaFromNodesEdges 必须写出 container')
   const normalizedContainer = normalizer.normalizeGraphMeta(builtContainer)
   assert.deepEqual(normalizedContainer.nodes['n-shape'].container, sampleContainer, 'normalizeGraphMeta 不得吞掉 container')
-  const diskContainer = JSON.parse(JSON.stringify(fileAdapter.convertGraphToFSB(normalizedContainer, '')))
+  const diskContainer = JSON.parse(JSON.stringify(fileAdapter.convertGraphToDB(normalizedContainer, '')))
   assert.deepEqual(diskContainer.children['n-shape'].container, sampleContainer, 'container 必须真的出现在 _graph.json 序列化结果里')
   assert.equal(diskContainer.children['n-know'].container, undefined, '普通节点不得写入空 container（旧档零迁移）')
-  const restoredContainer = normalizer.normalizeGraphMeta(fileAdapter.convertFSBToGraph(diskContainer, ''))
-  assert.deepEqual(restoredContainer.nodes['n-shape'].container, sampleContainer, 'convertFSBToGraph 读入不得丢 container')
+  const restoredContainer = normalizer.normalizeGraphMeta(fileAdapter.convertDBToGraph(diskContainer, ''))
+  assert.deepEqual(restoredContainer.nodes['n-shape'].container, sampleContainer, 'convertDBToGraph 读入不得丢 container')
   const roomContainer = mapper.graphMetaToRoomGraph('', restoredContainer)
   assert.deepEqual(roomContainer.nodes['n-shape'].container, sampleContainer, 'graphMetaToRoomGraph 不得丢 container')
   const metaContainer = mapper.roomGraphToGraphMeta(roomContainer)
@@ -3067,11 +3070,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.deepEqual(builtLinks.nodes['n-shape'].linkedDocuments, sampleLinks, 'buildMetaFromNodesEdges 必须写出 linkedDocuments')
   const normalizedLinks = normalizer.normalizeGraphMeta(builtLinks)
   assert.deepEqual(normalizedLinks.nodes['n-shape'].linkedDocuments, sampleLinks, 'normalizeGraphMeta 不得吞掉 linkedDocuments')
-  const diskLinks = JSON.parse(JSON.stringify(fileAdapter.convertGraphToFSB(normalizedLinks, '')))
+  const diskLinks = JSON.parse(JSON.stringify(fileAdapter.convertGraphToDB(normalizedLinks, '')))
   assert.deepEqual(diskLinks.children['n-shape'].linkedDocuments, sampleLinks, 'linkedDocuments 必须真的出现在 _graph.json 序列化结果里')
   assert.equal(diskLinks.children['n-know'].linkedDocuments, undefined, '无关联的节点不得写入空数组（旧档零迁移）')
-  const restoredLinks = normalizer.normalizeGraphMeta(fileAdapter.convertFSBToGraph(diskLinks, ''))
-  assert.deepEqual(restoredLinks.nodes['n-shape'].linkedDocuments, sampleLinks, 'convertFSBToGraph 读入不得丢 linkedDocuments')
+  const restoredLinks = normalizer.normalizeGraphMeta(fileAdapter.convertDBToGraph(diskLinks, ''))
+  assert.deepEqual(restoredLinks.nodes['n-shape'].linkedDocuments, sampleLinks, 'convertDBToGraph 读入不得丢 linkedDocuments')
   const roomLinks = mapper.graphMetaToRoomGraph('', restoredLinks)
   assert.deepEqual(roomLinks.nodes['n-shape'].linkedDocuments, sampleLinks, 'graphMetaToRoomGraph 不得丢 linkedDocuments')
   const metaLinks = mapper.roomGraphToGraphMeta(roomLinks)
@@ -3324,7 +3327,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(kbServiceSource.includes('remapImportedDocumentIds(rootDir, destKbPath, existingIds)'), '导入 KB 必须重映射冲突 id')
   const preloadSource = await readFile(new URL('../electron/preload.js', import.meta.url), 'utf-8')
   const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
-  for (const channel of ['fs:listDocumentCandidates', 'fs:resolveDocumentById', 'fs:updateNodeLinkedDocuments']) {
+  for (const channel of ['db:listDocumentCandidates', 'db:resolveDocumentById', 'db:updateNodeLinkedDocuments']) {
     assert.ok(preloadSource.includes(`'${channel}'`), `${channel} 必须在 preload 白名单里`)
     assert.ok(mainSource.includes(`ipcMain.handle('${channel}'`), `${channel} 必须注册 IPC handler`)
   }
@@ -3352,7 +3355,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // 关联文档检索列表：节点内文档树路径（同名文档消歧）。
 // 纯函数真跑 + 内存文件系统真跑全库扫描，确保字段真的从 tree.json 流到候选项，
-// 而不是只在 FSBDocumentCandidate 里加一个返回类型。
+// 而不是只在 DBDocumentCandidate 里加一个返回类型。
 {
   const posix = (await import('node:path')).posix
   const idService = await import(
@@ -3440,14 +3443,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 接线守卫：字段不落到「展示 + 可检索」上，用户依旧没法区分同名文档。
   const idServiceSource = await readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8')
-  const fsBackendSource = await readFile(new URL('../src/core/fs-backend.ts', import.meta.url), 'utf-8')
+  const fsBackendSource = await readFile(new URL('../src/core/db-backend.ts', import.meta.url), 'utf-8')
   assert.ok(
     idServiceSource.includes('documentPathLabel: formatDocumentInNodePath(documents, id)'),
     '全库扫描必须真算节点内路径，不得只在类型里声明字段'
   )
   assert.ok(
     fsBackendSource.includes('documentPathLabel: string'),
-    'FSBDocumentCandidate 必须声明节点内路径字段（主进程与渲染层同一份 DTO）'
+    'DBDocumentCandidate 必须声明节点内路径字段（主进程与渲染层同一份 DTO）'
   )
   const pickerSources = [
     ['节点关联对话框', await readFile(new URL('../src/features/graph/components/LinkDocumentDialog.tsx', import.meta.url), 'utf-8')],
@@ -3517,8 +3520,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   )
   const storageServiceSrc = await readFile(new URL('../src/core/storage/service.ts', import.meta.url), 'utf-8')
   assert.ok(storageServiceSrc.includes('await backend.writeTopoDocument(cardPath, documentId, content)'), 'store 层不得筛选正文字段')
-  const fileAdapterSrc = await readFile(new URL('../src/core/storage/file.ts', import.meta.url), 'utf-8')
-  assert.ok(fileAdapterSrc.includes('await FSB.writeTopoDocument(requireRootDir(), cardPath, documentId, content)'), 'backend 层不得筛选正文字段')
+  const fileAdapterSrc = await readFile(new URL('../src/core/storage/db.ts', import.meta.url), 'utf-8')
+  assert.ok(fileAdapterSrc.includes('await DB.writeTopoDocument(requireRootDir(), cardPath, documentId, content)'), 'backend 层不得筛选正文字段')
 }
 
 // 文档双链：行内引用 spec / `[[` 触发 / 反向链接扫描 / docId 重映射闭环 / 右栏打开链路。
@@ -3825,8 +3828,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const preloadSource = await readFile(new URL('../electron/preload.js', import.meta.url), 'utf-8')
   const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
   const fsSource = await readFile(new URL('../electron/file-service.js', import.meta.url), 'utf-8')
-  const fsbSource = await readFile(new URL('../src/core/fs-backend.ts', import.meta.url), 'utf-8')
-  const fileAdapterSource = await readFile(new URL('../src/core/storage/file.ts', import.meta.url), 'utf-8')
+  const fsbSource = await readFile(new URL('../src/core/db-backend.ts', import.meta.url), 'utf-8')
+  const fileAdapterSource = await readFile(new URL('../src/core/storage/db.ts', import.meta.url), 'utf-8')
   const storeSource = await readFile(new URL('../src/core/storage/service.ts', import.meta.url), 'utf-8')
   const typesSource = await readFile(new URL('../src/core/storage/types.ts', import.meta.url), 'utf-8')
   const schemaSource = await readFile(new URL('../src/features/documents/SmartDocumentEditor/smartDocumentSchema.tsx', import.meta.url), 'utf-8')
@@ -3840,12 +3843,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const relationPanelSource = await readFile(new URL('../src/features/right-panel/components/DetailTab/DocumentRelationPanel.tsx', import.meta.url), 'utf-8')
   const relationHookSource = await readFile(new URL('../src/features/right-panel/model/useDocumentRelations.ts', import.meta.url), 'utf-8')
 
-  assert.ok(preloadSource.includes("'fs:listDocumentBacklinks'"), '反向链接通道必须在 preload 白名单里')
-  assert.ok(mainSource.includes("ipcMain.handle('fs:listDocumentBacklinks'"), '反向链接通道必须注册 IPC handler')
+  assert.ok(preloadSource.includes("'db:listDocumentBacklinks'"), '反向链接通道必须在 preload 白名单里')
+  assert.ok(mainSource.includes("ipcMain.handle('db:listDocumentBacklinks'"), '反向链接通道必须注册 IPC handler')
   assert.ok(fsSource.includes('documentIndexService.listDocumentBacklinks('), '主进程入口必须委托可注入的扫描服务')
   assert.ok(fsSource.includes('documentIndexService.rewriteDocumentIdReferences(rootDir, idRemap)'), '跨节点移动冲突改名时必须闭环改写引用')
-  assert.ok(fsbSource.includes("'fs:listDocumentBacklinks'"), 'fs-backend 必须发出反向链接 IPC')
-  assert.ok(fileAdapterSource.includes('FSB.listDocumentBacklinks(requireRootDir(), docId)'), 'file backend 必须注入 rootDir')
+  assert.ok(fsbSource.includes("'db:listDocumentBacklinks'"), 'db-backend 必须发出反向链接 IPC')
+  assert.ok(fileAdapterSource.includes('DB.listDocumentBacklinks(requireRootDir(), docId)'), 'file backend 必须注入 rootDir')
   assert.ok(storeSource.includes('backend.listDocumentBacklinks(docId)'), 'store 层必须透传反向链接调用')
   assert.ok(typesSource.includes('listDocumentBacklinks: (docId: string)'), 'StorageBackend 契约必须声明反向链接')
   assert.ok(schemaSource.includes('docLink: DocumentLink'), 'smartDocumentSchema 必须注册 docLink 行内 spec')
@@ -3868,10 +3871,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(idSource.includes('const listDocumentRelations = '), '必须有出入链统一查询')
   assert.ok(fsSource.includes('statSync: function(filePath)'), '主进程必须注入 statSync 供索引计算签名')
   assert.ok(fsSource.includes('documentIndexService.listDocumentRelations('), 'file-service 必须暴露出入链统一查询')
-  assert.ok(preloadSource.includes("'fs:listDocumentRelations'"), 'fs:listDocumentRelations 必须在 preload 白名单里')
-  assert.ok(mainSource.includes("ipcMain.handle('fs:listDocumentRelations'"), '新通道必须注册 IPC handler')
-  assert.ok(fsbSource.includes("'fs:listDocumentRelations'"), 'fs-backend 必须发出新 IPC')
-  assert.ok(fileAdapterSource.includes('FSB.listDocumentRelations(requireRootDir(), docId, force)'), 'file backend 必须注入 rootDir 与 force')
+  assert.ok(preloadSource.includes("'db:listDocumentRelations'"), 'db:listDocumentRelations 必须在 preload 白名单里')
+  assert.ok(mainSource.includes("ipcMain.handle('db:listDocumentRelations'"), '新通道必须注册 IPC handler')
+  assert.ok(fsbSource.includes("'db:listDocumentRelations'"), 'db-backend 必须发出新 IPC')
+  assert.ok(fileAdapterSource.includes('DB.listDocumentRelations(requireRootDir(), docId, force)'), 'file backend 必须注入 rootDir 与 force')
   assert.ok(storeSource.includes('backend.listDocumentRelations(docId, force)'), 'store 层必须透传统一查询')
   assert.ok(typesSource.includes('listDocumentRelations: (docId: string, force?: boolean)'), 'StorageBackend 契约必须声明统一查询')
 
@@ -5239,13 +5242,13 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(canvasSource.includes('minZoom={zoomBounds.minRawZoom}') && canvasSource.includes('maxZoom={zoomBounds.maxRawZoom}')
     && canvasSource.includes('ZOOM_MODE_BOUNDS[zoomMode]'), '【P0】画布缩放边界必须来自唯一规则源（按模式分流）')
   assert.ok(canvasSource.includes('defaultViewport={renderViewport}'), '【P0】落盘旧默认必须经重定基后才交给 ReactFlow')
-  assert.ok(canvasSource.includes('onWheelCapture={handleWheelCapture}') && canvasSource.includes('clampWheelDelta(native.deltaY)'), '【P0】滚轮必须阻尼，否则一格跳过多个 LOD 台阶')
-  // 【P0 2026-12-08】wheelDeltaStep 新增按房间规模分级的 tau 参数，仍是逐帧缓动派发；
-  // 断言改为匹配调用前缀，避免把「多传一个参数」误判成「一格跳到终值」。
-  assert.ok(canvasSource.includes('wheelDeltaStep(anim.remaining, dt') && canvasSource.includes('requestAnimationFrame'),
-    '【P0】滚轮必须逐帧缓动派发，不能一格直接跳到终值')
-  assert.ok(canvasSource.includes('clampPendingWheelDelta') && canvasSource.includes('anim.pane.dispatchEvent(normalized)'),
-    '【P0】连续滚轮必须追加剩余增量并派发到 pane（保留朝光标缩放）')
+  // 【2026-12-12 自由画布下线】滚轮缩放阻尼 / 逐帧缓动链整体移除：普通滚轮恒滚动，
+  // Ctrl/⌘+滚轮与捏合在滚动外壳里走「视口左上角锚定」缩放（门槛由 zoomModes 钳制）。
+  assert.ok(!canvasSource.includes('onWheelCapture=')
+    && !canvasSource.includes('wheelDeltaStep(')
+    && !canvasSource.includes('clampPendingWheelDelta')
+    && !canvasSource.includes('anim.pane.dispatchEvent'),
+    '【自由画布下线】画布不得再把滚轮重派发成 xyflow 缩放')
   assert.ok(!cssSource.includes('transition: transform'),
     '【P0】不得用 CSS transform 过渡：内部 viewport 会先跳到终值、画面滞后导致点击错位')
   assert.ok(canvasSource.includes('<CanvasDiagnostics') && canvasSource.includes('lod.revealNode(node.id)'), 'LOD 语义宿主与搜索临时显示必须接线')
@@ -5663,8 +5666,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 字段白名单守卫：新增计数不得渗进任何落盘 / mapper 层。
   const whitelistFiles = [
     'src/types/graph.ts', 'src/domain/graph/model.ts', 'src/domain/graph/graphMapper.ts',
-    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/file.ts',
-    'src/core/fs-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
+    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/db.ts',
+    'src/core/db-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
   ]
   for (const file of whitelistFiles) {
     const source = await readFile(new URL('../' + file, import.meta.url), 'utf-8')
@@ -5896,8 +5899,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【P1.9】GUI 必须直读碰撞诊断并断言普通缩放下抽稀恒不生效')
   const collisionWhitelistFiles = [
     'src/types/graph.ts', 'src/domain/graph/model.ts', 'src/domain/graph/graphMapper.ts',
-    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/file.ts',
-    'src/core/fs-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
+    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/db.ts',
+    'src/core/db-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
   ]
   for (const file of collisionWhitelistFiles) {
     const source = await readFile(new URL('../' + file, import.meta.url), 'utf-8')
@@ -6221,8 +6224,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【语义桥】GUI 用无界面桥复位视口并回到 100%')
   const scaleWhitelistFiles = [
     'src/types/graph.ts', 'src/domain/graph/model.ts', 'src/domain/graph/graphMapper.ts',
-    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/file.ts',
-    'src/core/fs-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
+    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/db.ts',
+    'src/core/db-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
   ]
   for (const file of scaleWhitelistFiles) {
     const source = await readFile(new URL('../' + file, import.meta.url), 'utf-8')
@@ -6425,8 +6428,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 6) 只读是纯视图态：绝不污染节点 / 边字段白名单与落盘格式。
   const readOnlyWhitelistFiles = [
     'src/types/graph.ts', 'src/domain/graph/model.ts', 'src/domain/graph/graphMapper.ts',
-    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/file.ts',
-    'src/core/fs-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
+    'src/domain/graph/normalizeGraphMeta.ts', 'src/core/storage/db.ts',
+    'src/core/db-backend.ts', 'src/hooks/useGraph/graphBuilder.ts',
   ]
   for (const file of readOnlyWhitelistFiles) {
     const source = await readSrc(file)
@@ -6572,10 +6575,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const readSrc19 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
   const canvasSource19 = await readSrc19('src/features/graph/GraphCanvas/GraphCanvas.tsx')
   assert.ok(!canvasSource19.includes('wheelSensitivityForZoom(')
-    && canvasSource19.includes('const wheelSensitivity = 1')
-    && canvasSource19.includes('clampWheelDelta(native.deltaY) * wheelSensitivity')
+    && !canvasSource19.includes('wheelSensitivity')
     && canvasSource19.includes('data-tm-canvas-compact='),
-    '【远景下线】紧凑区密度自适应限速已移除，滚轮阻尼恒 1，仍暴露紧凑诊断')
+    '【远景 / 自由画布下线】滚轮缩放限速与阻尼链已移除，仍暴露紧凑诊断')
   const controlSource19 = (await readSrc19('src/features/graph/GraphCanvas/components/CanvasDiagnostics.tsx'))
     + (await readSrc19('src/features/graph/GraphPage/components/CanvasViewSettings.tsx'))
   assert.ok(!controlSource19.includes('stepGraphZoom(reactFlow.getZoom()')
@@ -6811,26 +6813,29 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !pageSrc21.includes('absolute top-3 left-3'),
     '【顶部浮层】页面层不得再挂第二套绝对定位的房间导航浮层')
 
-  // 2) 唯一一个 top-center Panel：只读条 → 房间面包屑，纵向排列不叠加。
+  // 2) 唯一一个 top-center Panel：只托管只读条。
   //    「已选 N 个节点」浮层已整体下线：镜像收进多选右键菜单，选中子树本就在单选右键。
+  //    【2026-12-11】房间面包屑改由滚动外壳挂到顶部列标条槽位（Panel 无法向上跨进标头层）。
   assert.ok((canvasSrc21.match(/<Panel position="top-center"/g) ?? []).length === 1
     && canvasSrc21.includes('pointer-events-none flex flex-col items-center gap-2')
-    && canvasSrc21.indexOf('<CanvasReadOnlyBanner') < canvasSrc21.indexOf('<RoomBreadcrumb')
+    && canvasSrc21.includes('<CanvasReadOnlyBanner')
+    && !canvasSrc21.includes('<RoomBreadcrumb')
     && !canvasSrc21.includes('<SelectionMirrorMenu')
     && !bannerSrc21.includes('Panel position='),
-    '【顶部浮层】两行内容共用一个 Panel，顺序固定且子内容不再自包 Panel')
+    '【顶部浮层】唯一 Panel 只托管只读条，子内容不再自包 Panel')
+  assert.ok((await readSrc21('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx'))
+    .includes('<RoomBreadcrumb tabId={tabId} />'),
+    '【顶部浮层】房间面包屑挂在滚动外壳的列标条槽位')
   assert.ok(!existsSync(fileURLToPath(new URL('../src/features/graph/GraphCanvas/components/SelectionMirrorMenu.tsx', import.meta.url))),
     '【顶部浮层】旧选中操作浮动菜单组件必须已删除')
-  assert.ok(canvasSrc21.includes('<RoomBreadcrumb tabId={tabId} />')
-    && canvasSrc21.includes('<CanvasDiagnostics')
+  assert.ok(canvasSrc21.includes('<CanvasDiagnostics')
     && canvasSrc21.includes('<CanvasZoomBridge')
     && canvasSrc21.includes('hostRef={containerRef}')
     && canvasSrc21.includes('zoomMode={zoomMode}')
-    // 【固定左上角 2026-12-08】桥需要知道平移模式与内容包围盒，才能在固定模式
-    // 走「视口左上角锚定」缩放；自由模式仍回落原来的 zoomTo。
-    && canvasSrc21.includes('panMode={panMode}')
+    // 【2026-12-12】自由画布下线：桥恒走「视口左上角锚定」缩放，不再接模式参数。
+    && !canvasSrc21.includes('panMode=')
     && canvasSrc21.includes('bounds={contentBounds}'),
-    '【顶部浮层】面包屑 / LOD 语义宿主 / 缩放语义桥都按 tab 与画布根容器接线')
+    '【顶部浮层】LOD 语义宿主 / 缩放语义桥都按 tab 与画布根容器接线')
 
   // 3) 面包屑只在二层或更深出现；根房间不留任何浮层。
   assert.ok(crumbSrc21.includes('if (items.length < 2) return null')
@@ -7270,11 +7275,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && banner26.includes('reactFlow.zoomTo(ZOOM_REFERENCE, { duration: ZOOM_TRANSITION_MS })'),
     '【缩放条下线】只读条不再挂滑块，只保留唯一的恢复 100% 入口')
   const canvas26 = await readSrc26('src/features/graph/GraphCanvas/GraphCanvas.tsx')
+  const frame26 = await readSrc26('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx')
   assert.ok(canvas26.includes('<CanvasReadOnlyBanner state={readOnlyState} />')
-    && canvas26.includes('<RoomBreadcrumb tabId={tabId} />')
-    && canvas26.indexOf('<CanvasReadOnlyBanner') < canvas26.indexOf('<RoomBreadcrumb')
+    && frame26.includes('<RoomBreadcrumb tabId={tabId} />')
+    && !canvas26.includes('<RoomBreadcrumb')
     && !canvas26.includes('CanvasZoomSlider'),
-    '【顶部浮层】房间面包屑占据原滑动条的位置，画布不再挂载任何滑动条')
+    '【顶部浮层】面包屑挂在滚动外壳的列标条槽位，画布不再挂载任何滑动条')
   const gui26 = await readSrc26('scripts/verify-linked-documents-gui.mjs')
   assert.ok(gui26.includes('阶段 S') && gui26.includes('__tmZoomTo')
     && !gui26.includes('data-tm-canvas-zoom-slider-input'),
@@ -7512,15 +7518,15 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const preload27 = await readSrc27('electron/preload.js')
   const main27 = await readSrc27('electron/main.js')
   const fileService27 = await readSrc27('electron/file-service.js')
-  const fsBackend27 = await readSrc27('src/core/fs-backend.ts')
-  const file27 = await readSrc27('src/core/storage/file.ts')
+  const fsBackend27 = await readSrc27('src/core/db-backend.ts')
+  const file27 = await readSrc27('src/core/storage/db.ts')
   const service27 = await readSrc27('src/core/storage/service.ts')
   const types27 = await readSrc27('src/core/storage/types.ts')
   const treeSrc27 = await readSrc27('electron/services/unified-document-tree-service.js')
   const hook27 = await readSrc27('src/features/documents/unifiedTree/useUnifiedTree.ts')
   const view27 = await readSrc27('src/features/documents/unifiedTree/UnifiedTreeView.tsx')
   const ds27 = await readSrc27('src/features/documents/unifiedTree/createStorageTreeDataSource.ts')
-  for (const channel of ['fs:listUnifiedTreeLevel', 'fs:searchUnifiedDocuments', 'fs:resolveUnifiedDocumentPath']) {
+  for (const channel of ['db:listUnifiedTreeLevel', 'db:searchUnifiedDocuments', 'db:resolveUnifiedDocumentPath']) {
     assert.ok(preload27.includes(`'${channel}'`) && main27.includes(`ipcMain.handle('${channel}'`)
       && fileService27.includes(`${channel.split(':')[1]}: function`),
       `【统一树】${channel} 必须贯通 preload / main / file-service`)
@@ -7529,7 +7535,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && file27.includes('listUnifiedTreeLevel: async')
     && service27.includes('async listUnifiedTreeLevel(')
     && types27.includes('listUnifiedTreeLevel:'),
-    '【统一树】FSB / backend / store / types 四层必须同步透传')
+    '【统一树】DB / backend / store / types 四层必须同步透传')
   assert.ok(!treeSrc27.includes('scanDocumentEntries(') && !treeSrc27.includes('listDocumentCandidates('),
     '【统一树】按层服务不得回灌全量扫描')
   assert.ok(hook27.includes('loadLevel(UNIFIED_TREE_ROOT_KEY)') && hook27.includes('inflight')
@@ -7593,7 +7599,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const readSrc28 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
   const treeSrc28 = await readSrc28('electron/services/unified-document-tree-service.js')
   const viewSrc28 = await readSrc28('src/features/documents/unifiedTree/UnifiedTreeView.tsx')
-  const dtoSrc28 = await readSrc28('src/core/fs-backend.ts')
+  const dtoSrc28 = await readSrc28('src/core/db-backend.ts')
   const guiSrc28 = await readSrc28('scripts/verify-linked-documents-gui.mjs')
   assert.ok(treeSrc28.includes('if (!isRelevant(roomPath, nodeId, forest)) return')
     && treeSrc28.includes('forest.childrenOf(nodeId)')
@@ -7612,7 +7618,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && viewSrc28.includes('ORIGIN_LABEL') && viewSrc28.includes('GitBranch'),
     '【统一树连线】视图必须用不同图标/徽标区分房间、从属与仅路径')
   assert.ok(dtoSrc28.includes("origin?: 'room' | 'subordinate' | 'path'"),
-    '【统一树连线】来源字段必须落在 FSB DTO 上，不能只靠前端猜')
+    '【统一树连线】来源字段必须落在 DB DTO 上，不能只靠前端猜')
   assert.ok(guiSrc28.includes('阶段 U') && guiSrc28.includes('data-tm-unified-tree-origin'),
     '【统一树连线】GUI 必须实测只列有文档的节点与两类来源标签')
 }
@@ -7905,8 +7911,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     read33('../src/domain/graph/model.ts'),
     read33('../src/domain/graph/graphMapper.ts'),
     read33('../src/domain/graph/normalizeGraphMeta.ts'),
-    read33('../src/core/storage/file.ts'),
-    read33('../src/core/fs-backend.ts'),
+    read33('../src/core/storage/db.ts'),
+    read33('../src/core/db-backend.ts'),
     read33('../src/hooks/useGraph/graphBuilder.ts'),
     read33('../src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx'),
     read33('../src/hooks/useGraph/graphEventHandlers.ts'),
@@ -7934,9 +7940,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(normalizeMeta33.includes('relationLabel: normalizeEdgeRelationLabel(rawEdge.relationLabel)'),
     '【连线关系】normalizeGraphMeta 读入边界必须归一化字段')
   assert.equal((file33.match(/relationLabel: normalizeEdgeRelationLabel\(e\.relationLabel\)/g) ?? []).length, 2,
-    '【连线关系】file.ts 的 FSB 双向转换都要透传字段')
+    '【连线关系】file.ts 的 DB 双向转换都要透传字段')
   assert.ok(fsBackend33.includes('relationLabel?: string'),
-    '【连线关系】fs-backend 的原始边类型必须放行字段')
+    '【连线关系】db-backend 的原始边类型必须放行字段')
   assert.ok(builder33.includes('relationLabel: normalizeEdgeRelationLabel(e.data?.relationLabel)')
     && builder33.includes('relationLabel: e.relationLabel'),
   '【连线关系】graphBuilder 写盘与回读都要带字段')
@@ -8102,8 +8108,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     read35('../src/domain/graph/model.ts'),
     read35('../src/domain/graph/graphMapper.ts'),
     read35('../src/domain/graph/normalizeGraphMeta.ts'),
-    read35('../src/core/storage/file.ts'),
-    read35('../src/core/fs-backend.ts'),
+    read35('../src/core/storage/db.ts'),
+    read35('../src/core/db-backend.ts'),
     read35('../src/hooks/useGraph/graphBuilder.ts'),
     read35('../src/domain/graph/treeOrder.ts'),
     read35('../src/features/graph/GraphPage/components/NodeTreePanel.tsx'),
@@ -8122,8 +8128,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(normalize35.includes('treeOrder: normalizeTreeOrder(rawNode.treeOrder)'), '【P0】normalizeGraphMeta 读盘要保留 treeOrder')
   assert.ok(storage35.includes('treeOrder: normalizeTreeOrder(child.treeOrder)')
     && storage35.includes('treeOrder: normalizeTreeOrder(node.treeOrder)'),
-  '【P0】convertFSBToGraph / convertGraphToFSB 两处 map 本体都要写 treeOrder')
-  assert.ok(backend35.includes('treeOrder?: number'), '【P0】fs-backend 顶层 children 类型要放行 treeOrder')
+  '【P0】convertDBToGraph / convertGraphToDB 两处 map 本体都要写 treeOrder')
+  assert.ok(backend35.includes('treeOrder?: number'), '【P0】db-backend 顶层 children 类型要放行 treeOrder')
   assert.ok(builder35.includes('treeOrder: normalizeTreeOrder(node.data.treeOrder)')
     && builder35.includes('treeOrder: roomNode.treeOrder'),
   '【P0】graphBuilder 写盘 + 回读都要带 treeOrder')
@@ -8180,9 +8186,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const builderMod35 = await bundle35('../src/hooks/useGraph/graphBuilder.ts') as {
     buildMetaFromNodesEdges: (nodes: any[], edges: any[], viewport?: unknown) => unknown
   }
-  const storageMod35 = await bundle35('../src/core/storage/file.ts') as {
-    convertGraphToFSB: (meta: unknown) => { children?: Record<string, Record<string, unknown>> }
-    convertFSBToGraph: (raw: unknown) => { nodes: Record<string, Record<string, unknown>> }
+  const storageMod35 = await bundle35('../src/core/storage/db.ts') as {
+    convertGraphToDB: (meta: unknown) => { children?: Record<string, Record<string, unknown>> }
+    convertDBToGraph: (raw: unknown) => { nodes: Record<string, Record<string, unknown>> }
   }
   const treeOrderMod35 = await bundle35('../src/domain/graph/treeOrder.ts') as {
     normalizeTreeOrder: (value: unknown) => number | undefined
@@ -8193,10 +8199,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
       { id: 'C', position: { x: 1, y: 1 }, width: 120, height: 52, data: { label: 'C' } }],
     [], { zoom: 1, pan: { x: 0, y: 0 } },
   )
-  const written35 = JSON.parse(JSON.stringify(storageMod35.convertGraphToFSB(meta35)))
+  const written35 = JSON.parse(JSON.stringify(storageMod35.convertGraphToDB(meta35)))
   assert.equal(written35.children?.B?.treeOrder, 3, '【P0】treeOrder 必须真的写进磁盘 JSON')
   assert.equal(written35.children?.C?.treeOrder, undefined, '【P0】老档无字段时不凭空生成')
-  assert.equal(storageMod35.convertFSBToGraph(written35).nodes.B.treeOrder, 3,
+  assert.equal(storageMod35.convertDBToGraph(written35).nodes.B.treeOrder, 3,
     '【P0】写盘往返后 treeOrder 不能丢')
 }
 
@@ -10595,7 +10601,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【设计契约】controls.css 不得用 !important 覆盖被精确断言的 className')
   assert.ok(contract59.includes('export const TM_UI') && contract59.includes('tmUI'),
     '【设计契约】TM_UI 常量是新增控件的唯一 TS 入口，不得退化成第二份 Tailwind 真源')
-  assert.ok(lod59.includes('tm-select') && lod59.includes('tm-label') && lod59.includes('tm-hint'),
+  assert.ok(lod59.includes('tm-select') && lod59.includes('tm-label') && lod59.includes('tm-btn'),
     '【设计契约】左栏视图配置沿用统一控件类，禁止回退到手写 className')
   assert.ok(pkg59.scripts['verify:design'] && pkg59.scripts.prebuild && pkg59.scripts.verify,
     '【设计契约】verify:design 必须独立可跑，并挂到 prebuild 与 verify 总入口')
@@ -11206,10 +11212,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     readP5('../electron/preload.js'),
     readP5('../electron/main.js'),
     readP5('../electron/file-service.js'),
-    readP5('../src/core/fs-backend.ts'),
+    readP5('../src/core/db-backend.ts'),
     readP5('../src/core/storage/service.ts'),
     readP5('../src/core/storage/types.ts'),
-    readP5('../src/core/storage/file.ts'),
+    readP5('../src/core/storage/db.ts'),
     readP5('../src/features/graph/GraphCanvas/containers/registerContainers.tsx'),
     readP5('../src/features/graph/GraphCanvas/containers/cardSpecContainerType.ts'),
     readP5('../src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx'),
@@ -11218,11 +11224,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     readP5('../src/features/graph/GraphPage/components/GraphPageContextMenu.tsx'),
   ])
 
-  for (const channel of ['fs:resolveCardAssetUrl', 'fs:importCardAsset']) {
+  for (const channel of ['db:resolveCardAssetUrl', 'db:importCardAsset']) {
     assert.ok(preloadP5.includes(`'${channel}'`), `【P5】${channel} 必须在 preload IPC 白名单里`)
     assert.ok(mainP5.includes(`ipcMain.handle('${channel}'`), `【P5】${channel} 必须注册主进程 handler`)
-    assert.ok(fsbP5.includes(`'${channel}'`), `【P5】${channel} 必须由 fs-backend 发出`)
-    assert.ok(fileAdapterP5.includes(`FSB.${channel.replace('fs:', '')}(requireRootDir()`),
+    assert.ok(fsbP5.includes(`'${channel}'`), `【P5】${channel} 必须由 db-backend 发出`)
+    assert.ok(fileAdapterP5.includes(`DB.${channel.replace('db:', '')}(requireRootDir()`),
       `【P5】${channel} 的 file backend 必须注入 rootDir`)
   }
   assert.ok(storeP5.includes('backend.resolveCardAssetUrl(') && storeP5.includes('backend.importCardAsset('),
@@ -11748,15 +11754,16 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     preload70, main70, fs70, docId70, fsb70, store70, types70, fileAdapter70,
     topoTypes70, docRegistry70, imageTypes70, imageSpec70, containerRegistry70,
     preview70, editor70, nodeActions70, pageActions70, menu70, excalidrawEditor70, gui70,
+    attachments70,
   ] = await Promise.all([
     read70('electron/preload.js'),
     read70('electron/main.js'),
     read70('electron/file-service.js'),
     read70('electron/services/document-id-service.js'),
-    read70('src/core/fs-backend.ts'),
+    read70('src/core/db-backend.ts'),
     read70('src/core/storage/service.ts'),
     read70('src/core/storage/types.ts'),
-    read70('src/core/storage/file.ts'),
+    read70('src/core/storage/db.ts'),
     read70('src/core/topoDocumentTypes.ts'),
     read70('src/features/documents/services/documentTypeRegistry.ts'),
     read70('src/features/documents/ImageDocument/imageDocumentTypes.ts'),
@@ -11769,27 +11776,28 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     read70('src/features/graph/GraphPage/components/GraphPageContextMenu.tsx'),
     read70('src/features/graph/GraphCanvas/containers/ExcalidrawContainerEditor.tsx'),
     read70('scripts/verify-image-container-gui.mjs'),
+    read70('electron/db/attachments.js'),
   ])
   const pkg70 = JSON.parse(await read70('package.json'))
 
   // 1) 图片专用 IPC：白名单 / handler / backend / storage 四层齐全，且只放行图片扩展名。
-  const channel70 = 'fs:importImageAsset'
+  const channel70 = 'db:importImageAsset'
   assert.ok(preload70.includes(`'${channel70}'`), '【图片容器】选图通道必须在 preload 白名单里')
   assert.ok(main70.includes(`ipcMain.handle('${channel70}'`) && main70.includes("title: '选择图片'")
     && main70.includes("extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']"),
   '【图片容器】主进程必须弹图片专用对话框，不能复用含音视频的通用过滤器')
-  assert.ok(main70.includes('fileService.importImageAsset('), '【图片容器】主进程必须走图片专用导入校验')
-  assert.ok(main70.includes('storage.getAccessUrl(key)') && !main70.includes('buildLocalFileUrl(absolute)'),
+  assert.ok(main70.includes('dbService.importImageAsset('), '【图片容器】主进程必须走图片专用导入校验')
+  assert.ok(attachments70.includes('storage.getAccessUrl(') && !main70.includes('buildLocalFileUrl(absolute)'),
   '【图片容器】资源 URL 必须由统一存储门面生成（回源缓存的 local-file:// 或签名 URL），CSP 不放行 file://')
   assert.ok(main70.includes("parts[docsIndex + 1] === 'assets'")
     && main70.includes('docsIndex + 2 === parts.length - 1'),
   '【图片容器】local-file 白名单必须按最小范围放行 _docs/assets/<file>，不得放开整棵 _docs')
-  assert.ok(fs70.includes('function _fs_importImageAsset(') && fs70.includes("cardAssetCategory(")
-    && fs70.includes("!== 'image'") && fs70.includes('importImageAsset: function('),
-  '【图片容器】file-service 必须复用拷贝链路并拒绝非图片扩展名')
+  assert.ok(attachments70.includes("imageOnly && category !== 'image'")
+    && attachments70.includes('cardAssetCategory(') && attachments70.includes('importImageAsset'),
+  '【图片容器】SQLite 附件仓储必须复用拷贝链路并拒绝非图片扩展名')
   assert.ok(fsb70.includes(`'${channel70}'`) && fsb70.includes('importImageAsset:'),
-    '【图片容器】fs-backend 必须声明并发出选图通道')
-  assert.ok(fileAdapter70.includes('FSB.importImageAsset(requireRootDir()'),
+    '【图片容器】db-backend 必须声明并发出选图通道')
+  assert.ok(fileAdapter70.includes('DB.importImageAsset(requireRootDir()'),
     '【图片容器】file backend 必须注入 rootDir')
   assert.ok(store70.includes('backend.importImageAsset(') && types70.includes('importImageAsset:'),
     '【图片容器】storage 契约与 service 必须透传选图')

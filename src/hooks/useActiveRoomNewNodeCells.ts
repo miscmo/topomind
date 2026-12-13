@@ -2,7 +2,7 @@
  * 当前活动房间的「新建节点默认占格」（React 侧唯一读取入口）。
  *
  * 真源是 `_config.json` 的 `roomNewNodeSizes`（roomKey → {columns, rows}），
- * 房间键与 `roomProfiles` / `roomCanvasPanModes` / `roomCanvasRulers` 严格同源。
+ * 房间键与 `roomProfiles` / `roomZoomModes` / `roomCanvasRulers` 严格同源。
  * 房间没有独立设置时返回 null，调用方回落到全局 `defaultNodeSize`。
  *
  * resolveRoomNewNodeCells 每次都会重建对象，这里用 useMemo 稳住引用，

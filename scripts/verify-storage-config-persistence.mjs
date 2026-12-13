@@ -7,7 +7,7 @@
  *
  * 本门禁同时验证：
  *  - 行为：合并写入 / 整文件写入都不丢 storage 段，且基于最新文件；
- *  - 契约：渲染层确实走 fs:patchAppConfig，主进程与 preload 都已接通。
+ *  - 契约：渲染层确实走 db:patchAppConfig，主进程与 preload 都已接通。
  *
  * 运行：node scripts/verify-storage-config-persistence.mjs
  */
@@ -96,16 +96,16 @@ try {
   check('空工作目录读取返回空对象', JSON.stringify(readAppConfigFile(path.join(ROOT, 'missing'))) === '{}');
 
   // ---- 静态契约：渲染层 / 主进程 / preload 三处必须接通 ----
-  const fileBackend = source('src/core/storage/file.ts');
-  const fsBackend = source('src/core/fs-backend.ts');
+  const fileBackend = source('src/core/storage/db.ts');
+  const fsBackend = source('src/core/db-backend.ts');
   const preload = source('electron/preload.js');
   const main = source('electron/main.js');
   const service = source('electron/file-service.js');
   const normalize = source('src/core/storage/normalizeConfig.ts');
-  check('渲染层 writeConfig 走合并写入', /writeConfig:[\s\S]{0,400}FSB\.patchAppConfig\(/.test(fileBackend));
-  check('fs-backend 暴露 patchAppConfig', /patchAppConfig:[\s\S]{0,120}fs:patchAppConfig/.test(fsBackend));
-  check('preload 白名单放行 fs:patchAppConfig', preload.includes("'fs:patchAppConfig'"));
-  check('主进程注册 fs:patchAppConfig', /ipcMain\.handle\('fs:patchAppConfig'/.test(main));
+  check('渲染层 writeConfig 走合并写入', /writeConfig:[\s\S]{0,400}DB\.patchAppConfig\(/.test(fileBackend));
+  check('db-backend 暴露 patchAppConfig', /patchAppConfig:[\s\S]{0,120}db:patchAppConfig/.test(fsBackend));
+  check('preload 白名单放行 db:patchAppConfig', preload.includes("'db:patchAppConfig'"));
+  check('主进程注册 db:patchAppConfig', /ipcMain\.handle\('db:patchAppConfig'/.test(main));
   check('file-service 委托配置写入真源', service.includes('patchAppConfigFile') && service.includes('writeAppConfigFile'));
   check('主进程存储配置保存显式携带 storage 段', /writeStorageSection\(section\)/.test(main) && /storage: section/.test(main));
   check('渲染层白名单不拥有 storage 段', !/\bstorage\b/.test(normalize));

@@ -20,7 +20,7 @@
  * 第 70 组静态契约锁住。对话框随测试结束 kill Electron 一并关闭。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import zlib from 'node:zlib'

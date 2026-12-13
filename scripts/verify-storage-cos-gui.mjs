@@ -12,7 +12,7 @@
  * 所有对象都写在独立前缀 `topomind-gui-smoke` 下，结束时清理。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -244,7 +244,7 @@ async function main() {
     // 写链路：真实 IPC 写入附件 → COS 对象 → 地址解析 → 缓存写穿。
     const written = await page.evaluate(async (dir, nodeId, name, svg) => {
       const base64 = btoa(unescape(encodeURIComponent(svg)))
-      return window.electronAPI.invoke('fs:writeAttachmentBase64', dir, nodeId, name, 'image/svg+xml', base64)
+      return window.electronAPI.invoke('db:writeAttachmentBase64', dir, nodeId, name, 'image/svg+xml', base64)
     }, WORKDIR, CARD_PATH, 'written.svg', SVG)
     const writtenKey = `${CARD_PATH}/_attach/written.svg`
     check('渲染进程 IPC 写入附件并返回 attachmentRef', written === '_attach/written.svg', String(written))
@@ -252,18 +252,18 @@ async function main() {
     check('本地 _attach 目录不再接收新附件',
       !fs.existsSync(path.join(KB_DIR, NODE_ID, '_attach', 'written.svg')))
     const writtenUrl = await page.evaluate(async (dir, nodeId, ref) =>
-      window.electronAPI.invoke('fs:getAttachmentAbsoluteUrl', dir, nodeId, ref),
+      window.electronAPI.invoke('db:getAttachmentAbsoluteUrl', dir, nodeId, ref),
     WORKDIR, CARD_PATH, written)
     check('地址解析返回稳定本地地址', /^local-file:\/\//.test(writtenUrl || ''), String(writtenUrl).slice(0, 160))
     const list = await page.evaluate(async (dir, cardPath) =>
-      window.electronAPI.invoke('fs:listAttachments', dir, cardPath), WORKDIR, CARD_PATH)
+      window.electronAPI.invoke('db:listAttachments', dir, cardPath), WORKDIR, CARD_PATH)
     check('附件面板列表由统一抽象合并云端对象',
       Array.isArray(list) && list.length === 1 && list[0].name === 'written.svg', JSON.stringify(list))
     // 容器媒体（图片容器 / CardSpec）同样收口到统一抽象。
     const assetKey = `${CARD_PATH}/_docs/assets/asset.svg`
     await storage.upload(assetKey, Buffer.from(SVG))
     const assetUrl = await page.evaluate(async (dir, cardPath, rel) =>
-      window.electronAPI.invoke('fs:resolveCardAssetUrl', dir, cardPath, rel),
+      window.electronAPI.invoke('db:resolveCardAssetUrl', dir, cardPath, rel),
     WORKDIR, CARD_PATH, 'assets/asset.svg')
     check('容器媒体地址由统一抽象生成', /^local-file:\/\//.test(assetUrl || ''), String(assetUrl).slice(0, 160))
     check('容器媒体可真实加载', await page.evaluate(async (src) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { FSBDocumentCandidate } from '../../../core/fs-backend'
+import type { DBDocumentCandidate } from '../../../core/db-backend'
 import { PERFORMANCE_METRICS, measurePerformance } from '../../../core/performance-log'
 import type { UnifiedTreeDataSource } from './types'
 
@@ -11,7 +11,7 @@ const SEARCH_DEBOUNCE_MS = 200
  */
 export function useUnifiedTreeSearch(dataSource: UnifiedTreeDataSource, limit = 80) {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<FSBDocumentCandidate[]>([])
+  const [results, setResults] = useState<DBDocumentCandidate[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

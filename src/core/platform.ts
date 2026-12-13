@@ -1,4 +1,4 @@
-import { FSB } from './fs-backend'
+import { DB } from './db-backend'
 
 export interface PlatformDialogResult {
   valid: boolean
@@ -12,5 +12,5 @@ export interface PlatformService {
 }
 
 export const electronPlatformService: PlatformService = {
-  selectDirectory: () => FSB.selectDirectory(),
+  selectDirectory: () => DB.selectDirectory(),
 }

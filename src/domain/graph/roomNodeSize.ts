@@ -10,7 +10,7 @@
  *  - 纯领域层：零 React / DOM / IO / store / import，可被回归脚本 esbuild 真跑；
  *  - 单位恒为「格数」（columns / rows），不是像素：实际像素 = 格数 × 该房间自己的
  *    格子尺寸（`domain/graph/canvasGrid.ts`），所以改格子尺寸后新节点自动跟着变；
- *  - 房间键口径与 `roomProfiles` / `roomCanvasPanModes` / `roomCanvasRulers` 完全同源
+ *  - 房间键口径与 `roomProfiles` / `roomZoomModes` / `roomCanvasRulers` 完全同源
  *    （`roomPath || tabId`），不另立一套；
  *  - 脏值（NaN / 字符串 / 缺字段）一律丢弃该房间记录，让它回落全局默认，
  *    绝不把「0 格」或「120 列」写进配置。

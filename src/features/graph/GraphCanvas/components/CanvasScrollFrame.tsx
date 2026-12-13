@@ -64,6 +64,7 @@ import { TM_UI } from '../../../../shared/ui/controlStyles'
 import { registerCanvasZoomApplier, registerCanvasRawZoomApplier, registerFixedViewportApplier } from '../model/canvasPanRuntime'
 import { publishCanvasRuler, resetCanvasRuler } from '../model/canvasRulerRuntime'
 import { publishCanvasScrollbar, resetCanvasScrollbar } from '../model/canvasScrollbarRuntime'
+import { useFixedCanvasPanGesture } from '../model/useFixedCanvasPanGesture'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
@@ -125,11 +126,9 @@ function publishFrameState(
 }
 
 interface CanvasScrollFrameProps {
-  /** false 时只渲染 Fragment：自由画布的 DOM 结构与性能热路径完全不变。 */
-  enabled: boolean
-  /** 房间面包屑的路径订阅按 tab 隔离；只在固定模式的列标槽位里渲染。 */
+  /** 房间面包屑的路径订阅按 tab 隔离；在列标槽位里渲染。 */
   tabId: string
-  bounds: ScrollContentBounds | null
+  bounds: ScrollContentBounds
   /** 房间格子尺寸：标头刻度用它 × zoom，与画布格线严格同源。 */
   grid: CanvasGridSize
   /** 房间级「行列标头」开关；关闭时让位量为 0，内容区回到整块视口。 */
@@ -137,35 +136,10 @@ interface CanvasScrollFrameProps {
   children: ReactNode
 }
 
-/**
- * 模式开关：把「含全部 hooks 的固定模式外壳」整块挂上 / 卸下，
- * 而不是在固定模式组件里用 if 提前 return —— hooks 数量必须恒定，
- * 且自由画布不该为了一个用不上的滚动容器去订阅每帧的 transform。
- */
+/** 【2026-12-12】自由画布下线后只有这一层外壳，模式开关与 Fragment 回落已删除。 */
 export default function CanvasScrollFrame({
-  enabled, tabId, bounds, grid, rulersVisible, children,
+  tabId, bounds, grid, rulersVisible, children,
 }: CanvasScrollFrameProps) {
-  if (!enabled || !bounds) return <>{children}</>
-  return (
-    <FixedCanvasScrollFrame tabId={tabId} bounds={bounds} grid={grid} rulersVisible={rulersVisible}>
-      {children}
-    </FixedCanvasScrollFrame>
-  )
-}
-
-function FixedCanvasScrollFrame({
-  tabId,
-  bounds,
-  grid,
-  rulersVisible,
-  children,
-}: {
-  tabId: string
-  bounds: ScrollContentBounds
-  grid: CanvasGridSize
-  rulersVisible: boolean
-  children: ReactNode
-}) {
   const scrollHostRef = useRef<HTMLDivElement | null>(null)
   const spacerRef = useRef<HTMLDivElement | null>(null)
   const stickyRef = useRef<HTMLDivElement | null>(null)
@@ -231,9 +205,9 @@ function FixedCanvasScrollFrame({
     // 合法域唯一真源：任何来源的 transform 都先投影，越界量既不累积也不静默丢弃。
     const legal = clampFixedViewport(boundsRef.current, { x, y, zoom }, size, rulerRef.current)
     if (!initializedRef.current) {
-      // 切换模式会重新挂载 ReactFlow：它的 ZoomPane 在挂载后的 useEffect 里
-      // 还会应用一次 defaultViewport（自由画布那份 x/y）。初始化窗口内只把
-      // 滚动位置钉在 0，等下一次 setViewport 成功后自然收敛，别把滚动条推到中间。
+      // 刚挂载的 ReactFlow：它的 ZoomPane 在自己的 useEffect 里还会应用一次
+      // defaultViewport（落盘视口那份 x/y）。初始化窗口内只把滚动位置钉在 0，
+      // 等下一次 setViewport 成功后自然收敛，别把滚动条推到中间。
       // 守卫必须跳过这个窗口，否则会和 rAF 重放互相覆盖。
       if (host.scrollLeft !== 0) host.scrollLeft = 0
       if (host.scrollTop !== 0) host.scrollTop = 0
@@ -327,12 +301,12 @@ function FixedCanvasScrollFrame({
     publishFrameState(host, boundsRef.current, store.getState().transform[2], rulerRef.current)
   }, [ruler.width, ruler.height, store, syncFromTransform])
 
-  // 卸载（切回自由画布 / 切房间）时清空通道，避免新标头 / 新滚动条短暂显示旧房间状态。
+  // 卸载（切房间 / 关 tab）时清空通道，避免新标头 / 新滚动条短暂显示旧房间状态。
   useEffect(() => () => {
     resetCanvasRuler()
     resetCanvasScrollbar()
   }, [])
-  // 守卫回写的 rAF 不能越过卸载：那时可能已经切回自由画布，写回去会污染自由视口。
+  // 守卫回写的 rAF 不能越过卸载：那时外壳已不存在，写回去会污染新房间的视口。
   useEffect(() => () => {
     if (legalViewportRafRef.current) cancelAnimationFrame(legalViewportRafRef.current)
     legalViewportRafRef.current = 0
@@ -361,7 +335,7 @@ function FixedCanvasScrollFrame({
     syncFromTransform(store.getState().transform)
   }, [bounds, store, syncFromTransform])
 
-  // 首次进入固定模式：滚动归零到内容左上角，缩放比例保持当前值。
+  // 首次挂载：滚动归零到内容左上角，缩放比例保持当前值。
   // 用 rAF 重试而不是只做一次：ReactFlow 是刚挂载的，d3Zoom 与 defaultViewport
   // 都在它自己的 useEffect 里初始化，layout effect 阶段直接 setViewport 会被覆盖。
   // 每帧重放目标 viewport 直到真正生效（最多 8 帧），再把双向同步交给常规链路。
@@ -446,6 +420,11 @@ function FixedCanvasScrollFrame({
     })
   }), [applyLegalViewport, store])
 
+  // 【空白拖拽平移 2026-12-12】手势只写 scrollLeft/scrollTop，镜头仍由滚动条真源驱动，
+  // 范围由浏览器 + syncFromScroll 的 clampScrollOffset / clampFixedViewport 钳死；
+  // 绝不开 xyflow 的 panOnDrag（会直接写 transform 绕过滚动条）。
+  useFixedCanvasPanGesture(scrollHostRef)
+
   // Ctrl/⌘+滚轮与捏合：拦在捕获阶段，阻止浏览器页面缩放 / xyflow 朝光标缩放。
   useEffect(() => {
     const host = scrollHostRef.current
@@ -458,7 +437,7 @@ function FixedCanvasScrollFrame({
       event.stopPropagation()
       const [x, y, fromZoom] = store.getState().transform
       // 与 d3-zoom 同一套 delta 换算（deltaMode=1 是行、0 是像素），
-      // 边界仍由 zoomModes 唯一钳制，自由 / 固定模式手感一致。
+      // 边界由 zoomModes 唯一钳制，与左下角控件的缩放手感一致。
       const scale = event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002
       const factor = Math.pow(2, -clampWheelDelta(event.deltaY) * scale)
       const toZoom = clampRawZoomForMode('normal', fromZoom * factor)

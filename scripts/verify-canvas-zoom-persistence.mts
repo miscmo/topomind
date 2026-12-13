@@ -5,8 +5,8 @@
  *
  * 用户现象：调完比例切 tab 再切回、或关闭重开，比例复位。
  * 根因两条，缺一不可：
- *  1. onMoveEnd 只在 free 模式写回 graphStore.viewport，fixed 模式（左下角比例
- *     控件 / Ctrl+滚轮）完全不写回；切 tab 时 GraphPage 会卸载非活跃画布，
+ *  1. onMoveEnd 过去只在自由画布模式写回 graphStore.viewport，缩放手势
+ *     完全不写回；切 tab 时 GraphPage 会卸载非活跃画布，
  *     重新挂载的 ReactFlow 用 defaultViewport 读回旧 zoom ⇒ 复位。
  *  2. 写回内存也不落盘：_graph.json 的 zoom/pan 只由节点 / 边编辑的
  *     saveNow / saveLater 顺带写入，纯缩放手势从不触发 ⇒ 关闭重开复位。
@@ -40,56 +40,46 @@ const {
   planPersistedViewport,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`) as Record<string, any>
 
-// ---- 1) 纯函数：fixed 只同步 zoom、free 写全量，无变化不写盘 ----
+// ---- 1) 纯函数：只同步 zoom、x/y 恒保留，无变化不写盘 ----
+// 【2026-12-12】自由画布下线后不再有 panMode 入参，也不再有「平移也要落盘」分支。
 const stored = { x: 120, y: -80, zoom: 1 }
-check('默认阈值与旧 onMoveEnd 判定一致',
-  DEFAULT_VIEWPORT_PERSIST_THRESHOLDS.position === 0.5
-  && DEFAULT_VIEWPORT_PERSIST_THRESHOLDS.zoom === 0.001)
+check('默认阈值只保留 zoom（平移阈值随自由画布一起下线）',
+  DEFAULT_VIEWPORT_PERSIST_THRESHOLDS.zoom === 0.001
+  && !('position' in DEFAULT_VIEWPORT_PERSIST_THRESHOLDS))
 
-const fixedZoom = planPersistedViewport('fixed', stored, { x: -900, y: -700, zoom: 1.4 })
-check('固定模式缩放：只把 zoom 写回落盘视口',
-  fixedZoom && fixedZoom.zoom === 1.4 && fixedZoom.x === 120 && fixedZoom.y === -80,
-  JSON.stringify(fixedZoom))
-check('固定模式缩放：绝不回写由滚动条派生的 x/y',
-  fixedZoom && fixedZoom.x === stored.x && fixedZoom.y === stored.y)
-check('固定模式纯滚动（zoom 不变）：返回 null，不触发全量序列化',
-  planPersistedViewport('fixed', stored, { x: -900, y: -700, zoom: 1 }) === null)
-check('固定模式回到原倍率：仍要落盘（否则重开又变回放大的比例）',
-  planPersistedViewport('fixed', { ...stored, zoom: 1.4 }, { x: -900, y: -700, zoom: 1 })?.zoom === 1)
-
-const freeZoom = planPersistedViewport('free', stored, { x: 200, y: -30, zoom: 0.65 })
-check('自由模式缩放：viewport 整体写回',
-  freeZoom && freeZoom.zoom === 0.65 && freeZoom.x === 200 && freeZoom.y === -30,
-  JSON.stringify(freeZoom))
-check('自由模式纯平移：也要落盘（pan 与 zoom 同属一个房间视口）',
-  planPersistedViewport('free', stored, { x: 121, y: -80, zoom: 1 })?.x === 121)
-check('两种模式镜头没动：返回 null',
-  planPersistedViewport('free', stored, { ...stored }) === null
-  && planPersistedViewport('fixed', stored, { ...stored }) === null)
+const zoomed = planPersistedViewport(stored, { x: -900, y: -700, zoom: 1.4 })
+check('缩放：只把 zoom 写回落盘视口',
+  zoomed && zoomed.zoom === 1.4 && zoomed.x === 120 && zoomed.y === -80,
+  JSON.stringify(zoomed))
+check('缩放：绝不回写由滚动条派生的 x/y',
+  zoomed && zoomed.x === stored.x && zoomed.y === stored.y)
+check('纯滚动（zoom 不变）：返回 null，不触发全量序列化',
+  planPersistedViewport(stored, { x: -900, y: -700, zoom: 1 }) === null)
+check('回到原倍率：仍要落盘（否则重开又变回放大的比例）',
+  planPersistedViewport({ ...stored, zoom: 1.4 }, { x: -900, y: -700, zoom: 1 })?.zoom === 1)
+check('镜头没动：返回 null', planPersistedViewport(stored, { ...stored }) === null)
 check('浮点尾数不触发写盘（按钮 / 滚轮缓动的残差）',
-  planPersistedViewport('free', stored, { ...stored, zoom: 1.0005 }) === null
-  && planPersistedViewport('free', stored, { ...stored, x: 120.2 }) === null)
+  planPersistedViewport(stored, { ...stored, zoom: 1.0005 }) === null)
 check('阈值边界严格大于：等于阈值不算变化',
-  planPersistedViewport('free', stored, { ...stored, x: 120.5, zoom: 1.001 }) === null)
+  planPersistedViewport(stored, { ...stored, x: 120.5, zoom: 1.001 }) === null)
 check('脏值（NaN / Infinity / 字符串）保守返回 null',
-  planPersistedViewport('free', stored, { x: NaN, y: 0, zoom: 1 }) === null
-  && planPersistedViewport('fixed', stored, { x: 0, y: 0, zoom: Infinity }) === null
-  && planPersistedViewport('free', { x: NaN, y: 0, zoom: 1 }, { ...stored }) === null)
+  planPersistedViewport(stored, { x: NaN, y: 0, zoom: 1 }) === null
+  && planPersistedViewport(stored, { x: 0, y: 0, zoom: Infinity }) === null
+  && planPersistedViewport({ x: NaN, y: 0, zoom: 1 }, { ...stored }) === null)
 check('入参不被修改（store 快照不可变）',
   stored.x === 120 && stored.y === -80 && stored.zoom === 1)
 check('阈值可注入（回归可收紧到 0）',
-  planPersistedViewport('free', stored, { ...stored, x: 120.01 }, { position: 0, zoom: 0 })?.x === 120.01)
+  planPersistedViewport(stored, { ...stored, zoom: 1.0005 }, { zoom: 0 })?.zoom === 1.0005)
 
 // ---- 2) 写回链路：内存视口 + debounced 落盘必须成对出现 ----
 const model = read('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
 check('onMoveEnd 用唯一纯函数判定',
-  model.includes('planPersistedViewport(panMode, storedViewport, viewport)'))
+  model.includes('planPersistedViewport(storedViewport, viewport)'))
 check('写回 graphStore 后必须排一次保存',
   /setStoredViewport\(next\)[\s\S]{0,120}graph\.scheduleCurrentRoomSave\(\)/.test(model),
   '只写内存不落盘 = 关闭重开必丢')
-check('旧分支已删除：不能只在 free 模式写回',
-  !model.includes("panMode === 'free' && viewportChanged"),
-  'fixed 模式的比例会永远不进内存视口')
+check('模式分支已删除：写回不再按 panMode 分流',
+  !model.includes('panMode') && !read('src/domain/graph/canvasViewportPersistence.ts').includes('panMode'))
 check('卸载兜底读 xyflow 真实 transform',
   /useEffect\(\(\) => \(\) => \{[\s\S]{0,400}xyflowStore\.getState\(\)\.transform/.test(model))
 check('卸载兜底同样写回 + 落盘',
@@ -119,8 +109,8 @@ check('GraphContext 类型与实现都透传新方法',
 const graphOps = read('src/hooks/useGraph/graphOperations.ts')
 check('meta 快照包含当前 store 的 zoom/pan',
   graphOps.includes('{ zoom: store.viewport.zoom, pan: { x: store.viewport.x, y: store.viewport.y } }'))
-const fileStorage = read('src/core/storage/file.ts')
-check('convertGraphToFSB 把 zoom/pan 写进 _graph.json',
+const fileStorage = read('src/core/storage/db.ts')
+check('convertGraphToDB 把 zoom/pan 写进 _graph.json',
   fileStorage.includes('zoom: meta.viewport.zoom') && fileStorage.includes('pan: meta.viewport.pan'))
 const roomLoader = read('src/hooks/useGraph/useGraphRoomLoader.ts')
 check('打开房间时用该房间自己的 meta.viewport 初始化相机',
@@ -149,8 +139,8 @@ check('画布挂载时按本房间落盘倍率对齐读数（防跨 tab 串味�
 // ---- 3.5) 【第二轮根因】读数对了不等于画布对了：fixed 必须把落盘倍率贴回真实 transform ----
 // 第一轮只修了「写回 + 落盘」，漏了「重开时把落盘值应用到真实画布」：
 // defaultViewport 只在 ReactFlow 挂载那一刻生效，而房间是异步加载的，挂载时 store 还是
-// 默认 {0,0,1}；自由画布有补偿 effect，fixed 却在同一处直接 return。于是真实 transform
-// 永远停在 100%，只有读数（走 renderViewport）是对的；滚轮一滚 syncFromScroll → onMoveEnd
+// 默认 {0,0,1}；若没有补偿，真实 transform 永远停在 100%，
+// 只有读数（走 renderViewport）是对的；滚轮一滚 syncFromScroll → onMoveEnd
 // → updateZoomLevel(真实 100%) 就把读数也拉回去。旧 GUI 夹具只读 data-tm-canvas-zoom-percent
 // 与磁盘，两者当时都"对"，所以假通过。
 const panRuntime = read('src/features/graph/GraphCanvas/model/canvasPanRuntime.ts')
@@ -161,13 +151,13 @@ check('运行时提供 raw zoom 恢复入口（百分比入口会四舍五入，
 check('固定外壳注册 raw zoom applier，且同样经统一合法视口投影',
   frameSrc.includes('registerCanvasRawZoomApplier(')
   && /registerCanvasRawZoomApplier\([\s\S]{0,600}applyLegalViewport\(next\.viewport\)/.test(frameSrc))
-check('fixed 模式在落盘倍率与真实 transform 不一致时必须贴回画布',
-  /if \(panMode !== 'fixed'\) return[\s\S]{0,400}applyCanvasRawZoom\(renderViewport\.zoom\)/.test(model),
+check('落盘倍率与真实 transform 不一致时必须贴回画布',
+  /useEffect\(\(\) => \{[\s\S]{0,400}applyCanvasRawZoom\(renderViewport\.zoom\)/.test(model),
   '只对齐读数、不贴回真实 transform = 画布仍是 100%')
 check('贴回前先比对真实 transform，差值在阈值内不重复写（幂等，防与手势打架）',
   model.includes('xyflowStore.getState().transform[2]')
   && model.includes('Math.abs(currentZoom - renderViewport.zoom) <= 0.001'))
-check('applier 未注册时下一帧重试一次，仍未接管（自由画布）就放弃',
+check('applier 未注册时下一帧重试一次，仍未接管就放弃',
   /applyCanvasRawZoom\(renderViewport\.zoom\)\) return[\s\S]{0,200}requestAnimationFrame/.test(model))
 
 // ---- 4) 门禁自身接入全量链 ----

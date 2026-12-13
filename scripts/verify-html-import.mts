@@ -151,7 +151,7 @@ await check('删除 / 恢复 / 清空 / 跨节点移动都成对处理载荷', (
 
 // ===== 5. IPC / 协议 / CSP / 阅读器 =====
 await check('IPC 白名单、handler 与 local-file 协议白名单齐备', () => {
-  for (const channel of ['fs:importLocalDocuments', 'fs:readImportedDocument']) {
+  for (const channel of ['db:importLocalDocuments', 'db:readImportedDocument']) {
     assert.ok(preloadSrc.includes(`'${channel}'`), `preload 缺少 ${channel}`)
     assert.ok(mainSrc.includes(`ipcMain.handle('${channel}'`), `main 缺少 ${channel} handler`)
     assert.ok(fileServiceSrc.includes(`${channel.split(':')[1]}: function`), `fileService 缺少 ${channel.split(':')[1]}`)

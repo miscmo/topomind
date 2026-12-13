@@ -17,7 +17,7 @@
  *   → 缩小到 60% 以下走 LOD 降级占位 → reload 重开房间，载荷与预览仍在。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

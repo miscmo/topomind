@@ -4,7 +4,7 @@
  * 跑法：npm run verify:canvas:new-node-size
  *
  * 契约：
- *  - 规则真源是零 import 的纯领域层，房间键与 roomProfiles / roomCanvasPanModes /
+ *  - 规则真源是零 import 的纯领域层，房间键与 roomProfiles / roomZoomModes /
  *    roomCanvasRulers 严格同源；脏值丢弃该房间记录并回落全局默认，绝不写 0 格；
  *  - 单位恒为格数（columns / rows），像素由目标房间自己的格子换算；
  *  - `_config.json` 字段白名单五处（types / normalizeConfig / writeConfig /

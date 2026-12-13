@@ -8,7 +8,7 @@
  * 与 P4（旧入口下线 / 浮动工具栏消失 / 节点格式刷删除 / 旧外观快照惰性清理落盘）。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

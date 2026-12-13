@@ -1,9 +1,9 @@
 import { memo } from 'react'
 import { Check, FileText } from 'lucide-react'
-import type { FSBDocumentCandidate } from '../../../core/fs-backend'
+import type { DBDocumentCandidate } from '../../../core/db-backend'
 
 interface DocumentCandidateRowProps {
-  candidate: FSBDocumentCandidate
+  candidate: DBDocumentCandidate
   /** 两套选择器各自的诊断属性名（保留旧契约，便于回归与自动化）。 */
   idAttribute: string
   pathAttribute: string

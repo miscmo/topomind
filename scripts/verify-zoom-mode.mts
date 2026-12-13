@@ -229,9 +229,11 @@ assert.ok(Math.abs(smallGesture.total - 80) < 0.5 && Math.abs(largeGesture.total
   '两档缓动的总缩放量都必须守恒（不改变一格滚轮的缩放幅度）')
 assert.ok(largeGesture.frames * 2 < smallGesture.frames,
   `大图手势帧数必须不到小图的一半（小 ${smallGesture.frames} / 大 ${largeGesture.frames}）`)
-assert.ok(canvasSrc.includes('wheelSmoothTauForGraph(nodes.length)')
-  && canvasSrc.includes('wheelDeltaStep(anim.remaining, dt, wheelTauRef.current)')
-  && canvasSrc.includes('wheelTauRef.current = wheelSmoothTauForGraph'),
-  '画布必须按房间规模接线分级缓动，且用 ref 避免动画链分裂')
+// 【2026-12-12】自由画布下线：滚轮不再缩放，画布侧的逐帧缓动接线整体移除，
+// zoomScale 的分级缓动纯函数仍作为历史规则源在这里真跑（Ctrl/⌘+滚轮走锚定缩放）。
+assert.ok(!canvasSrc.includes('wheelSmoothTauForGraph(')
+  && !canvasSrc.includes('wheelDeltaStep(')
+  && !canvasSrc.includes('wheelTauRef'),
+  '画布不得再接旧滚轮缩放缓动链')
 
 console.log('ZOOM_MODE_VERIFIED')

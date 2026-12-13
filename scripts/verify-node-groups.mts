@@ -321,7 +321,7 @@ const [
   readSrc('src/types/graph.ts'),
   readSrc('src/domain/graph/normalizeGraphMeta.ts'),
   readSrc('src/domain/graph/graphMapper.ts'),
-  readSrc('src/core/storage/file.ts'),
+  readSrc('src/core/storage/db.ts'),
   readSrc('src/hooks/useGraph/graphBuilder.ts'),
   readSrc('src/stores/graphStore.tsx'),
   readSrc('src/hooks/useGraph/roomLoader.ts'),
@@ -358,7 +358,7 @@ const framesSrc = [
 // 【2026-12-11】归属是显式落盘真源：六处读写白名单缺一即「画面生效、刷新即丢」。
 for (const [name, src] of [['model.ts', modelSrc], ['types/graph.ts', typesSrc],
   ['normalizeGraphMeta.ts', normalizeSrc], ['graphMapper.ts', mapperSrc],
-  ['core/storage/file.ts', fileSrc], ['graphBuilder.ts', builderSrc]] as const) {
+  ['core/storage/db.ts', fileSrc], ['graphBuilder.ts', builderSrc]] as const) {
   assert.ok(src.includes('groupId'), `${name} 必须放行显式归属字段 groupId`)
 }
 assert.ok(nodeGroupsSrc.includes('parentGroupId') && nodeGroupsSrc.includes('parentChainHasCycle'),
@@ -374,9 +374,9 @@ assert.ok(normalizeSrc.includes('normalizeNodeGroups(raw.groups)'), 'normalizeGr
 assert.ok(normalizeSrc.includes('    groups,'), 'normalizeGraphMeta 返回值必须带 groups')
 assert.ok(mapperSrc.includes('groups: meta.groups') && mapperSrc.includes('groups: graph.groups'),
   'graphMapper 读 / 写两侧都必须带 groups')
-assert.ok(/groups\?: Record<string, NodeGroup>/.test(fileSrc), 'FSBGraphLike 必须声明 groups')
-assert.ok(fileSrc.includes('groups: normalizeNodeGroups(raw.groups)'), 'convertFSBToGraph 必须读出组表')
-assert.ok(fileSrc.includes('groups: meta.groups'), 'convertGraphToFSB 必须写出组表')
+assert.ok(/groups\?: Record<string, NodeGroup>/.test(fileSrc), 'DBGraphLike 必须声明 groups')
+assert.ok(fileSrc.includes('groups: normalizeNodeGroups(raw.groups)'), 'convertDBToGraph 必须读出组表')
+assert.ok(fileSrc.includes('groups: meta.groups'), 'convertGraphToDB 必须写出组表')
 assert.ok(/buildMetaFromNodesEdges\([\s\S]{0,400}groups\?: Record<string, NodeGroup>/.test(builderSrc),
   'buildMetaFromNodesEdges 必须接受组表参数')
 assert.ok(loaderSrc.includes('groups: meta.groups ?? {}'), 'roomLoader 必须返回组表')
@@ -656,7 +656,7 @@ assert.ok(framesSrc.includes("GROUP_SCOPE_KEY_CODE = 'Space'")
   '层级切换键必须是 Space，且只在键盘层监听（不与指针命中耦合）')
 assert.ok(canvasSrc.includes('panActivationKeyCode={null}')
   && panModeVerifySrc.includes('panActivationKeyCode={null}'),
-  '空格必须从 xyflow 临时平移激活键让出，两种平移模式统一，否则拖组与平移视口同时触发')
+  '空格必须从 xyflow 临时平移激活键让出，否则拖组与平移视口同时触发')
 assert.ok(framesSrc.includes('event.stopPropagation()') && framesSrc.includes('elementSelectionKeys'),
   '层级键必须在 window 捕获阶段停传播：xyflow 的 elementSelectionKeys 含空格，会顺手选中节点')
 assert.ok(framesSrc.includes('data-tm-group-scope')

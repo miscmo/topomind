@@ -7,7 +7,7 @@
  * 约定不纳入 verify-all，需手动运行：node scripts/verify-ai-models-gui.mjs
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

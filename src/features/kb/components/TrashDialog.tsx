@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { RotateCcw, Trash2, Book, FileText, Paperclip, AppWindow } from 'lucide-react'
-import type { FSBTrashItem } from '../../../core/fs-backend'
+import type { DBTrashItem } from '../../../core/db-backend'
 import { modalOverlayBaseClassName, modalOverlayEnterClassName, modalPanelEnterClassName } from '../../../shared/ui/modal'
 import { useTrashDialogModel } from './TrashDialog/model/useTrashDialogModel'
 
@@ -15,7 +15,7 @@ function formatDeletedAt(value: number) {
   return new Date(value).toLocaleString('zh-CN')
 }
 
-function getItemIcon(item: FSBTrashItem) {
+function getItemIcon(item: DBTrashItem) {
   // 类型图标一律走设计 token：原先的 sky-500 是与品牌蓝不同源的另一支蓝，
   // 换主题色后会成为界面上唯一不跟随的蓝色；其余三支 Tailwind 调色板色同样
   // 绕过了深浅主题变量，一并收敛为语义色（仍保留类型间的明暗 / 冷暖区分）。
@@ -28,7 +28,7 @@ function getItemIcon(item: FSBTrashItem) {
   return <FileText className="h-4 w-4 text-[var(--color-text-muted)]" />
 }
 
-function getItemTypeName(item: FSBTrashItem) {
+function getItemTypeName(item: DBTrashItem) {
   if (item.category === 'kbs') {
     if (item.meta?.kind === 'card') return '节点'
     return '知识库'

@@ -60,8 +60,9 @@
   transition: background-color var(--control-transition), color var(--control-transition);
 }
 .tm-menu-item:hover:not(:disabled) { background: var(--color-hover-bg); }
+.tm-menu-item:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
 .tm-menu-item[data-active='true'] { background: var(--color-accent-soft); color: var(--color-accent); }
-.tm-menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.tm-menu-item:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 
 /* 次要按钮：全项目最高频的控件，统一为 24px 高 / 7px 圆角 / 11px 字。 */
 .tm-btn {
@@ -86,7 +87,11 @@
   background: var(--color-hover-bg);
   color: var(--color-text-primary);
 }
-.tm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tm-btn:active:not(:disabled):not(.tm-btn--primary):not(.tm-btn--active) {
+  background-color: var(--color-active-bg);
+  color: var(--color-accent);
+}
+.tm-btn:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 .tm-btn:focus-visible { border-color: var(--color-accent); box-shadow: var(--shadow-focus-ring); }
 
 .tm-btn--primary {
@@ -139,7 +144,8 @@
   transition: background-color var(--control-transition), color var(--control-transition);
 }
 .tm-icon-btn:hover:not(:disabled) { background: var(--color-hover-bg); color: var(--color-accent); }
-.tm-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tm-icon-btn:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
+.tm-icon-btn:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 .tm-icon-btn--outlined { border-color: var(--color-border-light); background: var(--color-surface); }
 .tm-icon-btn--round { border-radius: var(--control-radius-pill); }
 /* 全局导航栏的大号图标按钮（36px），与画布上的 24px 图标按钮区分。 */
@@ -308,7 +314,8 @@
   background: var(--color-accent-soft);
   color: var(--color-accent);
 }
-.tm-chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tm-chip-btn:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
+.tm-chip-btn:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 .tm-composer-history {
   border: 1px solid var(--color-border-light);
   border-radius: var(--control-radius);
@@ -394,7 +401,7 @@
   flex-shrink: 0;
   stroke-width: var(--control-icon-stroke);
 }
-.tm-icon--sm { width: var(--control-icon-sm); height: var(--control-icon-sm); }
+.tm-icon--sm { width: var(--control-icon-sm); height: var(--control-icon-sm); stroke-width: var(--control-icon-stroke-sm); }
 .tm-icon--lg { width: var(--control-icon-lg); height: var(--control-icon-lg); }
 
 /* ===== 横向知识库 tab（32px 顶栏内）=====
@@ -440,6 +447,7 @@
     border-color var(--control-transition);
 }
 .tm-tab:hover:not(.tm-tab--active) { background: var(--titlebar-hover); color: var(--titlebar-text); }
+.tm-tab:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
 .tm-tab:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
 /* 相邻的非活跃 tab 之间一条极淡的竖线，密集时仍能分辨边界。
    顶栏底色加深一档后必须更淡，否则会把 Π 形活跃项挤得不够突出。 */
@@ -479,7 +487,7 @@
   width: var(--control-icon-sm);
   height: var(--control-icon-sm);
   flex-shrink: 0;
-  stroke-width: var(--control-icon-stroke);
+  stroke-width: var(--control-icon-stroke-sm);
   color: var(--titlebar-muted);
   transition: color var(--control-transition);
 }
@@ -535,7 +543,7 @@
     color var(--control-transition);
 }
 .tm-tab-close:hover:not(:disabled) { background: var(--color-danger-soft); color: var(--color-danger); }
-.tm-tab-close:disabled { cursor: not-allowed; }
+.tm-tab-close:disabled { cursor: var(--control-disabled-cursor); }
 .tm-tab-close:focus-visible { opacity: 1; box-shadow: var(--shadow-focus-ring); }
 .tm-tab:hover .tm-tab-close,
 .tm-tab:focus-within .tm-tab-close,
@@ -612,7 +620,16 @@
   letter-spacing: 0.06em;
 }
 .tm-tab-menu-row { display: flex; align-items: center; gap: var(--space-xs); width: 100%; min-width: 0; }
-.tm-tab-menu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tm-tab-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+}
 
 /* ===== 左侧 Dock 竖向 tab（48px 全局导航内）=====
    把顶栏的 Π 形连体旋转 90°：激活项底色与左栏面板一致，向右伸出一块同色
@@ -751,6 +768,7 @@
     border-color var(--control-transition), box-shadow var(--control-transition);
 }
 .tm-ai-tab:hover { background: var(--color-hover-bg); color: var(--color-text-primary); }
+.tm-ai-tab:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
 .tm-ai-tab:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
 .tm-ai-tab--active {
   border-color: var(--color-accent);
@@ -762,7 +780,7 @@
   width: var(--control-icon-sm);
   height: var(--control-icon-sm);
   flex-shrink: 0;
-  stroke-width: var(--control-icon-stroke);
+  stroke-width: var(--control-icon-stroke-sm);
   color: var(--color-text-muted);
 }
 .tm-ai-tab--active .tm-ai-tab-icon { color: var(--color-accent); }
@@ -771,6 +789,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
 }
 .tm-ai-tab-close {
   display: inline-flex;
@@ -853,7 +874,7 @@
   background: var(--color-hover-bg);
 }
 .tm-ai-session-item:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
-.tm-ai-session-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.tm-ai-session-item:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 .tm-ai-session-item--active {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
@@ -865,6 +886,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   font-size: var(--font-size-base);
   font-weight: 500;
 }
@@ -874,6 +898,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
@@ -1070,10 +1097,10 @@
   background: var(--color-text-muted);
   opacity: 0.55;
   transition:
-    width var(--control-transition) ease,
-    height var(--control-transition) ease,
-    background var(--control-transition) ease,
-    opacity var(--control-transition) ease;
+    width var(--control-transition) var(--control-easing),
+    height var(--control-transition) var(--control-easing),
+    background var(--control-transition) var(--control-easing),
+    opacity var(--control-transition) var(--control-easing);
 }
 .tm-ai-question-tick:hover::after {
   width: var(--ai-question-rail-width);
@@ -1123,6 +1150,9 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   font-size: var(--font-size-base);
   font-weight: 600;
   line-height: var(--line-height-normal);
@@ -1134,6 +1164,9 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   overflow: hidden;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   margin-top: var(--space-xs);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
@@ -1154,6 +1187,7 @@
 .tm-ai-question-card-foot .tm-icon {
   width: var(--control-icon-sm);
   height: var(--control-icon-sm);
+  stroke-width: var(--control-icon-stroke-sm);
   color: var(--color-accent);
 }
 
@@ -1869,7 +1903,7 @@
   box-shadow: var(--shadow-sm);
 }
 .tm-session-tree-lane-card[data-tm-lane-dimmed="true"] { opacity: 0.35; }
-.tm-session-tree-lane-card[data-tm-lane-matched="true"] { box-shadow: var(--shadow-focus-ring); }
+.tm-session-tree-lane-card[data-tm-lane-matched="true"] { box-shadow: 0 0 0 1px var(--color-accent); }
 .tm-session-tree-lane-card[data-tm-lane-segment="0"] { border-left-color: var(--color-accent); }
 .tm-session-tree-lane-card[data-tm-lane-segment="1"] { border-left-color: var(--color-success); }
 .tm-session-tree-lane-card[data-tm-lane-segment="2"] { border-left-color: var(--color-warning); }
@@ -1921,43 +1955,12 @@
   font-weight: 600;
 }
 
-/* 画布左下角的瞬时缩放比例：只在镜头变化时淡入，停止缩放后自动隐藏。
-   常驻 DOM + pointer-events-none，绝不拦画布手势；可见性由语义属性驱动，
-   让 GUI 回归能直读状态，不必靠 opacity 反推。
-   【2026-12-10】左边界就是画布容器左缘：全局导航栏改为在 App 层挤压内容区，
-   画布容器本身已经让过导航栏，这里不再叠加任何边栏几何变量。 */
-.tm-zoom-indicator {
-  position: absolute;
-  left: var(--space-md);
-  bottom: var(--space-md);
-  z-index: var(--z-popover);
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-xs) var(--space-sm);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--control-radius-pill);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-base);
-  font-variant-numeric: tabular-nums;
-  box-shadow: var(--shadow-sm);
-  opacity: 0;
-  transform: translateY(2px);
-  transition: opacity 160ms ease-out, transform 160ms ease-out;
-  pointer-events: none;
-  user-select: none;
-}
-.tm-zoom-indicator[data-tm-canvas-zoom-indicator-visible="true"] {
-  opacity: 1;
-  transform: translateY(0);
-}
-
 /* ===== 画布「固定左上角」模式：原生滚动外壳 + 常驻缩放控件（2026-12-08）=====
    【2026-12-10 浮层契约纠正】外壳恒等于 #graph-panel 全幅（inset: 0），**绝不读左右栏变量**。
    旧实现写的是 left = 左边界 B、right = 右栏宽度，等于把画布夹在两块面板之间：
    面板一展开 / 收缩 / 拖宽，画布宽度、标头长度、滚动上界、ReactFlow 容器尺寸全部跟着变 ——
    这正是「左右面板只是盖在画布上方的浮窗」被违反的地方。
-   面板展开时滚动条会被浮层盖住，这是浮层的既定语义，与自由画布完全一致：
+   面板展开时滚动条会被浮层盖住，这是浮层的既定语义：
    画布层对左右栏状态零感知，几何只由 #graph-panel 自身决定。
    React Flow 住在尺寸恒等于视口的双向 sticky 层里，容器宽度、可见性裁剪、
    Panel 定位都不随内容尺寸变化；内容位移只由 viewport transform 完成一次。 */
@@ -2116,7 +2119,7 @@
   background: var(--color-border-strong);
   opacity: 0.38;
   cursor: grab;
-  transition: opacity 140ms ease-out;
+  transition: opacity var(--control-transition) var(--control-easing);
 }
 .tm-canvas-scrollbar[data-tm-canvas-scrollbar='vertical'] > .tm-canvas-scrollbar-thumb {
   left: calc((var(--tm-canvas-scrollbar-thickness, 12px) - var(--tm-canvas-scrollbar-thumb-thickness, 6px)) / 2);
@@ -2156,8 +2159,8 @@
   font-size: var(--font-size-sm);
   font-variant-numeric: tabular-nums;
   user-select: none;
-  transition: background-color 160ms ease-out, border-color 160ms ease-out,
-    box-shadow 160ms ease-out, color 160ms ease-out;
+  transition: background-color var(--control-transition) var(--control-easing), border-color var(--control-transition) var(--control-easing),
+    box-shadow var(--control-transition) var(--control-easing), color var(--control-transition) var(--control-easing);
 }
 .tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] {
   border-color: var(--color-border-light);
@@ -2194,8 +2197,8 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: max-width 180ms ease-out, margin-left 180ms ease-out,
-    opacity 130ms ease-out, visibility 0s linear 180ms;
+  transition: max-width var(--control-transition) var(--control-easing), margin-left var(--control-transition) var(--control-easing),
+    opacity var(--control-transition) var(--control-easing), visibility 0s linear var(--control-transition);
 }
 .tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] .tm-canvas-zoom-actions {
   max-width: 180px;
@@ -2203,7 +2206,7 @@
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: max-width 180ms ease-out, margin-left 180ms ease-out, opacity 130ms ease-out;
+  transition: max-width var(--control-transition) var(--control-easing), margin-left var(--control-transition) var(--control-easing), opacity var(--control-transition) var(--control-easing);
 }
 .tm-canvas-zoom-btn {
   display: inline-flex;
@@ -2223,7 +2226,7 @@
   color: var(--color-text-primary);
 }
 .tm-canvas-zoom-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
-.tm-canvas-zoom-btn:disabled { opacity: 0.45; cursor: default; }
+.tm-canvas-zoom-btn:disabled { opacity: var(--control-disabled-opacity); cursor: default; }
 .tm-canvas-zoom-slider {
   width: 96px;
   height: 4px;

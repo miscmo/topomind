@@ -37,7 +37,10 @@ export default defineConfig({
               // 「externalized for browser compatibility」并在运行时得到空壳，
               // 主进程产物还会膨胀十几 MB。必须外置，由 electron-builder 直接带
               // node_modules。插件会把这里与 Node builtins 合并，不会覆盖 electron。
-              external: [/^@earendil-works\//, /^typebox(\/|$)/],
+              // node:sqlite（Electron 41 = Node 24）不在插件的 builtins 清单里，
+              // 不显式外置会被 Vite 浏览器化成 __vite-browser-external 空壳，
+              // 打包时报 "DatabaseSync is not exported"。必须外置给 Electron 运行时。
+              external: [/^@earendil-works\//, /^typebox(\/|$)/, /^node:sqlite$/],
               output: {
                 inlineDynamicImports: true,
               },

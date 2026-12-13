@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { useStorage } from '../../../../../core/storage'
 import { logger } from '../../../../../core/logger'
 import { logAction } from '../../../../../core/log-backend'
-import type { FSBTrashItem } from '../../../../../core/fs-backend'
+import type { DBTrashItem } from '../../../../../core/db-backend'
 import { useConfirmStore } from '../../../../../shared/ui/ConfirmModal/confirmStore'
 
 export function useTrashDialogModel(visible: boolean, refreshKBList: () => Promise<void>) {
   const storage = useStorage()
-  const [items, setItems] = useState<FSBTrashItem[]>([])
+  const [items, setItems] = useState<DBTrashItem[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -30,7 +30,7 @@ export function useTrashDialogModel(visible: boolean, refreshKBList: () => Promi
     void loadItems()
   }, [loadItems])
 
-  const handleRestore = useCallback(async (item: FSBTrashItem) => {
+  const handleRestore = useCallback(async (item: DBTrashItem) => {
     const confirmed = await useConfirmStore.getState().open({
       title: '确认恢复',
       message: `确定要恢复 ${item.businessName || item.originalName} 吗？\n恢复后它将回到原来的位置。`

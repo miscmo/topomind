@@ -576,7 +576,7 @@ export function useDetailDocuments({
         logAction('document.style_update', 'DetailPanel', { nodePath: targetNodePath, documentPath, patch })
       } catch (e) {
         // 排查提示：若主进程未重启（旧 IPC 处理器缺失），此处会捕获
-        // "No handler registered for 'fs:updateTopoDocumentMeta'" 之类的错误。
+        // "No handler registered for 'db:updateTopoDocumentMeta'" 之类的错误。
         console.warn('[DocumentMeta] 更新文档图标/颜色失败（请确认应用已完全重启，主进程需加载最新代码）', e)
         logger.catch('DetailPanel', 'handleUpdateDocumentMeta', e)
       }

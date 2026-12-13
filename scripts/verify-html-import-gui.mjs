@@ -1,7 +1,7 @@
 /**
  * HTML 文档导入 GUI 端到端回归（独立临时工作区 / Electron profile / CDP 端口 9260）。
  *
- * 原生文件选择框 CDP 无法操作，因此导入走 `fs:importLocalDocuments` 的
+ * 原生文件选择框 CDP 无法操作，因此导入走 `db:importLocalDocuments` 的
  * sourcePaths 显式入口（与对话框共用完全相同的校验 / 落盘链路）。
  *
  * 覆盖：右键菜单子项 → 字节复制 + 引用 JSON 不含正文 → 载荷不进文档列表
@@ -15,7 +15,7 @@
  * reload 会回到启动视图，第二次进入不能只靠一次初始 enterWorkspace。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -210,7 +210,7 @@ async function main() {
     check('进入隔离工作空间并渲染测试节点', await enterWorkspace(page))
 
     // ---- 1. 主进程导入：引用 JSON + 载荷字节 ----
-    const imported = await invoke(page, 'fs:importLocalDocuments', WORKDIR, CARD_PATH,
+    const imported = await invoke(page, 'db:importLocalDocuments', WORKDIR, CARD_PATH,
       { type: 'html', parentId: null, sourcePaths: [PROBE_PATH] })
     check('导入返回 1 个 html 清单项，标题保持原文件名', imported.ok
       && Array.isArray(imported.value) && imported.value.length === 1
@@ -236,11 +236,11 @@ async function main() {
       && /^[a-f0-9]{64}$/.test(readJson(referencePath).payload.sha256))
 
     // ---- 2. 上限 / 类型 / 数量拒绝，且不污染清单 ----
-    const badType = await invoke(page, 'fs:importLocalDocuments', WORKDIR, CARD_PATH,
+    const badType = await invoke(page, 'db:importLocalDocuments', WORKDIR, CARD_PATH,
       { type: 'html', parentId: null, sourcePaths: [TXT_PATH] })
-    const oversize = await invoke(page, 'fs:importLocalDocuments', WORKDIR, CARD_PATH,
+    const oversize = await invoke(page, 'db:importLocalDocuments', WORKDIR, CARD_PATH,
       { type: 'html', parentId: null, sourcePaths: [BIG_PATH] })
-    const tooMany = await invoke(page, 'fs:importLocalDocuments', WORKDIR, CARD_PATH,
+    const tooMany = await invoke(page, 'db:importLocalDocuments', WORKDIR, CARD_PATH,
       { type: 'html', parentId: null, sourcePaths: Array(21).fill(PROBE_PATH) })
     check('非法扩展名 / 超过 20MB / 超过 20 个文件都被拒绝',
       !badType.ok && /不支持的文件类型/.test(badType.error)
@@ -251,17 +251,17 @@ async function main() {
       Object.keys(readJson(TREE_PATH).documents).length === 1 && fs.readdirSync(PAYLOAD_DIR).length === 1)
 
     // ---- 3. 写保护 / 阅读视图 / 导出 / 改名 ----
-    const denied = await invoke(page, 'fs:writeTopoDocument', WORKDIR, CARD_PATH, docId, { blocks: [] })
+    const denied = await invoke(page, 'db:writeTopoDocument', WORKDIR, CARD_PATH, docId, { blocks: [] })
     check('导入型文档拒绝任何正文写入', !denied.ok && /只读/.test(denied.error), denied.error)
 
-    const view = await invoke(page, 'fs:readImportedDocument', WORKDIR, CARD_PATH, docId)
+    const view = await invoke(page, 'db:readImportedDocument', WORKDIR, CARD_PATH, docId)
     check('阅读视图只返回 local-file:// URL 与元数据',
-      view.ok && view.value.missing === false && view.value.url.startsWith('local-file://')
-      && view.value.url.includes('_docs/_files') && !String(view.value.url).includes(PROBE_HTML.slice(0, 20)),
+      view.ok && view.value.missing === false && view.value.url.startsWith('local-file://tm-db/')
+      && view.value.url.includes(docId) && !String(view.value.url).includes(PROBE_HTML.slice(0, 20)),
       JSON.stringify(view.value).slice(0, 220))
 
-    await invoke(page, 'fs:renameTopoDocument', WORKDIR, CARD_PATH, docId, '我的报告')
-    const exported = await invoke(page, 'fs:exportTopoDocument', WORKDIR, CARD_PATH, docId)
+    await invoke(page, 'db:renameTopoDocument', WORKDIR, CARD_PATH, docId, '我的报告')
+    const exported = await invoke(page, 'db:exportTopoDocument', WORKDIR, CARD_PATH, docId)
     const exportedBytes = exported.ok && exported.value.contentBase64
       ? Buffer.from(exported.value.contentBase64, 'base64') : null
     check('改名后导出按列表 title 命名，字节与源文件完全一致',
@@ -271,22 +271,22 @@ async function main() {
       JSON.stringify({ fileName: exported.value?.fileName, mimeType: exported.value?.mimeType }))
 
     // ---- 4. 删除 → 回收站成对恢复 ----
-    await invoke(page, 'fs:deleteTopoDocument', WORKDIR, CARD_PATH, docId)
+    await invoke(page, 'db:deleteTopoDocument', WORKDIR, CARD_PATH, docId)
     const trashDocs = fs.existsSync(TRASH_DOC_DIR) ? fs.readdirSync(TRASH_DOC_DIR) : []
     const trashPayloads = fs.existsSync(TRASH_PAYLOAD_DIR) ? fs.readdirSync(TRASH_PAYLOAD_DIR) : []
     check('删除时引用 JSON 与载荷文件成对进入回收站',
       trashDocs.some((n) => n.endsWith('.thtml.json')) && trashPayloads.some((n) => n.endsWith('.html')),
       JSON.stringify({ trashDocs, trashPayloads }))
-    const trashList = await invoke(page, 'fs:listTrashTopoDocuments', WORKDIR, CARD_PATH)
+    const trashList = await invoke(page, 'db:listTrashTopoDocuments', WORKDIR, CARD_PATH)
     const trashName = trashList.ok && trashList.value?.find((t) => t.documentId === docId)?.trashName
     const restored = trashName
-      ? await invoke(page, 'fs:restoreTrashTopoDocument', WORKDIR, CARD_PATH, trashName)
+      ? await invoke(page, 'db:restoreTrashTopoDocument', WORKDIR, CARD_PATH, trashName)
       : { ok: false, error: '回收站条目未找到' }
     const restoredTree = readJson(TREE_PATH)
     const restoredItem = restored.ok ? Object.values(restoredTree.documents).find((d) => d.type === 'html') : null
     const restoredRef = restoredItem ? readJson(path.join(DOCS_DIR, restoredItem.path)) : null
     const restoredView = restoredItem
-      ? await invoke(page, 'fs:readImportedDocument', WORKDIR, CARD_PATH, restoredItem.id)
+      ? await invoke(page, 'db:readImportedDocument', WORKDIR, CARD_PATH, restoredItem.id)
       : null
     check('回收站恢复后载荷回到 _files 且引用 JSON 的 path 同步更新',
       Boolean(restoredItem) && restoredRef?.payload?.path?.startsWith('_files/')
@@ -407,7 +407,7 @@ async function main() {
 
     // ---- 7. 以文档行为父节点导入：parentId 真正写进清单（放在最后，不影响 UI 断言） ----
     if (restoredItem) {
-      const childImport = await invoke(page, 'fs:importLocalDocuments', WORKDIR, CARD_PATH,
+      const childImport = await invoke(page, 'db:importLocalDocuments', WORKDIR, CARD_PATH,
         { type: 'html', parentId: restoredItem.id, sourcePaths: [PROBE_PATH] })
       const childId = childImport.ok && childImport.value?.[0]?.id
       const childItem = childId ? readJson(TREE_PATH).documents[childId] : null

@@ -31,7 +31,7 @@ export const CANVAS_RULER_THICKNESS: Readonly<CanvasRulerThickness> = Object.fre
   width: CANVAS_RULER_ROW_WIDTH,
   height: CANVAS_RULER_COLUMN_HEIGHT,
 })
-/** 开关关闭 / 自由画布：让位量为 0，滚动换算退化为加标头之前的完全一致行为。 */
+/** 开关关闭：让位量为 0，滚动换算退化为加标头之前的完全一致行为。 */
 export const NO_CANVAS_RULER: Readonly<CanvasRulerThickness> = Object.freeze({ width: 0, height: 0 })
 
 /** 相邻两个标签中心的最小屏幕间距；列标比行号略宽，因为字母标签更宽。 */

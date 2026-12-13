@@ -1,4 +1,4 @@
-import type { FSBDocumentCandidate, UnifiedTreeLevel, UnifiedTreeNode } from '../../../core/fs-backend'
+import type { DBDocumentCandidate, UnifiedTreeLevel, UnifiedTreeNode } from '../../../core/db-backend'
 
 export type { UnifiedTreeNode, UnifiedTreeLevel }
 
@@ -13,7 +13,7 @@ export interface UnifiedTreeDataSource {
   /** 只返回 parentKey 的直接子层；实现方不得递归子孙或全库扫描。 */
   loadLevel: (parentKey: string) => Promise<UnifiedTreeLevel>
   /** 跨层搜索：空 query 不应触发扫描。 */
-  search: (query: string, limit?: number) => Promise<FSBDocumentCandidate[]>
+  search: (query: string, limit?: number) => Promise<DBDocumentCandidate[]>
   /** docId → 从根到该文档的 key 链，用于自动展开定位。 */
   resolvePath: (docId: string) => Promise<string[]>
 }

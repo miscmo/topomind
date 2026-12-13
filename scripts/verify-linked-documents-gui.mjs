@@ -23,7 +23,7 @@
  *       改名以稳定 id 落盘、标签开关写进 _config.json。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
@@ -1012,8 +1012,8 @@ async function main() {
       }],
     }
     const roundTrip = await page.evaluate(async ({ dir, body }) => {
-      await window.electronAPI.invoke('fs:writeTopoDocument', dir, '测试库/node-b', 'doc_b', body)
-      return window.electronAPI.invoke('fs:readTopoDocument', dir, '测试库/node-b', 'doc_b')
+      await window.electronAPI.invoke('db:writeTopoDocument', dir, '测试库/node-b', 'doc_b', body)
+      return window.electronAPI.invoke('db:readTopoDocument', dir, '测试库/node-b', 'doc_b')
     }, { dir: WORKDIR, body: columnBody })
     check('真实写库入口保留 columnList/column 与扩展字段',
       JSON.stringify(roundTrip?.blocks) === JSON.stringify(columnBody.blocks) &&
@@ -1093,7 +1093,7 @@ async function main() {
 
     // 直接真跑主进程反向链接 IPC（渲染层 store 之外的一条独立验证）。
     const backlinksFromIpc = await page.evaluate(async (dir) => (
-      window.electronAPI.invoke('fs:listDocumentBacklinks', dir, 'doc_b')
+      window.electronAPI.invoke('db:listDocumentBacklinks', dir, 'doc_b')
     ), WORKDIR)
     check('主进程反向链接 IPC 返回引用者与引用次数',
       Array.isArray(backlinksFromIpc) &&
@@ -1103,17 +1103,20 @@ async function main() {
 
     // 关系索引：强制重建时真读正文，二次查询必须完全命中索引（parsed=0）。
     const forceRelations = await page.evaluate(async (dir) => (
-      window.electronAPI.invoke('fs:listDocumentRelations', dir, 'doc_b', true)
+      window.electronAPI.invoke('db:listDocumentRelations', dir, 'doc_b', true)
     ), WORKDIR)
     check('统一查询一次返回入链 / 出链与索引统计',
       Array.isArray(forceRelations?.incoming) && Array.isArray(forceRelations?.outgoing) &&
       forceRelations.incoming.some((item) => item.docId === 'doc_a') &&
       forceRelations.parsed > 0,
       JSON.stringify({ incoming: forceRelations?.incoming?.length, outgoing: forceRelations?.outgoing?.length, parsed: forceRelations?.parsed }))
-    check('强制重建时落盘关系索引文件',
-      fs.existsSync(path.join(WORKDIR, '.topomind', 'doc-relations.json')))
+    // SQLite 唯一真源：不再有 .topomind/doc-relations.json 派生文件，
+    // 强制重建等价于「重新统计 SQL 活索引」，用 parsed / indexed 口径断言。
+    check('强制重建时关系索引直接由 SQL 真源给出统计',
+      forceRelations?.parsed > 0 && forceRelations?.indexed > 0,
+      JSON.stringify({ parsed: forceRelations?.parsed, indexed: forceRelations?.indexed }))
     const cachedRelations = await page.evaluate(async (dir) => (
-      window.electronAPI.invoke('fs:listDocumentRelations', dir, 'doc_b', false)
+      window.electronAPI.invoke('db:listDocumentRelations', dir, 'doc_b', false)
     ), WORKDIR)
     check('二次查询完全命中索引（parsed=0，不再读全库正文）',
       cachedRelations?.parsed === 0 && cachedRelations?.indexed > 0 &&
@@ -1555,6 +1558,14 @@ async function main() {
     })
     const sameViewport = (a, b) => !!a && !!b
       && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.zoom - b.zoom) < 0.001
+    // 【2026-12-12】自由画布下线：固定左上角的镜头恒由滚动条派生，滚动 0 位搜索
+    // 一个仍在视野里的节点只会小幅滚动，返回提示按阈值正确地不弹出。先把滚动位置
+    // 推到远处，才是「搜索跳到远处节点」的真实场景（返回视野契约不变）。
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 600; host.scrollTop = 600 }
+    })
+    await sleep(500)
     const beforeJump = await viewportState()
 
     // 搜索跳到远处的 LOD 三级节点（受控输入要用原生 setter，直接赋值不触发 React onChange）
@@ -1623,6 +1634,12 @@ async function main() {
     check('用户自己操作画布后返回提示立刻消失', await waitFor(page, () =>
       !document.querySelector('[data-tm-viewport-back]')
       || document.querySelector('[data-tm-viewport-back]')?.getAttribute('data-tm-viewport-back-available') === 'false', 4000))
+    // 恢复现场：返回视野契约验证完把滚动位置归零，后续阶段仍按默认镜头起测。
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 0; host.scrollTop = 0 }
+    })
+    await sleep(400)
 
     // ===== 阶段 P：多选区域水平镜像（上方菜单 / 只读 / 幂等） =====
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
@@ -1834,12 +1851,12 @@ async function main() {
         topCenterPanels: document.querySelectorAll('.react-flow__panel.top.center').length,
       }
     })
-    check('【阶段 Q】根房间不显示面包屑，旧状态抽屉 / 缩放滑动条全部下线',
+    check('【阶段 Q】根房间不显示面包屑，旧状态抽屉下线、只剩常驻比例尺的折叠态滑块',
       !rootOverlayQ.breadcrumb && !rootOverlayQ.pathList
       && !rootOverlayQ.oldDrawer && !rootOverlayQ.oldToggle && rootOverlayQ.oldSections === 0
       && !rootOverlayQ.oldBreadcrumb && !rootOverlayQ.oldRecent && !rootOverlayQ.oldMoveHistory
-      && rootOverlayQ.depthPanelHidden && !rootOverlayQ.oldSlider
-      && rootOverlayQ.rangeInputs === 0 && rootOverlayQ.diagnosticsHost,
+      && rootOverlayQ.depthPanelHidden && rootOverlayQ.oldSlider
+      && rootOverlayQ.rangeInputs === 1 && rootOverlayQ.diagnosticsHost,
       JSON.stringify(rootOverlayQ))
     check('【阶段 Q】分区折叠偏好不再写入 localStorage', !rootOverlayQ.stored,
       rootOverlayQ.stored.slice(0, 140))
@@ -1944,10 +1961,14 @@ async function main() {
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
-    check('【阶段 S】100% 时无只读提示条，画布上不存在任何缩放滑动条', await waitFor(page, () =>
-      !document.querySelector('[data-tm-canvas-readonly-banner]')
-      && !document.querySelector('[data-tm-canvas-zoom-slider]')
-      && document.querySelectorAll('#graph-panel input[type="range"]').length === 0, 6000))
+    // 【2026-12-12】固定左上角常驻比例尺按需展开：滑块 DOM 常驻（唯一一个 range），
+    // 但默认态视觉折叠、不可见；旧「画布上不存在任何缩放滑动条」是自由画布时代的口径。
+    check('【阶段 S】100% 时无只读提示条，常驻比例尺滑块默认折叠不可见', await waitFor(page, () => {
+      const slider = document.querySelector('[data-tm-canvas-zoom-slider]')
+      return !document.querySelector('[data-tm-canvas-readonly-banner]')
+        && document.querySelectorAll('#graph-panel input[type="range"]').length === 1
+        && !!slider && getComputedStyle(slider).visibility === 'hidden'
+    }, 6000))
 
     await wheelOnPane(page, 220)
     await sleep(550)
@@ -1958,9 +1979,9 @@ async function main() {
       ranges: document.querySelectorAll('#graph-panel input[type="range"]').length,
       bridge: typeof document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo === 'function',
     }))
-    check('【阶段 S】缩小后不再出现只读提示条，缩放条不回来；语义桥可用',
-      !afterWheelS.banner && !afterWheelS.restore && !afterWheelS.slider
-      && afterWheelS.ranges === 0 && afterWheelS.bridge, JSON.stringify(afterWheelS))
+    check('【阶段 S】缩小后不再出现只读提示条，比例尺仍只有折叠态滑块；语义桥可用',
+      !afterWheelS.banner && !afterWheelS.restore && afterWheelS.slider
+      && afterWheelS.ranges === 1 && afterWheelS.bridge, JSON.stringify(afterWheelS))
 
     await setZoomPercent(page, 60)
     check('【阶段 S】语义桥精确设到 60%', await waitFor(page, () =>
@@ -2542,13 +2563,16 @@ async function main() {
         current: el.querySelector('[aria-current="page"]')?.textContent?.trim() ?? '',
         full: el.getAttribute('data-tm-room-path-full') ?? '',
         inTopCenter: !!el.closest('.react-flow__panel.top.center'),
+        // 【2026-12-11】固定左上角：面包屑抬到滚动外壳的列标条槽位，
+        // ReactFlow 根容器 overflow:hidden，Panel 无法向上跨进标头层。
+        inCrumbSlot: !!el.closest('[data-tm-canvas-ruler-crumb-slot]'),
         hasOldFunctions: !!el.querySelector('[data-tm-recent-room], [data-tm-move-history], [data-tm-status-section], input[type="range"]'),
       }
     })
     check('【阶段 AC】进入子房间后顶部出现简洁房间面包屑，且不含旧抽屉功能',
       !!crumbAC && crumbAC.depth >= 2 && crumbAC.items === crumbAC.depth
       && crumbAC.current.length > 0 && crumbAC.full.includes(' / ')
-      && crumbAC.inTopCenter && !crumbAC.hasOldFunctions,
+      && crumbAC.inCrumbSlot && !crumbAC.hasOldFunctions,
       JSON.stringify(crumbAC))
 
     await sleep(700)

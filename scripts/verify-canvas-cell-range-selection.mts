@@ -161,7 +161,7 @@ const dialogSrc = await readSrc('src/features/settings/ShortcutsDialog.tsx')
 assert.ok(dialogSrc.includes('按格范围多选'), '快捷键说明已改为统一口径')
 const gestureSrc = await readSrc('src/features/graph/GraphCanvas/model/useCellRangeSelectionGesture.ts')
 assert.ok(!gestureSrc.includes('panMode') && !gestureSrc.includes('fixedPan'),
-  '手势层不得读 panMode：free / fixed 必须共用同一条选区链路')
+  '手势层不得残留平移模式分支：选区链路与画布镜头真源解耦')
 assert.ok(gestureSrc.includes('native.preventDefault()') && gestureSrc.includes('stopPropagation()'),
   '捕获阶段必须掐断 xyflow 拖拽，节点上起手才不会移动节点')
 const overlaySrc = await readSrc('src/features/graph/GraphCanvas/components/CellRangeSelectionOverlay.tsx')

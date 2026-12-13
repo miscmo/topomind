@@ -1,5 +1,5 @@
 import { bootstrapCommandRegistry } from '@/application/commands'
-import { FSB } from '@/core/fs-backend'
+import { DB } from '@/core/db-backend'
 import {
   logExportBundle,
   logExportJsonl,
@@ -186,21 +186,21 @@ export function getPluginManager(): PluginManager {
           if (!resolvedWorkspaceId) {
             return null
           }
-          return cloneLearningMeta(await FSB.readLearningStatsData(resolvedWorkspaceId) as LearningStatsMetaSnapshot | null)
+          return cloneLearningMeta(await DB.readLearningStatsData(resolvedWorkspaceId) as LearningStatsMetaSnapshot | null)
         },
         async getLearningSummary(workspaceId, days) {
           const resolvedWorkspaceId = resolveWorkspaceId(workspaceId)
           if (!resolvedWorkspaceId) {
             return {}
           }
-          return FSB.readLearningStatsSummary(resolvedWorkspaceId, days)
+          return DB.readLearningStatsSummary(resolvedWorkspaceId, days)
         },
         async getLearningDailyRecord(workspaceId, date) {
           const resolvedWorkspaceId = resolveWorkspaceId(workspaceId)
           if (!resolvedWorkspaceId) {
             return null
           }
-          return cloneLearningDailyRecord(await FSB.readLearningStatsData(resolvedWorkspaceId, date))
+          return cloneLearningDailyRecord(await DB.readLearningStatsData(resolvedWorkspaceId, date))
         },
         async getLearningDailyRecords(workspaceId, dates) {
           const resolvedWorkspaceId = resolveWorkspaceId(workspaceId)
@@ -209,7 +209,7 @@ export function getPluginManager(): PluginManager {
           }
 
           const records = await Promise.all(
-            dates.map(async (date) => [date, cloneLearningDailyRecord(await FSB.readLearningStatsData(resolvedWorkspaceId, date))] as const),
+            dates.map(async (date) => [date, cloneLearningDailyRecord(await DB.readLearningStatsData(resolvedWorkspaceId, date))] as const),
           )
           return Object.fromEntries(records)
         },

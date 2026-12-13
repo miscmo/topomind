@@ -3,11 +3,10 @@ import type { CardInfo } from '../../domain/graph/model'
 import type { EdgeRelationDefinition } from '../../domain/graph/edgeRelations'
 import type { GraphProfileId } from '../../domain/graph/graphProfiles'
 import type { ZoomMode } from '../../domain/graph/zoomModes'
-import type { CanvasPanMode } from '../../domain/graph/canvasPan'
 import type { KBListItem } from '../../types'
 import type { DefaultEdgeStyle, DefaultEditorStyle } from '../../domain/style/styleTypes'
 import type { NodeStyleTemplateLibrary } from '../../domain/style/nodeStyleTemplate'
-import type { FSBTrashItem, FSBTrashTopoDocumentItem, FSBDocumentCandidate, UnifiedTreeLevel, FSBRoomNodeTarget, FSBNodeMoveOptions } from '../fs-backend'
+import type { DBTrashItem, DBTrashTopoDocumentItem, DBDocumentCandidate, UnifiedTreeLevel, DBRoomNodeTarget, DBNodeMoveOptions } from '../db-backend'
 import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../../domain/graph/linkedDocuments'
 import type { TopoDocumentType, TopoImportableDocumentType } from '../topoDocumentTypes'
 
@@ -43,9 +42,7 @@ export interface VaultConfig {
   roomProfiles?: Record<string, GraphProfileId>
   /** 房间级画布缩放模式（roomPath → far/normal），缺省/旧档一律为远景 */
   roomZoomModes?: Record<string, ZoomMode>
-  /** 房间级画布平移模式（roomPath → free/fixed），缺省/旧档一律为自由画布 */
-  roomCanvasPanModes?: Record<string, CanvasPanMode>
-  /** 房间级行列标头开关（roomPath → boolean），缺省/旧档一律开启；仅固定模式生效 */
+  /** 房间级行列标头开关（roomPath → boolean），缺省/旧档一律开启 */
   roomCanvasRulers?: Record<string, boolean>
   /** 房间级「新建节点默认占格」（roomKey → {columns, rows}），缺省回落全局 defaultNodeSize */
   roomNewNodeSizes?: Record<string, { columns: number; rows: number }>
@@ -203,14 +200,14 @@ export interface VaultStorageBackend {
 
 export interface KnowledgeBaseStorageBackend {
   listKBs: () => Promise<KBListItem[]>
-  listTrashKBs: () => Promise<FSBTrashItem[]>
+  listTrashKBs: () => Promise<DBTrashItem[]>
   restoreTrashKB: (trashName: string) => Promise<string>
   clearTrashKBs: () => Promise<void>
   createKB: (name: string) => Promise<void>
   deleteKB: (kbPath: string) => Promise<void>
   renameKB: (kbPath: string, newName: string) => Promise<void>
   importKB: (sourcePath: string) => Promise<string>
-  listAllTrashItems: () => Promise<FSBTrashItem[]>
+  listAllTrashItems: () => Promise<DBTrashItem[]>
   restoreGlobalTrashItem: (category: string, trashName: string) => Promise<unknown>
   clearAllTrashItems: () => Promise<void>
 }
@@ -235,7 +232,7 @@ export interface TopoDocumentStorageBackend {
   renameTopoDocument: (cardPath: string, documentId: string, title: string) => Promise<TopoDocumentManifestItem>
   updateTopoDocumentMeta: (cardPath: string, documentId: string, patch: TopoDocumentMetaPatch) => Promise<TopoDocumentManifestItem>
   deleteTopoDocument: (cardPath: string, documentId: string) => Promise<void>
-  listTrashTopoDocuments: (cardPath: string) => Promise<FSBTrashTopoDocumentItem[]>
+  listTrashTopoDocuments: (cardPath: string) => Promise<DBTrashTopoDocumentItem[]>
   restoreTrashTopoDocument: (cardPath: string, trashName: string) => Promise<TopoDocumentManifestItem>
   /** CardSpec 媒体资源：返回 file:// URL（不存在/非法返回 null） */
   resolveCardAssetUrl: (cardPath: string, relPath: string) => Promise<string | null>
@@ -253,11 +250,11 @@ export interface TopoDocumentStorageBackend {
 
 /** 节点关联已有文档：全库候选 / 统一树按需查询 / docId 反查 / 原子写回节点字段。 */
 export interface LinkedDocumentStorageBackend {
-  listDocumentCandidates: () => Promise<FSBDocumentCandidate[]>
+  listDocumentCandidates: () => Promise<DBDocumentCandidate[]>
   /** 统一资源树：只取 parentKey 的直接子层，默认不扫描全库。 */
   listUnifiedTreeLevel: (parentKey: string) => Promise<UnifiedTreeLevel>
   /** 全库搜索：空 query 不扫描，有 query 才走派生索引。 */
-  searchUnifiedDocuments: (query: string, options?: { limit?: number; force?: boolean }) => Promise<FSBDocumentCandidate[]>
+  searchUnifiedDocuments: (query: string, options?: { limit?: number; force?: boolean }) => Promise<DBDocumentCandidate[]>
   /** docId → 从根到该文档的 key 链，用于树自动展开。 */
   resolveUnifiedDocumentPath: (docId: string) => Promise<string[]>
   resolveDocumentById: (docId: string, cardRef?: string) => Promise<DocumentResolution>
@@ -272,7 +269,7 @@ export interface AttachmentStorageBackend {
   listAttachments: (cardPath: string) => Promise<AttachmentItem[]>
   importAttachment: (cardPath: string, sourceFilePath: string, targetFileName?: string) => Promise<string>
   deleteAttachment: (cardPath: string, attachmentName: string) => Promise<void>
-  listTrashAttachments: (cardPath: string) => Promise<FSBTrashItem[]>
+  listTrashAttachments: (cardPath: string) => Promise<DBTrashItem[]>
   restoreTrashAttachment: (cardPath: string, trashName: string) => Promise<string>
   clearTrashAttachments: (cardPath: string) => Promise<void>
   openAttachment: (cardPath: string, attachmentRef: string) => Promise<boolean>
@@ -303,10 +300,10 @@ export interface NodeMoveStorageBackend {
     sourceRoomPath: string,
     nodeIds: string[],
     targetRoomPath: string,
-    options?: FSBNodeMoveOptions
+    options?: DBNodeMoveOptions
   ) => Promise<MoveTopoNodesToRoomResult>
   /** 全库可作为移动目标房间的节点清单，供移动对话框本地搜索（空 query 不扫描正文）。 */
-  listRoomNodeTargets: () => Promise<FSBRoomNodeTarget[]>
+  listRoomNodeTargets: () => Promise<DBRoomNodeTarget[]>
 }
 
 export interface ConfigStorageBackend {

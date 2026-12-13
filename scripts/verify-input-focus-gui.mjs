@@ -9,7 +9,7 @@
  * 同时确认契约控件没有因此失去焦点反馈 —— .tm-input 聚焦后边框变为强调色。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

@@ -3,7 +3,6 @@ import { normalizeNodeStyleTemplateLibrary } from '../../domain/style/nodeStyleT
 import { normalizeEdgeRelationDefinitions } from '../../domain/graph/edgeRelations.ts'
 import { normalizeRoomProfiles } from '../../domain/graph/graphProfiles.ts'
 import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes.ts'
-import { normalizeRoomCanvasPanModes } from '../../domain/graph/canvasPan.ts'
 import { normalizeRoomCanvasRulers } from '../../domain/graph/canvasRuler.ts'
 import { normalizeRoomNewNodeSizes } from '../../domain/graph/roomNodeSize.ts'
 import { normalizePasteImportNodeSize } from '../../domain/graph/pasteImportNodeSize.ts'
@@ -42,8 +41,6 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     roomProfiles: normalizeRoomProfiles(c.roomProfiles),
     // 房间缩放模式同理：漏列会让 UI 切换生效但 _config.json 读回来凭空消失。
     roomZoomModes: normalizeRoomZoomModes(c.roomZoomModes),
-    // 房间画布平移模式同样要显式重建（normalizeConfig 会丢弃所有未列出的字段）。
-    roomCanvasPanModes: normalizeRoomCanvasPanModes(c.roomCanvasPanModes),
     // 房间行列标头开关同理：漏列会让「隐藏」写进 _config.json 后读回来凭空变回显示。
     roomCanvasRulers: normalizeRoomCanvasRulers(c.roomCanvasRulers),
     // 房间级新建节点占格同理：漏列会让每个画布独立设置的新建尺寸写盘后读不回来。

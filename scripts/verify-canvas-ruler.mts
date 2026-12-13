@@ -208,7 +208,8 @@ assert.ok(headersSrc.includes('useCanvasRuler(')
   && headersSrc.includes('data-tm-canvas-ruler-row')
   && headersSrc.includes('data-tm-canvas-ruler-corner'),
   '标头组件只消费领域纯函数，且暴露稳定语义宿主')
-assert.ok(frameSrc.includes('return <>{children}</>'), '自由画布必须是纯 Fragment（零额外 DOM）')
+assert.ok(!frameSrc.includes('return <>{children}</>') && !frameSrc.includes('enabled'),
+  '自由画布模式开关已下线：滚动外壳恒挂载，不再有 Fragment 回落')
 assert.ok(frameSrc.includes('CANVAS_RULER_THICKNESS') && frameSrc.includes('NO_CANVAS_RULER')
   && frameSrc.includes('scrollContentSizeForBounds(boundsRef.current, zoom, size, rulerRef.current)')
   && frameSrc.includes('publishRulerState(')
@@ -226,8 +227,8 @@ assert.ok(viewSrc.includes('data-tm-canvas-ruler-setting')
   && viewSrc.includes('data-tm-canvas-ruler-on')
   && viewSrc.includes('data-tm-canvas-ruler-off')
   && viewSrc.includes('storage.writeConfig({ roomCanvasRulers: map })')
-  && viewSrc.includes("panMode === 'fixed' &&"),
-  '左栏开关只在固定模式渲染、真写盘，不留「能操作却没反应」的死控件')
+  && !viewSrc.includes('panMode ==='),
+  '左栏标头开关恒渲染、真写盘，不留模式分支的死控件')
 
 // 字段白名单铁律：漏一处就会让「隐藏」写进 _config.json 后读回来又变回显示。
 for (const [name, src] of [
@@ -297,18 +298,18 @@ for (const zoom of [0.3, 0.5, 0.9, 1, 1.1, 2]) {
   assert.ok(Math.abs(axis.bandSizePx - axis.cellSizePx * axis.step) < 1e-6)
 }
 
-// ---- 9) 固定模式：子房间面包屑贴顶部列标条（2026-12-11）----
+// ---- 9) 子房间面包屑贴顶部列标条（2026-12-11）----
 // 根因：ReactFlow 根容器 overflow:hidden，top-center Panel 里的内容无法向上跨进标头层，
-// 面包屑只能压在内容区顶部挡视野。因此固定模式把面包屑交给 sticky 层的列标槽位，
-// 自由模式仍留在原 Panel；一条胶囊只允许出现一次，绝不双份渲染。
+// 面包屑只能压在内容区顶部挡视野。因此面包屑交给 sticky 层的列标槽位；
+// 一条胶囊只允许出现一次，绝不双份渲染。
 assert.ok(frameSrc.includes('data-tm-canvas-ruler-crumb-slot=""')
   && frameSrc.includes('<RoomBreadcrumb tabId={tabId} />')
   && frameSrc.includes("'--tm-canvas-crumb-band-height': `${CANVAS_RULER_COLUMN_HEIGHT}px`")
   && frameSrc.includes('TM_UI.canvasRulerCrumbSlot'),
   '固定模式外壳必须把面包屑挂进列标槽位，槽位高度取 TS 常量一份真源')
-assert.ok(canvasSrc.includes('tabId={tabId}')
-  && canvasSrc.includes('{!fixedPan && <RoomBreadcrumb tabId={tabId} />}'),
-  '自由模式仍由唯一 top-center Panel 托管面包屑，固定模式不再重复渲染第二份')
+assert.ok(!canvasSrc.includes('<RoomBreadcrumb')
+  && !canvasSrc.includes('fixedPan'),
+  '自由画布下线后面包屑只在滚动外壳的列标槽位渲染一份')
 assert.ok(tokensSrc.includes("canvasRulerCrumbSlot: 'tm-canvas-ruler-crumb-slot'")
   && cssSrc.includes('.tm-canvas-ruler-crumb-slot {')
   && cssSrc.includes('var(--tm-canvas-crumb-band-height, 26px)')

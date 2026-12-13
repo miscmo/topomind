@@ -10,7 +10,7 @@
  * 发送走「未配置 Key」降级，用户消息仍进入会话，全程零外部网络请求。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

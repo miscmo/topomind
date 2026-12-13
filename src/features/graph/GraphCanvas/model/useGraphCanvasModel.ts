@@ -28,7 +28,6 @@ import {
   normalizeZoomMode,
   rebaseViewportForMode,
 } from '../../../../domain/graph/zoomModes'
-import { resolveCanvasPanMode } from '../../../../domain/graph/canvasPan'
 import { planPersistedViewport } from '../../../../domain/graph/canvasViewportPersistence'
 import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
 import {
@@ -83,10 +82,6 @@ export function useGraphCanvasModel({
   // 放在模型层算，画布与 LOD / 重定基共用同一份值，不会出现两个房间键口径。
   const roomKey = roomPath || tabId
   const zoomMode = useGraphUiStore((s) => normalizeZoomMode(s.roomZoomModes[roomKey]))
-  // 画布平移模式按房间记忆（_config.json 的 roomCanvasPanModes），键与图型 / 缩放模式同源。
-  // 固定模式下视口由原生滚动条派生，绝不能回写自由画布那份落盘视口。
-  const panMode = useGraphUiStore((s) => resolveCanvasPanMode(s.roomCanvasPanModes, roomKey))
-
   // zoomLevel 不再是 React state：镜头每帧变化只写外部运行时通道，
   // 展示比例的小组件各自订阅，画布主体在整个手势期间零重渲染。
   const zoomLevelRef = useRef(ZOOM_REFERENCE)
@@ -342,20 +337,17 @@ export function useGraphCanvasModel({
     updateZoomLevel(viewport.zoom)
     endZooming()
     /**
-     * 【比例按房间持久化 2026-12-09】旧实现只在自由画布下写回 viewport，且从不落盘：
-     * 固定模式的缩放完全不进内存视口（切 tab 重新挂载就读回旧比例），自由画布也
-     * 只有节点 / 边编辑时才顺带把 zoom 写进 _graph.json（关闭重开就丢）。
-     * 现在两种模式统一由纯函数判定：fixed 只同步 zoom、x/y 恒不写；free 写全量。
-     * 拿到结果后必须同时写回 graphStore + 排一次 debounced 落盘，房间各自的
-     * _graph.json 各存各的 zoom/pan，互不串味。
+     * 【比例按房间持久化 2026-12-09】画布恒为固定左上角：x/y 由滚动条派生，
+     * 绝不写回落盘视口；只同步 zoom 分量并排一次 debounced 落盘，
+     * 房间各自的 _graph.json 各存各的 zoom，互不串味。
      */
-    const next = planPersistedViewport(panMode, storedViewport, viewport)
+    const next = planPersistedViewport(storedViewport, viewport)
     if (next) {
       setStoredViewport(next)
       void graph.scheduleCurrentRoomSave()
     }
     finishViewportGesture()
-  }, [endZooming, finishViewportGesture, graph, panMode, setStoredViewport, storedViewport, updateZoomLevel])
+  }, [endZooming, finishViewportGesture, graph, setStoredViewport, storedViewport, updateZoomLevel])
 
   /**
    * 卸载兜底：切 tab / 关 tab 会整块卸载 GraphCanvas（App.tsx 只渲染活跃 tab 的
@@ -363,14 +355,12 @@ export function useGraphCanvasModel({
    * transform 补写一次，否则「调完比例立刻切走」仍会丢。依赖只含稳定的 store，
    * 保证 cleanup 不在缩放重渲染中途误触发。
    */
-  const panModeRef = useRef(panMode)
   const scheduleRoomSaveRef = useRef(graph.scheduleCurrentRoomSave)
-  useEffect(() => { panModeRef.current = panMode }, [panMode])
   useEffect(() => { scheduleRoomSaveRef.current = graph.scheduleCurrentRoomSave }, [graph.scheduleCurrentRoomSave])
   useEffect(() => () => {
     const [x, y, zoom] = xyflowStore.getState().transform
     const stored = graphStoreApi.getState().viewport
-    const next = planPersistedViewport(panModeRef.current, stored, { x, y, zoom })
+    const next = planPersistedViewport(stored, { x, y, zoom })
     if (!next) return
     graphStoreApi.getState().setViewport(next)
     void scheduleRoomSaveRef.current()
@@ -476,34 +466,14 @@ export function useGraphCanvasModel({
     })()
   }, { scope: 'canvas', preventDefault: false })
 
-  useEffect(() => {
-    // 固定模式完全由 CanvasScrollFrame 接管镜头（滚动条 → viewport）；
-    // 这里只在切回自由画布时把上次那份自由视口恢复回去。
-    if (panMode === 'fixed') return
-    const currentViewport = reactFlow.getViewport()
-    const viewportChanged =
-      Math.abs(currentViewport.x - renderViewport.x) > 0.5 ||
-      Math.abs(currentViewport.y - renderViewport.y) > 0.5 ||
-      Math.abs(currentViewport.zoom - renderViewport.zoom) > 0.001
-
-    if (!viewportChanged) return
-
-    const frame = requestAnimationFrame(() => {
-      reactFlow.setViewport(renderViewport, { duration: 0 })
-    })
-
-    return () => cancelAnimationFrame(frame)
-  }, [reactFlow, renderViewport, panMode])
-
   /**
-   * 【fixed 模式必须把落盘倍率贴回真实画布 2026-12-09】
+   * 【落盘倍率必须贴回真实画布 2026-12-09】
    * 现象：关 tab 重开后左下角比例尺显示保存值，画布却还是 100%；滚轮一滚读数又变回 100%。
    *
    * 根因：`defaultViewport` 只在 ReactFlow **挂载那一刻**生效，而房间是异步加载的
    * （useGraphPageController 的 queueMicrotask → loadRoom 读盘 → replaceGraphSession）。
-   * 挂载时 graphStore 还是默认 {0,0,1}，加载完成后 renderViewport 才变成磁盘值。
-   * 自由画布靠上面的 effect 补一次 setViewport，fixed 模式却在这里直接 return，
-   * 于是真实 transform 永远停在挂载时的 100%，只有读数通道（走 renderViewport）是对的。
+   * 挂载时 graphStore 还是默认 {0,0,1}，加载完成后 renderViewport 才变成磁盘值，
+   * 真实 transform 可能仍停在挂载时的 100%，只有读数通道（走 renderViewport）是对的。
    * 之后任何滚动都会触发 syncFromScroll → onMoveEnd → updateZoomLevel(真实 100%)，
    * 把读数也拉回 100%，正是用户看到的「滚一下就复位」。
    *
@@ -512,16 +482,15 @@ export function useGraphCanvasModel({
    * 幂等：手势结束后 handleMoveEnd 已把 store 写成真实值，差值为 0 不会再进这里。
    */
   useEffect(() => {
-    if (panMode !== 'fixed') return
     const currentZoom = xyflowStore.getState().transform[2]
     if (!Number.isFinite(currentZoom)) return
     if (Math.abs(currentZoom - renderViewport.zoom) <= 0.001) return
     // applier 由 CanvasScrollFrame 在自己的 effect 里注册；同帧可能还没注册上，
-    // 交给下一帧再试一次，仍未接管（自由画布）就放弃。
+    // 交给下一帧再试一次，仍未接管就放弃。
     if (applyCanvasRawZoom(renderViewport.zoom)) return
     const frame = requestAnimationFrame(() => { applyCanvasRawZoom(renderViewport.zoom) })
     return () => cancelAnimationFrame(frame)
-  }, [panMode, renderViewport.zoom, xyflowStore])
+  }, [renderViewport.zoom, xyflowStore])
 
   const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
     // 右键菜单里全是新建 / 删除 / 样式 / 移动 / 关联等编辑项：只读时干脆不弹出，
@@ -765,9 +734,9 @@ export function useGraphCanvasModel({
       x: nodeRect.x + nodeRect.width / 2,
       y: nodeRect.y + nodeRect.height / 2,
     }
-    // 固定模式统一走「合法 scroll offset → 投影 viewport」，无动画直达：
+    // 统一走「合法 scroll offset → 投影 viewport」，无动画直达：
     // 直接 setCenter 会绕过滚动条真源，写出滚动条到不了的非法偏移。
-    // 自由模式没有 applier，保留原来的 300ms 镜头动画。
+    // 外壳尚未挂载（applier 未注册）时回落原来的 300ms 镜头动画。
     const jumped = applyFixedViewport({ world: center, zoom })
     if (!jumped) reactFlow.setCenter(center.x, center.y, { zoom, duration: 300 })
     // 只量同步定位部分，动画时长如实记进上下文，不伪造耗时。

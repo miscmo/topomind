@@ -10,7 +10,7 @@
  *   致命格式错误中止整批且不写盘 → HTML 只读导入入口不受影响。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -237,7 +237,7 @@ async function main() {
 
     // ---- 1. 取文件 IPC：只读文本、边界拒绝 ----
     const goodPath = path.join(ROOT, 'good.md')
-    const read = await invoke(page, 'fs:readLocalMarkdownFiles', WORKDIR, CARD_PATH,
+    const read = await invoke(page, 'db:readLocalMarkdownFiles', WORKDIR, CARD_PATH,
       { parentId: null, sourcePaths: [goodPath] })
     check('主进程返回 Markdown 源文本与文件名标题',
       read.ok && read.value?.files?.length === 1
@@ -245,9 +245,9 @@ async function main() {
       && read.value.files[0].text.includes('# 导入标题'),
       JSON.stringify(read).slice(0, 220))
     check('取文件阶段完全不落盘', !fs.existsSync(TREE_PATH))
-    const badType = await invoke(page, 'fs:readLocalMarkdownFiles', WORKDIR, CARD_PATH,
+    const badType = await invoke(page, 'db:readLocalMarkdownFiles', WORKDIR, CARD_PATH,
       { parentId: null, sourcePaths: [TXT_PATH] })
-    const oversize = await invoke(page, 'fs:readLocalMarkdownFiles', WORKDIR, CARD_PATH,
+    const oversize = await invoke(page, 'db:readLocalMarkdownFiles', WORKDIR, CARD_PATH,
       { parentId: null, sourcePaths: [BIG_PATH] })
     check('非法扩展名 / 超过 8MB 被拒绝',
       !badType.ok && /不支持的文件类型/.test(badType.error)

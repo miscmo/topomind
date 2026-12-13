@@ -15,7 +15,7 @@
  *   3) text/html 自带渲染好的 <table>（富文本路径不回归）
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -23,12 +23,21 @@ import { spawn } from 'node:child_process'
 const PORT = Number(process.env.TOPOMIND_MD_TABLE_CDP_PORT || 9243)
 const CDP_URL = `http://127.0.0.1:${PORT}`
 const ROOT = path.join(os.tmpdir(), 'tm-md-table-paste-gui-e2e')
-const WORKDIR = path.join(ROOT, 'workdir')
 const PROFILE = path.join(ROOT, 'profile')
 const KB_NAME = '表格粘贴测试库'
-const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
-const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
-const DOC_FILE = path.join(KB_DIR, 'node-a', '_docs', 'doc_table.tdoc.json')
+let WORKDIR = path.join(ROOT, 'workdir')
+let KB_DIR, GRAPH_FILE, DOC_FILE
+/**
+ * 每组用例换一个全新工作区路径：旧档升级引导按路径只跑一次，且主进程持有
+ * topomind.db 连接，原地删库重建既会 EBUSY 又不会重新触发迁移。
+ */
+function useWorkDir(name) {
+  WORKDIR = path.join(ROOT, name)
+  KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
+  GRAPH_FILE = path.join(KB_DIR, '_graph.json')
+  DOC_FILE = path.join(KB_DIR, 'node-a', '_docs', 'doc_table.tdoc.json')
+}
+useWorkDir('workdir')
 
 const TABLE = [
   '| **名称** | 说明 | 数值 |',
@@ -153,8 +162,29 @@ async function openDocument(page) {
   return waitFor(page, () => !!document.querySelector('.bn-editor[contenteditable="true"]'), 12000)
 }
 
+/**
+ * SQLite 唯一真源下主进程持有 topomind.db 连接，Windows 直接删目录会 EBUSY。
+ * 先把工作区切到临时空目录（app:enterWorkDir 会 closeAllDatabases），再重建夹具。
+ */
+async function releaseWorkspace(page) {
+  const scratch = path.join(ROOT, 'scratch')
+  fs.mkdirSync(scratch, { recursive: true })
+  await page.evaluate(async (dir) => {
+    try {
+      // enterWorkDir 要求目标库已存在且通过完整性校验，先建一个合法的空工作区。
+      await window.electronAPI.invoke('db:createWorkDir', dir)
+      await window.electronAPI.invoke('app:enterWorkDir', dir)
+    } catch { /* best-effort */ }
+  }, scratch)
+  await sleep(250)
+}
+
 /** 每组用例重建隔离工作区并重新打开空文档，避免上一组留下的表格块影响下一组。 */
+let round = 0
 async function freshDocument(page) {
+  await releaseWorkspace(page)
+  round += 1
+  useWorkDir(`workdir-${round}`)
   setupWorkDir()
   const entered = await enterWorkspace(page)
   return entered && await openDocument(page)

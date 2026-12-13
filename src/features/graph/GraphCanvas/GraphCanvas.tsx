@@ -12,12 +12,10 @@ import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRe
 import CanvasDiagnostics from './components/CanvasDiagnostics'
 import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
-import CanvasZoomIndicator from './components/CanvasZoomIndicator'
 import CanvasScrollFrame from './components/CanvasScrollFrame'
 import CellRegionShiftPreview from './components/CellRegionShiftPreview'
 import CanvasGroupFrames from './components/CanvasGroupFrames'
 import { useCellRegionShiftDraft } from '../../../stores/cellRegionShiftPreviewStore'
-import RoomBreadcrumb from './components/RoomBreadcrumb'
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
 import { useCellRangeSelectionGesture } from './model/useCellRangeSelectionGesture'
@@ -26,13 +24,6 @@ import { useSemanticLod } from './model/useSemanticLod'
 import { bindCanvasZoomPercentHost } from './model/canvasZoomRuntime'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
 import { normalizeGraphProfileId } from '../../../domain/graph/graphProfiles'
-import {
-  clampPendingWheelDelta,
-  clampWheelDelta,
-  wheelDeltaStep,
-  wheelSmoothTauForGraph,
-  WHEEL_SMOOTH_TAU_MS,
-} from '../../../domain/graph/zoomScale'
 import { CANVAS_EDITABLE_STATE } from '../../../domain/graph/canvasReadOnly'
 import {
   NORMAL_SEMANTIC_ZOOM_VARS,
@@ -40,7 +31,6 @@ import {
 } from '../../../domain/graph/zoomModes'
 import {
   computeScrollContentBounds,
-  resolveCanvasPanMode,
   type ScrollNodeRect,
 } from '../../../domain/graph/canvasPan'
 import { resolveCanvasRulerVisible } from '../../../domain/graph/canvasRuler'
@@ -78,8 +68,6 @@ const FLOW_STYLE: CSSProperties = {
   background: 'var(--color-canvas-bg)',
 }
 const PRO_OPTIONS = { hideAttribution: true }
-/** panOnDrag 只放行左键（0），数组字面量同样会被 StoreUpdater 追踪。 */
-const PAN_ON_DRAG: [number] = [0]
 
 type GraphCanvasProps = UseGraphCanvasModelProps
 
@@ -117,7 +105,7 @@ export default memo(function GraphCanvas({
   } = state
   // 房间级格子尺寸：运行时镜像由 loadRoom 从 _graph.json 灌入，缺省回落 30×24。
   const grid = useGraphUiStore((s) => s.roomGrids[roomPath] ?? DEFAULT_CANVAS_GRID_SIZE)
-  // 【2026-12-11 全模式统一】Shift / Ctrl 一律进入「格区域选区」手势，与 panMode 无关。
+  // 【2026-12-11 全模式统一】Shift / Ctrl 一律进入「格区域选区」手势。
   // 捕获阶段掐断 xyflow 拖拽与卡片自身的 onPointerDownCapture，起手落在节点上也不会移动节点。
   const rangeGesture = useCellRangeSelectionGesture({
     tabId,
@@ -137,24 +125,16 @@ export default memo(function GraphCanvas({
   // 节点连线手柄开关（工作区 _config.json，缺省开启）：关闭时画布整体禁连，
   // 卡片 / 容器也会收起右侧手柄，不留下「看得见却拖不动」的死入口。
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
-  // 画布平移模式按房间记忆（_config.json 的 roomCanvasPanModes），缺省自由画布。
-  // 房间键与模型层 / 左栏设置页严格同源（roomPath 为空时用 tabId 兜底）。
-  const panMode = useGraphUiStore((s) => resolveCanvasPanMode(s.roomCanvasPanModes, roomPath || tabId))
-  const fixedPan = panMode === 'fixed'
-  // 行列标头按房间记忆（_config.json 的 roomCanvasRulers），缺省开启；只在固定
-  // 模式生效，自由画布连 DOM 都不产生。
+  // 行列标头按房间记忆（_config.json 的 roomCanvasRulers），缺省开启。
   const rulersVisible = useGraphUiStore((s) => resolveCanvasRulerVisible(s.roomCanvasRulers, roomPath || tabId))
-  // 固定模式的内容边界：左上角恒为世界原点 (0,0)，右 / 下按节点最大边界 + 留白
-  // 动态扩展；节点坐标全局已钳制为非负，老房间负坐标在加载时带备份整体平移归位。
-  // 自由模式不算，避免多余派生。
+  // 内容边界：左上角恒为世界原点 (0,0)，右 / 下按节点最大边界 + 留白动态扩展；
+  // 节点坐标全局已钳制为非负，老房间负坐标在加载时带备份整体平移归位。
   const contentBounds = useMemo(
-    () => fixedPan
-      ? computeScrollContentBounds(nodes as unknown as readonly ScrollNodeRect[], {
-        fallbackWidth: grid.width * 4,
-        fallbackHeight: grid.height * 3,
-      })
-      : null,
-    [fixedPan, nodes, grid.width, grid.height],
+    () => computeScrollContentBounds(nodes as unknown as readonly ScrollNodeRect[], {
+      fallbackWidth: grid.width * 4,
+      fallbackHeight: grid.height * 3,
+    }),
+    [nodes, grid.width, grid.height],
   )
 
   const {
@@ -229,9 +209,8 @@ export default memo(function GraphCanvas({
   const hiddenNodeCount = lod.visibility.hiddenNodeIds.size
   const readOnlyState = CANVAS_EDITABLE_STATE
   const canvasReadOnly = readOnlyState.readOnly
-  // 滚轮阻尼恒为 1：远景的密度自适应限速与「紧凑行程」已随该模式一起下线。
+  // 远景的「紧凑行程」已随该模式一起下线；固定左上角模式的滚轮只滚动，不缩放。
   const compactZoom = false
-  const wheelSensitivity = 1
   useLayoutEffect(() => {
     publishCanvasEditable(tabId)
   }, [tabId])
@@ -244,108 +223,14 @@ export default memo(function GraphCanvas({
   // 两个格式刷共用同一份「应用模式」光标；只有连线格式刷才出顶部胶囊
   const isAnyFormatPainterActive = isEdgeFormatPainterActive || isNodeTemplatePainterActive
 
-  // 滚轮阻尼 + 逐帧缓动：
-  //  d3-zoom 一格 deltaY=220 会直接跳掉约 26% 缩放，节点必然成批进出。
-  //  捕获阶段拦下原始事件，钳制单格 deltaY 后把「剩余增量」交给 rAF 逐帧派发小步；
-  //  `2^(-deltaY*0.002)` 是可乘的，累计缩放量与原来一格完全相同，但 transform
-  //  逐帧连续变化，镜头是「滑」过去的而不是一格一格跳。
-  //  这里**不用** CSS transition: transform —— 那会让 React Flow 内部 viewport
-  //  先跳到终值、画面慢慢追，缩放后立刻点节点就会点到错误的位置；逐帧派发让
-  //  内部坐标与画面始终一致。d3 的「朝光标缩放」与触控板细粒度事件也原样保留。
-  const wheelAnimRef = useRef<{
-    remaining: number
-    lastTime: number
-    raf: number | null
-    pane: Element | null
-    clientX: number
-    clientY: number
-    deltaMode: number
-  } | null>(null)
-
-  // 【P0 镜头节流】缓动时间常数按房间节点数分级：小图维持 62ms 顺滑手感，
-  // 大图收紧到 22ms，让一次滚轮手势的 viewport 更新次数降到约 1/3。
-  // 刻意用 ref 而不是 useCallback 依赖：动画链正在跑时若因 tau 变化重建回调，
-  // 旧 rAF 仍持有旧引用，会和新事件派发的链分裂成两条；ref 让每帧读到当前值。
-  const wheelTauRef = useRef(WHEEL_SMOOTH_TAU_MS)
-  wheelTauRef.current = wheelSmoothTauForGraph(nodes.length)
-
-  const dispatchWheelStep = useCallback((deltaY: number) => {
-    const anim = wheelAnimRef.current
-    if (!anim || !anim.pane || Math.abs(deltaY) < 0.3) return
-    const normalized = new WheelEvent('wheel', {
-      deltaY,
-      deltaMode: anim.deltaMode,
-      clientX: anim.clientX,
-      clientY: anim.clientY,
-      bubbles: true,
-      cancelable: true,
-    })
-    ;(normalized as WheelEvent & { __tmNormalizedWheel?: boolean }).__tmNormalizedWheel = true
-    anim.pane.dispatchEvent(normalized)
-  }, [])
-
-  // 显式标注类型：回调内会递归调度自己，避免 TS 陷入自引用类型推断。
-  const runWheelAnimation: (now: number) => void = useCallback((now: number) => {
-    const anim = wheelAnimRef.current
-    if (!anim) return
-    // 首帧（或新一格滚轮追加后）按 16ms 计算，避免 dt=0 卡住动画。
-    const dt = anim.lastTime === 0 ? 16 : now - anim.lastTime
-    anim.lastTime = now
-    const step = wheelDeltaStep(anim.remaining, dt, wheelTauRef.current)
-    anim.remaining -= step
-    dispatchWheelStep(step)
-    if (Math.abs(anim.remaining) > 0.3) {
-      anim.raf = window.requestAnimationFrame(runWheelAnimation)
-    } else {
-      anim.remaining = 0
-      anim.raf = null
-    }
-  }, [dispatchWheelStep])
-
-  useEffect(() => () => {
-    const anim = wheelAnimRef.current
-    if (anim?.raf != null) window.cancelAnimationFrame(anim.raf)
-    wheelAnimRef.current = null
-  }, [])
-
-  const handleWheelCapture = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    // 固定模式：普通滚轮必须原样冒泡到原生滚动容器（上下 / Shift 左右滚动），
-    // 绝不能被这里的「缩放阻尼」拦下重派发；Ctrl/⌘+滚轮由 CanvasScrollFrame
-    // 在捕获阶段接管为「视口左上角锚定」缩放。
-    if (fixedPan) return
-    const native = event.nativeEvent as WheelEvent & { __tmNormalizedWheel?: boolean }
-    if (native.__tmNormalizedWheel) return
-    if (event.ctrlKey || event.metaKey || event.altKey) return
-    const target = event.target as Element | null
-    if (!target) return
-    // 全屏编辑器 portal 在 body 上，滚轮已不会流到画布；保留 active-surface 判断作
-    // 防御，万一未来把宿主搬回画布内，白板缩放/平移也不会被外层镜头接管。
-    if (target.closest('[data-tm-container-surface="active"]')) return
-    const pane = target.closest('.react-flow__pane')
-    if (!pane) return
-    if (target.closest('.react-flow__panel, .nowheel')) return
-    event.stopPropagation()
-    // 只缩放「操作量」，不改 zoom→显示比换算与 LOD 阈值公式：小图逐值不变。
-    const delta = clampWheelDelta(native.deltaY) * wheelSensitivity
-    if (!delta) return
-    let anim = wheelAnimRef.current
-    if (!anim) {
-      anim = { remaining: 0, lastTime: 0, raf: null, pane: null, clientX: 0, clientY: 0, deltaMode: 0 }
-      wheelAnimRef.current = anim
-    }
-    // 连续滚轮只需追加剩余量；每帧消费一小步，天然形成指数缓出。
-    anim.remaining = clampPendingWheelDelta(anim.remaining + delta)
-    anim.pane = pane
-    anim.clientX = native.clientX
-    anim.clientY = native.clientY
-    anim.deltaMode = native.deltaMode
-    anim.lastTime = 0
-    if (anim.raf === null) anim.raf = window.requestAnimationFrame(runWheelAnimation)
-  }, [fixedPan, runWheelAnimation, wheelSensitivity])
+  // 【2026-12-12 自由画布下线】旧滚轮阻尼 / 逐帧缓动链（把 wheel 重派发成
+  // xyflow 缩放）已整体移除：普通滚轮恒由原生滚动容器消费（上下 / Shift 左右），
+  // Ctrl/⌘+滚轮与捏合由 CanvasScrollFrame 捕获成「视口左上角锚定」缩放。
 
   // 左下角比例控件已下线：比例读数改为画布容器的纯语义属性（不产生任何可见 UI），
   // 恢复 100% 统一走中间只读提示条；回归脚本从 data-tm-canvas-zoom-percent 取读数。
   return (
+    // 稳定语义宿主：画布恒为固定左上角，GUI 回归仍从这里读模式。
     <div
       ref={containerRef}
       style={{ width: '100%', height: '100%', position: 'relative' }}
@@ -358,13 +243,11 @@ export default memo(function GraphCanvas({
       data-tm-canvas-readonly-hidden={hiddenNodeCount}
       data-tm-canvas-compact={compactZoom ? 'true' : 'false'}
       data-tm-canvas-zoom-mode={zoomMode}
-      data-tm-canvas-pan-mode={panMode}
-      data-tm-canvas-ruler-visible={fixedPan && rulersVisible ? 'true' : 'false'}
-      data-tm-canvas-wheel-sensitivity={wheelSensitivity.toFixed(3)}
+      data-tm-canvas-pan-mode="fixed"
+      data-tm-canvas-ruler-visible={rulersVisible ? 'true' : 'false'}
       onMouseDown={actions.handleCanvasMouseDown}
       onPointerDownCapture={rangeGesture.handlePointerDownCapture}
       onContextMenu={actions.handleCanvasContextMenuFallback}
-      onWheelCapture={handleWheelCapture}
       onMouseMove={actions.handleCanvasMouseMove}
       onMouseLeave={actions.handleCanvasMouseLeave}
       data-shortcut-scope="canvas"
@@ -406,11 +289,9 @@ export default memo(function GraphCanvas({
 
       {/* 【只读】拖节点 / 拉连线在 React Flow 手势层就停掉，不让用户「拖了却不动」；
           选择仍保留（只读也要能点节点看右栏），写操作另由 useGraph 闸门硬拦。 */}
-      {/* 【固定左上角 2026-12-08】这一外壳只在 fixedPan 时产生 DOM（原生滚动条 +
-          尺寸恒等于视口的 sticky 层）；自由画布下是纯 Fragment，DOM 结构与
-          缩放热路径完全不变。常驻缩放控件也挂在它的 sticky 层里。 */}
+      {/* 【固定左上角】原生滚动条 + 尺寸恒等于视口的 sticky 层；
+          常驻缩放控件与冻结标头都挂在它的 sticky 层里。 */}
       <CanvasScrollFrame
-        enabled={fixedPan}
         tabId={tabId}
         bounds={contentBounds}
         grid={grid}
@@ -448,27 +329,19 @@ export default memo(function GraphCanvas({
         maxZoom={zoomBounds.maxRawZoom}
         defaultViewport={renderViewport}
         zoomOnDoubleClick={false}
-        zoomOnScroll={!fixedPan}
-        // 固定模式：普通滚轮必须能冒泡到原生滚动容器，不能被 d3 的 preventDefault 吃掉。
-        // Ctrl/⌘+滚轮与捏合仍由 CanvasScrollFrame 捕获成「视口左上角锚定」缩放。
-        preventScrolling={!fixedPan}
-        panOnDrag={fixedPan ? false : PAN_ON_DRAG}
-        // 【2026-12-11 组选择层级】空格已让给「按住切到组感知态」，两种平移模式统一
-        // 不再把 Space 当 xyflow 的临时平移激活键（panOnDrag 在自由模式由 PAN_ON_DRAG
-        // 提供，fixed 由原生滚动条驱动）；否则按住空格拖动会同时平移视口与移动整组。
+        // 镜头只允许由原生 scrollLeft/Top 驱动：xyflow 的滚轮缩放 / 拖拽平移 /
+        // autoPan / 捏合缩放一律关掉，否则会绕过滚动条真源直接写 transform。
+        zoomOnScroll={false}
+        preventScrolling={false}
+        panOnDrag={false}
+        // 【2026-12-11 组选择层级】空格已让给「按住切到组感知态」，不再把 Space
+        // 当 xyflow 的临时平移激活键；否则按住空格拖动会同时平移视口与移动整组。
         panActivationKeyCode={null}
-        // 【2026-12-09 第四轮】xyflow 的 autoPan 系列默认 true，拖节点 / 连线 /
-        // 框选 / 节点 focus 到容器边缘会通过 panBy 直接写 transform，绕过滚动条真源：
-        // 左 / 上方向的正偏移被 Math.max(0, …) 静默吞掉，永不触发 scroll 事件纠正，
-        // 于是无限网格向负世界漂移。固定模式的镜头只允许由滚动条驱动，全部关掉。
-        // 都是标量，不新增对象引用，StoreUpdater 的缩放热路径不受影响。
-        autoPanOnNodeDrag={!fixedPan}
-        autoPanOnConnect={!fixedPan}
-        autoPanOnNodeFocus={!fixedPan}
-        autoPanOnSelection={!fixedPan}
-        // Ctrl/⌘+滚轮与捏合已在 CanvasScrollFrame 捕获层接管为「左上角锚定」缩放，
-        // 别让 d3 再按光标位置缩放（会写出不在合法域里的 transform）。
-        zoomOnPinch={!fixedPan}
+        autoPanOnNodeDrag={false}
+        autoPanOnConnect={false}
+        autoPanOnNodeFocus={false}
+        autoPanOnSelection={false}
+        zoomOnPinch={false}
 
         proOptions={PRO_OPTIONS}
         
@@ -489,15 +362,14 @@ export default memo(function GraphCanvas({
         elevateNodesOnSelect
         style={FLOW_STYLE}
       >
-        {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条与（自由模式的）房间面包屑。
+        {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条。
             「已选 N 个节点」浮层已整体下线：水平镜像翻转收进多选右键菜单，
             选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。
-            【2026-12-11】固定模式的面包屑改由 CanvasScrollFrame 挂到顶部列标条槽位：
+            【2026-12-11】房间面包屑由 CanvasScrollFrame 挂到顶部列标条槽位：
             ReactFlow 根容器 overflow:hidden，Panel 无法向上跨进标头层；这里再渲染就会挡视野。 */}
         <Panel position="top-center" className="!m-3">
           <div className="pointer-events-none flex flex-col items-center gap-2">
             <CanvasReadOnlyBanner state={readOnlyState} />
-            {!fixedPan && <RoomBreadcrumb tabId={tabId} />}
           </div>
         </Panel>
         <CanvasDiagnostics
@@ -525,7 +397,6 @@ export default memo(function GraphCanvas({
         <CanvasZoomBridge
           hostRef={containerRef}
           zoomMode={zoomMode}
-          panMode={panMode}
           bounds={contentBounds}
         />
         {showGrid && (
@@ -546,9 +417,6 @@ export default memo(function GraphCanvas({
         )}
       </ReactFlow>
       </CanvasScrollFrame>
-      {/* 固定模式的常驻缩放控件在 CanvasScrollFrame 的 sticky 层里；
-          自由模式仍用下面这行只在缩放时短暂出现的瞬时读数。 */}
-      {!fixedPan && <CanvasZoomIndicator />}
     </div>
   )
 })

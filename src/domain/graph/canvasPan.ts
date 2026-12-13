@@ -1,9 +1,11 @@
 /**
- * 画布平移模式 /「固定左上角」滚动几何的唯一规则源（纯函数，无 DOM / store / IPC）。
+ * 「固定左上角」画布滚动几何的唯一规则源（纯函数，无 DOM / store / IPC）。
  *
- * 【2026-12-08 新增】画布原先只有一种形态：React Flow 的无限平面，左键拖拽平移、
- * 滚轮缩放、视口 x/y/zoom 按房间落盘。现在增加第二种「固定左上角」形态：
- *  - 禁止手动拖拽平移；右侧 / 下方出现**原生**滚动条（可拖、可键盘）；
+ * 【2026-12-12 自由画布模式整体下线】画布只有一种形态，不再有按房间记忆的
+ * 平移模式开关；xyflow 的 panOnDrag / zoomOnScroll / autoPan 系列恒关，镜头
+ * 只允许由原生 scrollLeft/Top 驱动：
+ *  - 空白拖拽平移只写 scrollLeft/Top（合法域钳住）；
+ *    右侧 / 下方出现**原生**滚动条（可拖、可键盘）；
  *  - 滚轮 = 上下滚动，Shift+滚轮 = 左右滚动，Ctrl/⌘+滚轮与触控板捏合 = 缩放；
  *  - 缩放由左下角常驻控件控制，倍率仍走 zoomModes 的 30%~200% 边界；
  *  - 缩放锚点是「视口左上角那一个世界点」，不是 xyflow 默认的朝光标缩放。
@@ -24,44 +26,6 @@
  * 本文件不 import 任何 React / xyflow / store，可被回归脚本用 esbuild 打包真跑。
  */
 import type { ViewportLike } from './zoomScale.ts'
-
-export const CANVAS_PAN_MODE_IDS = ['free', 'fixed'] as const
-export type CanvasPanMode = typeof CANVAS_PAN_MODE_IDS[number]
-
-/** 旧档 / 缺省一律自由画布：老用户打开后行为完全不变。 */
-export const DEFAULT_CANVAS_PAN_MODE: CanvasPanMode = 'free'
-
-export const CANVAS_PAN_MODE_LABELS: Record<CanvasPanMode, string> = {
-  free: '自由画布',
-  fixed: '固定左上角',
-}
-
-export const CANVAS_PAN_MODE_HINTS: Record<CanvasPanMode, string> = {
-  free: '按住画布任意拖拽，滚轮缩放（现状行为）',
-  fixed: '画布左上角固定在世界原点；右侧 / 下方滚动条平移，滚轮上下滚动，左下角控件缩放',
-}
-
-/** 只认 'fixed'，其余（含旧档脏值 / undefined / null）全部收敛为自由画布。 */
-export function normalizeCanvasPanMode(raw: unknown): CanvasPanMode {
-  return raw === 'fixed' ? 'fixed' : DEFAULT_CANVAS_PAN_MODE
-}
-
-/** `_config.json` 的 roomCanvasPanModes 归一化：丢空房间键、脏值收敛、幂等。 */
-export function normalizeRoomCanvasPanModes(raw: unknown): Record<string, CanvasPanMode> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const result: Record<string, CanvasPanMode> = {}
-  for (const [room, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!room) continue
-    result[room] = normalizeCanvasPanMode(value)
-  }
-  return result
-}
-
-export function resolveCanvasPanMode(raw: unknown, roomKey: string): CanvasPanMode {
-  if (!roomKey) return DEFAULT_CANVAS_PAN_MODE
-  const map = normalizeRoomCanvasPanModes(raw)
-  return map[roomKey] ?? DEFAULT_CANVAS_PAN_MODE
-}
 
 /** 世界坐标下的内容包围盒（已含四周留白）。 */
 export interface ScrollContentBounds {

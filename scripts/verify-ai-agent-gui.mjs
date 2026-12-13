@@ -21,7 +21,7 @@
  * 本脚本在无 Key 状态下不触发真实模型，只校验 UI 口径与工具状态的对外表达。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

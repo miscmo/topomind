@@ -40,7 +40,7 @@ import { EXCALIDRAW_BLOCK_TITLE } from './excalidrawBlockSupport'
 import { publishTopoDocumentListChange } from '../services/topoDocumentListChangeBus'
 import { useStorage } from '../../../core/storage'
 import { topoDocumentIdFromPath } from '../types/documentTypes'
-import type { FSBDocumentCandidate } from '../../../core/fs-backend'
+import type { DBDocumentCandidate } from '../../../core/db-backend'
 import { getEditorTopInset } from './smartDocumentUtils'
 import { buildHeadingNumberStyles, isSameHeadingNumbering } from './headingNumbering'
 import { buildEditorLayoutVars, normalizeEditorLayout } from './editorLayout'
@@ -494,7 +494,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     }
   }, [registerGlobalHandlers])
 
-  const handlePickDocumentLink = useCallback((candidate: FSBDocumentCandidate) => {
+  const handlePickDocumentLink = useCallback((candidate: DBDocumentCandidate) => {
     // `[[` 被 InputRule 删掉后光标就停在触发点；选择器浮层用 preventDefault 保住了选区，
     // 因此 insertInlineContent 会准确落在原处。末尾补一个空格，避免紧接着打字贴到 chip 上。
     editor.insertInlineContent([

@@ -1,5 +1,5 @@
 /**
- * 画布「自由画布 / 固定左上角」模式验证：纯函数 esbuild 真跑 + 配置白名单 + 源码接线契约。
+ * 画布「固定左上角」单模式验证：纯函数 esbuild 真跑 + 配置白名单 + 源码接线契约。
  *
  * 跑法：npm run verify:canvas:pan
  *
@@ -33,9 +33,7 @@ async function loadBundled(relative: string): Promise<Record<string, any>> {
 }
 
 const {
-  CANVAS_PAN_MODE_IDS, DEFAULT_CANVAS_PAN_MODE, CANVAS_PAN_MODE_LABELS,
-  CANVAS_PAN_MODE_HINTS, CANVAS_PAN_CONTENT_PADDING, CANVAS_ORIGIN,
-  normalizeCanvasPanMode, normalizeRoomCanvasPanModes, resolveCanvasPanMode,
+  CANVAS_PAN_CONTENT_PADDING, CANVAS_ORIGIN,
   computeScrollContentBounds, boundsAreEqual, scrollContentSizeForBounds,
   maxScrollOffset, viewportForScrollOffset, scrollOffsetForViewport,
   compensateScrollOffsetForBounds, zoomAtViewportTopLeft,
@@ -47,26 +45,16 @@ const {
 const approx = (a: number, b: number, message = '', eps = 1e-6) =>
   assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b} ${message}`)
 
-// ---- 1) 模式归一化：旧档缺省自由画布，房间之间不串味 ----
-assert.deepEqual([...CANVAS_PAN_MODE_IDS], ['free', 'fixed'])
-assert.equal(DEFAULT_CANVAS_PAN_MODE, 'free', '旧档/缺省必须是自由画布，老用户行为不变')
-assert.equal(CANVAS_PAN_MODE_LABELS.fixed, '固定左上角')
-assert.ok(CANVAS_PAN_MODE_HINTS.fixed.includes('滚动条'))
-for (const raw of ['free', 'bogus', undefined, null, 42, {}, 'FIXED']) {
-  assert.equal(normalizeCanvasPanMode(raw), 'free', `脏值 ${String(raw)} 必须收敛到 free`)
-}
-assert.equal(normalizeCanvasPanMode('fixed'), 'fixed')
-assert.deepEqual(normalizeRoomCanvasPanModes(null), {})
-assert.deepEqual(normalizeRoomCanvasPanModes([]), {})
-const roomModes = normalizeRoomCanvasPanModes({
-  '/kb/a': 'fixed', '/kb/b': 'free', '/kb/c': 'bogus', '': 'fixed',
-})
-assert.deepEqual(roomModes, { '/kb/a': 'fixed', '/kb/b': 'free', '/kb/c': 'free' })
-assert.deepEqual(normalizeRoomCanvasPanModes(roomModes), roomModes, '归一化必须幂等')
-assert.equal(resolveCanvasPanMode(roomModes, '/kb/a'), 'fixed')
-assert.equal(resolveCanvasPanMode(roomModes, '/kb/b'), 'free')
-assert.equal(resolveCanvasPanMode(roomModes, '/kb/unknown'), 'free')
-assert.equal(resolveCanvasPanMode(roomModes, ''), 'free')
+// ---- 1) 2026-12-12 自由画布下线：只有「固定左上角」一种形态 ----
+// 模式枚举 / 标签 / 提示 / 归一化 / 房间模式映射全部随开关一起删除；
+// 旧 _config.json 里残留的 roomCanvasPanModes 由 normalizeConfig 字段白名单自然丢弃。
+const panDomainSrc = await readSrc('src/domain/graph/canvasPan.ts')
+assert.ok(!panDomainSrc.includes('CANVAS_PAN_MODE_IDS')
+  && !panDomainSrc.includes('normalizeCanvasPanMode')
+  && !panDomainSrc.includes('normalizeRoomCanvasPanModes')
+  && !panDomainSrc.includes('resolveCanvasPanMode')
+  && !panDomainSrc.includes('DEFAULT_CANVAS_PAN_MODE'),
+  '平移模式归一化与房间模式映射已整体下线')
 
 // ---- 2) 单向内容边界：左上角恒为世界原点，负坐标只按 0 兜底，右 / 下按最大边界扩展 ----
 const padding = 40
@@ -219,7 +207,7 @@ const grown = { ...big, minX: big.minX - 100, minY: big.minY - 50 }
 assert.deepEqual(compensateScrollOffsetForBounds(big, grown, 1, { left: 300, top: 200 }), { left: 400, top: 250 })
 assert.deepEqual(compensateScrollOffsetForBounds(big, grown, 2, { left: 0, top: 0 }), { left: 200, top: 100 })
 
-// ---- 7) 配置白名单：漏列任何一环都会「切了但刷新又变回去」 ----
+// ---- 7) 配置白名单：模式字段整体移除，行列标头 / 图型字段链路不受影响 ----
 const [typesSrc, normalizeSrc, serviceSrc, configSrc, uiStoreSrc, viewSrc] = await Promise.all([
   readSrc('src/core/storage/types.ts'),
   readSrc('src/core/storage/normalizeConfig.ts'),
@@ -228,20 +216,21 @@ const [typesSrc, normalizeSrc, serviceSrc, configSrc, uiStoreSrc, viewSrc] = awa
   readSrc('src/stores/graphUiStore.ts'),
   readSrc('src/features/graph/GraphPage/components/CanvasViewSettings.tsx'),
 ])
-assert.ok(typesSrc.includes('roomCanvasPanModes?: Record<string, CanvasPanMode>'), 'VaultConfig 必须声明字段')
-assert.ok(normalizeSrc.includes('roomCanvasPanModes: normalizeRoomCanvasPanModes(c.roomCanvasPanModes)'),
-  'normalizeConfig 必须显式重建字段（字段白名单铁律）')
-assert.ok(serviceSrc.includes('if (config.roomCanvasPanModes !== undefined)')
-  && serviceSrc.includes('nextConfig.roomCanvasPanModes = config.roomCanvasPanModes'),
-  'writeConfig 必须显式透传字段')
-assert.ok(configSrc.includes('setRoomCanvasPanModes(normalizeRoomCanvasPanModes(config.roomCanvasPanModes))'),
-  '启动时必须 hydrate 房间模式')
-assert.ok(uiStoreSrc.includes('roomCanvasPanModes: {}')
-  && uiStoreSrc.includes('normalizeRoomCanvasPanModes(roomCanvasPanModes)'), 'store 初始值 + setter 归一化')
-assert.ok(viewSrc.includes('data-tm-canvas-pan-mode-fixed')
-  && viewSrc.includes('data-tm-canvas-pan-mode-free')
-  && viewSrc.includes('storage.writeConfig({ roomCanvasPanModes: map })'),
-  '左栏「视图」分区必须有双态开关且真写盘')
+for (const [name, src] of [
+  ['VaultConfig', typesSrc], ['normalizeConfig', normalizeSrc], ['writeConfig', serviceSrc],
+  ['hydrate', configSrc], ['graphUiStore', uiStoreSrc], ['CanvasViewSettings', viewSrc],
+] as const) {
+  assert.ok(!src.includes('roomCanvasPanModes'), `${name} 不得再保留按房间记忆的平移模式`)
+}
+assert.ok(normalizeSrc.includes('roomCanvasRulers: normalizeRoomCanvasRulers(c.roomCanvasRulers)')
+  && serviceSrc.includes('if (config.roomCanvasRulers !== undefined)')
+  && configSrc.includes('setRoomCanvasRulers(normalizeRoomCanvasRulers(config.roomCanvasRulers))'),
+  '其余房间级配置的字段白名单链路保持完整')
+assert.ok(!viewSrc.includes('data-tm-canvas-pan-mode-fixed')
+  && !viewSrc.includes('data-tm-canvas-pan-mode-free')
+  && viewSrc.includes('data-tm-canvas-pan-mode="fixed"')
+  && viewSrc.includes('data-tm-canvas-ruler-setting'),
+  '左栏画布平移两态开关已移除，只留静态语义属性与行列标头开关')
 
 // ---- 8) 源码接线契约：手势 / 滚动 / 视口回落 / 控件 ----
 const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, verifyAllSrc,
@@ -261,35 +250,36 @@ const [canvasSrc, modelSrc, frameSrc, controlSrc, bridgeSrc, cssSrc, tokensSrc, 
   readSrc('src/domain/graph/canvasViewportPersistence.ts'),
   readSrc('src/domain/graph/canvasPan.ts'),
 ])
-assert.ok(canvasSrc.includes('data-tm-canvas-pan-mode={panMode}'), '画布根容器必须暴露模式语义属性')
+assert.ok(canvasSrc.includes('data-tm-canvas-pan-mode="fixed"'), '画布根容器必须暴露稳定的单模式语义属性')
 assert.ok(canvasSrc.includes('<CanvasScrollFrame')
-  && canvasSrc.includes('enabled={fixedPan}')
+  && !canvasSrc.includes('enabled=')
   && canvasSrc.includes('bounds={contentBounds}')
   && canvasSrc.includes('grid={grid}')
   && canvasSrc.includes('rulersVisible={rulersVisible}'),
-  '外壳必须按模式条件挂载，且格子尺寸 / 标头开关与画布同源')
-assert.ok(canvasSrc.includes('panOnDrag={fixedPan ? false : PAN_ON_DRAG}')
+  '外壳恒挂载（无模式开关），且格子尺寸 / 标头开关与画布同源')
+assert.ok(canvasSrc.includes('panOnDrag={false}')
   && canvasSrc.includes('panActivationKeyCode={null}'),
-  '固定模式禁左键/中键拖拽；空格恒不作为 xyflow 临时平移激活键（已让给组选择层级）')
-assert.ok(!canvasSrc.includes("panActivationKeyCode={fixedPan ? null : 'Space'}"),
-  '不得把空格还给 xyflow：按住空格拖动会同时平移视口与移动整组')
-assert.ok(canvasSrc.includes('zoomOnScroll={!fixedPan}') && canvasSrc.includes('preventScrolling={!fixedPan}'),
-  '固定模式普通滚轮必须放行给原生滚动容器')
-assert.ok(canvasSrc.includes('if (fixedPan) return'), '固定模式必须跳过自由画布的滚轮缩放阻尼')
-assert.ok(canvasSrc.includes('{!fixedPan && <CanvasZoomIndicator />}'), '固定模式不渲染瞬时读数')
-// 【2026-12-09 比例按房间持久化】旧断言写死「fixed 一律不写回」，导致固定模式的
-// 缩放比例永远不进落盘视口：切 tab 重挂载 / 关闭重开都会复位。新契约由纯函数承担：
-// fixed 只同步 zoom、x/y 恒原样保留，free 才写全量；写回后必须排一次 debounced 落盘。
-assert.ok(modelSrc.includes('planPersistedViewport(panMode, storedViewport, viewport)')
+  'xyflow 拖拽恒禁（空白拖拽改走 scroll 真源）；空格恒不作为临时平移激活键（已让给组选择层级）')
+assert.ok(!canvasSrc.includes('PAN_ON_DRAG') && !canvasSrc.includes('fixedPan'),
+  '自由画布的 panOnDrag 数组与模式分支已整体删除')
+assert.ok(canvasSrc.includes('zoomOnScroll={false}') && canvasSrc.includes('preventScrolling={false}'),
+  '普通滚轮必须放行给原生滚动容器')
+assert.ok(!canvasSrc.includes('onWheelCapture=') && !canvasSrc.includes('wheelDeltaStep(')
+  && !canvasSrc.includes('CanvasZoomIndicator'),
+  '自由画布的滚轮缩放阻尼链与瞬时读数已整体删除')
+// 【2026-12-09 比例按房间持久化】只同步 zoom、x/y 恒原样保留（由滚动条派生），
+// 写回后必须排一次 debounced 落盘；2026-12-12 起纯函数不再接 panMode 参数。
+assert.ok(modelSrc.includes('planPersistedViewport(storedViewport, viewport)')
   && modelSrc.includes('setStoredViewport(next)')
   && modelSrc.includes('graph.scheduleCurrentRoomSave()'),
   '视口写回必须走唯一纯函数，且写回后必须落盘')
-assert.ok(persistSrc.includes("if (panMode === 'fixed')")
+assert.ok(!persistSrc.includes('panMode')
   && persistSrc.includes('return zoomChanged ? { ...stored, zoom: current.zoom } : null'),
-  '固定模式的 x/y 绝不能覆盖自由画布那份落盘视口')
-assert.ok(modelSrc.includes("if (panMode === 'fixed') return"),
-  '固定模式镜头完全交给滚动外壳；切回自由模式才恢复旧视口')
-assert.ok(frameSrc.includes('return <>{children}</>'), '自由模式必须是纯 Fragment（零额外 DOM）')
+  '滚动派生的 x/y 绝不覆盖落盘视口，只同步 zoom')
+assert.ok(!modelSrc.includes('panMode') && modelSrc.includes('applyCanvasRawZoom(renderViewport.zoom)'),
+  '镜头完全交给滚动外壳；落盘倍率经统一 applier 贴回真实画布')
+assert.ok(!frameSrc.includes('return <>{children}</>') && !frameSrc.includes('enabled'),
+  '滚动外壳不再有自由画布的 Fragment 回落 / 模式开关')
 assert.ok(frameSrc.includes('store.subscribe(') && frameSrc.includes('syncFromTransform(')
   && frameSrc.includes('onScroll={syncFromScroll}')
   && frameSrc.includes('viewportForScrollOffset(')
@@ -319,8 +309,9 @@ assert.match(cssSrc,
   '只有展开态才放行工具区')
 assert.match(cssSrc, /\.tm-canvas-zoom-control\s*\{[^}]*border:\s*1px solid transparent/,
   '默认态必须无边框（沉浸式：只留一行比例读数）')
-assert.ok(bridgeSrc.includes("panMode === 'fixed' && applyCanvasZoomPercent(percent)"),
-  '固定模式的 GUI 缩放桥必须走左上角锚定，不能回落 zoomTo')
+assert.ok(bridgeSrc.includes('if (applyCanvasZoomPercent(percent)) return')
+  && !bridgeSrc.includes('panMode'),
+  'GUI 缩放桥恒走左上角锚定，外壳未挂载才临时回落 zoomTo')
 
 // 新增 .tm-* 类必须 controls.css + controlStyles.ts 两边同步（verify:design 也会查，这里再钉一次）
 for (const cls of [
@@ -350,7 +341,7 @@ assert.ok(verifyAllSrc.includes('verify:canvas:pan'), '新门禁必须接入 npm
 for (const prop of [
   'autoPanOnNodeDrag', 'autoPanOnConnect', 'autoPanOnNodeFocus', 'autoPanOnSelection', 'zoomOnPinch',
 ]) {
-  assert.ok(canvasSrc.includes(`${prop}={!fixedPan}`), `固定模式必须关闭 ${prop}（它会绕过滚动条真源直接写 transform）`)
+  assert.ok(canvasSrc.includes(`${prop}={false}`), `必须关闭 ${prop}（它会绕过滚动条真源直接写 transform）`)
 }
 assert.ok(frameSrc.includes('clampFixedViewport(') && frameSrc.includes('scheduleLegalViewport(')
   && frameSrc.includes('applyLegalViewport('),
@@ -358,13 +349,42 @@ assert.ok(frameSrc.includes('clampFixedViewport(') && frameSrc.includes('schedul
 assert.ok(frameSrc.includes('clampScrollOffset('), '滚动位置必须双向钳制（含倍率变化后的上界收缩）')
 assert.ok(frameSrc.includes('registerFixedViewportApplier(') && runtimeSrc.includes('applyFixedViewport('),
   '程序化定位必须有单一 applier 入口')
+
+// ---- 8b-2) 固定模式空白拖拽平移（2026-12-12）：只写 scroll，范围交给合法域 ----
+const panGestureSrc = await readSrc('src/features/graph/GraphCanvas/model/useFixedCanvasPanGesture.ts')
+const panGestureCode = panGestureSrc
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\/\/.*$/gm, '')
+const baseCssSrc = await readSrc('src/styles/base.css')
+assert.ok(frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef)'),
+  '滚动外壳必须挂上空白拖拽手势')
+assert.ok(panGestureCode.includes("host.addEventListener('pointerdown', onPointerDown, true)"),
+  '起手必须在滚动宿主捕获阶段：早于格选区容器监听、晚于 window 捕获的组层级手势')
+assert.ok(panGestureCode.includes('host.scrollLeft = left') && panGestureCode.includes('host.scrollTop = top'),
+  '拖拽只写 scrollLeft/scrollTop：镜头仍由滚动条真源驱动')
+assert.ok(!panGestureCode.includes('setViewport') && !panGestureCode.includes('panBy')
+  && !panGestureCode.includes('transform') && !panGestureCode.includes('panOnDrag'),
+  '手势层绝不写 transform：d3-zoom 绕过滚动条会让无限网格向负世界漂移')
+assert.ok(panGestureSrc.includes('PAN_BLANK_SELECTOR') && panGestureSrc.includes('PAN_BLOCKED_SELECTOR')
+  && panGestureSrc.includes('.react-flow__node') && panGestureSrc.includes('[data-tm-group-resize-handle]'),
+  '落点判定必须是「空白层白名单 + 交互目标黑名单」，节点 / 组控件保留自己的交互')
+assert.ok(panGestureCode.includes("event.pointerType !== 'mouse'")
+  && panGestureCode.includes('event.shiftKey || event.ctrlKey || event.metaKey || event.altKey')
+  && panGestureCode.includes('data-tm-group-scope'),
+  '鼠标左键才有平移：修饰键让给格选区、空格态让给编组层级、触屏让给原生滚动')
+assert.ok(panGestureSrc.includes('PAN_DRAG_THRESHOLD_PX') && panGestureSrc.includes('suppressFollowUpClick'),
+  '小于阈值仍算单击，拖完必须吞掉补发的 click 保住选中态')
+assert.ok(panGestureCode.includes('session.startLeft - dx') && panGestureCode.includes('session.startTop - dy'),
+  '每帧按起点绝对位置重算，浏览器量化不会逐帧累积漂移')
+assert.ok(baseCssSrc.includes(".tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__pane"),
+  '拖拽期间必须有 grabbing 光标反馈（pane 不会再挂 xyflow 的 dragging 类）')
 assert.ok(modelSrc.includes('applyFixedViewport(') && cardModelSrc.includes('applyFixedViewport('),
   '搜索定位 / 同名节点跳转都必须走统一入口')
 assert.ok(returnSrc.includes('applyFixedViewport(') && bridgeSrc.includes('applyFixedViewport(')
   && bannerSrc.includes('applyCanvasZoomPercent(100)'),
   '返回视野 / GUI 复位 / 恢复 100% 也必须走统一入口')
 assert.ok(modelSrc.includes('animationMs: jumped ? 0 : 300'),
-  '固定模式定位无动画直达；自由模式保留 300ms 镜头动画')
+  '定位无动画直达；外壳尚未挂载时保留 300ms 镜头动画回落')
 
 // ---- 8c) 缩放锚点必须取 transform，禁止取 DOM scroll（2026-12-10）----
 // 浏览器把 scrollLeft/Top 量化到设备像素（dpr=1 时取整），用它反解世界点会让
@@ -398,9 +418,9 @@ const [gridSrc, nodeChangeSrc, roomLoaderSrc, loaderSrc, gridOpsSrc,
   readSrc('electron/main.js'),
   readSrc('electron/file-service.js'),
   readSrc('electron/preload.js'),
-  readSrc('src/core/fs-backend.ts'),
+  readSrc('src/core/db-backend.ts'),
   readSrc('src/core/storage/types.ts'),
-  readSrc('src/core/storage/file.ts'),
+  readSrc('src/core/storage/db.ts'),
   readSrc('src/core/storage/service.ts'),
 ])
 assert.ok(gridSrc.includes('clampCanvasPositionChanges(')
@@ -427,17 +447,17 @@ assert.ok(loaderSrc.includes('level: \'error\'') && loaderSrc.includes('画布�
 assert.ok(loaderSrc.includes('applyCanvasMigrationOffset(node.position, migrationOffset)'),
   '迁移必须整房间共用一个偏移，不能逐个 clamp')
 assert.ok(loaderSrc.includes('migrationOffset.dx * loadedViewport.zoom'),
-  '迁移后必须补偿 viewport.pan，自由画布画面不跳')
+  '迁移后必须补偿 viewport.pan，画面不跳')
 assert.ok(loaderSrc.includes('loaded.gridAligned || originMigrated'), '迁移后必须走正规保存链路落盘')
-assert.ok(mainSrc.includes("ipcMain.handle('fs:backupRoomGraph'")
-  && preloadSrc.includes("'fs:backupRoomGraph'")
+assert.ok(mainSrc.includes("ipcMain.handle('db:backupRoomGraph'")
+  && preloadSrc.includes("'db:backupRoomGraph'")
   && fileServiceSrc.includes('backupRoomGraph: function(rootDir, roomPath)')
   && fileServiceSrc.includes("'_graph.json'")
   && fileServiceSrc.includes("'_backup.json'"),
   '备份必须是主进程文件级复制（索引 + 分片 + 清单），且 IPC 白名单放通')
 assert.ok(fsbSrc.includes('backupRoomGraph:') && storageTypesSrc.includes('backupRoomGraph:')
   && storageFileSrc.includes('backupRoomGraph: async') && storageServiceSrc.includes('Store.backupRoomGraph'),
-  '备份链路必须贯穿 fs-backend → StorageBackend → file → store，缺一环就会静默失败')
+  '备份链路必须贯穿 db-backend → StorageBackend → file → store，缺一环就会静默失败')
 
 // ---- 10) 第四轮：fixed 视口合法域（autoPan / 程序化定位越界的收口）----
 const legalBounds = { minX: 0, minY: 0, maxX: 3000, maxY: 2200 }

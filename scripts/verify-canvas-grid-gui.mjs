@@ -8,7 +8,7 @@
  * 「手动拖动后吸附到 30×24 格点」，以及「改格子尺寸后全部节点按格数不变重新适配」。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -232,36 +232,6 @@ async function readBackground(page) {
   })
 }
 
-/** 左下角瞬时缩放比例：可见性走语义属性，opacity 用于确认真的淡出了。 */
-async function readZoomIndicator(page) {
-  return page.evaluate(() => {
-    const el = document.querySelector('[data-tm-canvas-zoom-indicator]')
-    if (!el) return null
-    return {
-      visible: el.getAttribute('data-tm-canvas-zoom-indicator-visible') === 'true',
-      text: (el.textContent || '').trim(),
-      opacity: Number(getComputedStyle(el).opacity),
-    }
-  })
-}
-
-/** 左下角比例的几何：只应跟随导航栏宽度，不跟随左侧面板。 */
-async function readZoomIndicatorGeometry(page) {
-  return page.evaluate(() => {
-    const el = document.querySelector('[data-tm-canvas-zoom-indicator]')
-    const rail = document.querySelector('[data-tm-nav-rail-root]')
-    const panel = document.querySelector('[data-tm-node-tree-panel]')
-    const rect = el?.getBoundingClientRect()
-    return {
-      left: rect ? Math.round(rect.left) : null,
-      railVisible: rail?.getAttribute('data-tm-nav-rail-visible') === 'true',
-      railWidth: rail ? Math.round(rail.getBoundingClientRect().width) : 0,
-      panelLeft: panel ? Math.round(panel.getBoundingClientRect().left) : null,
-      panelWidth: panel ? Math.round(panel.getBoundingClientRect().width) : 0,
-    }
-  })
-}
-
 /** 打开左栏画布设置页，等「格子」分区真正挂载（旧「当前画布节点」分区已下线）。 */
 async function openCanvasSettings(page) {
   await page.evaluate(() => {
@@ -324,19 +294,19 @@ async function readDragProbe(page, id) {
   }, id)
 }
 
-/** 节点默认落在 (13,17)，会被左栏盖住；先用画布空白处左键平移挪进可见区。 */
+/** 节点默认落在 (13,17)，会被左栏盖住。
+ *  【2026-12-12】自由画布下线后左键拖空白只写 scroll，且滚动 0 位已是世界原点，
+ *  没法再靠平移镜头把节点挪出浮层；改为收起左栏，再把节点拖出左栏的覆盖宽度，
+ *  否则后面重新打开画布设置页时又会盖住节点，选中 / resize / 手柄断言全部失效。 */
 async function ensureNodeVisible(page, id) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const probe = await readDragProbe(page, id)
     if (probe?.insideNode) return probe
-    await page.mouse.move(700, 620)
-    await sleep(120)
-    await page.mouse.down()
-    await page.mouse.move(1060, 800, { steps: 12 })
-    await sleep(120)
-    await page.mouse.up()
-    await sleep(500)
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
+    await sleep(400)
   }
+  const probe = await readDragProbe(page, id)
+  if (probe?.insideNode) await dragNodeBy(page, id, 360, 80)
   return readDragProbe(page, id)
 }
 
@@ -654,60 +624,10 @@ async function main() {
         JSON.stringify(diskNode))
     }
 
-    // ---- 左下角瞬时缩放比例：静止隐藏 → 缩放显示 → 停止后自动隐藏 ----
-    const idle = await readZoomIndicator(page)
-    check('未缩放时左下角比例保持隐藏',
-      !!idle && idle.visible === false && idle.opacity === 0, JSON.stringify(idle))
-    await page.evaluate(() => {
-      const host = document.querySelector('[data-tm-canvas-zoom-percent]')
-      host?.__tmZoomTo?.(80)
-    })
-    await sleep(250)
-    const during = await readZoomIndicator(page)
-    check('缩放过程中左下角出现当前比例 80%',
-      !!during && during.visible === true && during.text === '80%', JSON.stringify(during))
-    await sleep(1300)
-    const afterIdle = await readZoomIndicator(page)
-    check('停止缩放后左下角比例自动隐藏',
-      !!afterIdle && afterIdle.visible === false && afterIdle.opacity === 0, JSON.stringify(afterIdle))
-
-    // ---- 2026-12-07：左下角比例贴导航栏开合，但不受左侧面板开合影响 ----
-    const geomRailOn = await readZoomIndicatorGeometry(page)
-    check('导航栏展开时左下角比例不被覆盖',
-      !!geomRailOn && geomRailOn.railVisible && geomRailOn.left >= geomRailOn.railWidth,
-      JSON.stringify(geomRailOn))
-    await page.evaluate(() => document.querySelector('button[aria-label="收起全局导航栏"]')?.click())
-    const railHidden = await waitFor(page, () =>
-      document.querySelector('[data-tm-nav-rail-root]')?.getAttribute('data-tm-nav-rail-visible') === 'false', 4000)
-    const geomRailOff = await readZoomIndicatorGeometry(page)
-    check('收起导航栏时比例跟着左移一个导航栏宽度',
-      railHidden && geomRailOn.left - geomRailOff.left === geomRailOn.railWidth,
-      JSON.stringify({ geomRailOn, geomRailOff }))
-    await page.evaluate(() => document.querySelector('button[aria-label="展开全局导航栏"]')?.click())
-    const railBack = await waitFor(page, () =>
-      document.querySelector('[data-tm-nav-rail-root]')?.getAttribute('data-tm-nav-rail-visible') === 'true', 4000)
-    const geomRailBack = await readZoomIndicatorGeometry(page)
-    check('重新展开导航栏时比例回到原位置',
-      railBack && geomRailBack.left === geomRailOn.left, JSON.stringify(geomRailBack))
-
-    // 前面的画布设置用例可能已把左栏打开，先确保从折叠态起测。
-    if (await page.$('[data-tm-node-tree-panel]')) {
-      await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
-      await waitFor(page, () => !document.querySelector('[data-tm-node-tree-panel]'), 4000)
-    }
-    const geomPanelOff = await readZoomIndicatorGeometry(page)
-    await page.evaluate(() => document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click())
-    const panelOpened = await waitFor(page, () => !!document.querySelector('[data-tm-node-tree-panel]'), 4000)
-    const geomPanelOn = await readZoomIndicatorGeometry(page)
-    check('展开左侧面板不改变比例位置',
-      panelOpened && geomPanelOff.left === geomRailOn.left
-      && geomPanelOn.left === geomRailOn.left && geomPanelOn.panelWidth > 0,
-      JSON.stringify({ geomPanelOff, geomPanelOn }))
-    await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
-    const panelClosed = await waitFor(page, () => !document.querySelector('[data-tm-node-tree-panel]'), 4000)
-    const geomPanelBack = await readZoomIndicatorGeometry(page)
-    check('收起左侧面板不改变比例位置',
-      panelClosed && geomPanelBack.left === geomRailOn.left, JSON.stringify(geomPanelBack))
+    // 【2026-12-12】自由画布下线：瞬时缩放比例已删除，左下角改由常驻比例尺控件
+    // （FixedCanvasZoomControl）给出读数，几何与淡出契约由 pan-mode-gui 覆盖。
+    check('画布上不再出现自由画布的瞬时比例读数',
+      await page.evaluate(() => !document.querySelector('[data-tm-canvas-zoom-indicator]')))
 
     // ---- 2026-12-06：相邻节点接缝（同列边界对齐 + hover 反馈不被遮挡） ----
     // 远景字形补偿已下线：视觉壳不再缩放，节点边框 1:1 落在格线上；

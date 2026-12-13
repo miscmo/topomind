@@ -251,7 +251,7 @@ export const LEGACY_MODULE_MAP: Readonly<Record<string, LogModuleId>> = Object.f
   useEdgeActions: 'graph', useNodeMoveToRoom: 'graph', useGraphRoomLoader: 'graph',
   DetailPanel: 'document', DocumentWorkspaceLayout: 'document',
   SaveCoordinator: 'document', Document: 'document',
-  Store: 'store', FSB: 'store', Storage: 'store',
+  Store: 'store', DB: 'store', Storage: 'store',
   Performance: 'performance',
   TabBar: 'ui', Breadcrumb: 'ui', RoomHistory: 'ui', Sidebar: 'ui',
   FilterBar: 'ui', LogList: 'ui', DetailPanelView: 'ui', PluginDiagnosticsPanel: 'ui',
@@ -263,7 +263,7 @@ export function resolveModule(raw: string | undefined): LogModuleId {
   const exact = LEGACY_MODULE_MAP[raw]
   if (exact) return exact
   // `Store.writeTopoDocument` / `Store.*` 这类历史命名按前缀归域。
-  if (raw.startsWith('Store.') || raw === 'FSB' || raw.startsWith('FSB.')) return 'store'
+  if (raw.startsWith('Store.') || raw === 'DB' || raw.startsWith('DB.')) return 'store'
   if (raw.startsWith('plugin:') || raw.startsWith('Plugin')) return 'plugin'
   // 分段 + 驼峰拆词后精确匹配。旧实现用 includes(id)，两字母的 `ui` 会把
   // Guide / buildStatus / quickOpen / liquid 全部误归到 ui，这里改为边界感知。

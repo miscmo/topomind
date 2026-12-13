@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Check, ChevronDown, ChevronRight, FileText, Folder, GitBranch, Layers, Loader2 } from 'lucide-react'
-import type { UnifiedTreeNode } from '../../../core/fs-backend'
+import type { UnifiedTreeNode } from '../../../core/db-backend'
 import type { UnifiedTreeRow } from './types'
 
 interface UnifiedTreeViewProps {

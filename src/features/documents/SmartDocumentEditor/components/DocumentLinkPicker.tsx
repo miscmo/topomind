@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardE
 import { createPortal } from 'react-dom'
 import { Search, SearchX } from 'lucide-react'
 import { useStorage } from '../../../../core/storage'
-import type { FSBDocumentCandidate, UnifiedTreeNode } from '../../../../core/fs-backend'
+import type { DBDocumentCandidate, UnifiedTreeNode } from '../../../../core/db-backend'
 import { EmptyState } from '../../../../shared/ui/EmptyState'
 import { toast } from '../../../../shared/ui/Toaster/toastStore'
 import { createStorageTreeDataSource } from '../../unifiedTree/createStorageTreeDataSource'
@@ -24,7 +24,7 @@ interface DocumentLinkPickerProps {
   rect: DocumentLinkPickerRect
   /** 当前文档 id，不允许引用自己（自引用不算反向链接）。 */
   excludeDocId?: string
-  onPick: (candidate: FSBDocumentCandidate) => void
+  onPick: (candidate: DBDocumentCandidate) => void
   onClose: () => void
 }
 
@@ -84,7 +84,7 @@ export const DocumentLinkPicker = memo(function DocumentLinkPicker({
     [excludeDocId],
   )
 
-  const pick = useCallback((candidate: FSBDocumentCandidate) => {
+  const pick = useCallback((candidate: DBDocumentCandidate) => {
     onPick(candidate)
     onClose()
   }, [onPick, onClose])

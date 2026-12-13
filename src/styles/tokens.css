@@ -35,45 +35,45 @@
   --color-accent: var(--tm-brand-accent, #0969da);
   --color-accent-hover: var(--tm-brand-accent-hover, #0753ab);
   --color-accent-soft: var(--tm-brand-soft, rgba(9, 105, 218, 0.1));
-  --color-page-bg: #f4f6f9;
-  --color-panel-bg: #ffffff;
+  --color-page-bg: #ffffff;
+  --color-panel-bg: #f6f8fa;
   --color-surface: #ffffff;
   --color-surface-elevated: #ffffff;
-  --color-bg: #f8fafc;
-  --color-bg-app: #f4f6f9;
-  --color-bg-muted: #eef2f7;
-  --color-canvas-bg: #eef0f4;
-  --color-canvas-grid: #e1e5ec;
-  --color-text: #2d3436;
-  --color-text-primary: #2d3436;
-  --color-text-secondary: #555555;
-  --color-text-muted: #8a96a8;
+  --color-bg: #f6f8fa;
+  --color-bg-app: #ffffff;
+  --color-bg-muted: #f6f8fa;
+  --color-canvas-bg: #ffffff;
+  --color-canvas-grid: #e8ecf1;
+  --color-text: #24292f;
+  --color-text-primary: #24292f;
+  --color-text-secondary: #57606a;
+  --color-text-muted: #6a737d;
   --color-text-inverse: #ffffff;
-  --color-border: #e0e4ea;
-  --color-border-light: #e6e6e6;
-  --color-border-subtle: #edf1f5;
-  --color-border-strong: #cbd5e1;
-  --color-hover-bg: #eef2f7;
+  --color-border: #d0d7de;
+  --color-border-light: #e1e6ec;
+  --color-border-subtle: #eef2f6;
+  --color-border-strong: #afb8c1;
+  --color-hover-bg: #f3f4f6;
   /* 极淡悬停底色：用于卡片内已可点击的小装饰（emoji 等），需要比 --color-hover-bg
      轻得多，否则会盖过它承载的图形本身。原为 KnowledgeCard 里的
      hover:bg-black/[0.045] / dark:hover:bg-white/[0.06] 调色板类（2026-12-07 收敛）。
      三套主题各自取值，深色下用白色叠加而非黑色叠加。 */
   --color-hover-subtle: rgba(0, 0, 0, 0.045);
-  /* 模态遮罩（11 个对话框共用底板，原 modal.ts 里的 bg-black/40）。
-     三套主题当前同值 = 零视觉变更，只为把它从 Tailwind 调色板类收进 token 体系；
-     深色主题若觉得遮罩不够明显，可在此单独加深而不必改组件。 */
+  /* 模态遮罩（11 个对话框共用底板，色值统一收进本文件这个唯一允许字面色值的真源）。
+     浅色两套（静态默认与 github-light）仍为 0.4，深色单独加深到 0.6：
+     深色下 modal 面板与背景区分不足，正是本段原先预留的「可单独加深而不必改组件」优化点。 */
   --color-overlay: rgba(0, 0, 0, 0.4);
-  --color-active-bg: #ffffff;
+  --color-active-bg: #eaeef2;
   --color-selected-bg: var(--tm-brand-selected, rgba(9, 105, 218, 0.08));
-  --color-danger: #e74c3c;
-  --color-danger-hover: #c0392b;
-  --color-danger-soft: #fff2f0;
-  --color-warning: #c2410c;
-  --color-warning-soft: #fff7ed;
-  --color-warning-border: #fed7aa;
-  --color-success: #2ecc71;
-  --color-success-soft: #ecfdf3;
-  --color-search-match: #f1c40f;
+  --color-danger: #cf222e;
+  --color-danger-hover: #a40e26;
+  --color-danger-soft: rgba(207, 34, 46, 0.1);
+  --color-warning: #9a6700;
+  --color-warning-soft: rgba(154, 103, 0, 0.1);
+  --color-warning-border: rgba(154, 103, 0, 0.3);
+  --color-success: #1a7f37;
+  --color-success-soft: rgba(26, 127, 55, 0.1);
+  --color-search-match: #bf8700;
   --color-hover-highlight: var(--tm-brand-highlight, #0969da);
   --color-edge-evolution: #5cb85c;
   --color-edge-depend: #e8913a;
@@ -83,19 +83,19 @@
   --titlebar-bg-top: #fafafa;
   --titlebar-bg-unfocused: #f0f0f0;
   --titlebar-border: #e6e6e6;
-  --titlebar-text: #263342;
-  --titlebar-text-unfocused: #5d6775;
-  --titlebar-muted: #6f7c8f;
-  --titlebar-muted-unfocused: #8a94a3;
-  --titlebar-hover: rgba(31, 41, 55, 0.07);
+  --titlebar-text: #24292f;
+  --titlebar-text-unfocused: #8c959f;
+  --titlebar-muted: #57606a;
+  --titlebar-muted-unfocused: #afb8c1;
+  --titlebar-hover: rgba(36, 41, 47, 0.08);
   --titlebar-active: var(--tm-brand-titlebar-active, rgba(9, 105, 218, 0.12));
-  --titlebar-command-bg: rgba(255, 255, 255, 0.78);
+  --titlebar-command-bg: rgba(255, 255, 255, 0.86);
   --titlebar-command-bg-hover: #ffffff;
-  --titlebar-command-border: rgba(195, 204, 217, 0.85);
+  --titlebar-command-border: rgba(208, 215, 222, 0.95);
   --titlebar-menu-bg: rgba(255, 255, 255, 0.98);
   /* P8 Debug HUD 透明态：半透明但仍可读（文字描边见 --debug-hud-translucent-text-shadow） */
   --debug-hud-translucent-bg: rgba(255, 255, 255, 0.52);
-  --debug-hud-translucent-border: rgba(224, 228, 234, 0.6);
+  --debug-hud-translucent-border: rgba(208, 215, 222, 0.6);
   --debug-hud-translucent-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
   --debug-hud-translucent-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
 
@@ -125,7 +125,7 @@
   --nav-rail-edge-width: 6px;
   /* 窗口 chrome：顶栏/导航栏与内容区交界的圆角，以及右/下内侧细衬边。 */
   --app-chrome-radius: 8px;
-  --window-inner-lining: 16px;
+  --window-inner-lining: 8px;
   /* 顶栏 / 横向知识库 tab：32px 是 flex-col 里唯一允许占文档流的高度。
      禁止在 App.tsx 里再加第二条横向 shrink-0 兄弟，否则画布净高永久变小。
      Chrome 式弹性宽度：min / max 之间按可用宽度均分，压到 min 仍放不下才溢出；
@@ -215,9 +215,9 @@
   --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.12);
   --shadow-xl: 0 18px 36px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06);
   --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06);
-  --shadow-popover: 0 18px 40px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.05);
   --shadow-inset-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 1px 2px rgba(15, 23, 42, 0.08);
-  --shadow-focus-ring: 0 0 0 2px var(--color-accent-soft);
+  --shadow-focus-ring: 0 0 0 1px var(--color-accent), 0 0 0 3px var(--color-accent-soft);
 
   /* ===== Z-Index ===== */
   --z-canvas: 0;
@@ -256,7 +256,11 @@
   --control-icon-sm: 12px;
   --control-icon-lg: 18px;
   --control-icon-stroke: 1.8;
-  --control-transition: 150ms;
+  --control-icon-stroke-sm: 2;
+  --control-transition: 160ms;
+  --control-easing: ease-out;
+  --control-disabled-opacity: 0.45;
+  --control-disabled-cursor: not-allowed;
   --control-shadow: var(--shadow-sm);
   --control-popover-shadow: var(--shadow-popover);
   /* 层级补全：历史组件里的 z-[100]/[1200]/[1300]/[3001]/[4000]/[10000]
@@ -318,7 +322,7 @@ html[data-theme='dark'], html.dark {
   --color-text: #e7edf6;
   --color-text-primary: #e7edf6;
   --color-text-secondary: #aab6c7;
-  --color-text-muted: #768395;
+  --color-text-muted: #8492a6;
   --color-text-inverse: #0f141b;
   --color-border: #2a3545;
   --color-border-light: #222c39;
@@ -326,7 +330,7 @@ html[data-theme='dark'], html.dark {
   --color-border-strong: #3a495f;
   --color-hover-bg: #202a37;
   --color-hover-subtle: rgba(255, 255, 255, 0.06);
-  --color-overlay: rgba(0, 0, 0, 0.4);
+  --color-overlay: rgba(0, 0, 0, 0.6);
   --color-active-bg: #1b2330;
   --color-selected-bg: var(--tm-brand-selected, rgba(77, 158, 255, 0.16));
   --color-danger: #ff7b72;
@@ -368,7 +372,7 @@ html[data-theme='dark'], html.dark {
   --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.25);
   --shadow-popover: 0 18px 44px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.32);
   --shadow-inset-highlight: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-focus-ring: 0 0 0 2px var(--color-accent-soft);
+  --shadow-focus-ring: 0 0 0 1px var(--color-accent), 0 0 0 3px var(--color-accent-soft);
 }
 
 /* ===== GitHub Light Theme (the only light theme at runtime) ===== */
@@ -393,11 +397,11 @@ html[data-theme='github-light'] {
   --color-text: #24292f;
   --color-text-primary: #24292f;
   --color-text-secondary: #57606a;
-  --color-text-muted: #8c959f;
+  --color-text-muted: #6a737d;
   --color-text-inverse: #ffffff;
   --color-border: #d0d7de;
-  --color-border-light: #e6e6e6;
-  --color-border-subtle: #eaeef2;
+  --color-border-light: #e1e6ec;
+  --color-border-subtle: #eef2f6;
   --color-border-strong: #afb8c1;
   --color-hover-bg: #f3f4f6;
   --color-hover-subtle: rgba(0, 0, 0, 0.045);
@@ -432,6 +436,7 @@ html[data-theme='github-light'] {
   --debug-hud-translucent-border: rgba(208, 215, 222, 0.6);
   --debug-hud-translucent-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
   --debug-hud-translucent-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
+  --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.05);
 }
 
 /* 失焦变量挂在根层，标题栏与左侧导航栏才能同步换色。 */

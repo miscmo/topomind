@@ -49,7 +49,6 @@ export const TM_UI = {
   chipButton: 'tm-chip-btn',
   select: 'tm-select',
   colorInput: 'tm-color-input',
-  zoomIndicator: 'tm-zoom-indicator',
   canvasScrollHost: 'tm-canvas-scroll-host',
   canvasScrollSpacer: 'tm-canvas-scroll-spacer',
   canvasScrollSticky: 'tm-canvas-scroll-sticky',

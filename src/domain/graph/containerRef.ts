@@ -2,7 +2,7 @@
  * 容器载荷指针（节点 → 自身 _docs/ 下的一份文档）。
  *
  * 纯领域模块：无 React / 无 IO / 无 IPC，可被 esbuild 打包后真跑。
- * 读写两侧共用同一个归一化边界，避免 normalizeGraphMeta 与 core/storage/file.ts
+ * 读写两侧共用同一个归一化边界，避免 normalizeGraphMeta 与 core/storage/db.ts
  * 出现两套不一致的白名单。
  */
 import type { ContainerRef } from '../../types'

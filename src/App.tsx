@@ -3,7 +3,7 @@
  * Tab-based routing: home tab + multiple KB tabs
  * Monitor window via hash (#/monitor) renders independently
  */
-import { memo, useEffect, lazy, Suspense } from 'react'
+import { memo, useEffect, lazy, Suspense, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 const SetupPage = lazy(() => import('./features/setup/SetupPage'))
 const PromptModal = lazy(() => import('./shared/ui/PromptModal/PromptModal').then(m => ({ default: m.PromptModal })))
@@ -29,8 +29,22 @@ import { HOST_VIEW_IDS } from './features/layout/NavRail/navModel'
 
 const HomePage = lazy(() => import('./features/kb/HomePage'))
 const GraphPage = lazy(() => import('./features/graph/GraphPage'))
+/**
+ * 【首次开库加载预热 2026-12-12】与 GraphPage 同一个 lazy chunk，但在首屏
+ * 空闲期就挂载：把画布 chunk 的解析求值和启动归位结算从「用户第一次点知识库」
+ * 搬到启动后的空闲期。冷启动实测里这两笔成本与 room_load 撞在同一帧，
+ * 让只有 22 个节点的房间被记成 1930ms（readMs 1925、applyMs 5）。
+ */
+const StartupGraphWarmup = lazy(() => import('./features/graph/GraphPage').then(m => ({ default: m.StartupGraphWarmup })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage'))
 const ProfilePage = lazy(() => import('./features/settings/ProfilePage'))
+
+type IdleCapableWindow = Window & {
+  requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number
+  cancelIdleCallback?: (handle: number) => void
+}
+/** 首屏数据加载完仍没空闲时，最多等这么久也开始预热；后台标签页也能兜底。 */
+const GRAPH_WARMUP_IDLE_TIMEOUT_MS = 1200
 
 export default memo(function App() {
   const initHomeTab = useTabStore((s) => s.initHomeTab)
@@ -73,6 +87,24 @@ export default memo(function App() {
   const isSetup = view === 'setup'
   const activeSecondaryViewId = activeTab?.type === 'secondary-view' ? activeTab.viewId : null
 
+  // 首屏空闲才发起预热：不能和首页知识库列表 / 封面读取抢主线程。
+  // 用户若在预热开始前就点开知识库，GraphPage 自己仍会完成结算（in-flight 复用），
+  // 行为与改动前一致，只是拿不到这笔提前量。
+  const [graphWarmupReady, setGraphWarmupReady] = useState(false)
+  useEffect(() => {
+    if (isSetup) return
+    const win = window as IdleCapableWindow
+    if (typeof win.requestIdleCallback === 'function') {
+      const handle = win.requestIdleCallback(
+        () => setGraphWarmupReady(true),
+        { timeout: GRAPH_WARMUP_IDLE_TIMEOUT_MS },
+      )
+      return () => { win.cancelIdleCallback?.(handle) }
+    }
+    const timer = window.setTimeout(() => setGraphWarmupReady(true), GRAPH_WARMUP_IDLE_TIMEOUT_MS)
+    return () => window.clearTimeout(timer)
+  }, [isSetup])
+
   return (
     // 最外层兜底：即使各区域都有自己的边界，这里仍能接住漏网的错误，避免白屏
     <ErrorBoundary label="应用">
@@ -83,6 +115,7 @@ export default memo(function App() {
             <PromptModal />
             <ShortcutsDialog />
             <LinkDocumentDialog />
+            {!isSetup && graphWarmupReady && <StartupGraphWarmup />}
           </Suspense>
           <Toaster />
           {/* P6 Debug HUD：应用内最顶层浮窗，挂在根层避免被视图容器裁剪；未开启时不加载 chunk。 */}

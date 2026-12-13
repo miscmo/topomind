@@ -14,7 +14,7 @@
  *  - 「手势层不读 panMode」由静态门禁锁住，free / fixed 共用同一条链。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -161,7 +161,7 @@ async function openCanvasSettings(page) {
       document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
     }
   })
-  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-pan-mode-fixed]'), 8000)
+  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-ruler-on]'), 8000)
 }
 
 const selectedIds = (page) => page.evaluate(() =>
@@ -328,26 +328,20 @@ async function main() {
       [...document.querySelectorAll('[data-tm-context-menu-label]')].map((e) => e.getAttribute('data-tm-context-menu-label')))
     check('选区内右键呼出多选菜单', menuOpened && labels.some((l) => (l || '').includes('选中')), JSON.stringify(labels))
 
-    // 6) 全模式统一：切到「固定左上角」后，同一条手势链路必须原样生效。
-    // 左栏折叠时设置按钮不挂载，所以先临时展开点按钮落盘，再折叠重启（配置已持久化）。
+    // 6) 【2026-12-12】自由画布下线：默认即固定左上角，重启后同一条手势链路原样生效。
     await page.keyboard.press('Escape')
     await sleep(250)
-    await enterWorkspaceWithDock(page, 'expanded')
-    check('打开左栏「画布设置」页', await openCanvasSettings(page))
-    const modeButton = await page.evaluate(() =>
-      !!document.querySelector('[data-tm-canvas-pan-mode-fixed]'))
-    check('展开左栏后可定位平移模式按钮', modeButton, String(modeButton))
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-pan-mode-fixed]')?.click())
-    await sleep(1000)
     const cfg = JSON.parse(fs.readFileSync(path.join(WORKDIR, '_config.json'), 'utf8'))
-    check('平移模式已落盘为 fixed',
-      !!cfg.roomCanvasPanModes && Object.values(cfg.roomCanvasPanModes).includes('fixed'),
-      JSON.stringify(cfg.roomCanvasPanModes))
+    check('工作区配置不再有按房间记忆的平移模式字段',
+      !('roomCanvasPanModes' in cfg), JSON.stringify(cfg.roomCanvasPanModes))
     await enterWorkspace(page)
     await sleep(600)
     const panMode = await page.evaluate(() =>
       document.querySelector('[data-tm-canvas-pan-mode]')?.getAttribute('data-tm-canvas-pan-mode'))
-    check('重启后仍是固定左上角模式', panMode === 'fixed', String(panMode))
+    const noModeSwitch = await page.evaluate(() =>
+      !document.querySelector('[data-tm-canvas-pan-mode-setting]'))
+    check('重启后仍是固定左上角且无模式开关', panMode === 'fixed' && noModeSwitch,
+      JSON.stringify({ panMode, noModeSwitch }))
     let fixedRects = await readRects()
     for (let i = 0; i < 20; i += 1) {
       await sleep(200)

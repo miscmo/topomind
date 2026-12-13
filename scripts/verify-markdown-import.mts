@@ -166,7 +166,7 @@ const [
   packageSrc, verifyAllSrc,
 ] = await Promise.all([
   read('electron/file-service.js'), read('electron/main.js'), read('electron/preload.js'),
-  read('src/core/fs-backend.ts'), read('src/core/storage/service.ts'), read('src/core/storage/types.ts'),
+  read('src/core/db-backend.ts'), read('src/core/storage/service.ts'), read('src/core/storage/types.ts'),
   read('src/features/documents/services/documentImportRegistry.ts'),
   read('src/features/documents/components/DocumentContextMenu.tsx'),
   read('src/features/documents/model/useDocumentSidebarModel.ts'),
@@ -197,11 +197,11 @@ check('主进程与渲染层规格完全一致', (() => {
 })())
 
 check('取文件 IPC 全链路登记（不复制字节、不建清单项）',
-  preloadSrc.includes("'fs:readLocalMarkdownFiles'")
-  && mainSrc.includes("ipcMain.handle('fs:readLocalMarkdownFiles'")
+  preloadSrc.includes("'db:readLocalMarkdownFiles'")
+  && mainSrc.includes("ipcMain.handle('db:readLocalMarkdownFiles'")
   && fileServiceSrc.includes('readLocalMarkdownFiles: function')
   && fileServiceSrc.includes("nodeFs.readFileSync(resolved, 'utf8')")
-  && fsBackendSrc.includes("_call('fs:readLocalMarkdownFiles'")
+  && fsBackendSrc.includes("_call('db:readLocalMarkdownFiles'")
   && serviceSrc.includes('backend.readLocalMarkdownFiles')
   && typesSrc.includes('LocalMarkdownFileSelection')
   && !/_fs_readLocalMarkdownFiles[\s\S]{0,2500}?copyFileSync/.test(fileServiceSrc))

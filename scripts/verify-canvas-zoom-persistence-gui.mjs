@@ -5,12 +5,12 @@
  * 独立 CDP 端口 9273 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222。
  *
  * 复现用户路径：
- *  A 库（固定左上角）设 140% → 切到 B 库 tab → 切回 A tab 仍是 140%；
- *  B 库（自由画布）设 70% → 两个 tab 来回切，各自比例不串味；
+ *  A 库设 140% → 切到 B 库 tab → 切回 A tab 仍是 140%；
+ *  B 库设 70% → 两个 tab 来回切，各自比例不串味；
  *  正常退出软件再重启，A 库仍是 140%（_graph.json 每房间各存各的 zoom）。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -146,8 +146,8 @@ async function openKb(page, name, reload) {
   return false
 }
 
-/** 幂等打开左栏「画布设置」，点「固定左上角」（已展开就不重复点）。 */
-async function enableFixedPan(page) {
+/** 打开左栏「画布设置」，断言单模式语义属性与「无模式开关」。 */
+async function assertFixedPan(page) {
   await page.evaluate(() => {
     const rail = document.querySelector('[data-tm-nav-rail-root]')
     if (rail?.getAttribute('data-tm-nav-rail-visible') === 'false') {
@@ -162,11 +162,9 @@ async function enableFixedPan(page) {
       document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
     }
   })
-  const setting = await waitFor(page, () => !!document.querySelector('[data-tm-canvas-pan-mode-fixed]'), 8000)
-  if (!setting) return false
-  await page.evaluate(() => document.querySelector('[data-tm-canvas-pan-mode-fixed]')?.click())
-  return waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
-    ?.getAttribute('data-tm-canvas-pan-mode') === 'fixed', 10000)
+  return waitFor(page, () =>
+    document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-pan-mode') === 'fixed'
+    && !document.querySelector('[data-tm-canvas-pan-mode-setting]'), 10000)
 }
 
 async function readZoom(page) {
@@ -252,23 +250,23 @@ async function main() {
     page = await findRendererPage(browser)
     check('进入工作区并打开 A 库', await openKb(page, KB_A, true))
 
-    // ---- A：固定左上角，设 140% ----
-    check('A 库切到固定左上角模式', await enableFixedPan(page))
+    // ---- A：默认固定左上角，设 140% ----
+    check('A 库默认即固定左上角且无模式开关', await assertFixedPan(page))
     const aSet = await setZoom(page, 140)
     check('A 库比例设为 140%（左下控件与画布读数一致）',
       aSet.percent === '140%' && aSet.control === '140', JSON.stringify(aSet))
     const aGraph = await waitForGraph(KB_A, (g) => Math.abs(Number(g.zoom) - 1.4) < 0.02)
     check('A 库比例真落盘到自己的 _graph.json',
       Math.abs(Number(aGraph?.zoom) - 1.4) < 0.02, JSON.stringify(aGraph?.zoom))
-    check('固定模式只写 zoom，不写滚动派生的 x/y',
+    check('只写 zoom，不写滚动派生的 x/y',
       Math.abs(Number(aGraph?.pan?.x)) < 0.01 && Math.abs(Number(aGraph?.pan?.y)) < 0.01,
       JSON.stringify(aGraph?.pan))
 
-    // ---- B tab：自由画布，设 70% ----
+    // ---- B tab：同样是固定左上角，设 70% ----
     check('标题栏 + 打开 B 库 tab', await addKbTab(page, KB_B))
     const bInitial = await readZoom(page)
-    check('B tab 初始为自由画布、比例未被 A 串味',
-      bInitial.panMode === 'free' && bInitial.percent === '100%', JSON.stringify(bInitial))
+    check('B tab 初始同为固定左上角、比例未被 A 串味',
+      bInitial.panMode === 'fixed' && bInitial.percent === '100%', JSON.stringify(bInitial))
     const bSet = await setZoom(page, 70)
     check('B 库比例设为 70%', bSet.percent === '70%', JSON.stringify(bSet))
     const bGraph = await waitForGraph(KB_B, (g) => Math.abs(Number(g.zoom) - 0.7) < 0.02)

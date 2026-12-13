@@ -165,7 +165,7 @@ const containerSrc = await readSrc('src/features/graph/GraphCanvas/nodes/Contain
 const crudSrc = await readSrc('src/hooks/useGraph/nodeCrudOperations.ts')
 const nodeChangeSrc = await readSrc('src/hooks/useGraph/nodeChangeOperations.ts')
 const builderSrc = await readSrc('src/hooks/useGraph/graphBuilder.ts')
-const storageSrc = await readSrc('src/core/storage/file.ts')
+const storageSrc = await readSrc('src/core/storage/db.ts')
 const mapperSrc = await readSrc('src/domain/graph/graphMapper.ts')
 
 assert.match(canvasSrc, /snapToGrid=\{true\}/, 'React Flow 拖拽层开启格点吸附')
@@ -181,7 +181,9 @@ assert.match(canvasSrc, /\[grid\.width \/ 2, grid\.height \/ 2\]/, '格线间距
 assert.match(canvasSrc, /roomGrids\[roomPath\]/, '画布格线从按房间索引的运行时镜像取值')
 assert.match(canvasSrc, /lineWidth=\{CANVAS_GRID_LINE_WIDTH\}/, '格线宽度取自唯一真源')
 assert.match(canvasSrc, /color="var\(--color-canvas-grid\)"/, '格线颜色引用设计 token，不写死色值')
-assert.match(canvasSrc, /<CanvasZoomIndicator \/>/, '左下角瞬时缩放比例已接线（读数走外部通道）')
+// 【2026-12-12】自由画布下线：瞬时缩放比例（自由模式滚轮缩放的反馈）整体移除，
+// 固定左上角的常驻比例尺由 FixedCanvasZoomControl 提供。
+assert.doesNotMatch(canvasSrc, /CanvasZoomIndicator/, '自由画布的瞬时缩放读数不得再接线')
 assert.doesNotMatch(canvasSrc, /variant=\{'dots'/, '点阵背景已下线')
 assert.match(modelSrc, /applyCanvasGridSnap\(changes, getRoomGrid\(roomPath\)\)/, '落盘前按房间格子统一吸附')
 assert.match(modelSrc, /from '\.\.\/\.\.\/\.\.\/\.\.\/domain\/graph\/canvasGrid'/, '模型层从唯一真源取吸附函数')
@@ -263,28 +265,14 @@ assert.match(builderSrc, /snapCanvasGridPosition\(rawPosition, grid\)/, '默认�
 const tokensSrc = await readSrc('src/styles/tokens.css')
 const gridColors = [...tokensSrc.matchAll(/--color-canvas-grid:\s*(#[0-9a-fA-F]{6})/g)].map((m) => m[1])
 // 旧值 #c8cdd6 / #263447 / #d0d7de 仍是别的 token，不能全局禁；这里只锁格线自己这三行。
-assert.deepEqual(gridColors, ['#e1e5ec', '#1b2431', '#e8ecf1'],
+// 浅色主题随 GitHub 风格配色收敛到 #e8ecf1（与第三套浅色主题同值）。
+assert.deepEqual(gridColors, ['#e8ecf1', '#1b2431', '#e8ecf1'],
   '三套主题的格线色都已淡化，顺序与 tokens.css 一致')
 
-const indicatorSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasZoomIndicator.tsx')
-assert.match(indicatorSrc, /ZOOM_INDICATOR_HOLD_MS = 900/, '停止缩放后 900ms 自动隐藏')
-assert.match(indicatorSrc, /formatZoomPercent\(zoomLevel\)/, '比例文本与语义属性共用同一份换算')
-assert.match(indicatorSrc, /data-tm-canvas-zoom-indicator-visible/, '可见性暴露为语义属性供回归直读')
-assert.ok(!indicatorSrc.includes('<Panel'), '瞬时比例不是 xyflow Panel，底部 Panel 保持下线')
 const controlsSrc = await readSrc('src/styles/controls.css')
 const contractSrc = await readSrc('src/shared/ui/controlStyles.ts')
-assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*opacity: 0/, '默认不可见')
-assert.match(controlsSrc, /\.tm-zoom-indicator\s*\{[^}]*pointer-events: none/, '绝不拦画布手势')
-assert.match(controlsSrc,
-  /\.tm-zoom-indicator\s*\{[^}]*left:\s*var\(--space-md\)/,
-  '左下角比例贴画布容器左缘（导航栏已在 App 层挤压容器，控件不再叠加边栏几何）')
-assert.doesNotMatch(controlsSrc,
-  /\.tm-zoom-indicator\s*\{[^}]*--tm-workspace-left-boundary/,
-  '左下角比例不受左侧面板宽度影响')
-assert.doesNotMatch(controlsSrc,
-  /\.tm-zoom-indicator\s*\{[^}]*--tm-rail-width/,
-  '导航栏已退出 #app-layout 几何，控件不得再读 --tm-rail-width')
-assert.match(contractSrc, /zoomIndicator: 'tm-zoom-indicator'/, '新增类已在控件契约登记')
+assert.doesNotMatch(controlsSrc, /\.tm-zoom-indicator/, '瞬时读数样式已随自由画布一起删除')
+assert.ok(!contractSrc.includes('zoomIndicator:'), '控件契约不再登记瞬时读数类')
 
 // P4 起节点外观只由模板管理，「当前画布节点」批量样式分区已整体下线。
 assert.match(settingsPanelSrc, /<CanvasNodeTemplateSettings \/>/, '画布设置页已挂节点样式模板分区')

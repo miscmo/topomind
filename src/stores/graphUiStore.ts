@@ -14,10 +14,6 @@ import {
 } from '../domain/style/nodeStyleTemplate.ts'
 import { normalizeEdgeRelationDefinitions, type EdgeRelationDefinition } from '../domain/graph/edgeRelations'
 import { normalizeRoomProfiles, type GraphProfileId } from '../domain/graph/graphProfiles'
-import {
-  normalizeRoomCanvasPanModes,
-  type CanvasPanMode,
-} from '../domain/graph/canvasPan.ts'
 import { normalizeRoomCanvasRulers } from '../domain/graph/canvasRuler.ts'
 import {
   normalizeRoomNewNodeSizes,
@@ -69,9 +65,7 @@ interface GraphUiStore {
   roomProfiles: Record<string, GraphProfileId>
   /** 房间缩放模式（roomPath → far/normal），由 _config.json hydrate，不进 localStorage */
   roomZoomModes: Record<string, ZoomMode>
-  /** 房间画布平移模式（roomPath → free/fixed），由 _config.json hydrate，缺省自由画布 */
-  roomCanvasPanModes: Record<string, CanvasPanMode>
-  /** 房间行列标头开关（roomPath → boolean），缺省开启，仅固定左上角模式生效 */
+  /** 房间行列标头开关（roomPath → boolean），缺省开启 */
   roomCanvasRulers: Record<string, boolean>
   /** 房间级「新建节点默认占格」（roomKey → 格数），缺省回落全局 defaultNodeSize */
   roomNewNodeSizes: Record<string, NewNodeCells>
@@ -100,7 +94,6 @@ interface GraphUiStore {
   setNodeConnectHandlesEnabled: (enabled: boolean) => void
   setRoomProfiles: (profiles: Record<string, GraphProfileId>) => void
   setRoomZoomModes: (modes: Record<string, ZoomMode>) => void
-  setRoomCanvasPanModes: (modes: Record<string, CanvasPanMode>) => void
   setRoomCanvasRulers: (rulers: Record<string, boolean>) => void
   setRoomNewNodeSizes: (sizes: Record<string, NewNodeCells>) => void
   setPasteImportNodeSize: (cells: NewNodeCells | null) => void
@@ -108,7 +101,7 @@ interface GraphUiStore {
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasPanModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
@@ -124,7 +117,6 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   nodeConnectHandlesEnabled: true,
   roomProfiles: {},
   roomZoomModes: {},
-  roomCanvasPanModes: {},
   roomCanvasRulers: {},
   roomNewNodeSizes: {},
   pasteImportNodeSize: null,
@@ -171,9 +163,6 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   setNodeConnectHandlesEnabled: (nodeConnectHandlesEnabled) => set({ nodeConnectHandlesEnabled }),
   setRoomProfiles: (roomProfiles) => set({ roomProfiles: normalizeRoomProfiles(roomProfiles) }),
   setRoomZoomModes: (roomZoomModes) => set({ roomZoomModes: normalizeRoomZoomModes(roomZoomModes) }),
-  setRoomCanvasPanModes: (roomCanvasPanModes) => set({
-    roomCanvasPanModes: normalizeRoomCanvasPanModes(roomCanvasPanModes),
-  }),
   setRoomCanvasRulers: (roomCanvasRulers) => set({
     roomCanvasRulers: normalizeRoomCanvasRulers(roomCanvasRulers),
   }),

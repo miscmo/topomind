@@ -11,7 +11,7 @@
  * 独立 CDP 端口 9254 / 独立工作区 / 独立 profile，所有对象写在独立前缀下并清理。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -229,7 +229,7 @@ async function main() {
       && !fs.readFileSync(DEVICE_FILE, 'utf8').includes(secretId))
 
     const ref = await page.evaluate(async (dir, card, b64) =>
-      window.electronAPI.invoke('fs:writeAttachmentBase64', dir, card, 'written.svg', 'image/svg+xml', b64),
+      window.electronAPI.invoke('db:writeAttachmentBase64', dir, card, 'written.svg', 'image/svg+xml', b64),
     WORKDIR, CARD_PATH, Buffer.from(SVG).toString('base64'))
     check('写入附件返回稳定引用', ref === '_attach/written.svg', String(ref))
     check('附件对象真的落在 COS', await storage.exists(WRITTEN_KEY), `${PREFIX}/${WRITTEN_KEY}`)

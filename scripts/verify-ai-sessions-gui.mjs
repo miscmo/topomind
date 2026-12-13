@@ -11,7 +11,7 @@
  * 用户消息仍然进入会话并被持久化，全程零外部网络请求。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

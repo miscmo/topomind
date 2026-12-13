@@ -278,7 +278,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
                 }
                 // 「查看已存在节点」会把镜头跳到同名节点，先记下当前视野好一键返回。
                 rememberViewportJump(reactFlow, nextTitle)
-                // 固定模式走合法 scroll → viewport 投影（无动画直达），自由模式回落 setCenter。
+                // 走合法 scroll → viewport 投影（无动画直达），外壳未挂载时回落 setCenter。
                 if (!applyFixedViewport({ world: center, zoom })) {
                   reactFlow.setCenter(center.x, center.y, { zoom, duration: 300 })
                 }

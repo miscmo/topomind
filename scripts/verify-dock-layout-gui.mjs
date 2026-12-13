@@ -9,7 +9,7 @@
  * 右栏折叠按钮位于全屏按钮上方且不破坏 pin 顺序、点击后右栏真的收起。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

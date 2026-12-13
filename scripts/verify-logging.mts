@@ -668,7 +668,7 @@ try {
   // 一次操作 = 1 个 trace，用户事件是根 span，内部事件是独立子 span。
   c10Captured.length = 0
   await obs.observeOperation('user.command', { target: { type: 'command', id: 'nav.openSettings' } }, async () => {
-    void obs.recordInternal({ action: 'ipc.invoke', source: 'preload', params: { channel: 'fs:listKBs' } })
+    void obs.recordInternal({ action: 'ipc.invoke', source: 'preload', params: { channel: 'db:listKBs' } })
     void obs.recordInternal({ action: 'plugin.state', source: 'plugin-lifecycle' })
   })
   expect('C10', c10Captured.length === 3, `一次操作应产生 1 user + 2 internal 共 3 条，实际 ${c10Captured.length}`)
@@ -718,7 +718,7 @@ const ipcRenderer = {
   invoke: (channel, ...args) => {
     if (channel === 'log:write') { __writes.push(args[0]); globalThis.__tmPreloadWrites = __writes; return Promise.resolve({ accepted: true }); }
     // 必须用真实在白名单中的通道，否则 preload 会提前拒绝、进不到审计逻辑。
-    if (channel === 'fs:readTopoDocument') return Promise.reject(new Error('c10 probe failure'));
+    if (channel === 'db:readTopoDocument') return Promise.reject(new Error('c10 probe failure'));
     return Promise.resolve('ok');
   },
   send: () => {}, on: () => {}, off: () => {},
@@ -739,16 +739,16 @@ globalThis.__tmPreloadWrites = __writes;
     }
     const writes = c10Any.__tmPreloadWrites as C10Entry[]
     api.setTraceContext('trace-c10')
-    await api.invoke('fs:listKBs')
+    await api.invoke('db:listKBs')
     expect('C10', writes.length === 0, '正常 IPC 调用在聚合窗口内不应逐条落盘')
     await api.invoke('log:getBuffer')
     expect('C10', writes.length === 0, 'log:* 通道未被排除，存在 invoke → 日志 → invoke 自放大')
-    await api.invoke('fs:readTopoDocument').catch(() => {})
+    await api.invoke('db:readTopoDocument').catch(() => {})
     expect('C10', writes.length === 1 && writes[0]?.action === 'ipc.invoke', '失败调用未即时记明细')
     expect('C10', writes[0]?.outcome === 'failure' && writes[0]?.traceId === 'trace-c10',
       '失败明细未带 outcome 或未透传渲染侧 traceId')
     clockOffset = 60_001
-    await api.invoke('fs:listKBs')
+    await api.invoke('db:listKBs')
     expect('C10', writes.length === 2 && writes[1]?.action === 'ipc.audit', '跨时间窗未写聚合汇总')
     expect('C10', Number(writes[1]?.params?.totalCalls) >= 1 && Array.isArray(writes[1]?.params?.channels),
       '聚合汇总缺少按通道分组统计')
@@ -1153,7 +1153,7 @@ try {
     c13Mirror.length = 0
     await c13Obs.recordUser('user.node_click', { target: { type: 'node', id: 'n1' } })
     await c13Backend.logAction('document.open', 'document', { docId: 'd1' })
-    await c13Obs.recordInternal({ action: 'ipc.invoke', source: 'preload', params: { channel: 'fs:readTopoDocument' } })
+    await c13Obs.recordInternal({ action: 'ipc.invoke', source: 'preload', params: { channel: 'db:readTopoDocument' } })
     expect('C13', c13Captured.length === 3, `真实链路应产生 3 条日志，实际 ${c13Captured.length}`)
     const c13Trace = c13Captured[0]?.traceId
     expect('C13', typeof c13Trace === 'string' && c13Captured.every((e) => e.traceId === c13Trace),

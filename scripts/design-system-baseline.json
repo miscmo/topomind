@@ -59,7 +59,6 @@
     "src/features/graph/GraphCanvas/components/CanvasDiagnostics.tsx",
     "src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx",
     "src/features/graph/GraphCanvas/components/CanvasZoomBridge.tsx",
-    "src/features/graph/GraphCanvas/components/CanvasZoomIndicator.tsx",
     "src/features/graph/GraphCanvas/components/CardSnappedConnectionLine.tsx",
     "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx",
     "src/features/graph/GraphCanvas/components/NodeSearchBox.tsx",

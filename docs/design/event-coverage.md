@@ -58,7 +58,7 @@
 | `plugin.log` | 插件日志 | periodic | per-event | 1 | 已接入 | 3 | 1 处：`src/plugins/bootstrap.ts` |
 | `ipc.invoke` | IPC 调用明细 | periodic | per-event | 1 | 已接入 | 3 | 1 处：`electron/preload.js` |
 | `ipc.audit` | IPC 调用汇总 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/preload.js` |
-| `store.call` | 存储层调用 | process | per-event | 1 | 保留未启用 | 0 | P2 决定不单独包装 `fs-backend._call`：它最终也走 `preload.invoke`，两处都包会把同一次 IPC 记两遍 |
+| `store.call` | 存储层调用 | process | per-event | 1 | 保留未启用 | 0 | P2 决定不单独包装 `db-backend._call`：它最终也走 `preload.invoke`，两处都包会把同一次 IPC 记两遍 |
 | `plugin.state` | 插件状态迁移 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/plugins/host/pluginLifecycle.ts` |
 | `plugin.activate` | 插件激活 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/plugins/host/pluginLifecycle.ts` |
 | `plugin.deactivate` | 插件停用 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/plugins/host/pluginLifecycle.ts` |

@@ -15,7 +15,7 @@
  * 这几步是静态门禁和 build 都覆盖不到的运行时路径（历史上 jotai 分包就是在这里白屏）。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

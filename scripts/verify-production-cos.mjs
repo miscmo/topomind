@@ -114,11 +114,11 @@ try {
     assetStorageKey(picked.cardPath, picked.ref) === `${picked.cardPath}/${picked.ref}`);
 
   const url = await page.evaluate(async (dir, card, ref) =>
-    window.electronAPI.invoke('fs:getAttachmentAbsoluteUrl', dir, card, ref),
+    window.electronAPI.invoke('db:getAttachmentAbsoluteUrl', dir, card, ref),
   WORKDIR, picked.cardPath, picked.ref);
   check('真实附件解析为稳定本地地址', /^local-file:\/\//.test(url || ''), String(url).slice(0, 140));
   const canonical = await page.evaluate(async (dir, card, ref) =>
-    window.electronAPI.invoke('fs:getAttachmentAbsoluteUrl', dir, card, ref, true),
+    window.electronAPI.invoke('db:getAttachmentAbsoluteUrl', dir, card, ref, true),
   WORKDIR, picked.cardPath, picked.ref);
   const canonicalText = String(canonical || '');
   check('规范 https 地址可展示且不含签名参数',
@@ -126,7 +126,7 @@ try {
     && !canonicalText.includes('?') && !canonicalText.includes('q-ak'),
     canonicalText.slice(0, 160));
   const dataUrl = await page.evaluate(async (dir, card, ref) =>
-    window.electronAPI.invoke('fs:readAttachmentDataUrl', dir, card, ref),
+    window.electronAPI.invoke('db:readAttachmentDataUrl', dir, card, ref),
   WORKDIR, picked.cardPath, picked.ref);
   const remote = Buffer.from(String(dataUrl).split(',')[1] || '', 'base64');
   const local = fs.readFileSync(picked.abs);

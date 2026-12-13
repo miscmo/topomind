@@ -9,7 +9,7 @@
  * 未选中节点与无关连线保留、目录进回收站、后台落盘与 reload 后仍在。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

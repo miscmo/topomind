@@ -40,6 +40,12 @@ type SettlementWindow = Window & {
 
 let settled = false
 let result: StartupLayoutSettlementResult | null = null
+/**
+ * 首屏空闲预热与用户立刻打开知识库可能撞在同一次结算里。没有 in-flight 复用时，
+ * 第二次调用会看到 settled=true 但 result 还是 null，于是又挂一份结算菜单，
+ * 冷态成本付两次且埋点重复。这里让并发调用共享同一个 Promise。
+ */
+let pending: Promise<StartupLayoutSettlementResult> | null = null
 
 /** 供门禁 / 诊断夹具读取：启动归位是否已执行、耗时多少。 */
 export function getStartupLayoutSettlement(): StartupLayoutSettlementResult | null {
@@ -63,11 +69,20 @@ async function timeoutGuard(): Promise<'timeout'> {
   return 'timeout'
 }
 
-export async function settleStartupLayout(
+/** 并发入口：结算只允许跑一次，进行中的调用直接复用同一份结果。 */
+export function settleStartupLayout(
   store: ContextMenuStoreApi,
 ): Promise<StartupLayoutSettlementResult> {
-  if (settled && result) return result
+  if (settled && result) return Promise.resolve(result)
+  if (pending) return pending
   settled = true
+  pending = runSettlement(store)
+  return pending
+}
+
+async function runSettlement(
+  store: ContextMenuStoreApi,
+): Promise<StartupLayoutSettlementResult> {
   const startedAt = performance.now()
   // 必须是真实的菜单组件：同构的假 DOM 走增量布局，预付不掉这笔成本。
   store.getState().open({

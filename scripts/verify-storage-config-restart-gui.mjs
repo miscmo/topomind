@@ -9,7 +9,7 @@
  *   node scripts/verify-storage-config-restart-gui.mjs
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -197,10 +197,10 @@ async function main() {
       'profileFiles=', fs.readdirSync(PROFILE).filter((name) => /credential|passphrase/i.test(name)))
 
     // 模拟正常使用中渲染层反复写自己的配置（合并写入 + 整文件写入双保险）。
-    await page.evaluate((dir) => window.electronAPI.invoke('fs:patchAppConfig', dir, {
+    await page.evaluate((dir) => window.electronAPI.invoke('db:patchAppConfig', dir, {
       nodeStyleTemplates: [{ id: 'preset-clean' }], kbOrder: ['测试顺序'],
     }), WORKDIR)
-    await page.evaluate((dir) => window.electronAPI.invoke('fs:writeAppConfig', dir, {
+    await page.evaluate((dir) => window.electronAPI.invoke('db:writeAppConfig', dir, {
       defaultNodeStyle: { borderWidth: 2 },
     }), WORKDIR)
     const afterWrites = config()

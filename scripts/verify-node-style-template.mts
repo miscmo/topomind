@@ -309,10 +309,10 @@ const checks: Array<[string, string]> = [
   ['../src/types/graph.ts', 'templateId?: string'],
   ['../src/domain/graph/model.ts', 'templateId?: string'],
   ['../src/domain/graph/normalizeGraphMeta.ts', 'rawNode.templateId'],
-  // file.ts 的 FSB ↔ GraphMeta 双向转换都是显式字段白名单，漏一处就「画面生效、刷新即丢」。
-  ['../src/core/storage/file.ts', 'templateId?: string'],
-  ['../src/core/storage/file.ts', 'child.templateId === \'string\''],
-  ['../src/core/storage/file.ts', 'templateId: node.templateId'],
+  // file.ts 的 DB ↔ GraphMeta 双向转换都是显式字段白名单，漏一处就「画面生效、刷新即丢」。
+  ['../src/core/storage/db.ts', 'templateId?: string'],
+  ['../src/core/storage/db.ts', 'child.templateId === \'string\''],
+  ['../src/core/storage/db.ts', 'templateId: node.templateId'],
   ['../src/domain/graph/graphMapper.ts', 'templateId: node.templateId'],
   ['../src/hooks/useGraph/graphBuilder.ts', 'templateId: node.data.templateId'],
   ['../src/hooks/useGraph/graphBuilder.ts', 'templateId: roomNode.templateId'],

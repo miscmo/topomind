@@ -6,19 +6,19 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 // IPC 通道白名单，只允许渲染进程调用这些通道
 const ALLOWED_CHANNELS = new Set([
-  // fs
-  'fs:listKBs', 'fs:listTrashKBs', 'fs:restoreTrashKB', 'fs:clearTrashKBs', 'fs:readCardChildren', 'fs:createKbsDir', 'fs:deleteKbsDir',
-  'fs:readGraphMeta', 'fs:readRoomNodeSummaries', 'fs:writeGraphMeta', 'fs:backupRoomGraph',
-  'fs:renameKB',
-  'fs:listAllTrashItems', 'fs:restoreGlobalTrashItem', 'fs:clearAllTrashItems',
-  'fs:listTopoDocuments', 'fs:createTopoDocument', 'fs:importLocalDocuments', 'fs:readLocalMarkdownFiles', 'fs:readImportedDocument', 'fs:readTopoDocument', 'fs:writeTopoDocument', 'fs:renameTopoDocument', 'fs:updateTopoDocumentMeta', 'fs:deleteTopoDocument', 'fs:listTrashTopoDocuments', 'fs:restoreTrashTopoDocument', 'fs:clearTrashTopoDocuments', 'fs:repairTopoDocuments', 'fs:exportTopoDocument', 'fs:openTopoDocumentFolder', 'fs:moveTopoDocument', 'fs:moveTopoDocumentToCard', 'fs:moveTopoNodesToRoom', 'fs:listDocumentCandidates', 'fs:resolveDocumentById', 'fs:updateNodeLinkedDocuments', 'fs:listDocumentBacklinks', 'fs:listDocumentRelations',
-  'fs:listRoomNodeTargets',
-  // CardSpec 容器媒体资源（主进程校验路径后返回 URL / 导入 _docs/assets/）
-  'fs:resolveCardAssetUrl', 'fs:importCardAsset', 'fs:importImageAsset',
-  'fs:listUnifiedTreeLevel', 'fs:searchUnifiedDocuments', 'fs:resolveUnifiedDocumentPath',
-  'fs:writeAttachmentBase64', 'fs:downloadAttachment', 'fs:readAttachmentDataUrl', 'fs:listAttachments', 'fs:importAttachment', 'fs:deleteAttachment', 'fs:listTrashAttachments', 'fs:restoreTrashAttachment', 'fs:clearTrashAttachments', 'fs:openAttachment', 'fs:showAttachmentInFolder', 'fs:getAttachmentAbsoluteUrl',
-  'fs:readAppConfig', 'fs:writeAppConfig', 'fs:patchAppConfig', 'fs:readLearningStatsData', 'fs:readAllLearningStatsData', 'fs:writeLearningStatsData', 'fs:readLearningStatsSummary',
-  'fs:isValidWorkDir', 'fs:selectDirectory', 'fs:createWorkDir', 'fs:importKB',
+  // db（SQLite 唯一真源能力；无 fs / 目录语义）
+  'db:listKBs', 'db:listTrashKBs', 'db:restoreTrashKB', 'db:clearTrashKBs', 'db:readCardChildren', 'db:createKbsDir', 'db:deleteKbsDir',
+  'db:readGraphMeta', 'db:readRoomNodeSummaries', 'db:writeGraphMeta', 'db:backupRoomGraph',
+  'db:renameKB',
+  'db:listAllTrashItems', 'db:restoreGlobalTrashItem', 'db:clearAllTrashItems',
+  'db:listTopoDocuments', 'db:createTopoDocument', 'db:importLocalDocuments', 'db:readLocalMarkdownFiles', 'db:readImportedDocument', 'db:readTopoDocument', 'db:writeTopoDocument', 'db:renameTopoDocument', 'db:updateTopoDocumentMeta', 'db:deleteTopoDocument', 'db:listTrashTopoDocuments', 'db:restoreTrashTopoDocument', 'db:clearTrashTopoDocuments', 'db:repairTopoDocuments', 'db:exportTopoDocument', 'db:openTopoDocumentFolder', 'db:moveTopoDocument', 'db:moveTopoDocumentToCard', 'db:moveTopoNodesToRoom', 'db:listDocumentCandidates', 'db:resolveDocumentById', 'db:updateNodeLinkedDocuments', 'db:listDocumentBacklinks', 'db:listDocumentRelations',
+  'db:listRoomNodeTargets',
+  // CardSpec 容器媒体资源（assetScope 校验后返回 COS 稳定地址 / 导入 assets 引用）
+  'db:resolveCardAssetUrl', 'db:importCardAsset', 'db:importImageAsset',
+  'db:listUnifiedTreeLevel', 'db:searchUnifiedDocuments', 'db:resolveUnifiedDocumentPath',
+  'db:writeAttachmentBase64', 'db:downloadAttachment', 'db:readAttachmentDataUrl', 'db:listAttachments', 'db:importAttachment', 'db:deleteAttachment', 'db:listTrashAttachments', 'db:restoreTrashAttachment', 'db:clearTrashAttachments', 'db:openAttachment', 'db:showAttachmentInFolder', 'db:getAttachmentAbsoluteUrl',
+  'db:readAppConfig', 'db:writeAppConfig', 'db:patchAppConfig', 'db:readLearningStatsData', 'db:readAllLearningStatsData', 'db:writeLearningStatsData', 'db:readLearningStatsSummary',
+  'db:isValidWorkDir', 'db:selectDirectory', 'db:createWorkDir', 'db:importKB',
   // app
   'app:openExternal',
   'app:navigateHome',
@@ -78,7 +78,7 @@ const ALLOWED_RECEIVE_CHANNELS = new Set([
 // ---------------------------------------------------------------------------
 // P2 IPC 单点审计（observability-v3-plan.md §4）
 //
-// 所有渲染侧 invoke 都经过这里，一次覆盖 82 个业务通道，不需要 fs-backend
+// 所有渲染侧 invoke 都经过这里，一次覆盖 82 个业务通道，不需要 db-backend
 // 或业务代码再埋点。三条硬约束：
 //  1. `log:*` 通道显式排除，否则 log:write -> IPC -> 审计 -> log:write 无限递归；
 //  2. 审计日志直接走 ipcRenderer，不经过暴露给渲染进程的 invoke 包装函数；

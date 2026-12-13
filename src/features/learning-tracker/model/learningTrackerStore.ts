@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { FSB } from '../../../core/fs-backend'
+import { DB } from '../../../core/db-backend'
 import { useWorkspaceStore } from '../../../stores/workspaceStore'
 import {
   deriveSummaryFromDailyRecords,
@@ -158,7 +158,7 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
       const dayRecords = new Map<string, DailyRecord>()
 
       for (const dateStr of affectedDates) {
-        let dayData = await FSB.readLearningStatsData(rootDir, dateStr) as DailyRecord
+        let dayData = await DB.readLearningStatsData(rootDir, dateStr) as DailyRecord
         if (!dayData || !dayData.date) {
           dayData = { date: dateStr, totalDuration: 0, sessions: [] }
         } else if (!Array.isArray(dayData.sessions)) {
@@ -187,14 +187,14 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
       }
 
       for (const [dateStr, dayData] of dayRecords.entries()) {
-        await FSB.writeLearningStatsData(rootDir, dateStr, dayData)
+        await DB.writeLearningStatsData(rootDir, dateStr, dayData)
       }
 
-      const allDailyRecords = await FSB.readAllLearningStatsData(rootDir) as Record<string, DailyRecord>
+      const allDailyRecords = await DB.readAllLearningStatsData(rootDir) as Record<string, DailyRecord>
       const derivedSummary = deriveSummaryFromDailyRecords(allDailyRecords)
       nextMeta.summary = derivedSummary
 
-      await FSB.writeLearningStatsData(rootDir, null, nextMeta)
+      await DB.writeLearningStatsData(rootDir, null, nextMeta)
 
       set(current => {
         if (stateSnapshot && current.currentDateStr !== stateSnapshot.currentDateStr) {
@@ -246,20 +246,20 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
       if (!rootDir) return
 
       try {
-        const rawMeta = normalizeMeta(await FSB.readLearningStatsData(rootDir) as LearningStatsMeta)
-        const allDailyRecords = await FSB.readAllLearningStatsData(rootDir) as Record<string, DailyRecord>
+        const rawMeta = normalizeMeta(await DB.readLearningStatsData(rootDir) as LearningStatsMeta)
+        const allDailyRecords = await DB.readAllLearningStatsData(rootDir) as Record<string, DailyRecord>
         const meta = {
           ...rawMeta,
           summary: deriveSummaryFromDailyRecords(allDailyRecords)
         }
 
         const todayStr = getTodayDateStr()
-        let todayData = await FSB.readLearningStatsData(rootDir, todayStr) as DailyRecord
+        let todayData = await DB.readLearningStatsData(rootDir, todayStr) as DailyRecord
         if (!todayData || !todayData.date) {
           todayData = { date: todayStr, totalDuration: 0, sessions: [] }
         }
 
-        await FSB.writeLearningStatsData(rootDir, null, meta)
+        await DB.writeLearningStatsData(rootDir, null, meta)
 
         set({
           isActive: false,

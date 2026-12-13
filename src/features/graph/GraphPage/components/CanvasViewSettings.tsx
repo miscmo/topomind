@@ -4,7 +4,9 @@
  * 【2026-12-06】远景缩放模式整体下线：LOD 按镜头收起节点、永久显示层数、置顶、
  * 紧凑行程、缩小只读、缩放模式两态开关全部随该模式一起移除。这些配置项曾经
  * 只在该模式下生效，留着就是「能操作却没反应」的死控件。
- * 这里只保留仍然生效的配置：房间图型（房间级视图意图，写 _config.json）。
+ * 【2026-12-12】自由画布模式整体下线：画布恒为「固定左上角」，按房间记忆的
+ * 平移模式两态开关与对应的工作区配置字段同步移除。
+ * 这里只保留仍然生效的配置：行列标头、房间图型（房间级视图意图，写 _config.json）。
  *
  * 【稳定性】data-tm-canvas-view-settings 与图型相关选择器沿用旧名，作为稳定语义宿主。
  */
@@ -17,13 +19,6 @@ import {
   normalizeGraphProfileId,
   type GraphProfileId,
 } from '@/domain/graph/graphProfiles'
-import {
-  CANVAS_PAN_MODE_HINTS,
-  CANVAS_PAN_MODE_LABELS,
-  normalizeCanvasPanMode,
-  resolveCanvasPanMode,
-  type CanvasPanMode,
-} from '@/domain/graph/canvasPan'
 import { resolveCanvasRulerVisible } from '@/domain/graph/canvasRuler'
 
 const ROW = 'flex items-center gap-2'
@@ -38,12 +33,9 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
   const storage = useStorage()
   const profileId = useGraphUiStore((s) => normalizeGraphProfileId(s.roomProfiles[roomKey]))
   const setRoomProfiles = useGraphUiStore((s) => s.setRoomProfiles)
-  const panMode = useGraphUiStore((s) => resolveCanvasPanMode(s.roomCanvasPanModes, roomKey))
-  const setRoomCanvasPanModes = useGraphUiStore((s) => s.setRoomCanvasPanModes)
   const rulerVisible = useGraphUiStore((s) => resolveCanvasRulerVisible(s.roomCanvasRulers, roomKey))
   const setRoomCanvasRulers = useGraphUiStore((s) => s.setRoomCanvasRulers)
   const [profileSaveError, setProfileSaveError] = useState('')
-  const [panModeError, setPanModeError] = useState('')
   const [rulerError, setRulerError] = useState('')
 
   const handleProfileChange = useCallback((next: GraphProfileId) => {
@@ -57,24 +49,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
     })
   }, [roomKey, setRoomProfiles, storage])
 
-  // 画布平移模式按房间记忆：写工作区 _config.json 的 roomCanvasPanModes（与图型同源），
-  // 旧房间无配置即为自由画布。写盘失败回滚运行时，避免「切了但刷新又变回去」。
-  const handlePanModeChange = useCallback((next: CanvasPanMode) => {
-    const normalized = normalizeCanvasPanMode(next)
-    const previous = resolveCanvasPanMode(useGraphUiStore.getState().roomCanvasPanModes, roomKey)
-    if (normalized === previous) return
-    const map = { ...useGraphUiStore.getState().roomCanvasPanModes, [roomKey]: normalized }
-    setRoomCanvasPanModes(map)
-    setPanModeError('')
-    void storage.writeConfig({ roomCanvasPanModes: map }).catch((error) => {
-      const rollback = { ...useGraphUiStore.getState().roomCanvasPanModes, [roomKey]: previous }
-      setRoomCanvasPanModes(rollback)
-      setPanModeError(error instanceof Error ? error.message : String(error))
-    })
-  }, [roomKey, setRoomCanvasPanModes, storage])
-
-  // 行列标头按房间记忆：只在固定左上角模式下渲染，避免留下「能操作却没反应」的
-  // 死控件。缺省开启（旧房间无配置），写盘失败同样回滚运行时。
+  // 行列标头按房间记忆：缺省开启（旧房间无配置），写盘失败回滚运行时。
   const handleRulerChange = useCallback((next: boolean) => {
     const previous = resolveCanvasRulerVisible(useGraphUiStore.getState().roomCanvasRulers, roomKey)
     if (next === previous) return
@@ -93,77 +68,40 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
       id="view"
       data-tm-canvas-view-settings=""
       data-tm-graph-profile-error={profileSaveError || ''}
-      data-tm-canvas-pan-mode={panMode}
-      data-tm-canvas-ruler-visible={panMode === 'fixed' && rulerVisible ? 'true' : 'false'}
+      // 稳定语义宿主：画布恒为固定左上角，不再有可切换的模式。
+      data-tm-canvas-pan-mode="fixed"
+      data-tm-canvas-ruler-visible={rulerVisible ? 'true' : 'false'}
       className="flex flex-col gap-2"
     >
-      {/* 【固定左上角 2026-12-08】房间级开关：自由画布（拖拽 + 滚轮缩放） /
-          固定左上角（原生滚动条 + 滚轮滚动 + 左下角控件缩放）。 */}
       <div
-        data-tm-canvas-pan-mode-setting=""
+        data-tm-canvas-ruler-setting=""
         className="flex flex-col gap-1.5"
       >
         <div className={ROW}>
-          <span className={ROW_LABEL}>画布平移</span>
+          <span className={ROW_LABEL}>行列标头</span>
           <div className="flex min-w-0 flex-1 gap-1">
             <button
               type="button"
-              data-tm-canvas-pan-mode-free=""
-              aria-pressed={panMode === 'free'}
-              onClick={() => handlePanModeChange('free')}
-              className={panMode === 'free' ? 'tm-btn tm-btn--active' : 'tm-btn'}
-            >自由画布</button>
+              data-tm-canvas-ruler-on=""
+              aria-pressed={rulerVisible}
+              onClick={() => handleRulerChange(true)}
+              className={rulerVisible ? 'tm-btn tm-btn--active' : 'tm-btn'}
+            >显示</button>
             <button
               type="button"
-              data-tm-canvas-pan-mode-fixed=""
-              aria-pressed={panMode === 'fixed'}
-              onClick={() => handlePanModeChange('fixed')}
-              className={panMode === 'fixed' ? 'tm-btn tm-btn--active' : 'tm-btn'}
-            >固定左上角</button>
+              data-tm-canvas-ruler-off=""
+              aria-pressed={!rulerVisible}
+              onClick={() => handleRulerChange(false)}
+              className={!rulerVisible ? 'tm-btn tm-btn--active' : 'tm-btn'}
+            >隐藏</button>
           </div>
         </div>
-        <div data-tm-canvas-pan-mode-hint="" className="tm-hint leading-relaxed">
-          {CANVAS_PAN_MODE_LABELS[panMode]} · {CANVAS_PAN_MODE_HINTS[panMode]}
-        </div>
+        {rulerError && (
+          <div data-tm-canvas-ruler-error="" className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
+            行列标头设置保存失败：{rulerError}
+          </div>
+        )}
       </div>
-
-      {panModeError && (
-        <div data-tm-canvas-pan-mode-error="" className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
-          画布平移设置保存失败：{panModeError}
-        </div>
-      )}
-
-      {panMode === 'fixed' && (
-        <div
-          data-tm-canvas-ruler-setting=""
-          className="flex flex-col gap-1.5"
-        >
-          <div className={ROW}>
-            <span className={ROW_LABEL}>行列标头</span>
-            <div className="flex min-w-0 flex-1 gap-1">
-              <button
-                type="button"
-                data-tm-canvas-ruler-on=""
-                aria-pressed={rulerVisible}
-                onClick={() => handleRulerChange(true)}
-                className={rulerVisible ? 'tm-btn tm-btn--active' : 'tm-btn'}
-              >显示</button>
-              <button
-                type="button"
-                data-tm-canvas-ruler-off=""
-                aria-pressed={!rulerVisible}
-                onClick={() => handleRulerChange(false)}
-                className={!rulerVisible ? 'tm-btn tm-btn--active' : 'tm-btn'}
-              >隐藏</button>
-            </div>
-          </div>
-          {rulerError && (
-            <div data-tm-canvas-ruler-error="" className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
-              行列标头设置保存失败：{rulerError}
-            </div>
-          )}
-        </div>
-      )}
 
       <div className={ROW}>
         <span className={ROW_LABEL}>房间图型</span>

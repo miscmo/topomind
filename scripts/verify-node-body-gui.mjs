@@ -21,7 +21,7 @@
  *       「鼠标落在左栏上」误判成「节点拖不动」。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'

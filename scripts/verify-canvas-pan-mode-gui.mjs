@@ -1,5 +1,5 @@
 /**
- * 「自由画布 / 固定左上角」真机冒烟（GUI）。
+ * 「固定左上角」单模式真机冒烟（GUI，2026-12-12 自由画布已下线）。
  *
  * 用法：node scripts/verify-canvas-pan-mode-gui.mjs
  * 独立 CDP 端口 9262 + 独立临时工作区 + 独立 Electron profile，绝不复用 9222。
@@ -9,7 +9,7 @@
  * 归位后滚动 0 位恒等于世界原点 (0,0)，viewport.x/y 必须为 0。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
@@ -206,14 +206,7 @@ async function openCanvasSettings(page) {
       document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
     }
   })
-  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-pan-mode-fixed]'), 8000)
-}
-
-async function clickMode(page, which) {
-  await page.evaluate((mode) => {
-    document.querySelector(`[data-tm-canvas-pan-mode-${mode}]`)?.click()
-  }, which)
-  await sleep(700)
+  return waitFor(page, () => !!document.querySelector('[data-tm-canvas-ruler-on]'), 8000)
 }
 
 async function readCanvasState(page) {
@@ -338,22 +331,17 @@ async function main() {
       && Math.min(...positions.map((p) => p.x)) === 0
       && Math.min(...positions.map((p) => p.y)) === 0,
       JSON.stringify(positions))
-    check('迁移同步补偿 _graph.json 的 viewport.pan（自由画布画面不跳）',
+    check('迁移同步补偿 _graph.json 的 viewport.pan（画面不跳）',
       Number(migratedGraph.pan?.x) < 0 && Number(migratedGraph.pan?.y) < 0,
       JSON.stringify(migratedGraph.pan))
 
-    const free = await readCanvasState(page)
-    check('缺省是自由画布：无滚动外壳、无常驻控件、无标头、保留瞬时读数',
-      free.panMode === 'free' && !free.hasHost && !free.hasZoomControl && !free.rulers
-      && free.rulerEnabled === 'false' && free.hasZoomIndicator,
-      JSON.stringify({ panMode: free.panMode, hasHost: free.hasHost, rulers: !!free.rulers }))
-
-    // ---- 切到固定左上角 ----
-    await clickMode(page, 'fixed')
+    // ---- 【2026-12-12】自由画布下线：首载即为固定左上角，无模式开关可切 ----
     const fixed = await readCanvasState(page)
-    check('切到固定左上角：语义属性 + 原生滚动外壳 + 常驻缩放控件',
-      fixed.panMode === 'fixed' && fixed.hasHost && fixed.hasZoomControl && !fixed.hasZoomIndicator,
-      JSON.stringify({ panMode: fixed.panMode, hasHost: fixed.hasHost, hasZoomControl: fixed.hasZoomControl }))
+    check('缺省即固定左上角：语义属性 + 原生滚动外壳 + 常驻缩放控件 + 标头，无瞬时读数',
+      fixed.panMode === 'fixed' && fixed.hasHost && fixed.hasZoomControl && !fixed.hasZoomIndicator
+      && !!fixed.rulers && fixed.rulerEnabled === 'true',
+      JSON.stringify({ panMode: fixed.panMode, hasHost: fixed.hasHost,
+        hasZoomControl: fixed.hasZoomControl, rulers: !!fixed.rulers }))
     check('滚动宿主仍是原生滚动（overflow: scroll），内容远大于视口',
       !!fixed.host && fixed.host.overflowX === 'scroll' && fixed.host.overflowY === 'scroll'
       && fixed.host.scrollWidth > fixed.host.clientWidth + 500
@@ -373,7 +361,7 @@ async function main() {
 
     // ---- 【2026-12-10 浮层契约】左右栏只是盖在画布上方的浮窗：开合不得改变画布层几何 ----
     // 旧实现把滚动外壳写成 left = 左边界 B、right = 右栏宽度，面板一开合画布就被夹窄；
-    // 自由画布同理不允许画布层 UI 因面板位移。这里逐像素比对画布层五个关键矩形。
+    // 面板开合都不允许画布层 UI 位移。这里逐像素比对画布层五个关键矩形。
     const readCanvasLayer = () => page.evaluate(() => {
       const rect = (el) => {
         if (!el) return null
@@ -438,9 +426,8 @@ async function main() {
       JSON.stringify({ scroll: [fixed.host?.scrollLeft, fixed.host?.scrollTop],
         zoom: fixed.zoomPercent, viewport: fixed.viewport }))
     const cfgFixed = readConfig()
-    check('房间模式真写进 _config.json（不是只改运行时）',
-      !!cfgFixed.roomCanvasPanModes && Object.values(cfgFixed.roomCanvasPanModes).includes('fixed'),
-      JSON.stringify(cfgFixed.roomCanvasPanModes))
+    check('_config.json 不再有按房间记忆的平移模式字段',
+      !('roomCanvasPanModes' in cfgFixed), JSON.stringify(cfgFixed.roomCanvasPanModes))
 
     // ---- Excel 风格冻结行列标头（缺省开启）----
     check('固定模式出现冻结列标 / 行号 / 角块，第一格是 A 与 1',
@@ -507,22 +494,96 @@ async function main() {
         rowHead: afterWheel.rulers?.rowLabels.slice(0, 3),
         columnHead: afterWheel.rulers?.columnLabels.slice(0, 3) }))
 
-    // ---- 画布不能手动拖拽平移 ----
+    // ---- 左键拖拽空白 = 平移画布；镜头仍只由 scroll 驱动、范围被合法域钳死 ----
+    const blankHit = await page.evaluate(() => {
+      const el = document.elementFromPoint(900, 620)
+      return {
+        cls: typeof el?.className === 'string' ? el.className : '',
+        blank: !!el?.closest('.react-flow__pane')
+          && !el?.closest('.react-flow__node, .react-flow__edge, .react-flow__panel, [data-tm-group-frames]'),
+      }
+    })
+    check('拖拽起点是画布空白', blankHit.blank, JSON.stringify(blankHit))
+    // 等滚轮的原生平滑滚动彻底收敛再起手：拖拽手势按下瞬间读的 scroll 必须与
+    // 夹具的 beforeDrag 读数同源，否则「起点绝对位置重算」会把惯性位移一起算进去。
+    await sleep(400)
     const beforeDrag = await readCanvasState(page)
     await page.mouse.move(900, 620)
     await page.mouse.down()
     await page.mouse.move(1180, 760, { steps: 12 })
+    const draggingFlag = await page.evaluate(() => document.querySelector('[data-tm-canvas-scroll-host]')
+      ?.getAttribute('data-tm-canvas-pan-dragging') ?? null)
     await page.mouse.up()
     await sleep(500)
     const afterDrag = await readCanvasState(page)
-    check('左键拖拽不再平移画布（滚动位置与 viewport 都不变）',
-      afterDrag.host.scrollLeft === beforeDrag.host.scrollLeft
-      && afterDrag.host.scrollTop === beforeDrag.host.scrollTop
-      && !!beforeDrag.viewport && !!afterDrag.viewport
-      && Math.abs(afterDrag.viewport.x - beforeDrag.viewport.x) < 1
-      && Math.abs(afterDrag.viewport.y - beforeDrag.viewport.y) < 1,
-      JSON.stringify({ before: [beforeDrag.host?.scrollLeft, beforeDrag.host?.scrollTop, beforeDrag.viewport],
+    const dyScroll = beforeDrag.host.scrollTop - afterDrag.host.scrollTop
+    check('拖拽期间有 grabbing 光标语义标记', draggingFlag === 'true', String(draggingFlag))
+    check('左键拖拽空白平移画布：scrollTop 变化且 viewport 严格同步',
+      dyScroll > 50 && !!beforeDrag.viewport && !!afterDrag.viewport
+      && Math.abs((afterDrag.viewport.y - beforeDrag.viewport.y) - dyScroll) < 3
+      && Math.abs(afterDrag.viewport.zoom - beforeDrag.viewport.zoom) < 0.001
+      && afterDrag.zoomPercent === beforeDrag.zoomPercent,
+      JSON.stringify({ dyScroll, before: [beforeDrag.host?.scrollLeft, beforeDrag.host?.scrollTop, beforeDrag.viewport],
         after: [afterDrag.host?.scrollLeft, afterDrag.host?.scrollTop, afterDrag.viewport] }))
+    check('左/上方向越界钳在滚动 0 位：scrollLeft 不为负、viewport.x 不为正',
+      afterDrag.host.scrollLeft === 0 && !!afterDrag.viewport && afterDrag.viewport.x <= 1,
+      JSON.stringify({ scrollLeft: afterDrag.host.scrollLeft, viewport: afterDrag.viewport }))
+
+    // 反向大幅拖拽：不能越过右下滚动上界，也不能把越界量累积进下次手势。
+    await page.mouse.move(900, 620)
+    await page.mouse.down()
+    await page.mouse.move(100, 100, { steps: 18 })
+    await page.mouse.up()
+    await sleep(500)
+    const afterBigDrag = await readCanvasState(page)
+    const bigMaxLeft = Math.max(0, afterBigDrag.host.scrollWidth - afterBigDrag.host.clientWidth)
+    const bigMaxTop = Math.max(0, afterBigDrag.host.scrollHeight - afterBigDrag.host.clientHeight)
+    check('大幅反向拖拽钳在滚动上界：scroll 与 viewport 仍严格互逆',
+      afterBigDrag.host.scrollLeft >= 0 && afterBigDrag.host.scrollTop >= 0
+      && afterBigDrag.host.scrollLeft <= bigMaxLeft + 1
+      && afterBigDrag.host.scrollTop <= bigMaxTop + 1
+      && !!afterBigDrag.viewport
+      && Math.abs(afterBigDrag.host.scrollLeft + afterBigDrag.viewport.x) < 2
+      && Math.abs(afterBigDrag.host.scrollTop + afterBigDrag.viewport.y) < 2,
+      JSON.stringify({ scroll: [afterBigDrag.host.scrollLeft, afterBigDrag.host.scrollTop],
+        max: [bigMaxLeft, bigMaxTop], viewport: afterBigDrag.viewport }))
+
+    // 连续两次拖过右下上界：越界量既不写进 viewport，也不能累积进下一次手势。
+    for (let i = 0; i < 2; i += 1) {
+      await page.mouse.move(900, 620)
+      await page.mouse.down()
+      await page.mouse.move(0, 0, { steps: 16 })
+      await page.mouse.up()
+    }
+    await sleep(500)
+    const atMax = await readCanvasState(page)
+    const atMaxLeft = Math.max(0, atMax.host.scrollWidth - atMax.host.clientWidth)
+    const atMaxTop = Math.max(0, atMax.host.scrollHeight - atMax.host.clientHeight)
+    check('连续拖过右下上界仍被钳住：viewport 不越界、scroll 与 viewport 互逆',
+      Math.abs(atMax.host.scrollLeft - atMaxLeft) <= 1
+      && Math.abs(atMax.host.scrollTop - atMaxTop) <= 1
+      && !!atMax.viewport
+      && Math.abs(atMax.host.scrollLeft + atMax.viewport.x) < 2
+      && Math.abs(atMax.host.scrollTop + atMax.viewport.y) < 2,
+      JSON.stringify({ scroll: [atMax.host.scrollLeft, atMax.host.scrollTop],
+        max: [atMaxLeft, atMaxTop], viewport: atMax.viewport }))
+
+    // 从上界反向拖 100/60px 必须立刻跟手：证明越界量没有在手势里累积。
+    await page.mouse.move(900, 620)
+    await page.mouse.down()
+    await page.mouse.move(1000, 680, { steps: 6 })
+    await page.mouse.up()
+    await sleep(400)
+    const backFromMax = await readCanvasState(page)
+    const backLeft = atMax.host.scrollLeft - backFromMax.host.scrollLeft
+    const backTop = atMax.host.scrollTop - backFromMax.host.scrollTop
+    check('上界反向拖立刻跟手：位移不被此前的越界量吃掉',
+      Math.abs(backLeft - 100) < 3 && Math.abs(backTop - 60) < 3
+      && !!backFromMax.viewport
+      && Math.abs((backFromMax.viewport.x - atMax.viewport.x) - backLeft) < 2,
+      JSON.stringify({ delta: [backLeft, backTop],
+        scroll: [backFromMax.host.scrollLeft, backFromMax.host.scrollTop],
+        viewport: backFromMax.viewport }))
 
     // ---- 第四轮：拖节点到左上边缘不得产生「滚动条到不了的幽灵负区域」 ----
     // 旧实现里 autoPanOnNodeDrag 默认 true：鼠标进入容器边缘 40px 带后每帧 panBy
@@ -895,41 +956,20 @@ async function main() {
       ctrlZoom.zoomPercent !== '100%' && ctrlZoom.controlPercent !== '100',
       JSON.stringify({ percent: ctrlZoom.zoomPercent, control: ctrlZoom.controlPercent }))
 
-    // ---- 切回自由画布：DOM 复原 + 视口恢复 ----
-    await clickMode(page, 'free')
-    const back = await readCanvasState(page)
-    check('切回自由画布：滚动外壳 / 常驻控件消失，瞬时读数回来',
-      back.panMode === 'free' && !back.hasHost && !back.hasZoomControl && back.hasZoomIndicator,
-      JSON.stringify({ panMode: back.panMode, hasHost: back.hasHost, hasZoomControl: back.hasZoomControl }))
-    const freeGraph = readGraph()
-    const freePan = freeGraph.pan || { x: 0, y: 0 }
-    const freeZoom = Number(freeGraph.zoom)
-    // 【2026-12-09 比例按房间持久化】旧断言硬编码 zoom===1，那是因为 fixed 模式
-    // 的比例从不写回/落盘；现在 Ctrl+滚轮设的倍率会存下来，切模式应原样保留。
-    // 契约核心仍是 x/y：固定模式由滚动条派生的位置绝不能覆盖自由画布那份视口。
-    check('切回自由画布恢复落盘的自由视口（x/y 不被固定模式覆盖，比例沿用落盘 zoom）',
-      !!back.viewport
-      && Math.abs(back.viewport.x - Number(freePan.x)) < 2
-      && Math.abs(back.viewport.y - Number(freePan.y)) < 2
-      && Math.abs(back.viewport.zoom - freeZoom) < 0.02,
-      JSON.stringify({ viewport: back.viewport, pan: freePan, zoom: freeZoom }))
-    check('固定模式调过的比例切回自由画布不回弹到 100%',
-      Math.abs(freeZoom - 1) > 0.02 && Math.abs(back.viewport.zoom - freeZoom) < 0.02,
-      JSON.stringify({ zoom: freeZoom, viewport: back.viewport }))
-    const cfgFree = readConfig()
-    check('切回自由画布也真写盘',
-      !!cfgFree.roomCanvasPanModes && !Object.values(cfgFree.roomCanvasPanModes).includes('fixed'),
-      JSON.stringify(cfgFree.roomCanvasPanModes))
-
     // ---- 重载后配置链路（normalizeConfig / writeConfig / hydrate）仍然成立 ----
     const reentered = await enterWorkspace(page)
-    const reloadedFree = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
-      ?.getAttribute('data-tm-canvas-pan-mode') === 'free', 8000)
+    const reloadedFixed = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
+      ?.getAttribute('data-tm-canvas-pan-mode') === 'fixed', 8000)
     const reloadedState = await readCanvasState(page)
-    check('重载后仍处于自由画布（配置白名单没有写完即丢）',
-      reentered && reloadedFree,
-      JSON.stringify({ reentered, reloadedFree, panMode: reloadedState.panMode,
-        hasCanvas: !!reloadedState.panMode, cfg: readConfig().roomCanvasPanModes }))
+    check('重载后仍是固定左上角（无模式开关、配置里也无模式字段）',
+      reentered && reloadedFixed
+      && !('roomCanvasPanModes' in readConfig()),
+      JSON.stringify({ reentered, reloadedFixed, panMode: reloadedState.panMode }))
+    check('重载后滚动外壳 / 常驻控件 / 标头都在，瞬时读数不再出现',
+      reloadedState.hasHost && reloadedState.hasZoomControl
+      && !!reloadedState.rulers && !reloadedState.hasZoomIndicator,
+      JSON.stringify({ hasHost: reloadedState.hasHost, hasZoomControl: reloadedState.hasZoomControl,
+        rulers: !!reloadedState.rulers, hasZoomIndicator: reloadedState.hasZoomIndicator }))
     check('迁移幂等：房间已归位后重载不再产生第二份备份',
       findOriginBackups().length === 1,
       JSON.stringify({ backups: findOriginBackups().length }))
@@ -940,7 +980,6 @@ async function main() {
 
     // ---- 固定模式进入子房间：面包屑贴在列标条上，半透明 + hover 往返（2026-12-11）----
     check('末段再次打开左栏「画布设置」页', await openCanvasSettings(page))
-    await clickMode(page, 'fixed')
     const crumbFixed = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
       ?.getAttribute('data-tm-canvas-pan-mode') === 'fixed'
       && !!document.querySelector('[data-tm-canvas-ruler-column]'), 8000)
@@ -966,18 +1005,15 @@ async function main() {
     const childReady = await waitFor(page, () =>
       !!document.querySelector('.react-flow__node[data-id="pan-child-a"]')
       && !!document.querySelector('[data-tm-room-breadcrumb]'), 10000)
-    check('固定模式下右键进入子房间后出现房间面包屑',
+    check('右键进入子房间后出现房间面包屑',
       menuOpenedCrumb && enteredFromMenu && childReady,
       JSON.stringify({ menuOpenedCrumb, enteredFromMenu, childReady }))
-    // 平移模式是按房间记忆的：新子房间缺省是自由画布，要在这个房间里也切到固定左上角，
-    // 才是「固定模式 + 子房间面包屑」的目标场景。
     check('子房间内打开左栏「画布设置」页', await openCanvasSettings(page))
-    await clickMode(page, 'fixed')
     const childFixed = await waitFor(page, () => document.querySelector('[data-tm-canvas-zoom-percent]')
       ?.getAttribute('data-tm-canvas-pan-mode') === 'fixed'
       && !!document.querySelector('[data-tm-canvas-ruler-column]')
       && !!document.querySelector('[data-tm-canvas-ruler-crumb-slot]'), 8000)
-    check('子房间切到固定左上角：列标条与面包屑槽位同时出现', childFixed)
+    check('子房间同样是固定左上角：列标条与面包屑槽位同时出现', childFixed)
 
     const readCrumb = () => page.evaluate(() => {
       const el = document.querySelector('[data-tm-room-breadcrumb]')

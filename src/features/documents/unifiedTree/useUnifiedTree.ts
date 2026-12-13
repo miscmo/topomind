@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { UnifiedTreeNode } from '../../../core/fs-backend'
+import type { UnifiedTreeNode } from '../../../core/db-backend'
 import type { UnifiedTreeDataSource, UnifiedTreeRow } from './types'
 
 /** 与主进程 UNIFIED_TREE_ROOT_KEY 一致；渲染层除此之外不解析任何 key。 */

@@ -22,8 +22,8 @@
     --muted: var(--color-bg-muted);
     --muted-foreground: var(--color-text-muted);
 
-    --accent: var(--color-accent);
-    --accent-foreground: var(--color-text-inverse);
+    --accent: var(--color-hover-bg);
+    --accent-foreground: var(--color-text-primary);
 
     --destructive: var(--color-danger);
     --destructive-foreground: var(--color-text-inverse);
@@ -54,8 +54,8 @@
     --muted: var(--color-bg-muted);
     --muted-foreground: var(--color-text-muted);
 
-    --accent: var(--color-accent);
-    --accent-foreground: var(--color-text-inverse);
+    --accent: var(--color-hover-bg);
+    --accent-foreground: var(--color-text-primary);
 
     --destructive: var(--color-danger);
     --destructive-foreground: var(--color-text-inverse);
@@ -93,6 +93,9 @@ body{display:flex;flex-direction:column}
 #root{width:100%;height:100%;display:flex;flex-direction:column;overflow:clip}
 .react-flow__pane{cursor:default!important}
 .react-flow__pane.dragging{cursor:grabbing!important}
+/* 【固定模式空白拖拽 2026-12-12】手势只写 scrollLeft/Top，不经过 d3-zoom，
+   所以 pane 不会自己挂 dragging 类；用滚动宿主上的语义属性补同一套光标反馈。 */
+.tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__pane{cursor:grabbing!important}
 /* 【组选择层级 2026-12-11】按住 Space 进入组感知态：整块组矩形都是可选 / 可拖的二维面，
    故把 pane 与节点光标统一为 grab，明确「此刻按下作用于组而不是节点」。
    标记只在层级切换时写一次，pointermove 不做任何命中计算，零常驻视觉占用。 */
@@ -216,7 +219,7 @@ select:focus-visible {
    它们的展开、收缩、拖宽绝不能改变画布层任何元素的坐标或尺寸 —— 画布容器宽度、
    React Flow viewport、全部 Panel（top-left / top-center / bottom-center）定位恒定。
    2026-11-13 那条「左栏展开时把 top-left Panel 往右挤」的 margin-left 规则已删除：
-   面板展开时该 Panel 原地不动，被浮层盖住即可（与自由画布 / 固定左上角两种模式一致）。
+   面板展开时该 Panel 原地不动，被浮层盖住即可。
    #app-layout 仍不得变成 flex 两栏。
 
    【2026-12-10 导航栏是例外】最左侧的全局导航栏**不是浮层**：它展开时挤压内容区

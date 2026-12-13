@@ -2,19 +2,20 @@
  * Electron 主进程入口
  *
  * 职责：
- * 1. 注册所有 IPC 通道（文件系统、日志、应用）
+ * 1. 注册所有 IPC 通道（db:* SQLite 能力、AI/pi、日志、应用）
  * 2. 管理窗口生命周期（主窗口、日志监控窗口）
  * 3. 构建应用菜单
  *
  * 所有业务逻辑委托给独立模块：
- *   - file-service.js   — 文件系统操作
+ *   - db-service.js      — SQLite 唯一真源能力门面
  *   - log-service.js     — 日志服务
  */
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen, protocol, net, crashReporter, safeStorage } from 'electron';
 import nodePath from 'path';
 import nodeFs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { fileService, _fs_requireValidWorkDir } from './file-service.js';
+import { dbService, requireValidWorkDir, openDatabase, closeAllDatabases, getActiveDatabase } from './db-service.js';
+import { createAiIndexVirtualFs } from './db/ai-index-view.js';
 import { configureStorageCredentials, getStorageFacade } from './services/storage/storage-runtime.js';
 import { createStorageCredentialStore } from './services/storage/storage-credential-store.js';
 import { REQUIRED_STORAGE_DRIVER, resolveStorageConfig } from './services/storage/storage-config.js';
@@ -202,10 +203,10 @@ function normalizedPathForCompare(absPath) {
 }
 
 function requireActiveWorkDir(rootDir) {
-  var requested = _fs_requireValidWorkDir(rootDir);
+  var requested = requireValidWorkDir(rootDir);
   var active = LogService.getCurrentWorkDir();
   if (!active) throw new Error('尚未进入工作目录');
-  var activeRoot = _fs_requireValidWorkDir(active);
+  var activeRoot = requireValidWorkDir(active);
   if (normalizedPathForCompare(requested) !== normalizedPathForCompare(activeRoot)) {
     throw new Error('工作目录与当前会话不一致');
   }
@@ -219,7 +220,7 @@ function requireActiveWorkDir(rootDir) {
 function currentAiWorkDir() {
   var active = LogService.getCurrentWorkDir();
   if (!active) throw new Error('尚未进入工作目录');
-  return _fs_requireValidWorkDir(active);
+  return requireValidWorkDir(active);
 }
 
 function isAllowedLocalFilePath(workDir, targetPath) {
@@ -429,85 +430,80 @@ function registerIPC() {
   });
 
   // ----- File system handlers -----
-  ipcMain.handle('fs:listKBs', function(e, rootDir) { return fileService.listKBs(requireActiveWorkDir(rootDir)); });
-  ipcMain.handle('fs:listTrashKBs', function(e, rootDir) { return fileService.listTrashKBs(requireActiveWorkDir(rootDir)); });
-  ipcMain.handle('fs:restoreTrashKB', function(e, rootDir, trashName) { return fileService.restoreTrashKB(requireActiveWorkDir(rootDir), trashName); });
-  ipcMain.handle('fs:clearTrashKBs', function(e, rootDir) { return fileService.clearTrashKBs(requireActiveWorkDir(rootDir)); });
-  ipcMain.handle('fs:readCardChildren', function(e, rootDir, p) { return fileService.readCardChildren(requireActiveWorkDir(rootDir), p); });
-  ipcMain.handle('fs:createKbsDir', function(e, rootDir, p) { return fileService.createKbsDir(requireActiveWorkDir(rootDir), p); });
-  ipcMain.handle('fs:deleteKbsDir', function(e, rootDir, p, options) { fileService.deleteKbsDir(requireActiveWorkDir(rootDir), p, options); });
-  ipcMain.handle('fs:renameKB', function(e, rootDir, p, n) { return fileService.renameKB(requireActiveWorkDir(rootDir), p, n); });
-  ipcMain.handle('fs:readGraphMeta', function(e, rootDir, p) { return fileService.readGraphMeta(requireActiveWorkDir(rootDir), p); });
-  ipcMain.handle('fs:readRoomNodeSummaries', function(e, rootDir, roomPaths) {
-    return fileService.readRoomNodeSummaries(requireActiveWorkDir(rootDir), roomPaths);
+  ipcMain.handle('db:listKBs', function(e, rootDir) { return dbService.listKBs(requireActiveWorkDir(rootDir)); });
+  ipcMain.handle('db:listTrashKBs', function(e, rootDir) { return dbService.listTrashKBs(requireActiveWorkDir(rootDir)); });
+  ipcMain.handle('db:restoreTrashKB', function(e, rootDir, trashName) { return dbService.restoreTrashKB(requireActiveWorkDir(rootDir), trashName); });
+  ipcMain.handle('db:clearTrashKBs', function(e, rootDir) { return dbService.clearTrashKBs(requireActiveWorkDir(rootDir)); });
+  ipcMain.handle('db:readCardChildren', function(e, rootDir, p) { return dbService.readCardChildren(requireActiveWorkDir(rootDir), p); });
+  ipcMain.handle('db:createKbsDir', function(e, rootDir, p) { return dbService.createKbsDir(requireActiveWorkDir(rootDir), p); });
+  ipcMain.handle('db:deleteKbsDir', function(e, rootDir, p, options) { dbService.deleteKbsDir(requireActiveWorkDir(rootDir), p, options); });
+  ipcMain.handle('db:renameKB', function(e, rootDir, p, n) { return dbService.renameKB(requireActiveWorkDir(rootDir), p, n); });
+  ipcMain.handle('db:readGraphMeta', function(e, rootDir, p) { return dbService.readGraphMeta(requireActiveWorkDir(rootDir), p); });
+  ipcMain.handle('db:readRoomNodeSummaries', function(e, rootDir, roomPaths) {
+    return dbService.readRoomNodeSummaries(requireActiveWorkDir(rootDir), roomPaths);
   });
-  ipcMain.handle('fs:writeGraphMeta', function(e, rootDir, p, m) { fileService.writeGraphMeta(requireActiveWorkDir(rootDir), p, m); });
-  ipcMain.handle('fs:backupRoomGraph', function(e, rootDir, p) { return fileService.backupRoomGraph(requireActiveWorkDir(rootDir), p); });
-  ipcMain.handle('fs:listTopoDocuments', function(e, rootDir, cardPath) {
-    return fileService.listTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:writeGraphMeta', function(e, rootDir, p, m) { dbService.writeGraphMeta(requireActiveWorkDir(rootDir), p, m); });
+  ipcMain.handle('db:backupRoomGraph', function(e, rootDir, p) { return dbService.backupRoomGraph(requireActiveWorkDir(rootDir), p); });
+  ipcMain.handle('db:listTopoDocuments', function(e, rootDir, cardPath) {
+    return dbService.listTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:createTopoDocument', function(e, rootDir, cardPath, input) {
-    return fileService.createTopoDocument(requireActiveWorkDir(rootDir), cardPath, input);
+  ipcMain.handle('db:createTopoDocument', function(e, rootDir, cardPath, input) {
+    return dbService.createTopoDocument(requireActiveWorkDir(rootDir), cardPath, input);
   });
   // 本地文档导入：主进程自己弹文件选择框并复制字节，渲染层只拿新清单项，
   // 正文与源文件绝对路径都不经过 IPC。取消选择返回空数组。
-  ipcMain.handle('fs:importLocalDocuments', function(e, rootDir, cardPath, input) {
-    return fileService.importLocalDocuments(requireActiveWorkDir(rootDir), cardPath, input);
+  ipcMain.handle('db:importLocalDocuments', function(e, rootDir, cardPath, input) {
+    return dbService.importLocalDocuments(requireActiveWorkDir(rootDir), cardPath, input);
   });
   // Markdown → 智能文档导入：主进程只弹框选文件并返回 UTF-8 正文，不落盘；
   // 渲染层做格式校验 / 转换后自行创建 smart 文档并写 blocks（与 HTML 只读导入不同）。
-  ipcMain.handle('fs:readLocalMarkdownFiles', function(e, rootDir, cardPath, input) {
-    return fileService.readLocalMarkdownFiles(requireActiveWorkDir(rootDir), cardPath, input);
+  ipcMain.handle('db:readLocalMarkdownFiles', function(e, rootDir, cardPath, input) {
+    return dbService.readLocalMarkdownFiles(requireActiveWorkDir(rootDir), cardPath, input);
   });
   // 只读阅读器取 local-file:// URL 与少量元数据（不含正文）。
-  ipcMain.handle('fs:readImportedDocument', function(e, rootDir, cardPath, documentId) {
-    return fileService.readImportedDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
+  ipcMain.handle('db:readImportedDocument', function(e, rootDir, cardPath, documentId) {
+    return dbService.readImportedDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
   });
-  ipcMain.handle('fs:moveTopoDocument', function(e, rootDir, cardPath, documentId, newParentId, newSortOrder) {
-    return fileService.moveTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, newParentId, newSortOrder);
+  ipcMain.handle('db:moveTopoDocument', function(e, rootDir, cardPath, documentId, newParentId, newSortOrder) {
+    return dbService.moveTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, newParentId, newSortOrder);
   });
-  ipcMain.handle('fs:moveTopoDocumentToCard', function(e, rootDir, sourceCardPath, documentId, targetCardPath) {
-    return fileService.moveTopoDocumentToCard(requireActiveWorkDir(rootDir), sourceCardPath, documentId, targetCardPath);
+  ipcMain.handle('db:moveTopoDocumentToCard', function(e, rootDir, sourceCardPath, documentId, targetCardPath) {
+    return dbService.moveTopoDocumentToCard(requireActiveWorkDir(rootDir), sourceCardPath, documentId, targetCardPath);
   });
-  ipcMain.handle('fs:moveTopoNodesToRoom', function(e, rootDir, sourceRoomPath, nodeIds, targetRoomPath, options) {
-    return fileService.moveTopoNodesToRoom(requireActiveWorkDir(rootDir), sourceRoomPath, nodeIds, targetRoomPath, options);
+  ipcMain.handle('db:moveTopoNodesToRoom', function(e, rootDir, sourceRoomPath, nodeIds, targetRoomPath, options) {
+    return dbService.moveTopoNodesToRoom(requireActiveWorkDir(rootDir), sourceRoomPath, nodeIds, targetRoomPath, options);
   });
-  ipcMain.handle('fs:listRoomNodeTargets', function(e, rootDir) {
-    return fileService.listRoomNodeTargets(requireActiveWorkDir(rootDir));
+  ipcMain.handle('db:listRoomNodeTargets', function(e, rootDir) {
+    return dbService.listRoomNodeTargets(requireActiveWorkDir(rootDir));
   });
-  ipcMain.handle('fs:readTopoDocument', function(e, rootDir, cardPath, documentId) {
-    return fileService.readTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
+  ipcMain.handle('db:readTopoDocument', function(e, rootDir, cardPath, documentId) {
+    return dbService.readTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
   });
-  ipcMain.handle('fs:writeTopoDocument', function(e, rootDir, cardPath, documentId, content) {
-    return fileService.writeTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, content);
+  ipcMain.handle('db:writeTopoDocument', function(e, rootDir, cardPath, documentId, content) {
+    return dbService.writeTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, content);
   });
-  ipcMain.handle('fs:renameTopoDocument', function(e, rootDir, cardPath, documentId, title) {
-    return fileService.renameTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, title);
+  ipcMain.handle('db:renameTopoDocument', function(e, rootDir, cardPath, documentId, title) {
+    return dbService.renameTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, title);
   });
-  ipcMain.handle('fs:updateTopoDocumentMeta', function(e, rootDir, cardPath, documentId, patch) {
-    return fileService.updateTopoDocumentMeta(requireActiveWorkDir(rootDir), cardPath, documentId, patch);
+  ipcMain.handle('db:updateTopoDocumentMeta', function(e, rootDir, cardPath, documentId, patch) {
+    return dbService.updateTopoDocumentMeta(requireActiveWorkDir(rootDir), cardPath, documentId, patch);
   });
-  ipcMain.handle('fs:deleteTopoDocument', function(e, rootDir, cardPath, documentId) {
-    return fileService.deleteTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
+  ipcMain.handle('db:deleteTopoDocument', function(e, rootDir, cardPath, documentId) {
+    return dbService.deleteTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
   });
-  ipcMain.handle('fs:listTrashTopoDocuments', function(e, rootDir, cardPath) {
-    return fileService.listTrashTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:listTrashTopoDocuments', function(e, rootDir, cardPath) {
+    return dbService.listTrashTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:restoreTrashTopoDocument', function(e, rootDir, cardPath, trashName) {
-    return fileService.restoreTrashTopoDocument(requireActiveWorkDir(rootDir), cardPath, trashName);
+  ipcMain.handle('db:restoreTrashTopoDocument', function(e, rootDir, cardPath, trashName) {
+    return dbService.restoreTrashTopoDocument(requireActiveWorkDir(rootDir), cardPath, trashName);
   });
   // CardSpec 容器媒体资源：路径在主进程校验（拒绝 .. / 绝对路径 / 符号链接逃逸），
   // 渲染层只拿 file:// URL，永不直接接触绝对路径。
-  ipcMain.handle('fs:resolveCardAssetUrl', async function(e, rootDir, cardPath, relPath) {
-    const workDir = requireActiveWorkDir(rootDir);
-    const key = fileService.cardAssetStorageKey(workDir, cardPath, relPath);
-    if (!key) return null;
-    const storage = await getStorageFacade(workDir);
-    if (!await storage.exists(key)) return null;
-    // 云端走回源缓存的 local-file://（缓存关闭时是签名 URL），由门面统一生成。
-    return storage.getAccessUrl(key);
+  ipcMain.handle('db:resolveCardAssetUrl', async function(e, rootDir, cardPath, relPath) {
+    // 容器媒体的 COS key 由 SQLite 侧的 assetScope + path-v1 规则生成。
+    return dbService.resolveCardAssetUrl(requireActiveWorkDir(rootDir), cardPath, relPath);
   });
-  ipcMain.handle('fs:importCardAsset', async function(e, rootDir, cardPath) {
+  ipcMain.handle('db:importCardAsset', async function(e, rootDir, cardPath) {
     var workDir = requireActiveWorkDir(rootDir);
     var result = await dialog.showOpenDialog({
       title: '选择媒体文件',
@@ -519,12 +515,11 @@ function registerIPC() {
       ],
     });
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) return null;
-    var src = fileService.importCardAsset(workDir, cardPath, result.filePaths[0]);
-    return { src: src };
+    return dbService.importCardAsset(workDir, cardPath, result.filePaths[0]);
   });
   // 图片容器：只弹图片过滤器，主进程 importImageAsset 再校验一次扩展名，
   // 避免把音频/视频复制进节点 _docs/assets/。取消返回 null，容器保留空态。
-  ipcMain.handle('fs:importImageAsset', async function(e, rootDir, cardPath) {
+  ipcMain.handle('db:importImageAsset', async function(e, rootDir, cardPath) {
     var workDir = requireActiveWorkDir(rootDir);
     var result = await dialog.showOpenDialog({
       title: '选择图片',
@@ -534,119 +529,119 @@ function registerIPC() {
       ],
     });
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) return null;
-    var src = fileService.importImageAsset(workDir, cardPath, result.filePaths[0]);
-    return { src: src };
+    return dbService.importImageAsset(workDir, cardPath, result.filePaths[0]);
   });
-  ipcMain.handle('fs:clearTrashTopoDocuments', function(e, rootDir, cardPath) {
-    return fileService.clearTrashTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:clearTrashTopoDocuments', function(e, rootDir, cardPath) {
+    return dbService.clearTrashTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:repairTopoDocuments', function(e, rootDir, cardPath) {
-    return fileService.repairTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:repairTopoDocuments', function(e, rootDir, cardPath) {
+    return dbService.repairTopoDocuments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:exportTopoDocument', function(e, rootDir, cardPath, documentId) {
-    return fileService.exportTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
+  ipcMain.handle('db:exportTopoDocument', function(e, rootDir, cardPath, documentId) {
+    return dbService.exportTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
   });
-  ipcMain.handle('fs:openTopoDocumentFolder', function(e, rootDir, cardPath, documentId) {
-    return fileService.openTopoDocumentFolder(requireActiveWorkDir(rootDir), cardPath, documentId);
+  ipcMain.handle('db:openTopoDocumentFolder', function(e, rootDir, cardPath, documentId) {
+    return dbService.openTopoDocumentFolder(requireActiveWorkDir(rootDir), cardPath, documentId);
   });
-  ipcMain.handle('fs:listDocumentCandidates', function(e, rootDir) {
-    return fileService.listDocumentCandidates(requireActiveWorkDir(rootDir));
+  ipcMain.handle('db:listDocumentCandidates', function(e, rootDir) {
+    return dbService.listDocumentCandidates(requireActiveWorkDir(rootDir));
   });
-  ipcMain.handle('fs:listUnifiedTreeLevel', function(e, rootDir, parentKey) {
-    return fileService.listUnifiedTreeLevel(requireActiveWorkDir(rootDir), parentKey);
+  ipcMain.handle('db:listUnifiedTreeLevel', function(e, rootDir, parentKey) {
+    return dbService.listUnifiedTreeLevel(requireActiveWorkDir(rootDir), parentKey);
   });
-  ipcMain.handle('fs:searchUnifiedDocuments', function(e, rootDir, query, options) {
-    return fileService.searchUnifiedDocuments(requireActiveWorkDir(rootDir), query, options);
+  ipcMain.handle('db:searchUnifiedDocuments', function(e, rootDir, query, options) {
+    return dbService.searchUnifiedDocuments(requireActiveWorkDir(rootDir), query, options);
   });
-  ipcMain.handle('fs:resolveUnifiedDocumentPath', function(e, rootDir, docId) {
-    return fileService.resolveUnifiedDocumentPath(requireActiveWorkDir(rootDir), docId);
+  ipcMain.handle('db:resolveUnifiedDocumentPath', function(e, rootDir, docId) {
+    return dbService.resolveUnifiedDocumentPath(requireActiveWorkDir(rootDir), docId);
   });
-  ipcMain.handle('fs:resolveDocumentById', function(e, rootDir, docId, cardRef) {
-    return fileService.resolveDocumentById(requireActiveWorkDir(rootDir), docId, cardRef);
+  ipcMain.handle('db:resolveDocumentById', function(e, rootDir, docId, cardRef) {
+    return dbService.resolveDocumentById(requireActiveWorkDir(rootDir), docId, cardRef);
   });
-  ipcMain.handle('fs:listDocumentBacklinks', function(e, rootDir, docId) {
-    return fileService.listDocumentBacklinks(requireActiveWorkDir(rootDir), docId);
+  ipcMain.handle('db:listDocumentBacklinks', function(e, rootDir, docId) {
+    return dbService.listDocumentBacklinks(requireActiveWorkDir(rootDir), docId);
   });
-  ipcMain.handle('fs:listDocumentRelations', function(e, rootDir, docId, force) {
-    return fileService.listDocumentRelations(requireActiveWorkDir(rootDir), docId, force);
+  ipcMain.handle('db:listDocumentRelations', function(e, rootDir, docId, force) {
+    return dbService.listDocumentRelations(requireActiveWorkDir(rootDir), docId, force);
   });
-  ipcMain.handle('fs:updateNodeLinkedDocuments', function(e, rootDir, nodePath, links) {
-    return fileService.updateNodeLinkedDocuments(requireActiveWorkDir(rootDir), nodePath, links);
+  ipcMain.handle('db:updateNodeLinkedDocuments', function(e, rootDir, nodePath, links) {
+    return dbService.updateNodeLinkedDocuments(requireActiveWorkDir(rootDir), nodePath, links);
   });
-  ipcMain.handle('fs:listAttachments', function(e, rootDir, cardPath) {
-    return fileService.listAttachments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:listAttachments', function(e, rootDir, cardPath) {
+    return dbService.listAttachments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:importAttachment', function(e, rootDir, cardPath, sourceFilePath, targetFileName) {
-    return fileService.importAttachment(requireActiveWorkDir(rootDir), cardPath, sourceFilePath, targetFileName);
+  ipcMain.handle('db:importAttachment', function(e, rootDir, cardPath, sourceFilePath, targetFileName) {
+    return dbService.importAttachment(requireActiveWorkDir(rootDir), cardPath, sourceFilePath, targetFileName);
   });
-  ipcMain.handle('fs:deleteAttachment', function(e, rootDir, cardPath, attachmentName) {
-    return fileService.deleteAttachment(requireActiveWorkDir(rootDir), cardPath, attachmentName);
+  ipcMain.handle('db:deleteAttachment', function(e, rootDir, cardPath, attachmentName) {
+    return dbService.deleteAttachment(requireActiveWorkDir(rootDir), cardPath, attachmentName);
   });
-  ipcMain.handle('fs:listTrashAttachments', function(e, rootDir, cardPath) {
-    return fileService.listTrashAttachments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:listTrashAttachments', function(e, rootDir, cardPath) {
+    return dbService.listTrashAttachments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:restoreTrashAttachment', function(e, rootDir, cardPath, trashName) {
-    return fileService.restoreTrashAttachment(requireActiveWorkDir(rootDir), cardPath, trashName);
+  ipcMain.handle('db:restoreTrashAttachment', function(e, rootDir, cardPath, trashName) {
+    return dbService.restoreTrashAttachment(requireActiveWorkDir(rootDir), cardPath, trashName);
   });
-  ipcMain.handle('fs:clearTrashAttachments', function(e, rootDir, cardPath) {
-    return fileService.clearTrashAttachments(requireActiveWorkDir(rootDir), cardPath);
+  ipcMain.handle('db:clearTrashAttachments', function(e, rootDir, cardPath) {
+    return dbService.clearTrashAttachments(requireActiveWorkDir(rootDir), cardPath);
   });
-  ipcMain.handle('fs:getAttachmentAbsoluteUrl', async function(e, rootDir, cardPath, attachmentRef, canonical) {
+  ipcMain.handle('db:getAttachmentAbsoluteUrl', async function(e, rootDir, cardPath, attachmentRef, canonical) {
     try {
-      const storage = await getStorageFacade(requireActiveWorkDir(rootDir));
-      const key = storageKeyFromAttachmentRef(cardPath, attachmentRef);
+      const workDir = requireActiveWorkDir(rootDir);
       // canonical=true 只取不含签名的对象规范地址，供 UI 纯展示；不暴露 q-ak 等密钥标识。
       if (canonical) {
+        const storage = await getStorageFacade(workDir);
+        const key = storageKeyFromAttachmentRef(cardPath, attachmentRef);
         try {
           return await storage.callExtension('objectUrl', 'getCanonicalUrl', key);
         } catch {
           return null;
         }
       }
-      return await storage.getAccessUrl(key);
+      return await dbService.getAttachmentAbsoluteUrl(workDir, cardPath, attachmentRef, canonical);
     } catch {
       return null;
     }
   });
-  ipcMain.handle('fs:showAttachmentInFolder', async function(e, rootDir, cardPath, attachmentRef) {
-    return fileService.showAttachmentInFolder(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
+  ipcMain.handle('db:showAttachmentInFolder', async function(e, rootDir, cardPath, attachmentRef) {
+    return dbService.showAttachmentInFolder(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
   });
-  ipcMain.handle('fs:openAttachment', async function(e, rootDir, cardPath, attachmentRef) {
-    return fileService.openAttachment(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
+  ipcMain.handle('db:openAttachment', async function(e, rootDir, cardPath, attachmentRef) {
+    return dbService.openAttachment(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
   });
-  ipcMain.handle('fs:writeAttachmentBase64', function(e, rootDir, cardPath, fileName, mimeType, base64) {
-    return fileService.writeAttachmentBase64(requireActiveWorkDir(rootDir), cardPath, fileName, mimeType, base64);
+  ipcMain.handle('db:writeAttachmentBase64', function(e, rootDir, cardPath, fileName, mimeType, base64) {
+    return dbService.writeAttachmentBase64(requireActiveWorkDir(rootDir), cardPath, fileName, mimeType, base64);
   });
-  ipcMain.handle('fs:downloadAttachment', function(e, rootDir, cardPath, url, targetFileName) {
-    return fileService.downloadAttachment(requireActiveWorkDir(rootDir), cardPath, url, targetFileName);
+  ipcMain.handle('db:downloadAttachment', function(e, rootDir, cardPath, url, targetFileName) {
+    return dbService.downloadAttachment(requireActiveWorkDir(rootDir), cardPath, url, targetFileName);
   });
-  ipcMain.handle('fs:readAttachmentDataUrl', function(e, rootDir, cardPath, attachmentRef) {
-    return fileService.readAttachmentDataUrl(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
+  ipcMain.handle('db:readAttachmentDataUrl', function(e, rootDir, cardPath, attachmentRef) {
+    return dbService.readAttachmentDataUrl(requireActiveWorkDir(rootDir), cardPath, attachmentRef);
   });
-  ipcMain.handle('fs:readAppConfig', function(e, rootDir) {
-    return fileService.readAppConfig(requireActiveWorkDir(rootDir));
+  ipcMain.handle('db:readAppConfig', function(e, rootDir) {
+    return dbService.readAppConfig(requireActiveWorkDir(rootDir));
   });
-  ipcMain.handle('fs:writeAppConfig', function(e, rootDir, content) {
-    return fileService.writeAppConfig(requireActiveWorkDir(rootDir), content);
+  ipcMain.handle('db:writeAppConfig', function(e, rootDir, content) {
+    return dbService.writeAppConfig(requireActiveWorkDir(rootDir), content);
   });
   // 渲染层写自己负责的字段时走合并写入，避免整文件覆盖抹掉主进程独占的 storage 段。
-  ipcMain.handle('fs:patchAppConfig', function(e, rootDir, patch) {
-    return fileService.patchAppConfig(requireActiveWorkDir(rootDir), patch);
+  ipcMain.handle('db:patchAppConfig', function(e, rootDir, patch) {
+    return dbService.patchAppConfig(requireActiveWorkDir(rootDir), patch);
   });
-  ipcMain.handle('fs:readLearningStatsData', function(e, rootDir, dateStr) {
-    return fileService.readLearningStatsData(requireActiveWorkDir(rootDir), dateStr);
+  ipcMain.handle('db:readLearningStatsData', function(e, rootDir, dateStr) {
+    return dbService.readLearningStatsData(requireActiveWorkDir(rootDir), dateStr);
   });
-  ipcMain.handle('fs:readAllLearningStatsData', function(e, rootDir) {
-    return fileService.readAllLearningStatsData(requireActiveWorkDir(rootDir));
+  ipcMain.handle('db:readAllLearningStatsData', function(e, rootDir) {
+    return dbService.readAllLearningStatsData(requireActiveWorkDir(rootDir));
   });
-  ipcMain.handle('fs:readLearningStatsSummary', function(e, rootDir, days) {
-    return fileService.readLearningStatsSummary(requireActiveWorkDir(rootDir), days);
+  ipcMain.handle('db:readLearningStatsSummary', function(e, rootDir, days) {
+    return dbService.readLearningStatsSummary(requireActiveWorkDir(rootDir), days);
   });
-  ipcMain.handle('fs:writeLearningStatsData', function(e, rootDir, dateStr, content) {
-    return fileService.writeLearningStatsData(requireActiveWorkDir(rootDir), dateStr, content);
+  ipcMain.handle('db:writeLearningStatsData', function(e, rootDir, dateStr, content) {
+    return dbService.writeLearningStatsData(requireActiveWorkDir(rootDir), dateStr, content);
   });
-  ipcMain.handle('fs:isValidWorkDir', function(e, dirPath) {
-    var result = fileService.isValidWorkDir(dirPath);
+  ipcMain.handle('db:isValidWorkDir', function(e, dirPath) {
+    var result = dbService.isValidWorkDir(dirPath);
     if (result.valid) {
       mainLog.info('workspace', '工作目录校验成功', { dirPath, valid: true }, 'workspace.select');
     } else {
@@ -654,15 +649,15 @@ function registerIPC() {
     }
     return result;
   });
-  ipcMain.handle('fs:selectDirectory', function() {
+  ipcMain.handle('db:selectDirectory', function() {
     var result = dialogService.selectDirectory();
     mainLog.info('workspace', '文件对话框已关闭', {
       valid: result.valid, path: result.nodePath || null, error: result.error || null,
     }, 'workspace.select');
     return result;
   });
-  ipcMain.handle('fs:createWorkDir', function(e, dirPath) {
-    var result = fileService.createWorkDir(dirPath);
+  ipcMain.handle('db:createWorkDir', function(e, dirPath) {
+    var result = dbService.createWorkDir(dirPath);
     if (result.valid) {
       mainLog.info('workspace', '工作目录创建成功', { dirPath, valid: true });
     } else {
@@ -670,15 +665,15 @@ function registerIPC() {
     }
     return result;
   });
-  ipcMain.handle('fs:importKB', function(e, rootDir, sourcePath) {
-    var result = fileService.importKB(requireActiveWorkDir(rootDir), sourcePath);
+  ipcMain.handle('db:importKB', function(e, rootDir, sourcePath) {
+    var result = dbService.importKB(requireActiveWorkDir(rootDir), sourcePath);
     mainLog.info('kb', '知识库导入成功', { sourcePath, importedPath: result }, 'kb.import');
     return result;
   });
 
-  ipcMain.handle('fs:listAllTrashItems', function(e, rootDir) { return fileService.listAllTrashItems(requireActiveWorkDir(rootDir)); });
-  ipcMain.handle('fs:restoreGlobalTrashItem', function(e, rootDir, category, trashName) { return fileService.restoreGlobalTrashItem(requireActiveWorkDir(rootDir), category, trashName); });
-  ipcMain.handle('fs:clearAllTrashItems', function(e, rootDir) { return fileService.clearAllTrashItems(requireActiveWorkDir(rootDir)); });
+  ipcMain.handle('db:listAllTrashItems', function(e, rootDir) { return dbService.listAllTrashItems(requireActiveWorkDir(rootDir)); });
+  ipcMain.handle('db:restoreGlobalTrashItem', function(e, rootDir, category, trashName) { return dbService.restoreGlobalTrashItem(requireActiveWorkDir(rootDir), category, trashName); });
+  ipcMain.handle('db:clearAllTrashItems', function(e, rootDir) { return dbService.clearAllTrashItems(requireActiveWorkDir(rootDir)); });
 
   // ----- App handlers -----
   ipcMain.handle('app:navigateHome', function() {
@@ -690,7 +685,7 @@ function registerIPC() {
       try {
         const currentWorkDir = LogService.getCurrentWorkDir();
         if (currentWorkDir) {
-          state = fileService.readWindowState(currentWorkDir);
+          state = dbService.readWindowState(currentWorkDir);
         }
       } catch (err) {
         console.error('[window-state] Failed to read window state in navigateHome:', err);
@@ -735,11 +730,14 @@ function registerIPC() {
   ipcMain.handle('app:enterWorkDir', function(e, workDir) {
     var normalizedWorkDir;
     try {
-      normalizedWorkDir = _fs_requireValidWorkDir(workDir);
+      normalizedWorkDir = requireValidWorkDir(workDir);
     } catch (err) {
       mainLog.error('workspace', '进入工作目录失败', { workDir, ok: false }, err, 'workspace.open_failed');
       return { ok: false, error: err && err.message ? err.message : '工作目录无效' };
     }
+    // 工作区切换即 SQLite 连接切换：先关旧库（checkpoint），再打开新库。
+    closeAllDatabases();
+    openDatabase(normalizedWorkDir);
     var ok = LogService.enterWorkDir(normalizedWorkDir);
     // D5：minidump 尽量跟随当前工作目录。Electron 在 crashReporter.start 之后
     // 切换 crashDumps 不保证对所有后续 dump 生效，故诊断包会汇总两个目录。
@@ -754,7 +752,7 @@ function registerIPC() {
       // 尝试读取已保存的窗口状态
       let state = null;
       try {
-        state = fileService.readWindowState(normalizedWorkDir);
+        state = dbService.readWindowState(normalizedWorkDir);
       } catch (err) {
         console.error('[window-state] Failed to read window state:', err);
       }
@@ -808,6 +806,7 @@ function registerIPC() {
       return { ok: false, cancelled: !!guardResult.cancelled };
     }
 
+    closeAllDatabases();
     LogService.leaveWorkDir();
     resetMainWindowToSetup();
     return { ok: true };
@@ -901,7 +900,7 @@ function registerIPC() {
   function readStorageSection() {
     const workDir = storageWorkDir();
     if (!workDir) return {};
-    const config = fileService.readAppConfig(workDir) || {};
+    const config = dbService.readAppConfig(workDir) || {};
     const section = config.storage;
     return section && typeof section === 'object' && !Array.isArray(section) ? section : {};
   }
@@ -909,8 +908,8 @@ function registerIPC() {
   function writeStorageSection(section) {
     const workDir = storageWorkDir();
     if (!workDir) throw new Error('请先进入工作目录');
-    const config = fileService.readAppConfig(workDir) || {};
-    fileService.writeAppConfig(workDir, { ...config, storage: section });
+    const config = dbService.readAppConfig(workDir) || {};
+    dbService.writeAppConfig(workDir, { ...config, storage: section });
   }
 
   function envReference(value) {
@@ -1050,7 +1049,12 @@ function registerIPC() {
   const aiAgentStore = createAiAgentStore({ getWorkDir: currentAiWorkDir });
   // P3 / D：简版 RAG 索引。只在 kb.ask 首次问答时惰性建索引，不在启动时扫描业务文件；
   // 只写 .topomind/ai-index/，绝不改写业务文件；正文不入日志。
-  const aiIndexService = createAiIndexService({ getWorkDir: currentAiWorkDir });
+  // 索引的「可索引源 / 图元信息 / 正文」经 SQLite 派生视图读取；只有派生缓存
+  // .topomind/ai-index/documents.json 仍由服务自己写，业务真源始终是 topomind.db。
+  const aiIndexService = createAiIndexService({
+    getWorkDir: currentAiWorkDir,
+    fs: createAiIndexVirtualFs(currentAiWorkDir),
+  });
   // initPiHost 本身不 import pi（延迟到 startPiRun / runPiDelegate / 会话读写内部）。
   const piSend = function(channel, payload) {
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -1173,7 +1177,7 @@ function saveWindowStateDebounced() {
     try {
       const bounds = win.getBounds();
       const isMaximized = win.isMaximized();
-      fileService.writeWindowState(currentWorkDir, {
+      dbService.writeWindowState(currentWorkDir, {
         x: bounds.x,
         y: bounds.y,
         width: bounds.width,
@@ -1320,7 +1324,7 @@ function createWindow() {
       try {
         const bounds = win.getBounds();
         const isMaximized = win.isMaximized();
-        fileService.writeWindowState(currentWorkDir, {
+        dbService.writeWindowState(currentWorkDir, {
           x: bounds.x,
           y: bounds.y,
           width: bounds.width,
@@ -1531,6 +1535,22 @@ app.whenReady().then(function() {
 
   protocol.handle('local-file', async (request) => {
     try {
+      // SQLite 字节协议：local-file://tm-db/<docId>/<name> 直接由库里的
+      // documents.content_bytes 流出，不对应任何物理目录（导入型文档只读阅读器）。
+      const parsedUrl = new URL(request.url);
+      if (parsedUrl.hostname === 'tm-db') {
+        const currentWorkDir = LogService.getCurrentWorkDir();
+        if (!currentWorkDir) return new Response('Access denied', { status: 403 });
+        const parts = parsedUrl.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+        const docId = parts[0] || '';
+        const conn = getActiveDatabase(currentWorkDir) || openDatabase(currentWorkDir);
+        const row = conn.db.prepare('SELECT content_bytes, mime, source_name FROM documents WHERE id = ? AND deleted_at IS NULL').get(docId);
+        if (!row || !row.content_bytes) return new Response('Not found', { status: 404 });
+        return new Response(Buffer.from(row.content_bytes), {
+          status: 200,
+          headers: { 'content-type': row.mime || 'text/html; charset=utf-8' },
+        });
+      }
       const filePath = parseLocalFileUrl(request.url);
       // Validate that it's within current workspace
       const currentWorkDir = LogService.getCurrentWorkDir();
@@ -1595,6 +1615,8 @@ app.on('before-quit', async function(event) {
 
   event.preventDefault();
   mainLifecycle('quit.before-quit');
+  // SQLite：flush 完成后 checkpoint + close，绝不留下未合并的 WAL。
+  closeAllDatabases();
   // 阶段 1：释放所有在途 pi AgentSession，避免退出时还有后台 loop / 工具请求挂着。
   disposePiHost();
   await requestSafeQuit('quit-app');

@@ -505,8 +505,8 @@ try {
   const moveModel = read('src/features/graph/GraphPage/model/useNodeMoveToRoom.ts')
   assert.ok(moveModel.includes('selectedNodeIds'), '协调器必须按当前选中集合整批移动')
   assert.ok(moveModel.includes('positionsByNode: entry.positions'), '撤销必须恢复原坐标')
-  assert.ok(read('electron/preload.js').includes("'fs:listRoomNodeTargets'"), 'preload 必须放行新 IPC')
-  assert.ok(read('electron/main.js').includes("ipcMain.handle('fs:listRoomNodeTargets'"), '主进程必须注册新 IPC')
+  assert.ok(read('electron/preload.js').includes("'db:listRoomNodeTargets'"), 'preload 必须放行新 IPC')
+  assert.ok(read('electron/main.js').includes("ipcMain.handle('db:listRoomNodeTargets'"), '主进程必须注册新 IPC')
 
   // ---- 本次修复：多选右键统一接线 ----
   const eventHandlers = read('src/hooks/useGraph/graphEventHandlers.ts')

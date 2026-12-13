@@ -1,7 +1,7 @@
 /**
  * AI 相关主进程能力的渲染侧 IPC 封装（阶段 2B 瘦身）。
  *
- * 与 fs-backend.ts 同构：业务代码只通过这里访问 window.electronAPI，
+ * 与 db-backend.ts 同构：业务代码只通过这里访问 window.electronAPI，
  * 不直接碰 IPC、更不能在渲染进程里 fetch 外部模型端点（生产 CSP 禁止）。
  *
  * 阶段 2B 后自研 SSE 网关 / 渲染层工具循环 / sessions.json store 已物理删除：

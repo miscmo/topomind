@@ -37,8 +37,8 @@ function CanvasReadOnlyBannerBody({ state }: CanvasReadOnlyBannerProps) {
   const zoomLevel = useCanvasZoom()
   const reactFlow = useReactFlow()
   const handleRestore = useCallback(() => {
-    // 固定模式走「视口左上角锚定」的合法投影缩放（无动画直达，滚动上界同步重算）；
-    // 自由模式没有 applier，回落原来的 zoomTo 动画。
+    // 走「视口左上角锚定」的合法投影缩放（无动画直达，滚动上界同步重算）；
+    // 滚动外壳尚未挂载时回落原来的 zoomTo 动画。
     if (applyCanvasZoomPercent(100)) return
     void reactFlow.zoomTo(ZOOM_REFERENCE, { duration: ZOOM_TRANSITION_MS })
   }, [reactFlow])

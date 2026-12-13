@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { X, ArrowUp, ArrowUpFromLine, CornerDownRight, FolderTree, Search, SearchX } from 'lucide-react'
 import { useStorage } from '../../../../core/storage'
-import type { FSBRoomNodeTarget } from '../../../../core/fs-backend'
+import type { DBRoomNodeTarget } from '../../../../core/db-backend'
 import { joinRefs, normalizeRef } from '../../../../domain/graph/path-utils'
 import {
   modalOverlayBaseClassName,
@@ -21,7 +21,7 @@ interface NodeMoveToRoomDialogProps {
   onClose: () => void
 }
 
-interface TargetRow extends FSBRoomNodeTarget {
+interface TargetRow extends DBRoomNodeTarget {
   disabled: boolean
   reason: string
 }
@@ -53,7 +53,7 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
   const [sourceInfo, setSourceInfo] = useState<{ names: Record<string, string>; kept: number; dropped: number } | null>(null)
   const [rooms, setRooms] = useState<Array<{ basename: string; name: string; path: string; childCount: number; disabled: boolean; reason?: string }>>([])
   const [query, setQuery] = useState('')
-  const [targets, setTargets] = useState<FSBRoomNodeTarget[]>([])
+  const [targets, setTargets] = useState<DBRoomNodeTarget[]>([])
   const [targetsLoading, setTargetsLoading] = useState(true)
   const [targetsError, setTargetsError] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(0)

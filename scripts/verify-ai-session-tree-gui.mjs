@@ -16,7 +16,7 @@
  * fork / fork-paged / lane-fork 六处留图（文件名自动加后缀），默认不写任何文件。
  */
 import puppeteer from 'puppeteer'
-import fs from 'node:fs'
+import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
