@@ -17,6 +17,13 @@ on:
 permissions:
   contents: write
 
+env:
+  # Vite 渲染层构建要 transform 约 6000 个模块（BlockNote / Excalidraw / Shiki /
+  # Mermaid 等重依赖）。Node 20/22 默认 old-space 约 2GB，历史 CI 在此反复触发
+  # "Ineffective mark-compacts near heap limit" → SIGABRT / exit 134，macOS arm64
+  # runner 尤甚。显式抬高堆上限（V8 只是上限，不会预分配）。
+  NODE_OPTIONS: --max-old-space-size=4096
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -33,7 +40,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -45,8 +52,10 @@ jobs:
       - name: Build frontend
         run: npm run build
 
-      - name: Build Electron main/preload (verify no syntax errors)
-        run: npm run build
+      # npm run build (= scripts/build.mjs) 已经同时产出渲染层、main 与 preload，
+      # 原来这里又跑一遍纯粹是重复构建（多 1m15s 且放大 OOM 概率）。
+      - name: Lint
+        run: npm run lint
 
   # ─── Windows ────────────────────────────────────────────────
   build-win:
@@ -63,7 +72,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -81,9 +90,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TopoMind-win-${{ github.sha }}
+          # build-win.mjs 为绕开 Windows Defender 文件锁，输出到带时间戳的
+          # release/build-<stamp>/ 目录；只取该层产物，避免把 win-unpacked/
+          # 里的 electron.exe 等未打包二进制一起上传。
           path: |
-            release/*.exe
-            release/*.zip
+            release/build-*/*.exe
+            release/build-*/*.zip
           retention-days: 30
 
   # ─── macOS ─────────────────────────────────────────────────
@@ -101,7 +113,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -138,7 +150,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
