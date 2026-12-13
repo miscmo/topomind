@@ -15,7 +15,7 @@ import { smartDocumentSchema } from '../smartDocumentSchema'
 import { currentBlockHighlightExtension } from '../currentBlockHighlightExtension'
 import { blockLastModifiedExtension } from '../blockLastModifiedExtension'
 import { resolveBlockLastModified } from '../blockLastModifiedTime'
-import { emitEditorLinkClick, isNavigableHref } from '../editorLinkInterceptor'
+import { emitEditorLinkClick, shouldInterceptLink } from '../editorLinkInterceptor'
 import type { SmartDocumentEditorProps } from '../types'
 import type { SmartDocumentBlock, SmartDocumentEditor } from '../smartDocumentEditorTypes'
 import type { TocItem } from '../../types/workspaceTypes'
@@ -379,11 +379,13 @@ export function useSmartDocumentEditorModel({
     links: {
       onClick: (event: MouseEvent) => {
         const target = event.target
-        if (!(target instanceof Element)) return true
+        if (!(target instanceof Element)) return false
         const anchor = target.closest('a[href]')
-        if (!anchor) return true
+        if (!anchor) return false
         const href = anchor.getAttribute('href') ?? ''
-        if (!isNavigableHref(href)) return true
+        // 与 editorRoot 的 DOM 捕获兜底用同一套判定：不该拦截的链接不能被
+        // 「return true = 已处理」吞掉，否则页内锚点 / 内部协议链接点了没反应。
+        if (!shouldInterceptLink(href)) return false
         event.preventDefault()
         const rect = anchor.getBoundingClientRect()
         emitEditorLinkClick({ href, rect })

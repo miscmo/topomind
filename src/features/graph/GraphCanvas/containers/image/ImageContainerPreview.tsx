@@ -47,7 +47,6 @@ export const ImageContainerPreview = memo(function ImageContainerPreview({
     onIntrinsicSize?.(width, height)
   }, [onIntrinsicSize, src])
 
-  if (!visible) return <Placeholder text="缩小显示中 · 放大后加载预览" />
   if (!normalized) return <Placeholder text="载荷版本不受支持，已保留原始数据" />
   if (!src) return <Placeholder text="空白图片容器 · 双击选择图片" />
   if (state === 'loading') return <Placeholder text="图片加载中…" />

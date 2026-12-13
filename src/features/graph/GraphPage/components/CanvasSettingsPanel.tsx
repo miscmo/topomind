@@ -9,7 +9,7 @@
  *    三页共用一个宽度，内容全部 w-full / min-w-0 自适应，不碰画布几何；
  *  - 每个分区独立折叠、DOM 常驻（折叠只改 max-height / opacity），
  *    新增配置项只需再加一个 SettingsSection，不必改外壳或导航；
- *  - 各分区的数据源互不重叠：视图 = lodPreferences + roomProfiles，
+ *  - 各分区的数据源互不重叠：视图 = roomProfiles，
  *    画布编辑 = 工作区 _config.json 的连线手柄配置，
  *    节点样式模板 / 选中节点 = 全局模板库（P2），
  *    连线样式与关系 = 工作区 _config.json（StyleSection 的连线两个 Tab）。

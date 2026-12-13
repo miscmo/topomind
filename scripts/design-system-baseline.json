@@ -23,6 +23,7 @@
     "src/features/documents/DocumentSidebar.tsx",
     "src/features/documents/DocumentWorkspace.tsx",
     "src/features/documents/ExcalidrawDocument/ExcalidrawDocumentEditor.tsx",
+    "src/features/documents/HtmlDocument/HtmlDocumentViewer.tsx",
     "src/features/documents/MindMapDocumentEditor/MindMapDocumentEditor.tsx",
     "src/features/documents/SmartDocumentEditor/ExcalidrawBlockFullscreenEditor.tsx",
     "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
@@ -56,11 +57,17 @@
     "src/features/documents/unifiedTree/DocumentCandidateRow.tsx",
     "src/features/documents/unifiedTree/UnifiedTreeView.tsx",
     "src/features/graph/GraphCanvas/GraphCanvas.tsx",
-    "src/features/graph/GraphCanvas/components/CanvasDiagnostics.tsx",
+    "src/features/graph/GraphCanvas/components/CanvasGroupFrames.tsx",
+    "src/features/graph/GraphCanvas/components/CanvasOverlayScrollbars.tsx",
     "src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx",
+    "src/features/graph/GraphCanvas/components/CanvasRulerHeaders.tsx",
+    "src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx",
     "src/features/graph/GraphCanvas/components/CanvasZoomBridge.tsx",
     "src/features/graph/GraphCanvas/components/CardSnappedConnectionLine.tsx",
+    "src/features/graph/GraphCanvas/components/CellRangeSelectionOverlay.tsx",
+    "src/features/graph/GraphCanvas/components/CellRegionShiftPreview.tsx",
     "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx",
+    "src/features/graph/GraphCanvas/components/FixedCanvasZoomControl.tsx",
     "src/features/graph/GraphCanvas/components/NodeSearchBox.tsx",
     "src/features/graph/GraphCanvas/components/RoomBreadcrumb.tsx",
     "src/features/graph/GraphCanvas/components/ViewportReturnButton.tsx",
@@ -81,22 +88,29 @@
     "src/features/graph/GraphCanvas/edges/FloatingEdge.tsx",
     "src/features/graph/GraphCanvas/edges/QuickEdgeStylePopover.tsx",
     "src/features/graph/GraphCanvas/edges/QuickEdgeToolbar.tsx",
+    "src/features/graph/GraphCanvas/group/GroupContextMenu.tsx",
+    "src/features/graph/GraphCanvas/group/GroupFrameVisuals.tsx",
+    "src/features/graph/GraphCanvas/group/GroupScopeTint.tsx",
     "src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/NodeDocumentPreview.tsx",
     "src/features/graph/GraphPage/GraphPage.tsx",
     "src/features/graph/GraphPage/components/AgentPlaceholder.tsx",
+    "src/features/graph/GraphPage/components/CanvasCellShiftSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasGridSettings.tsx",
+    "src/features/graph/GraphPage/components/CanvasNewNodeSizeSettings.tsx",
+    "src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx",
+    "src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx",
     "src/features/graph/GraphPage/components/CanvasViewSettings.tsx",
     "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx",
     "src/features/graph/GraphPage/components/NodeMoveToRoomDialog.tsx",
     "src/features/graph/GraphPage/components/NodeTreePanel.tsx",
     "src/features/graph/GraphPage/components/PasteImportDialog.tsx",
+    "src/features/graph/GraphPage/components/StartupGraphWarmup.tsx",
     "src/features/graph/components/LinkDocumentDialog.tsx",
     "src/features/kb/HomePage.tsx",
     "src/features/kb/components/CreateKBDialog.tsx",
-    "src/features/kb/components/ImportKBDialog.tsx",
     "src/features/kb/components/KBSettingsDialog/KBSettingsDialog.tsx",
     "src/features/kb/components/KnowledgeBaseGrid.tsx",
     "src/features/kb/components/TrashDialog.tsx",
@@ -127,6 +141,8 @@
     "src/features/settings/AiSettingsSection.tsx",
     "src/features/settings/ProfilePage.tsx",
     "src/features/settings/SettingsPage.tsx",
+    "src/features/settings/ShortcutsDialog.tsx",
+    "src/features/settings/StorageSettingsSection.tsx",
     "src/features/setup/SetupPage.tsx",
     "src/main.tsx",
     "src/plugins/builtin/devtools-sample/SampleView.tsx",
@@ -198,7 +214,7 @@
       "shadow": 1
     },
     "src/features/graph/GraphCanvas/GraphCanvas.tsx": {
-      "zIndex": 2
+      "zIndex": 1
     },
     "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx": {
       "zIndex": 1,
@@ -229,9 +245,7 @@
       "palette": 1
     },
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx": {
-      "zIndex": 1,
-      "shadow": 3,
-      "fontSize": 1
+      "shadow": 3
     },
     "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx": {
       "zIndex": 1

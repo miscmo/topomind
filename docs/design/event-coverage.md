@@ -15,8 +15,8 @@
 
 | 指标 | 数值 |
 | ---- | ---- |
-| 事件总数 | 111 |
-| 已接入（静态引用） | 102 |
+| 事件总数 | 110 |
+| 已接入（静态引用） | 101 |
 | 保留未启用（有书面理由） | 9 |
 | 仅登记待核对（缺口） | 0 |
 | 多产生点事件（需核对） | 49 |
@@ -98,7 +98,6 @@
 | `perf.graph_meta_build` | 性能 · 图数据全量构建 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/graphOperations.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
 | `perf.graph_meta_flush` | 性能 · 图数据写盘 | metric | per-event | 0.5 | 已接入 | 2 | 2 处：`src/core/storage/service.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
 | `perf.canvas_query` | 性能 · 画布查询与定位 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/features/graph/GraphCanvas/components/NodeSearchBox.tsx`、`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts` |
-| `perf.canvas_lod` | 性能 · LOD 可见集合重算 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphCanvas/model/useSemanticLod.ts` |
 
 ## user
 
@@ -154,7 +153,7 @@
 
 ## 结论
 
-- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：111 个事件中 102 个有产生点、9 个书面保留、0 个待核对。
+- 「关键用户动作覆盖率」在本表中**按静态引用逐项核对**：110 个事件中 101 个有产生点、9 个书面保留、0 个待核对。
 - 当前没有「仅登记待核对」项；目录中的每个事件要么有产生点，要么有明文的保留理由。
 - 运行时是否真的每条事件都会产生，仍需 P2 的拦截行为用例（C10）与人工按上表逐项走查共同证明；本表不冒充运行时覆盖率。
 - 新增事件只需登记到 `LOG_ACTIONS` / `PERFORMANCE_METRIC_SPECS`，重新运行 `npm run gen:events && npm run gen:coverage` 即可同步类型、分类产物与本表。

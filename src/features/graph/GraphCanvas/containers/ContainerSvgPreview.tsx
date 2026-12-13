@@ -148,9 +148,8 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
     return () => { cancelled = true }
   }, [cacheKey, visible, normalized, hasElements, attachSvg])
 
-  // 四种占位分支也要带画布背景色：空白白板只改了背景、没有任何元素时，
+  // 占位分支也要带画布背景色：空白白板只改了背景、没有任何元素时，
   // 若这里仍是默认底色，用户会以为「设置的背景又没生效」。
-  if (!visible) return <PreviewPlaceholder text="缩小显示中 · 放大后加载预览" backgroundColor={normalizedBackground} colorMode={colorMode} />
   if (!normalized) return <PreviewPlaceholder text="载荷版本不受支持，已保留原始数据" colorMode={colorMode} />
   if (failed) return <PreviewPlaceholder text="预览生成失败，双击进入编辑查看" backgroundColor={normalizedBackground} colorMode={colorMode} />
   if (!hasElements) return <PreviewPlaceholder text="空白白板 · 双击开始绘制" backgroundColor={normalizedBackground} colorMode={colorMode} />

@@ -19,6 +19,11 @@ export function setEditorLinkClickHandler(fn: ((payload: LinkMenuOpenPayload) =>
   handler = fn
 }
 
+/** 只注销自己注册的那一个 handler，避免后卸载的编辑器实例清掉活动实例的注册。 */
+export function clearEditorLinkClickHandler(fn: (payload: LinkMenuOpenPayload) => void): void {
+  if (handler === fn) handler = null
+}
+
 export function emitEditorLinkClick(payload: LinkMenuOpenPayload): void {
   handler?.(payload)
 }

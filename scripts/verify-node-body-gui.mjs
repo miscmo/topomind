@@ -17,7 +17,7 @@
  *       普通节点与文档节点正文区都能按住直接拖动、位置落盘且重开保持 →
  *       右键「移除节点正文」清指针但不删文档、卡片回退为只有 header 的普通节点，
  *       刷新不回弹，再次添加复用同一篇文档且原正文不丢。
- *       夹具会先用画布空白处的左键平移把节点挪出左栏遮挡范围，避免把
+ *       夹具会先收起左栏、必要时把节点拖出左栏覆盖宽度，避免把
  *       「鼠标落在左栏上」误判成「节点拖不动」。
  */
 import puppeteer from 'puppeteer'
@@ -26,6 +26,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_CDP_PORT || 9243)
@@ -73,6 +75,9 @@ function setupWorkDir() {
   // 空 manifest：节点没有任何文档，强制走「新建主文档」分支而非复用分支。
   fs.mkdirSync(DOCS_DIR, { recursive: true })
   fs.writeFileSync(TREE_FILE, JSON.stringify({ version: 2, documents: {} }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -190,22 +195,22 @@ async function readDragProbe(page, id) {
 }
 
 /**
- * 夹具默认节点落在 (50,50)，会被左栏树面板盖住；此时 page.mouse 的真实手势
- * 打在左栏上，测出来的「拖不动」是假象。用画布空白处的左键平移（panOnDrag=[0]）
- * 把节点挪进可见区，再用真实手势，才等价于用户所见的拖动。
+ * 夹具默认节点落在 (0,0)，会被左栏面板盖住；此时 page.mouse 的真实手势
+ * 打在左栏上，测出来的「拖不动」是假象。
+ * 【2026-12-13】自由画布下线后左键拖空白只写 scroll，且滚动 0 位已是世界原点，
+ * 没法再靠平移镜头把节点挪出浮层（与 verify-canvas-grid-gui.mjs 同款修法）：
+ * 改为收起左栏，再把节点拖出左栏覆盖宽度，否则后面重新打开画布设置页时
+ * 又会盖住节点，选中 / 标题排版断言全部失效。
  */
 async function ensureNodeVisible(page, id) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const probe = await readDragProbe(page, id)
     if (probe?.insideNode) return probe
-    await page.mouse.move(700, 620)
-    await sleep(120)
-    await page.mouse.down()
-    await page.mouse.move(1060, 800, { steps: 12 })
-    await sleep(120)
-    await page.mouse.up()
-    await sleep(500)
+    await page.evaluate(() => document.querySelector('[data-tm-left-dock-collapse]')?.click())
+    await sleep(400)
   }
+  const probe = await readDragProbe(page, id)
+  if (probe?.insideNode) await dragNodeBy(page, id, 360, 80)
   return readDragProbe(page, id)
 }
 

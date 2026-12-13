@@ -10,7 +10,8 @@
  * 规则：
  *  1. 已删选择器只允许出现在负向断言或注释里，不得再作为等待 / 点击目标；
  *  2. 现行入口（左栏画布设置的三个分区）必须在源码中真实存在；
- *  3. 两个夹具必须保留对现行入口的正向使用，防止「直接删断言」式清债。
+ *  3. 两个夹具必须保留对现行入口的正向使用，防止「直接删断言」式清债；
+ *  4. 造 kbs/ 目录的夹具必须自己建库、自己收左栏，防止旧档包袱回退。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -70,5 +71,25 @@ const canvasGrid = read('scripts/verify-canvas-grid-gui.mjs')
 for (const selector of ['data-tm-canvas-grid-apply', 'data-tm-canvas-connect-handles-off']) {
   assert.ok(canvasGrid.includes(selector), `verify-canvas-grid-gui.mjs 必须验证 ${selector}`)
 }
+
+// 【2026-12-13】旧档自动迁移已从运行时下线：造 kbs/ 目录的夹具必须在 setup
+// 末尾自己把目录导入 SQLite。漏掉就会从「进入工作空间」起全军覆没
+// （canvas-grid 曾 4/29、node-body 曾 5/48，linked / cardspec 同样整体跪），
+// 且极易被误判成产品回归。
+for (const file of [
+  'verify-canvas-grid-gui.mjs', 'verify-node-body-gui.mjs',
+  'verify-linked-documents-gui.mjs', 'verify-cardspec-container-gui.mjs',
+]) {
+  const source = read(`scripts/${file}`)
+  assert.ok(source.includes('importLegacyWorkspace(WORKDIR)'), `${file} 必须显式把旧档导入 SQLite`)
+  assert.ok(source.includes('closeAllDatabases()'), `${file} 迁移后必须关闭 DB 连接`)
+}
+// 自由画布下线后左键拖空白只写 scroll，节点只能靠收起左栏挪出浮层。
+for (const file of ['verify-canvas-grid-gui.mjs', 'verify-node-body-gui.mjs']) {
+  assert.ok(read(`scripts/${file}`).includes('data-tm-left-dock-collapse'), `${file} 必须靠收起左栏让节点可见`)
+}
+// 远景缩放 / 语义 LOD 已整体删除：夹具不得再断言低比例降级占位等旧行为。
+assert.ok(!read('scripts/verify-cardspec-container-gui.mjs').includes('下预览降级为「缩小显示中」占位'),
+  '远景 LOD 下线后 cardspec 夹具不得再断言占位降级')
 
 console.log(`FIXTURE_LEGACY_CONTRACTS_VERIFIED: ${fixtures.length} gui fixtures, ${DEAD_SELECTORS.length} retired selectors`)

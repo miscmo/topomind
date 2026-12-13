@@ -19,6 +19,7 @@ import { registerTabSaver } from '../../../../core/close-guard'
 import { getContainerType } from '../../../../domain/container/containerTypes'
 import { getContainerRenderer } from './containerRenderers'
 import { useActiveContainerStore, type ActiveContainerSession } from './activeContainerStore'
+import { publishDocumentExternalWrite } from '../../../documents/services/documentExternalWriteBus'
 
 /** 内容保存 debounce：比右栏 1500ms 更短，避免失焦 / 退出时丢笔画。 */
 const CONTAINER_SAVE_DELAY_MS = 400
@@ -114,6 +115,13 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
       dirtyRef.current = false
       // 节点是只读预览，只能靠这个信号知道磁盘变了。
       bumpRevision()
+      // 右栏可能同时打开这份文档：必须发布外部写入让会话认领新基线、编辑器按
+      // revision 重挂载，否则下一次 1500ms autosave 会拿旧整篇草稿覆盖回磁盘。
+      publishDocumentExternalWrite({
+        documentId: session.documentId,
+        cardPath: session.cardPath,
+        content: pendingRef.current,
+      })
       setSaveState('saved')
     } catch {
       // 保留 dirty：close-guard / 下一次编辑 / 退出动作都会重试，绝不覆盖更晚的输入。

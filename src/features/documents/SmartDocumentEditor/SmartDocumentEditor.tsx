@@ -19,8 +19,10 @@ import { SmartDocumentSideMenu } from './components/SmartDocumentSideMenu'
 import { EditorTopToolbar } from './components/EditorTopToolbar'
 import { customCodeBlockOptions } from './components/CustomCodeBlock'
 import { getImagePreviewScale } from './imagePreview'
-import { setEditorLinkClickHandler, shouldInterceptLink } from './editorLinkInterceptor'
+import { clearEditorLinkClickHandler, setEditorLinkClickHandler, shouldInterceptLink } from './editorLinkInterceptor'
 import {
+  clearDocumentLinkOpenHandler,
+  clearDocumentLinkPickerHandler,
   readCaretRect,
   requestDocumentLinkPicker,
   setDocumentLinkOpenHandler,
@@ -243,6 +245,9 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   )
   const editorRootRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  // 「回到顶部」动画的取消器：连点或组件卸载时停掉上一轮 rAF 链，
+  // 否则两条动画会抢同一个 scrollTop，且卸载后仍会回写已销毁的 DOM。
+  const scrollToTopCancelRef = useRef<(() => void) | null>(null)
   // 斜杠菜单浮层 portal 到 body，floating-ui 的 flip/shift/size 必须以正文滚动容器
   // 为边界，才能在顶端/底端呼出时把菜单夹在工具栏与状态栏之间。ref.current 在首次
   // 渲染为 null、且菜单打开由 BlockNote 内部状态驱动不一定触发本组件重渲染，因此用
@@ -407,9 +412,11 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   // 把“打开链接菜单”的能力注册给编辑器模型层的 links.onClick（可编辑模式下的可靠拦截点）
   // 只读预览实例不注册：模块级 handler 是单例，多实例会互相抢占 / 误清理。
   useEffect(() => {
-    if (!registerGlobalHandlers) return
-    setEditorLinkClickHandler(({ href, rect }) => openLinkMenu(href, rect))
-    return () => setEditorLinkClickHandler(null)
+    if (!registerGlobalHandlers) return undefined
+    const handler = ({ href, rect }: { href: string; rect: DOMRect }) => openLinkMenu(href, rect)
+    setEditorLinkClickHandler(handler)
+    // 只清自己：无条件的 set...(null) 会在旧实例后卸载时清掉活动编辑器的注册。
+    return () => clearEditorLinkClickHandler(handler)
   }, [openLinkMenu, registerGlobalHandlers])
 
   const cancelAttachmentPathOpen = useCallback(() => {
@@ -483,14 +490,16 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   // 文档双链 chip 的点击 / `[[` 选择器的打开都从 ProseMirror 深处的节点视图发出来，
   // 通过模块级桥把一次性请求交给本组件；回调走 ref，注册只做一次，不受 props 陈旧影响。
   useEffect(() => {
-    if (!registerGlobalHandlers) return
-    setDocumentLinkOpenHandler(({ docId }) => {
+    if (!registerGlobalHandlers) return undefined
+    const openHandler = ({ docId }: { docId: string }) => {
       onOpenDocumentByDocIdRef.current?.(docId)
-    })
-    setDocumentLinkPickerHandler((request) => setDocLinkPicker(request))
+    }
+    const pickerHandler = (request: DocumentLinkPickerRequest) => setDocLinkPicker(request)
+    setDocumentLinkOpenHandler(openHandler)
+    setDocumentLinkPickerHandler(pickerHandler)
     return () => {
-      setDocumentLinkOpenHandler(null)
-      setDocumentLinkPickerHandler(null)
+      clearDocumentLinkOpenHandler(openHandler)
+      clearDocumentLinkPickerHandler(pickerHandler)
     }
   }, [registerGlobalHandlers])
 
@@ -515,6 +524,9 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   }, [])
 
   const scrollToTop = useCallback(() => {
+    // 先停掉上一轮：旧实现返回的 cleanup 从未被调用（onClick 忽略返回值），
+    // 且 frameId 只保存首帧，连点或卸载后 rAF 链停不下来。
+    scrollToTopCancelRef.current?.()
     const scrollContainer = scrollContainerRef.current
     if (!scrollContainer) return
 
@@ -523,33 +535,34 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     const start = scrollContainer.scrollTop
     const startTime = performance.now()
     const duration = 400 // 滚动动画持续时间 400ms
-    let cancelled = false
+    let frameId: number | null = null
+    const cancel = () => {
+      if (frameId !== null) cancelAnimationFrame(frameId)
+      frameId = null
+      scrollToTopCancelRef.current = null
+    }
 
     const animateScroll = (currentTime: number) => {
-      if (cancelled) return
+      frameId = null
       const elapsed = currentTime - startTime
       const progress = Math.min(elapsed / duration, 1)
 
       // easeOutQuart 缓动函数，实现先快后慢的丝滑减速效果
       const easeProgress = 1 - Math.pow(1 - progress, 4)
-
-      if (scrollContainer) {
-        scrollContainer.scrollTop = start * (1 - easeProgress)
-      }
+      scrollContainer.scrollTop = start * (1 - easeProgress)
 
       if (progress < 1) {
-        requestAnimationFrame(animateScroll)
+        frameId = requestAnimationFrame(animateScroll)
+      } else {
+        scrollToTopCancelRef.current = null
       }
     }
 
-    const frameId = requestAnimationFrame(animateScroll)
-
-    // Return cleanup function for potential cancellation
-    return () => {
-      cancelled = true
-      cancelAnimationFrame(frameId)
-    }
+    frameId = requestAnimationFrame(animateScroll)
+    scrollToTopCancelRef.current = cancel
   }, [])
+
+  useEffect(() => () => scrollToTopCancelRef.current?.(), [])
 
   useEffect(() => {
     const scrollContainer = scrollContainerRef.current
@@ -1129,7 +1142,14 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   const handleCopyCodeBlock = useCallback(async () => {
     if (!hoveredCodeBlock) return
     const text = getCodeBlockText(hoveredCodeBlock.element)
-    await navigator.clipboard.writeText(text)
+    try {
+      // 工具条可能在这段异步写入期间因失焦被卸载，剪贴板权限也随时可能被拒；
+      // 不吞掉这个 rejection 会冒出未处理的 Promise 错误，按钮状态也永远停在复制中。
+      await navigator.clipboard.writeText(text)
+    } catch (error) {
+      console.error('Failed to copy code block', error)
+      return
+    }
     setCopiedCodeBlockId(hoveredCodeBlock.blockId)
     window.setTimeout(() => {
       setCopiedCodeBlockId((prev) => (prev === hoveredCodeBlock.blockId ? null : prev))

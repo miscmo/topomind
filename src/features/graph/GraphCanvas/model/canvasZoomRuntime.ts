@@ -5,7 +5,7 @@
  * GraphCanvas 的 React state，于是**每一帧**都会：
  *   1. 重渲染 GraphCanvas（ReactFlow 不是 memo 组件，整棵 JSX 重新构造）；
  *   2. 重跑 StoreUpdater 的受追踪 props 比较（见 GraphCanvas.tsx 文件头注释）；
- *   3. 重跑 useSemanticLod / applyLodNodeHidden 等全图派生。
+ *   3. 只重跑现行镜头派生，不再做语义缩放 LOD 全图重算。
  * 一次 O(1) 的 transform 更新因此被放大成 O(N) 的协调工作。
  *
  * 现在读数走 useSyncExternalStore：只有真正展示比例的三个小组件订阅它，

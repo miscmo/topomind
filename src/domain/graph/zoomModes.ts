@@ -19,8 +19,6 @@ import {
   CANVAS_EDITABLE_STATE,
   type CanvasReadOnlyState,
 } from './canvasReadOnly.ts'
-import type { LodMode } from './lod.ts'
-
 /** 单一缩放模式：远景模式已移除，不再有第二态。 */
 export const ZOOM_MODE_IDS = ['normal'] as const
 export type ZoomMode = typeof ZOOM_MODE_IDS[number]
@@ -146,8 +144,3 @@ export function isCompactZoomForMode(mode: ZoomMode, rawZoom: number): boolean {
   return false
 }
 
-/** LOD 随远景模式一起下线：所有节点恒显示。 */
-export function lodModeForZoomMode(mode: ZoomMode, lodMode: LodMode): LodMode {
-  void normalizeZoomMode(mode); void lodMode
-  return 'off'
-}

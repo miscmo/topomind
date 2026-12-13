@@ -5,6 +5,11 @@ import { visualizer } from 'rollup-plugin-visualizer'
 
 import { resolve } from 'path'
 
+// 体积报告默认关闭：visualizer 的 brotliSize 会对每个输出 chunk 做同步 brotli 压缩，
+// 实测 225 个 chunk / 18.4MB ≈ 30.5s 纯 CPU（gzipSize 仅 478ms），是构建期最大单项开销。
+// 需要报告时：npm run build:stats（= build.mjs --stats，只开 gzipSize）。
+const BUNDLE_STATS = process.env.TOPOMIND_BUNDLE_STATS === '1'
+
 // 'wasm-unsafe-eval'：代码块高亮用 Shiki 的 Oniguruma 引擎，它用 WebAssembly.instantiate
 // 编译内联的 wasm 二进制；Chromium 在 script-src 不含该指令时会直接拒绝编译（不是变慢，
 // 而是高亮整体失效）。它只放行 wasm 编译，不放开 JS eval。
@@ -106,19 +111,24 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      plugins: [
-        visualizer({
+      plugins: BUNDLE_STATS
+        ? [visualizer({
           open: false,
           filename: 'stats.html',
           gzipSize: true,
-          brotliSize: true,
-        }),
-      ],
+          brotliSize: false,
+        })]
+        : [],
       // Split heavy, independently-cacheable libraries into their own chunks so
       // the initial/main chunk stays smaller and the editor bundle can be cached
-      // separately. Each module is assigned to exactly one chunk (function form),
-      // which avoids circular-chunk build errors.
+      // separately. Each module is assigned to exactly one chunk (function form).
+      // 只显式标记契约要求的分组，其余模块交给 Rollup 按依赖图自动分配：
+      // 手工把不相干的包塞进同一个 vendor-* chunk 会产出 8 条 Circular chunk 警告，
+      // 正是项目历史上 React 模块工厂跨 chunk 循环初始化白屏的根因，勿改回。
       output: {
+        // Rollup 按依赖条目安全合并小于 50KB 的 chunk，替代过去「每顶层包一个
+        // chunk」造成的 164 个 <10KB 碎片与 14 个空 chunk。
+        experimentalMinChunkSize: 50 * 1024,
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined
           if (
@@ -159,22 +169,15 @@ export default defineConfig({
           ) {
             return 'react-vendor'
           }
-          // Remaining vendor libraries: one chunk per top-level package. This is
-          // the canonical safe manualChunks pattern — every module lands in a
-          // single chunk, so no circular-chunk errors — and it gives fine-grained
-          // caching plus parallel loading instead of one monolithic vendor blob.
-          const m = id.match(/[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/)
-          if (m) {
-            return 'lib-' + m[1].replace('@', '').replace(/[\\/]/g, '-')
-          }
-          return 'vendor'
+          // 其余依赖不设 alias：由 Rollup 依据 dependentEntries 自动归组，
+          // 配合 experimentalMinChunkSize 合并碎片，天然无环。
+          return undefined
         },
       },
     },
-    // The remaining >1 MB chunks (editor, mermaid, elkjs, shikijs-langs) are
-    // single, inherently large third-party packages that are already isolated
-    // into their own chunks — there is no actionable further split, so raise
-    // the warning threshold to keep the build output clean.
+    // 剩余 >1MB 的 chunk 来自 Excalidraw / Mermaid / elkjs / Shiki 语言包等
+    // 天然庞大的第三方依赖，已由 Rollup 按懒加载入口隔离，没有可继续细分的动作，
+    // 因此抬高告警阈值让构建输出保持干净（实测仍有少数 >2MB 的天然大包）。
     chunkSizeWarningLimit: 2000,
   },
 })

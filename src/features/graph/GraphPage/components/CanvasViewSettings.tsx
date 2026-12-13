@@ -25,7 +25,7 @@ const ROW = 'flex items-center gap-2'
 const ROW_LABEL = 'tm-label w-[56px] shrink-0'
 
 export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
-  // 与 GraphCanvas 的 currentRoom / useSemanticLod 的 roomPath 严格同源：
+  // 与 GraphCanvas 的 currentRoom 严格同源：
   // 房间根用 tabId 兜底，否则图型会写进另一个 key，出现「改了没反应」。
   const roomPath = useGraphSession(tabId)?.roomPath ?? ''
   const roomKey = roomPath || tabId

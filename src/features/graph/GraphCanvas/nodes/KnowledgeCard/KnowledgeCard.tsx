@@ -4,7 +4,7 @@
  *
  * @file components/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx
  */
-import { memo, useMemo, useState, useEffect, useRef, useCallback, useSyncExternalStore, type CSSProperties } from 'react'
+import { memo, useMemo, useState, useEffect, useRef, useCallback, type CSSProperties } from 'react'
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import type { KnowledgeNode } from '../../../../../types'
 import { cn } from '@/lib/utils'
@@ -24,12 +24,6 @@ import { useDetailPanelStore } from '../../../../../features/right-panel/model/d
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { resolveNodeTitleAlign } from '../../../../../domain/style/nodeTitleAlign'
-import {
-  getCollapsedCount,
-  subscribeCollapsedCount,
-} from '../../model/lodCollapseStore'
-import { DEFAULT_ZOOM_MODE, lodModeForZoomMode } from '../../../../../domain/graph/zoomModes'
-
 type KnowledgeCardProps = NodeProps<KnowledgeNode>
 
 type AddEmojiEvent = CustomEvent<{ nodeId: string; position?: { x: number; y: number } }>
@@ -39,18 +33,6 @@ type AddEmojiListener = (event: AddEmojiEvent) => void
 // 只有点击选中（xyflow 的 selected + elevateNodesOnSelect 抬层）才出现
 // 高亮描边 / 快捷工具条 / 四角 resize 控件。旧版 hover 瞬间的 z-index 抬层、
 // 描边换色、控件挂载会让卡片看起来「动一下」，已整体下线。
-
-/**
- * 【2026-12-13 P1】LOD 恒 off 时不再为每张可见卡片挂折叠徽标。
- *
- * `LodCollapseBadge` 即使 count<=0 返回 null，也仍会为**每个**可见节点建立一个
- * useSyncExternalStore 订阅 + 两个 useCallback + 一次 getSnapshot，而
- * `lodModeForZoomMode()` 在当前单一普通缩放模式下恒返回 'off'，
- * `useSemanticLod` 广播的 collapsedCounts 恒为空 ⇒ 徽标永远不可能出现。
- * 用同一份模式真源在模块级短路：零视觉变化、零 data-tm 宿主变化，
- * 未来若恢复语义缩放（lodMode 不再恒 off），徽标链路自动复原。
- */
-const LOD_COLLAPSE_BADGE_ENABLED = lodModeForZoomMode(DEFAULT_ZOOM_MODE, 'auto') !== 'off'
 
 const addEmojiListeners = new Map<string, AddEmojiListener>()
 
@@ -74,32 +56,6 @@ function subscribeToAddEmoji(nodeId: string, listener: AddEmojiListener) {
       document.removeEventListener('topomind:add-emoji', dispatchAddEmojiEvent)
     }
   }
-}
-
-/**
- * 【P1.75】折叠子树徽标：缩小镜头时主干仍留在画面上，这里告诉用户「底下收了多少」。
- * 计数由 useSemanticLod 广播到运行时 store，按 nodeId 精确订阅 —— 计数不变的
- * 卡片不会因缩放重渲染，也不需要在 nodes[].data 上加字段（7 处白名单 / 落盘全不碰）。
- * 挂在视觉壳内部。远景字形补偿已下线，徽标与节点一起等比缩放。
- */
-function LodCollapseBadge({ nodeId }: { nodeId: string }) {
-  const subscribe = useCallback(
-    (listener: () => void) => subscribeCollapsedCount(nodeId, listener),
-    [nodeId],
-  )
-  const getSnapshot = useCallback(() => getCollapsedCount(nodeId), [nodeId])
-  const count = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  if (count <= 0) return null
-  return (
-    <div
-      data-tm-lod-collapse-badge={nodeId}
-      data-tm-lod-collapse-count={count}
-      className="tm-lod-collapse-badge absolute -bottom-[7px] -left-[7px] z-[60] flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-[var(--color-border-light)] bg-[var(--color-surface)] px-[3px] text-[9px] font-semibold leading-none tabular-nums text-[var(--color-accent)] shadow-sm pointer-events-none select-none"
-      title={`已收起 ${count} 个下级节点（缩小画布时自动折叠）`}
-    >
-      +{count}
-    </div>
-  )
 }
 
 /**
@@ -654,7 +610,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
           />
         )}
       </div>
-        {LOD_COLLAPSE_BADGE_ENABLED && <LodCollapseBadge nodeId={id} />}
         {/* 描边层必须是视觉壳的最后一个子节点：它要盖在标题栏 / 正文之上，
             否则内容层会吃掉 inset 那一半，只剩外扩 0.5px，接缝处就偏 1px。
             pointer-events-none 保证不拦拖拽 / resize / 手柄命中。 */}

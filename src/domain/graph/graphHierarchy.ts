@@ -320,7 +320,7 @@ export function planEdgeRelationMigration<T extends HierarchyEdgeLike>(
 }
 
 /**
- * LOD 可见性（由 `domain/graph/lod.ts` 的 computeLodVisibility 调用）：
+ * 层级判定（供子树选择等链路使用）：
  *   - 树根永远保留；游离节点最先隐藏；
  *   - pinned 节点始终显示且不参与树、不改 depth（用户决策：手动指定深度改为 pin）。
  * free 用 Set 判定，避免万级节点下 `Array.includes` 退化成 O(n²)。

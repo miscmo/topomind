@@ -9,7 +9,6 @@ import FloatingEdge from './edges/FloatingEdge'
 import { CardSnappedConnectionLine } from './components/CardSnappedConnectionLine'
 import { NodeSearchBox } from './components/NodeSearchBox'
 import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRelationPicker'
-import CanvasDiagnostics from './components/CanvasDiagnostics'
 import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
 import CanvasScrollFrame from './components/CanvasScrollFrame'
@@ -20,10 +19,8 @@ import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
 import { useCellRangeSelectionGesture } from './model/useCellRangeSelectionGesture'
 import CellRangeSelectionOverlay from './components/CellRangeSelectionOverlay'
-import { useSemanticLod } from './model/useSemanticLod'
 import { bindCanvasZoomPercentHost } from './model/canvasZoomRuntime'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
-import { normalizeGraphProfileId } from '../../../domain/graph/graphProfiles'
 import { CANVAS_EDITABLE_STATE } from '../../../domain/graph/canvasReadOnly'
 import {
   NORMAL_SEMANTIC_ZOOM_VARS,
@@ -94,11 +91,8 @@ export default memo(function GraphCanvas({
     nodes,
     edges,
     renderViewport,
-    lodZoom,
-    lodTier,
     zoomMode,
     roomPath,
-    selectedNodeId,
     isEdgeFormatPainterActive,
     isNodeTemplatePainterActive,
     isSearchOpen,
@@ -183,33 +177,14 @@ export default memo(function GraphCanvas({
     element.style.setProperty('--tm-screen-comp', '1.000000')
   }, [])
 
-  // 房间图型是「视图意图」：存全局 _config.json 的 roomProfiles（roomPath → id），
-  // 不进 _graph.json 索引、不碰节点/边字段 7 处白名单；旧房间无配置即为 auto。
-  // 写盘入口已迁到左栏「画布设置」页，画布这里只消费当前房间的图型。
-  const roomProfiles = useGraphUiStore((s) => s.roomProfiles)
-  const currentRoom = roomPath || tabId
-  const configuredProfileId = normalizeGraphProfileId(roomProfiles[currentRoom])
   // 缩放边界唯一真源是 zoomModes：纯几何等比缩放 30%~200%。
   const zoomBounds = ZOOM_MODE_BOUNDS[zoomMode]
 
-  // 语义缩放：只派发 hidden 属性，节点/边数据本身不动（位置、选中、连线全部保住）。
-  // LOD 只消费全量 nodes/edges 生成渲染副本；搜索仍走全量 nodes，避免找不到被隐藏的节点。
-  const lod = useSemanticLod({
-    nodes,
-    edges,
-    zoom: lodZoom,
-    stage: lodTier,
-    roomPath: currentRoom,
-    configuredProfileId,
-    selectedNodeId,
-    zoomMode,
-  })
-  // 【画布只读】远景模式下的「缩小 / 有隐藏节点即整张画布禁写」随该模式一起下线。
-  // 现在任意比例都可编辑：判定、UI 提示、写操作闸门共用这一份恒等状态。
-  const hiddenNodeCount = lod.visibility.hiddenNodeIds.size
+  // 【2026-12-13】语义缩放 LOD 管线整体删除：画布恒用全量 nodes/edges，
+  // 不隐藏节点、不做紧凑行程，任意比例都可编辑。
+  const hiddenNodeCount = 0
   const readOnlyState = CANVAS_EDITABLE_STATE
   const canvasReadOnly = readOnlyState.readOnly
-  // 远景的「紧凑行程」已随该模式一起下线；固定左上角模式的滚轮只滚动，不缩放。
   const compactZoom = false
   useLayoutEffect(() => {
     publishCanvasEditable(tabId)
@@ -275,8 +250,6 @@ export default memo(function GraphCanvas({
         <NodeSearchBox
           nodes={nodes as Node[]}
           onSelectNode={(node) => {
-            // 命中被 LOD 隐藏的节点时临时显示它（跨档位自动清空）。
-            lod.revealNode(node.id)
             handleSearchSelectNode(node)
           }}
           onClose={() => setIsSearchOpen(false)}
@@ -284,7 +257,7 @@ export default memo(function GraphCanvas({
       )}
 
       {/* 两个关系浮层都 portal 到 document.body：新建贴在连线终点、双击贴在双击处 */}
-      <EdgeRelationPicker recommendedRelation={lod.recommendedRelation} />
+      <EdgeRelationPicker />
       <EdgeRelationQuickEditor />
 
       {/* 【只读】拖节点 / 拉连线在 React Flow 手势层就停掉，不让用户「拖了却不动」；
@@ -299,8 +272,8 @@ export default memo(function GraphCanvas({
       >
       <ReactFlow
         id={tabId}
-        nodes={lod.visibleNodes as Node[]}
-        edges={lod.visibleEdges as Edge[]}
+        nodes={nodes as Node[]}
+        edges={edges as Edge[]}
         onlyRenderVisibleElements
         nodeTypes={nodeTypes as NodeTypes}
         edgeTypes={edgeTypes}
@@ -372,14 +345,6 @@ export default memo(function GraphCanvas({
             <CanvasReadOnlyBanner state={readOnlyState} />
           </div>
         </Panel>
-        <CanvasDiagnostics
-          visibility={lod.visibility}
-          readOnlyState={readOnlyState}
-          effectiveMode={lod.effectiveMode}
-          policySource={lod.policySource}
-          profileId={lod.profileId}
-          effectiveProfileId={lod.effectiveProfileId}
-        />
         <ViewportReturnButton tabId={tabId} />
         {activeCellRegionShiftDraft && (
           <CellRegionShiftPreview grid={grid} draft={activeCellRegionShiftDraft} />

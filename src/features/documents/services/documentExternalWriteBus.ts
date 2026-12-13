@@ -29,21 +29,40 @@ interface ExternalWriteEntry {
 }
 
 const entries = new Map<string, ExternalWriteEntry>()
-const dirtyDocuments = new Set<string>()
+/**
+ * 按 (docId → owner 集合) 计数，而不是 Set<docId>：多个标签页 / 面板同时打开
+ * 同一文档时，旧实现里任一实例保存成功或卸载执行 cleanup 都会把 dirty 清成 false，
+ * 另一个实例仍有未保存草稿却被 AI 写入闸门误判为「干净」。owner 用会话实例的 tabId。
+ */
+const dirtyDocuments = new Map<string, Set<string>>()
 const listeners = new Set<() => void>()
 
 function emit(): void {
   for (const listener of listeners) listener()
 }
 
-/** 右栏文档会话在 isDocumentDirty 变化时调用。传 null 表示当前没有打开文档。 */
-export function markDocumentDirty(documentId: string | null, dirty: boolean): void {
+/**
+ * 右栏文档会话在 isDocumentDirty 变化时调用。传 null 表示当前没有打开文档；
+ * ownerId 用会话实例的 tabId，缺省值兼容只关心「有没有脏草稿」的调用方。
+ */
+export function markDocumentDirty(documentId: string | null, dirty: boolean, ownerId = 'default'): void {
   if (!documentId) return
-  if (dirty) dirtyDocuments.add(documentId)
-  else dirtyDocuments.delete(documentId)
+  if (dirty) {
+    let owners = dirtyDocuments.get(documentId)
+    if (!owners) {
+      owners = new Set<string>()
+      dirtyDocuments.set(documentId, owners)
+    }
+    owners.add(ownerId)
+    return
+  }
+  const owners = dirtyDocuments.get(documentId)
+  if (!owners) return
+  owners.delete(ownerId)
+  if (owners.size === 0) dirtyDocuments.delete(documentId)
 }
 
-/** AI 写入前的硬门槛：有未保存草稿就拒绝，绝不静默覆盖用户正在敲的正文。 */
+/** AI 写入前的硬门槛：任一实例仍有未保存草稿就拒绝，绝不静默覆盖用户正在敲的正文。 */
 export function isDocumentDirty(documentId: string): boolean {
   return dirtyDocuments.has(documentId)
 }

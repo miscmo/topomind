@@ -36,7 +36,6 @@ const {
   clampRawZoomForMode, rebaseViewportZoomForMode, rebaseViewportForMode,
   fromDisplayPercentForMode, semanticZoomVarsForMode, screenCompensationForMode,
   detailTierForMode, computeCanvasReadOnlyForMode, isCompactZoomForMode,
-  lodModeForZoomMode,
 } = await loadBundled('../src/domain/graph/zoomModes.ts')
 
 // ---- 1) 单一模式：远景已移除，默认与唯一可选值都是 normal ----
@@ -97,8 +96,6 @@ for (const raw of [0.3, 0.5, 1, 1.8, 2]) {
   const state = computeCanvasReadOnlyForMode('normal', raw, 0)
   assert.equal(state.readOnly, false, `${raw} 必须可编辑`)
   assert.equal(state.reason, 'editable')
-  assert.equal(lodModeForZoomMode('normal', 'force'), 'off', 'LOD 必须恒关')
-  assert.equal(lodModeForZoomMode('normal', 'auto'), 'off')
 }
 // 即便传入已废弃的 far，也不得复活远景语义（单模式是硬契约）。
 assert.deepEqual(semanticZoomVarsForMode('far' as never, 0.2), NORMAL_SEMANTIC_ZOOM_VARS)
@@ -106,7 +103,6 @@ assert.equal(screenCompensationForMode('far' as never, 0.2, 6.5), 1)
 assert.equal(detailTierForMode('far' as never, 0.2), 2)
 assert.equal(isCompactZoomForMode('far' as never, 0.1), false)
 assert.equal(computeCanvasReadOnlyForMode('far' as never, 0.5, 3).readOnly, false)
-assert.equal(lodModeForZoomMode('far' as never, 'force'), 'off')
 
 // ---- 5) _config.json 白名单：旧值写进配置后必须能原样收敛读回来 ----
 const { normalizeConfig } = await loadBundled('../src/core/storage/normalizeConfig.ts')
@@ -119,7 +115,7 @@ assert.deepEqual(normalizeConfig({ roomZoomModes: { r: 'far' } }).roomZoomModes,
 // ---- 6) 源码接线契约：远景分支不得复活 + 描边 / hover 契约 ----
 const [
   typesSrc, configSrc, serviceSrc, hydrateSrc, uiStoreSrc,
-  zoomModesSrc, canvasSrc, modelSrc, lodHookSrc, viewSrc, bridgeSrc,
+  zoomModesSrc, canvasSrc, modelSrc, viewSrc, bridgeSrc,
   cardSrc, containerSrc, edgeSrc,
 ] = await Promise.all([
   readSrc('src/core/storage/types.ts'),
@@ -130,7 +126,6 @@ const [
   readSrc('src/domain/graph/zoomModes.ts'),
   readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx'),
   readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
-  readSrc('src/features/graph/GraphCanvas/model/useSemanticLod.ts'),
   readSrc('src/features/graph/GraphPage/components/CanvasViewSettings.tsx'),
   readSrc('src/features/graph/GraphCanvas/components/CanvasZoomBridge.tsx'),
   readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx'),
@@ -174,7 +169,6 @@ assert.ok(canvasSrc.includes('ZOOM_MODE_BOUNDS[zoomMode]')
 assert.ok(canvasSrc.includes('data-tm-canvas-zoom-mode={zoomMode}'), '画布必须暴露模式语义属性')
 assert.ok(modelSrc.includes("rebaseViewportForMode('normal', storedViewport)")
   && !modelSrc.includes('rebaseViewport(storedViewport)'), '落盘 viewport 不得重定基')
-assert.ok(lodHookSrc.includes('lodModeForZoomMode(zoomMode, prefs.mode)'), 'LOD 必须经单一模式闸门（恒 off）')
 assert.ok(bridgeSrc.includes("fromDisplayPercentForMode('normal', percent)"), 'GUI 桥必须支持 >100%')
 
 // hover 临时反馈（抬层 / 换色 / 控件挂载）已整体下线：鼠标悬停时节点必须完全静止，
@@ -272,12 +266,5 @@ assert.ok(frameSrcThrottle.includes('canvasZoomThrottleFramesForGraph(nodeCount)
   && frameSrcThrottle.includes('applyLegalViewport(next.viewport)')
   && frameSrcThrottle.includes('cancelAnimationFrame(raf)'),
   '滚动外壳必须接按规模分级的镜头节流，仍走统一合法视口投影，且卸载时丢弃残留增量')
-
-// 【2026-12-13 P1】LOD 恒 off 时不得为每张可见卡片建立折叠徽标订阅。
-assert.equal(lodModeForZoomMode('normal', 'auto'), 'off', '单一普通缩放模式下 LOD 必须恒 off')
-const cardSrcThrottle = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
-assert.ok(cardSrcThrottle.includes('LOD_COLLAPSE_BADGE_ENABLED && <LodCollapseBadge nodeId={id} />')
-  && cardSrcThrottle.includes("lodModeForZoomMode(DEFAULT_ZOOM_MODE, 'auto') !== 'off'"),
-  '徽标必须用模式真源短路；恢复语义缩放后链路须自动复原')
 
 console.log('ZOOM_MODE_VERIFIED')

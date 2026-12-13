@@ -29,11 +29,14 @@ const blockLastModifiedPluginKey = new PluginKey('topomind-block-last-modified')
 /** 停止输入后多久统一写入时间戳（毫秒）。 */
 const FLUSH_DELAY = 1000
 
-/** 因「正在编辑公式」而推迟写入的上限（毫秒）；超过后不再等，照常写入。 */
+/** 因「正在编辑公式」/ IME 组合未结束而推迟写入的上限（毫秒）；超过后照常写入。 */
 const MAX_POSTPONE_MS = 30_000
 
-/** IME 输入法组合（拼音）进行中的标记：组合中不写时间戳，避免改动块 DOM 打断中文输入。 */
-let isComposing = false
+/**
+ * 编辑会话状态一律放在 extension factory 内（见下方 isComposing / composingStartedAt）：
+ * 模块级变量会被同时挂载的多个编辑器实例（右栏主编辑器、引用只读预览、
+ * 容器全屏编辑器）共享，一个实例的组合输入会阻塞其它实例的时间戳写入。
+ */
 
 /** 一个块中承载 props 的节点（时间戳读写的目标） */
 type PropsNodeTarget = {
@@ -107,6 +110,10 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   /** 首次因「正在编辑公式」而推迟的时刻；超过上限后强制写入，避免时间戳永久不落盘 */
   let postponeStartedAt: number | null = null
+  /** IME 组合态：每个 editor 实例独立，组合中不写时间戳，避免改动块 DOM 打断中文输入。 */
+  let isComposing = false
+  /** 首次因组合态推迟写入的时刻；compositionend 丢失时给 flush 一个兜底出口。 */
+  let composingStartedAt: number | null = null
 
   function clearTimer() {
     if (flushTimer !== null) {
@@ -129,11 +136,19 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
     if (pendingBlockIds.size === 0 || !pmView) {
       return
     }
-    // 组合输入进行中：推迟到组合结束后再写，避免打断中文输入
+    // 组合输入进行中：推迟到组合结束后再写，避免打断中文输入。
+    // compositionend 在切窗口 / 切标签 / 焦点被抢时可能不派发，若这里无条件
+    // scheduleFlush，flush 会每秒重试且时间戳永不落盘；超时后照常写入。
     if (isComposing) {
-      scheduleFlush()
-      return
+      const startedAt = composingStartedAt ?? Date.now()
+      composingStartedAt = startedAt
+      if (Date.now() - startedAt < MAX_POSTPONE_MS) {
+        scheduleFlush()
+        return
+      }
+      isComposing = false
     }
+    composingStartedAt = null
     // 正在编辑公式：写入会让行内/块级公式的节点视图重建，输入框连同草稿一起
     // 消失（焦点也会掉回正文，后续输入会写进错误的位置）。推迟到编辑结束后。
     if (isMathEditing()) {
@@ -219,13 +234,15 @@ const spec = blockSpecs?.[node.type.name]
         },
         props: {
           handleDOMEvents: {
-            // 输入法组合开始/结束：标记 isComposing，供 flush 推迟时间戳写入
+            // 输入法组合开始/结束：标记实例级 isComposing，供 flush 推迟时间戳写入
             compositionstart: () => {
               isComposing = true
+              composingStartedAt = Date.now()
               return false
             },
             compositionend: () => {
               isComposing = false
+              composingStartedAt = null
               scheduleFlush()
               return false
             },

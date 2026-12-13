@@ -44,7 +44,6 @@ const STEPS = [
   ['npm', ['run', 'verify:document:session:flush']],
   ['npm', ['run', 'verify:html:import']],
   ['npm', ['run', 'verify:markdown:import']],
-  ['npm', ['run', 'verify:lod:hotpath']],
   ['npm', ['run', 'verify:plugins']],
   ['npm', ['run', 'verify:logging']],
   ['npm', ['run', 'verify:lint:baseline']],

@@ -27,6 +27,16 @@ export function setDocumentLinkOpenHandler(
 }
 
 /**
+ * 只注销自己注册的那一个 handler。模块级单例在「引用预览实例、切标签后旧实例」
+ * 卸载时若无条件置 null，会把当前活动编辑器刚注册的处理器一并清掉。
+ */
+export function clearDocumentLinkOpenHandler(
+  fn: (payload: DocumentLinkOpenPayload) => void,
+): void {
+  if (openHandler === fn) openHandler = null
+}
+
+/**
  * @returns 是否已有处理器接管。文档双链 chip 只可能在编辑器挂载后被点到，
  *   因此无 handler 时由调用方自行降级（AI 引用改走下面的常驻引用桥）。
  */
@@ -104,6 +114,13 @@ export function setDocumentLinkPickerHandler(
   fn: ((request: DocumentLinkPickerRequest) => void) | null,
 ): void {
   pickerHandler = fn
+}
+
+/** 只注销自己注册的那一个 handler，与 clearDocumentLinkOpenHandler 同理。 */
+export function clearDocumentLinkPickerHandler(
+  fn: (request: DocumentLinkPickerRequest) => void,
+): void {
+  if (pickerHandler === fn) pickerHandler = null
 }
 
 export function requestDocumentLinkPicker(request: DocumentLinkPickerRequest): void {

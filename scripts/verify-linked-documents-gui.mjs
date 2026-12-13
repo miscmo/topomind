@@ -28,6 +28,8 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_CDP_PORT || 9236)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -123,6 +125,9 @@ function setupWorkDir() {
     edges: [{ id: 'ab-e1', source: 'aa', target: 'ab', relation: 'subordinate', weight: 'main' }],
     zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -167,10 +172,10 @@ async function connectOrLaunch() {
   throw new Error('Electron 调试端口未就绪: ' + CDP_URL)
 }
 
-async function waitFor(page, fn, timeout = 10000) {
+async function waitFor(page, fn, timeout = 10000, arg = undefined) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
-    if (await page.evaluate(fn)) return true
+    if (await page.evaluate(fn, arg)) return true
     await sleep(250)
   }
   return false
@@ -305,7 +310,11 @@ const clickByDialogText = (page, text) => page.evaluate((text) => {
 }, text)
 
 async function openNodeMenu(page, id) {
-  await page.evaluate((id) => {
+  // 右键菜单是异步挂载的：固定 450ms 不足以覆盖慢一帧的情况；而菜单已开时
+  // 再派发 contextmenu 会先被 document 兜底当成「点在菜单外」关掉旧菜单，
+  // 这一轮就只有关闭没有打开。因此派发后必须等菜单项真实出现并短暂稳定，
+  // 必要时重新派发，而不是按固定时间盲等（不改产品行为）。
+  const dispatch = () => page.evaluate((id) => {
     const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
     if (!n) return
     const r = n.getBoundingClientRect()
@@ -314,7 +323,17 @@ async function openNodeMenu(page, id) {
       clientX: Math.round(r.x + r.width / 2), clientY: Math.round(r.y + r.height / 2),
     }))
   }, id)
-  await sleep(450)
+  const hasItems = () => page.evaluate(() =>
+    document.querySelectorAll('[data-context-menu-item]').length > 0)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await dispatch()
+    await sleep(250)
+    if (!(await waitFor(page, () =>
+      document.querySelectorAll('[data-context-menu-item]').length > 0, 2500))) continue
+    await sleep(120)
+    if (await hasItems()) return true
+  }
+  return false
 }
 
 async function contextMenuLabels(page) {
@@ -889,11 +908,12 @@ async function main() {
         .map((b) => b.closest('div.group')).filter(Boolean)
       const rowInfo = rows.map((row) => {
         const spans = [...row.querySelectorAll('span')]
-        // 第二行容器自身也以「来源：」开头，必须按小字号锁定真正的元信息 span。
-        const meta = spans.find((s) => (s.textContent || '').trim().startsWith('来源：')
-          && s.className.includes('text-[10px]'))
-        const title = spans.find((s) => typeof s.className === 'string'
-          && s.className.includes('text-[12px]') && (s.textContent || '').trim())
+        // 关联行样式已改成 PANEL_LIST 设计 token（CSS 变量字号），不能再按
+        // 硬编码 text-[10px] / text-[12px] 找元素；只认叶子 span 的语义文本。
+        const leafSpans = spans.filter((s) => !s.querySelector('span'))
+        const meta = leafSpans.find((s) => (s.textContent || '').trim().startsWith('来源：'))
+        const title = leafSpans.find((s) => (s.textContent || '').trim()
+          && !(s.textContent || '').includes('来源：'))
         const cs = getComputedStyle(row)
         const metaTop = meta ? meta.getBoundingClientRect().top : -1
         const titleTop = title ? title.getBoundingClientRect().top : -1
@@ -903,8 +923,7 @@ async function main() {
           svg: row.querySelectorAll('svg').length,
           metaFound: !!meta, titleFound: !!title,
           // 真正的「第二行」：小字号元信息必须渲染在标题的下方，而不是与标题同行或同一元素。
-          metaSeparate: !!meta && !!title && meta !== title
-            && meta.className.includes('text-[10px]') && metaTop > titleTop + 2,
+          metaSeparate: !!meta && !!title && meta !== title && metaTop > titleTop + 2,
           emoji: /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(row.textContent || ''),
         }
       })
@@ -946,7 +965,7 @@ async function main() {
       !!ac.header && ac.header.height >= 36 && ac.header.height <= 44
       && ac.header.border !== '0px' && ac.header.count && ac.header.add,
       JSON.stringify(ac.header))
-    check('【阶段 AC】关联行紧凑圆角、来源独占第二行、无 emoji',
+    check('【阶段 AC】关联行紧凑圆角、来源独占第二行（设计 token 化后）、无 emoji',
       ac.rowInfo.length > 0 && ac.rowInfo.every((r) =>
         r.height >= 26 && r.height <= 52 && r.radius >= 4 && r.svg > 0
         && r.metaSeparate && !r.emoji),
@@ -1414,7 +1433,6 @@ async function main() {
       const layer = document.querySelector('[data-tm-glyph-layer="true"]')
       const cs = scope ? getComputedStyle(scope) : null
       const title = document.querySelector('[data-tm-glyph-layer] span[title]')
-      const control = document.querySelector('[data-tm-lod-control]')
       const vp = document.querySelector('.react-flow__viewport')
       const m = /matrix\(([^,]+)/.exec(vp ? getComputedStyle(vp).transform : '')
       return {
@@ -1426,14 +1444,10 @@ async function main() {
         fontPx: title ? parseFloat(getComputedStyle(title).fontSize) : 0,
         viewportScale: m ? Number(m[1]) : 1,
         visibleIds: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id') || ''),
-        lodActive: control?.getAttribute('data-tm-lod-active') ?? '',
-        // LOD 策略层的可见数：不受 onlyRenderVisibleElements 的视口裁切影响，
-        // 放大到 160% 时 DOM 只挂视口内节点，但策略层必须仍认为 8 个节点全可见。
-        lodVisibleCount: Number(control?.getAttribute('data-tm-lod-visible-count') ?? '0'),
-        lodTotalNodes: Number(control?.getAttribute('data-tm-lod-total-nodes') ?? '0'),
-        collisionActive: control?.getAttribute('data-tm-lod-collision') ?? '',
-        collisionHidden: Number(control?.getAttribute('data-tm-lod-collision-hidden') ?? '0'),
-        collapsedTotal: Number(control?.getAttribute('data-tm-lod-collapsed-total') ?? '0'),
+        // 语义 LOD 管线与诊断宿主已整体删除：没有策略层可见数可读，
+        // 「全可见」只以真实 DOM 节点（100% / 30% 不裁切）+ 恒 normal 模式为准。
+        lodHost: !!document.querySelector('[data-tm-lod-control]'),
+        collapseBadges: document.querySelectorAll('[data-tm-lod-collapse-badge]').length,
         readOnly: scope?.getAttribute('data-tm-canvas-readonly') ?? '',
         readonlyBanner: !!document.querySelector('[data-tm-canvas-readonly-banner]'),
         restoreButton: !!document.querySelector('[data-tm-canvas-readonly-restore]'),
@@ -1446,12 +1460,14 @@ async function main() {
     })
 
     const at100 = await plainZoomRead()
-    check('远景模式已移除：恒为普通缩放、两态开关与 LOD 控件全部下线',
-      at100.mode === 'normal' && !at100.farButton && !at100.lodControls && !at100.panelRow,
-      JSON.stringify({ mode: at100.mode, farButton: at100.farButton, lodControls: at100.lodControls }))
-    check('100% 时 8 个夹具节点全部可见，LOD 不再按镜头收起',
-      at100.visibleIds.length === 8 && at100.lodActive === 'false' && at100.collapsedTotal === 0,
-      JSON.stringify({ ids: at100.visibleIds, lodActive: at100.lodActive, collapsed: at100.collapsedTotal }))
+    check('远景模式已移除：恒为普通缩放、两态开关与 LOD 诊断宿主全部下线',
+      at100.mode === 'normal' && !at100.farButton && !at100.lodControls
+      && !at100.panelRow && !at100.lodHost,
+      JSON.stringify({ mode: at100.mode, farButton: at100.farButton,
+        lodControls: at100.lodControls, lodHost: at100.lodHost }))
+    check('100% 时 8 个夹具节点全部可见、无折叠徽标',
+      at100.visibleIds.length === 8 && at100.collapseBadges === 0,
+      JSON.stringify({ ids: at100.visibleIds, badges: at100.collapseBadges }))
     check('语义视觉变量恒等：无字形补偿、细节常显、视觉壳不做 transform',
       at100.glyphComp === 1 && at100.detailAlpha === 1 && at100.detailHit === 'auto'
       && at100.layerTransform === 'none',
@@ -1467,14 +1483,14 @@ async function main() {
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '160%', 8000),
       await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || ''))
     const at160 = await plainZoomRead()
-    // 160% 时视口只覆盖部分画布，onlyRenderVisibleElements 会裁掉 DOM 节点；
-    // 「全可见」必须以 LOD 策略层的 visible-count / collapsed-total 为准，而不是 DOM 数量。
-    check('160% 时节点仍全可见、字形仍恒等、画布仍可编辑',
-      at160.lodVisibleCount === 8 && at160.lodTotalNodes === 8
-      && at160.lodActive === 'false' && at160.collapsedTotal === 0
+    // 160% 时视口只覆盖部分画布，onlyRenderVisibleElements 会裁掉 DOM 节点，
+    // 所以不再拿 DOM 数量当「全可见」证据：只锁恒 normal、恒等字形、恒可编辑、
+    // 且没有任何 LOD 折叠徽标 / 诊断宿主。
+    check('160% 时无 LOD 抽稀、字形仍恒等、画布仍可编辑',
+      at160.mode === 'normal' && !at160.lodHost && at160.collapseBadges === 0
       && at160.glyphComp === 1 && at160.readOnly === 'false',
-      JSON.stringify({ dom: at160.visibleIds.length, lodVisible: at160.lodVisibleCount,
-        total: at160.lodTotalNodes, collapsed: at160.collapsedTotal,
+      JSON.stringify({ dom: at160.visibleIds.length, mode: at160.mode,
+        lodHost: at160.lodHost, badges: at160.collapseBadges,
         glyphComp: at160.glyphComp, readOnly: at160.readOnly }))
 
     // 落到 30%：远景 5% 下限 + 紧凑行程已下线。
@@ -1485,8 +1501,8 @@ async function main() {
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '30%', 8000),
       await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') || ''))
     check('30% 时 8 个节点仍全部可见、仍无折叠徽标',
-      at30.visibleIds.length === 8 && at30.collapsedTotal === 0 && at30.lodActive === 'false',
-      JSON.stringify({ ids: at30.visibleIds, collapsed: at30.collapsedTotal }))
+      at30.visibleIds.length === 8 && at30.collapseBadges === 0 && !at30.lodHost,
+      JSON.stringify({ ids: at30.visibleIds, badges: at30.collapseBadges, lodHost: at30.lodHost }))
     check('30% 时字形仍恒等、视觉壳仍不缩放（同列边界不会参差）',
       at30.glyphComp === 1 && at30.detailAlpha === 1 && at30.layerTransform === 'none',
       JSON.stringify({ glyphComp: at30.glyphComp, transform: at30.layerTransform }))
@@ -1499,14 +1515,11 @@ async function main() {
       JSON.stringify({ readOnly: at30.readOnly, banner: at30.readonlyBanner, compact: at30.compact }))
 
     // 夹具里的 lod-g1 故意与 lod-root 重叠：far 模式会靠碰撞抽稀把它渐隐。
-    // 普通缩放下 LOD 恒 off，任何镜头都不该再隐藏节点，8 个夹具节点全在。
-    const collisionHiddenSteps = [at100, at160, at30].map((s) => s.collisionHidden)
-    check('远景碰撞抽稀已下线：三档镜头零隐藏、连故意重叠的三级节点也保留',
-      collisionHiddenSteps.every((n) => n === 0)
-      && [at100, at160, at30].every((s) => s.collisionActive === 'off' && s.lodVisibleCount === 8),
-      JSON.stringify({ collisionHiddenSteps,
-        collision: [at100, at160, at30].map((s) => s.collisionActive),
-        visible: [at100, at160, at30].map((s) => s.lodVisibleCount) }))
+    // 碰撞抽稀模块已删除，三档镜头都不该有任何 LOD 宿主 / 折叠徽标。
+    check('远景碰撞抽稀已下线：三档镜头无诊断宿主、无折叠徽标',
+      [at100, at160, at30].every((s) => !s.lodHost && s.collapseBadges === 0 && s.mode === 'normal'),
+      JSON.stringify([at100, at160, at30].map((s) => ({
+        mode: s.mode, lodHost: s.lodHost, badges: s.collapseBadges, dom: s.visibleIds.length }))))
 
     // 越界输入仍由规则源钳到 30%。
     await setZoomPercent(page, 10)
@@ -1648,7 +1661,7 @@ async function main() {
     await page.mouse.click(500, 800)
     await sleep(250)
     // 阶段 O 的搜索 / 滚轮可能把视口留在远处：onlyRenderVisibleElements 会把夹具
-    // 节点裁掉。先用搜索把视野带回 LOD 夹具（顺带 revealNode），再做多选。
+    // 节点裁掉。先用搜索把视野带回 LOD 夹具，再做多选。
     // waitFor 会把这个函数序列化到浏览器上下文执行，里面不能再引用 page。
     const lodFixtureVisible = () =>
       ['lod-c1', 'lod-c2'].every((id) => !!document.querySelector(`.react-flow__node[data-id="${id}"]`))
@@ -1670,11 +1683,7 @@ async function main() {
       await waitFor(page, lodFixtureVisible, 8000)
     }
     const mirrorDiag = await page.evaluate(() => {
-      const control = document.querySelector('[data-tm-lod-control]')
       return {
-        tier: control?.getAttribute('data-tm-lod-tier'),
-        active: control?.getAttribute('data-tm-lod-active'),
-        visibleCount: control?.getAttribute('data-tm-lod-visible-count'),
         zoom: document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent'),
 
         nodeIds: [...document.querySelectorAll('.react-flow__node')].map((n) => n.getAttribute('data-id')),
@@ -1697,12 +1706,11 @@ async function main() {
       }
     }))
     const beforeMirror = await mirrorRects()
-    if (beforeMirror.every(Boolean) && beforeMirror.every((r) => Number.isFinite(r.x))) {
-      await page.keyboard.down('Shift')
-      await page.mouse.click(beforeMirror[0].cx, beforeMirror[0].cy)
-      await page.mouse.click(beforeMirror[1].cx, beforeMirror[1].cy)
-      await page.keyboard.up('Shift')
-    }
+    // 【格选区改造后】ReactFlow 的 selectionKeyCode / multiSelectionKeyCode 已置 null，
+    // Shift 点击不再叠加选中；现行多选入口是单选根节点的「选中子树」。
+    await openNodeMenu(page, 'lod-root')
+    const subtreeForMirror = await clickContextMenuItem(page, '选中子树')
+    await waitFor(page, () => document.querySelectorAll('.react-flow__node.selected').length >= 2, 6000)
 
     // 画布顶部「已选 N 个节点」浮层已整体下线：水平镜像翻转唯一入口是多选后的右键菜单。
     const openMultiSelectMenu = async () => { await openNodeMenu(page, 'lod-c1') }
@@ -1718,8 +1726,8 @@ async function main() {
     const mirrorItemShown = await waitFor(page, () =>
       [...document.querySelectorAll('[data-context-menu-item]')]
         .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 6000)
-    check('Shift 多选两个节点后右键出现镜像菜单（浮动菜单已下线）', mirrorItemShown,
-      JSON.stringify({ beforeMirror, labels: await contextMenuLabels(page), diag: mirrorDiag }))
+    check('「选中子树」建立多选后右键出现镜像菜单（浮动菜单已下线）', mirrorItemShown,
+      JSON.stringify({ beforeMirror, subtreeForMirror, labels: await contextMenuLabels(page), diag: mirrorDiag }))
 
     const flipped = await clickContextMenuItem(page, '水平镜像翻转')
     let afterMirror = null
@@ -1796,7 +1804,7 @@ async function main() {
         .some((b) => b.getAttribute('data-tm-context-menu-label') === '水平镜像翻转'), 4000))
     await page.keyboard.press('Escape')
 
-    // ===== 诊断宿主（原 pin 夹具位置）：远景置顶控件已下线 =====
+    // ===== 诊断宿主（原 pin 夹具位置）：LOD 诊断层已整体删除 =====
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="lod-root"]'), 6000)
     let rootSelected = false
@@ -1806,20 +1814,10 @@ async function main() {
         !!document.querySelector('.react-flow__node.selected[data-id="lod-root"]'), 4000)
     } catch { rootSelected = false }
     check('树根节点仍可真实点击选中', rootSelected)
-    const selectedDepthOk = await waitFor(page, () => {
-      const el = document.querySelector('[data-tm-lod-depth-panel]')
-      return el?.getAttribute('data-tm-lod-selected-depth') === '1'
-        && el?.getAttribute('data-tm-lod-selected-kind') === 'root'
-        && el?.classList.contains('hidden')
-        && (el?.textContent || '') === ''
-    }, 4000)
-    check('选中节点后诊断宿主记录它的深度与节点类型（隐藏语义属性）', selectedDepthOk,
-      JSON.stringify(await page.evaluate(() => {
-        const el = document.querySelector('[data-tm-lod-depth-panel]')
-        return { depth: el?.getAttribute('data-tm-lod-selected-depth') ?? '',
-          kind: el?.getAttribute('data-tm-lod-selected-kind') ?? '',
-          hidden: el?.classList.contains('hidden') ?? false }
-      })))
+    check('LOD 诊断宿主 / 深度面板已整体删除', await page.evaluate(() =>
+      !document.querySelector('[data-tm-lod-control]')
+      && !document.querySelector('[data-tm-lod-depth-panel]')
+      && !document.querySelector('[data-tm-lod-collapse-badge]')))
     check('远景置顶 / 永久层数控件已随模式下线', await withCanvasSettings(page, () => page.evaluate(() =>
       !document.querySelector('[data-tm-lod-pin-toggle]')
       && !document.querySelector('[data-tm-lod-preserved-depth-select]')
@@ -1842,8 +1840,7 @@ async function main() {
         oldBreadcrumb: !!document.querySelector('#breadcrumb'),
         oldRecent: !!document.querySelector('[data-tm-recent-room]'),
         oldMoveHistory: !!document.querySelector('[data-tm-move-history]'),
-        depthPanelHidden: !!depthPanel && (depthPanel.hasAttribute('hidden')
-          || getComputedStyle(depthPanel).display === 'none'),
+        depthPanel: !!depthPanel,
         oldSlider: !!document.querySelector('[data-tm-canvas-zoom-slider]'),
         rangeInputs: document.querySelectorAll('#graph-panel input[type="range"]').length,
         diagnosticsHost: !!document.querySelector('[data-tm-lod-control]'),
@@ -1855,8 +1852,8 @@ async function main() {
       !rootOverlayQ.breadcrumb && !rootOverlayQ.pathList
       && !rootOverlayQ.oldDrawer && !rootOverlayQ.oldToggle && rootOverlayQ.oldSections === 0
       && !rootOverlayQ.oldBreadcrumb && !rootOverlayQ.oldRecent && !rootOverlayQ.oldMoveHistory
-      && rootOverlayQ.depthPanelHidden && rootOverlayQ.oldSlider
-      && rootOverlayQ.rangeInputs === 1 && rootOverlayQ.diagnosticsHost,
+      && !rootOverlayQ.depthPanel && !rootOverlayQ.diagnosticsHost && rootOverlayQ.oldSlider
+      && rootOverlayQ.rangeInputs === 1,
       JSON.stringify(rootOverlayQ))
     check('【阶段 Q】分区折叠偏好不再写入 localStorage', !rootOverlayQ.stored,
       rootOverlayQ.stored.slice(0, 140))
@@ -1900,11 +1897,25 @@ async function main() {
     check('选中子树：单选树根后画布只选中 1 个节点（浮动菜单已下线）', singleSelected,
       JSON.stringify(await domSelectedIds()))
 
-    await openNodeMenu(page, 'lod-root')
-    const rootSubtreeClicked = await clickContextMenuItem(page, '选中子树')
-    const subtreeDone = await waitFor(page, () =>
+    // 右键菜单异步挂载、且菜单已开时首次 contextmenu 会被「点在菜单外」兜底吞掉。
+    // 统一口径：等到期望的选中态真的落地，否则重开菜单重试（不改产品行为）。
+    const waitSelection = (expected, timeout = 6000) => waitFor(page, (exp) =>
       [...document.querySelectorAll('.react-flow__node.selected')]
-        .map((n) => n.getAttribute('data-id')).sort().join('|') === 'lod-c1|lod-c2|lod-g1|lod-root', 6000)
+        .map((n) => n.getAttribute('data-id')).sort().join('|') === exp, timeout, expected)
+    const selectSubtreeUntil = async (nodeId, expected) => {
+      let clicked = false
+      let done = false
+      for (let attempt = 0; attempt < 3 && !done; attempt += 1) {
+        await openNodeMenu(page, nodeId)
+        await waitFor(page, () => [...document.querySelectorAll('[data-context-menu-item]')]
+          .some((b) => b.getAttribute('data-tm-context-menu-label') === '选中子树'), 4000)
+        clicked = await clickContextMenuItem(page, '选中子树')
+        done = await waitSelection(expected)
+      }
+      return { clicked, done }
+    }
+    const { clicked: rootSubtreeClicked, done: subtreeDone } =
+      await selectSubtreeUntil('lod-root', 'lod-c1|lod-c2|lod-g1|lod-root')
     const domSelected = await page.evaluate(() =>
       [...document.querySelectorAll('.react-flow__node.selected')].map((n) => n.getAttribute('data-id')))
     check('选中子树：右键整棵从属树被选中，related / 游离 / 其它节点不入',
@@ -1912,8 +1923,7 @@ async function main() {
       && domSelected.every((id) => ['lod-root', 'lod-c1', 'lod-c2', 'lod-g1'].includes(id)),
       JSON.stringify({ domSelected, ids: await domSelectedIds() }))
 
-    await openNodeMenu(page, 'lod-root')
-    await clickContextMenuItem(page, '选中子树')
+    await selectSubtreeUntil('lod-root', 'lod-c1|lod-c2|lod-g1|lod-root')
     await sleep(300)
     await openNodeMenu(page, 'lod-root')
     const multiMirrorLabels = await contextMenuLabels(page)
@@ -1945,11 +1955,8 @@ async function main() {
       await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="lod-g1"]'), 8000)
       await sleep(200)
     }
-    await openNodeMenu(page, 'lod-c1')
-    const ctxItem = await clickContextMenuItem(page, '选中子树')
-    const subtreeRootDone = await waitFor(page, () =>
-      [...document.querySelectorAll('.react-flow__node.selected')]
-        .map((n) => n.getAttribute('data-id')).sort().join('|') === 'lod-c1|lod-g1', 6000)
+    const { clicked: ctxItem, done: subtreeRootDone } =
+      await selectSubtreeUntil('lod-c1', 'lod-c1|lod-g1')
     check('选中子树：右键菜单以该节点为根（不含父节点）',
       ctxItem && subtreeRootDone,
       JSON.stringify({ ids: await domSelectedIds(), ctxItem, g1InDom: await g1InDom(),

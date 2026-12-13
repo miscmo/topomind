@@ -14,13 +14,15 @@
  *   → 双击进入全屏编辑（宿主 portal 到 body、脱离画布 transform、节点内零编辑器）
  *   → 添加组件 / 改属性 / 切布局 / 未知组件降级占位 → 400ms debounce 落盘
  *   → 退出编辑（flush → 卸载 → 节点回到只读预览）
- *   → 缩小到 60% 以下走 LOD 降级占位 → reload 重开房间，载荷与预览仍在。
+ *   → 远景 LOD 下线后 40% 下预览仍完整渲染、不降级占位 → reload 重开房间，载荷与预览仍在。
  */
 import puppeteer from 'puppeteer'
 import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_CARDSPEC_CDP_PORT || 9232)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -55,7 +57,7 @@ function setupWorkDir() {
   for (const d of ['kbs', 'logs']) fs.mkdirSync(path.join(WORKDIR, d), { recursive: true })
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
   fs.mkdirSync(KB_DIR, { recursive: true })
-  // 两个普通节点：无 subordinate 边 → LOD 不抽稀，100% 下画布可写、节点恒在 DOM。
+  // 两个普通节点：远景 LOD 已下线，任意比例画布可写、节点恒在 DOM。
   fs.writeFileSync(GRAPH_FILE, JSON.stringify({
     children: {
       'plain-a': { name: '普通节点 A', kind: 'knowledge', x: 80, y: 80 },
@@ -63,6 +65,9 @@ function setupWorkDir() {
     },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -461,14 +466,16 @@ async function main() {
       && nodePreviewState.box.sh <= nodePreviewState.box.ch + 2,
       JSON.stringify(nodePreviewState))
 
-    // ---- 7. 缩小到 60% 以下走 LOD 降级占位 ----
+    // ---- 7. 远景缩放 / LOD 已下线：低比例下容器预览仍完整渲染 ----
     await setZoomPercent(page, 40)
-    const lodHint = await waitFor(page, () =>
-      (document.querySelector('[data-tm-container-card]')?.innerText || '').includes('缩小显示中'), 8000)
-    check('远景（<60%）下预览降级为「缩小显示中」占位，不加载组件', lodHint,
+    const lodGone = await waitFor(page, () => {
+      const text = document.querySelector('[data-tm-container-card]')?.innerText || ''
+      return !text.includes('缩小显示中') && !!document.querySelector('[data-tm-cardspec-preview="true"]')
+    }, 8000)
+    check('远景 LOD 已移除：40% 下预览仍完整渲染，不再降级为占位', lodGone,
       JSON.stringify({ zoom: await page.evaluate(() =>
         document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent')) }))
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-readonly-restore]')?.click())
+    await setZoomPercent(page, 100)
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
 

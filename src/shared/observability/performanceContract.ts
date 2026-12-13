@@ -48,7 +48,6 @@ export const PERFORMANCE_METRICS = {
   graphMetaBuild: 'graph_meta_build',
   graphMetaFlush: 'graph_meta_flush',
   canvasQuery: 'canvas_query',
-  canvasLod: 'canvas_lod',
 } as const
 
 export type PerformanceMetricId = typeof PERFORMANCE_METRICS[keyof typeof PERFORMANCE_METRICS]
@@ -170,11 +169,6 @@ export const PERFORMANCE_METRIC_SPECS: readonly PerformanceMetricSpec[] = [
     category: 'canvas', thresholdMs: 300, sampleRate: 1, minIntervalMs: 100,
     description: '画布内搜索、点击结果定位到镜头稳定的耗时，动作看 params.operation',
   },
-  {
-    id: PERFORMANCE_METRICS.canvasLod, label: 'LOD 可见集合重算', shortLabel: 'LOD',
-    category: 'canvas', thresholdMs: 120, sampleRate: 1, minIntervalMs: 0,
-    description: 'signature 变化触发的 computeLodVisibility 同步重算（含图型推断），不含渲染与落盘',
-  },
 ]
 
 export const PERFORMANCE_METRIC_SPEC_BY_ID = Object.fromEntries(
@@ -284,7 +278,7 @@ export function canvasOperationThreshold(operation: string): number | null {
  * 静态阈值 100% 标红，慢操作反而失去区分度。交互类（点击/拖拽/缩放）不放宽，
  * 那些变慢就是真的退化。上限 8 倍，保证异常峰值仍能被判为慢。
  *
- * 【2026-11-15 真实标定】meta_build / meta_flush / lod_recompute 已从清单移除：
+ * 【2026-11-15 真实标定】meta_build / meta_flush 已从清单移除：
  * 1469 节点的 69267 条真实样本里，它们 P95 只有 2 / 31 / 338ms，却被放宽到
  * ×2.84（100→284ms、120→340ms、500→1418ms），判定「阈值过松」漏报慢操作。
  * 这三项实测不随规模增长，回到静态阈值即可；移除后写盘分组由过松转为合理。

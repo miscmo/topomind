@@ -113,7 +113,6 @@ export type EventId =
   | "perf.graph_meta_build"
   | "perf.graph_meta_flush"
   | "perf.canvas_query"
-  | "perf.canvas_lod"
 
 export const EVENT_IDS: readonly EventId[] = [
   "app.startup",
@@ -225,8 +224,7 @@ export const EVENT_IDS: readonly EventId[] = [
   "perf.canvas_gesture",
   "perf.graph_meta_build",
   "perf.graph_meta_flush",
-  "perf.canvas_query",
-  "perf.canvas_lod"
+  "perf.canvas_query"
 ]
 
 /** 人读中文标签（UI 筛选器、详情面板共用，禁止在组件里手写）。 */
@@ -340,8 +338,7 @@ export const EVENT_LABELS: Record<EventId, string> = {
   "perf.canvas_gesture": "性能 · 画布连续手势",
   "perf.graph_meta_build": "性能 · 图数据全量构建",
   "perf.graph_meta_flush": "性能 · 图数据写盘",
-  "perf.canvas_query": "性能 · 画布查询与定位",
-  "perf.canvas_lod": "性能 · LOD 可见集合重算"
+  "perf.canvas_query": "性能 · 画布查询与定位"
 }
 
 export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
@@ -454,8 +451,7 @@ export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
   "perf.canvas_gesture": "performance",
   "perf.graph_meta_build": "performance",
   "perf.graph_meta_flush": "performance",
-  "perf.canvas_query": "performance",
-  "perf.canvas_lod": "performance"
+  "perf.canvas_query": "performance"
 }
 
 /** 分级保留期，与 ELECTRON 侧 electron/log-categories.generated.js 同源。 */
@@ -569,6 +565,5 @@ export const EVENT_RETENTION_DAYS_BY_ID: Record<EventId, number> = {
   "perf.canvas_gesture": 14,
   "perf.graph_meta_build": 14,
   "perf.graph_meta_flush": 14,
-  "perf.canvas_query": 14,
-  "perf.canvas_lod": 14
+  "perf.canvas_query": 14
 }

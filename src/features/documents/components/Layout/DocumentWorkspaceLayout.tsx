@@ -452,19 +452,33 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
   }, [isDirty, isSaving, onSave, documentType])
 
   const saveTimeoutRef = useRef<number | undefined>(undefined)
+  // timer 触发时必须拿到最新的 handleSave（它依赖 isSaving / onSave），但不能把
+  // handleSave 放进下面 effect 的依赖：saveStatus 一变它就会重建，导致重复排定。
+  const handleSaveRef = useRef(handleSave)
+  useEffect(() => { handleSaveRef.current = handleSave }, [handleSave])
+
+  /**
+   * 自动保存只由「草稿内容变化」(onSave 重建) 与 isDirty 驱动，刻意不把 saveStatus
+   * 当闸门：写盘失败后 saveStatus 停在 error、isDirty 恒为 true，旧实现里两个分支
+   * 都不命中，之后无论怎么输入都不会再排定定时器（自动保存永久停摆）。
+   * 现在失败后保留错误展示，用户下一次输入重新 debounce 一次重试；同时避免
+   * 依赖 saveStatus 造成的每 1.5s 无限空转重试。
+   */
   useEffect(() => {
-    if (isDirty && saveStatus !== 'saving' && saveStatus !== 'error') {
-      setSaveStatus('dirty')
+    if (!isDirty) {
       clearTimeout(saveTimeoutRef.current)
-      saveTimeoutRef.current = window.setTimeout(() => {
-        void handleSave()
-      }, 1500)
-    } else if (!isDirty && (saveStatus === 'dirty' || saveStatus === 'error')) {
       setSaveStatus(lastSavedAt ? 'saved' : 'idle')
       setSaveError(null)
+      return undefined
     }
+    setSaveError(null)
+    setSaveStatus('dirty')
+    clearTimeout(saveTimeoutRef.current)
+    saveTimeoutRef.current = window.setTimeout(() => {
+      void handleSaveRef.current()
+    }, 1500)
     return () => clearTimeout(saveTimeoutRef.current)
-  }, [handleSave, isDirty, lastSavedAt, saveStatus])
+  }, [onSave, isDirty, lastSavedAt])
 
   const handleTocJump = useCallback((item: TocItem) => {
     setManualActiveId(item.id)

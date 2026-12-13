@@ -7,7 +7,7 @@
  * 卡片 / 连线这类拿不到 tabId 的叶子组件订阅 `useActiveCanvasReadOnly()`。
  *
  * 【铁律】先写快照再通知：`useSyncExternalStore` 的监听器在通知时立刻读 getSnapshot，
- * 顺序反了会读到旧值，React 直接丢弃这次重渲染（与 lodCollapseStore 同一个坑）。
+ * 顺序反了会读到旧值，React 直接丢弃这次重渲染。
  */
 import { useSyncExternalStore } from 'react'
 import {

@@ -17,7 +17,7 @@ export interface CardComponentViewProps {
   cardPath: string
   /** 节点标题，binding.kind='title' 时的解析来源。 */
   cardTitle: string
-  /** 节点 LOD 可见性；不可见时媒体不解析、不挂载。 */
+  /** 媒体资源解析的 enabled 闸门（远景 LOD 下线后恒 true）。 */
   visible: boolean
 }
 

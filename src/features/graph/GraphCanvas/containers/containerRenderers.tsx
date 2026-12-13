@@ -14,7 +14,7 @@ export interface ContainerPreviewProps {
   cardPath: string
   content: unknown
   title: string
-  /** 只在 LOD 可见集合内才生成 SVG；不可见时显示静态占位，不排队、不导出。 */
+  /** 预览可见性（远景 LOD 下线后恒 true）；媒体资源解析仍用它作 enabled 闸门。 */
   visible: boolean
   /**
    * 可选：图片类预览在图片成功解码后上报原始像素，供节点按宽高比自适应。

@@ -383,12 +383,17 @@ export function useDetailDocumentSession({
     setIsDocumentDirty(true)
   }, [isReadOnlyDocument, currentDocumentKey, setDraftContent])
 
-  // AI 写入闸：把「当前文档是否正有未保存草稿」登记到外部写入总线。
+  // AI 写入闸：把「当前文档是否正有未保存草稿」按会话实例（tabId）登记到外部写入总线。
   // 脏草稿存在时 AgentPatch 的预览阶段就会阻断，绝不靠静默合并去赌。
+  // 登记与卸载清理拆成两个 effect：若把清理挂在同一个 effect 上，每次 dirty 变化
+  // 都会先删再添 owner，中间那一瞬 isDocumentDirty 会误报「干净」。
   useEffect(() => {
-    markDocumentDirty(activeTopoDocumentId, effectiveDirty)
-    return () => markDocumentDirty(activeTopoDocumentId, false)
-  }, [activeTopoDocumentId, effectiveDirty])
+    markDocumentDirty(activeTopoDocumentId, effectiveDirty, tabId)
+  }, [activeTopoDocumentId, effectiveDirty, tabId])
+
+  useEffect(() => () => {
+    markDocumentDirty(activeTopoDocumentId, false, tabId)
+  }, [activeTopoDocumentId, tabId])
 
   // AI 写盘成功后认领全新基线：draft / saved / detail cache 同步换成新内容，
   // 编辑器宿主按同一 revision 重挂载，于是下一次 autosave 拿到的已是新正文。

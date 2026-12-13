@@ -21,6 +21,8 @@ const HtmlDocumentViewer = lazy(() => import('../HtmlDocument/HtmlDocumentViewer
 // 对 http(s) 地址设软 TTL 并低频巡检，过期的缓存项删掉后会自动走 missingAttachmentRefs 重解析。
 const SIGNED_URL_REFRESH_MS = 5 * 60 * 1000
 const URL_REFRESH_CHECK_MS = 60 * 1000
+/** 首轮附件 URL 解析的最长等待：IPC 失败 / 无响应时仍要放行编辑器，绝不卡住加载态。 */
+const ATTACHMENT_BOOTSTRAP_TIMEOUT_MS = 1200
 
 function pruneExpiredAttachmentUrls(cache: Map<string, string>, cachedAt: Map<string, number>): boolean {
   const now = Date.now()
@@ -253,6 +255,19 @@ function SmartDocumentAdapter({
   const attachmentUrlCachedAtRef = React.useRef<Map<string, number>>(new Map())
   const knownAttachmentNamesRef = React.useRef<Set<string>>(new Set())
   const [attachmentRuntimeVersion, setAttachmentRuntimeVersion] = React.useState(0)
+  /**
+   * 附件绝对地址是异步 IPC 解析的，而 SmartDocumentEditor 的 initialContent 只在
+   * mount 时读一次、memo 也刻意跳过 value 引起的重渲染：解析完成后再改 runtimeValue，
+   * 对已挂载编辑器无效（file / video / audio 块会一直拿不到 URL）。所以先做完首轮
+   * 附件解析再挂载编辑器，让 initialContent 一次拿到完整地址；签名 URL 后续过期
+   * 刷新仍由 BlockNote 的 resolveFileUrl + TTL 缓存负责，不再依赖 value 更新。
+   * key 只含 editorInstanceKey，故 attachmentCardPath 中途变化不会把编辑器重新拆掉。
+   */
+  const [bootstrappedEditorKey, setBootstrappedEditorKey] = React.useState<string | null>(null)
+  const attachmentNamesLoadedRef = React.useRef(false)
+  const attachmentBootstrapTimerRef = React.useRef<number | null>(null)
+  // 引用临时预览实例不等待：AI 引用跳转有自己的超时，不能被附件解析拖住。
+  const attachmentsReady = preview || !attachmentCardPath || bootstrappedEditorKey === editorInstanceKey
 
   // 选中态通道：把「当前打开的文档」与「光标/选区所在块」上报给全局 store，
   // AI 发问时据此冻结 (docId, blockIds)，才能按 id 精确修改而不是靠内容猜。
@@ -280,6 +295,7 @@ function SmartDocumentAdapter({
     attachmentUrlCacheRef.current = new Map()
     attachmentUrlCachedAtRef.current = new Map()
     knownAttachmentNamesRef.current = new Set()
+    attachmentNamesLoadedRef.current = false
     setAttachmentRuntimeVersion((version) => version + 1)
 
     if (!attachmentCardPath) return
@@ -288,9 +304,14 @@ function SmartDocumentAdapter({
       .then((items) => {
         if (cancelled) return
         knownAttachmentNamesRef.current = new Set(items.map((item) => item.name))
+        attachmentNamesLoadedRef.current = true
         setAttachmentRuntimeVersion((version) => version + 1)
       })
       .catch((error) => {
+        if (cancelled) return
+        // 名单拉取失败也要放行：附件降级为相对引用，不能让编辑器卡在加载态。
+        attachmentNamesLoadedRef.current = true
+        setAttachmentRuntimeVersion((version) => version + 1)
         console.error('Failed to preload attachment refs', error)
       })
     return () => {
@@ -349,6 +370,36 @@ function SmartDocumentAdapter({
       cancelled = true
     }
   }, [attachmentCardPath, missingAttachmentRefsKey, store])
+
+  // 首轮解析完成即放行：名单已加载、且没有待解析的附件引用。names / URL 解析
+  // 完成都会递增 attachmentRuntimeVersion，从而重跑本 effect。
+  React.useEffect(() => {
+    if (!attachmentCardPath || preview) return
+    if (!attachmentNamesLoadedRef.current || missingAttachmentRefsKey) return
+    if (attachmentBootstrapTimerRef.current !== null) {
+      window.clearTimeout(attachmentBootstrapTimerRef.current)
+      attachmentBootstrapTimerRef.current = null
+    }
+    setBootstrappedEditorKey(editorInstanceKey)
+  }, [attachmentCardPath, preview, editorInstanceKey, missingAttachmentRefsKey, attachmentRuntimeVersion])
+
+  // 兜底：解析失败 / 引用永远无法解析 / IPC 无响应时，最多等 1.2s 也要放行编辑器。
+  React.useEffect(() => {
+    if (!attachmentCardPath || preview) return undefined
+    if (attachmentBootstrapTimerRef.current !== null) {
+      window.clearTimeout(attachmentBootstrapTimerRef.current)
+    }
+    attachmentBootstrapTimerRef.current = window.setTimeout(() => {
+      attachmentBootstrapTimerRef.current = null
+      setBootstrappedEditorKey(editorInstanceKey)
+    }, ATTACHMENT_BOOTSTRAP_TIMEOUT_MS)
+    return () => {
+      if (attachmentBootstrapTimerRef.current !== null) {
+        window.clearTimeout(attachmentBootstrapTimerRef.current)
+        attachmentBootstrapTimerRef.current = null
+      }
+    }
+  }, [attachmentCardPath, preview, editorInstanceKey])
 
   const lastBlockCountRef = React.useRef(persistedValue.blocks.length)
   const handleChange = React.useCallback((nextValue: SmartDocumentContent) => {
@@ -443,25 +494,29 @@ function SmartDocumentAdapter({
     <Suspense fallback={<div className="flex h-full w-full items-center justify-center text-muted-foreground">加载编辑器...</div>}>
       {/* 编辑器是崩过的高风险组件：单独隔离；切文档或 AI 外部写入（key 带 revision）时自动恢复 */}
       <ErrorBoundary label="智能文档编辑器" resetKeys={[editorInstanceKey]}>
-        <SmartDocumentEditor
-          key={editorInstanceKey}
-          value={runtimeValue}
-          onChange={handleChange}
-          onTocChange={onTocChange}
-          onTocItemClickReady={onTocItemClickReady}
-          onTocActiveChange={onTocActiveChange}
-          uploadFile={uploadFile}
-          importRemoteImage={importRemoteImage}
-          resolveFileUrl={resolveFileUrl}
-          onWordCountChange={onWordCountChange}
-          onBlockLastModifiedChange={onBlockLastModifiedChange}
-          onSelectionChange={publishSelection}
-          onOpenDocumentByDocId={onOpenDocumentByDocId}
-          attachmentInsertTargetKey={attachmentInsertTargetKey}
-          attachmentCardPath={attachmentCardPath}
-          readOnly={preview}
-          registerGlobalHandlers={!preview}
-        />
+        {attachmentsReady ? (
+          <SmartDocumentEditor
+            key={editorInstanceKey}
+            value={runtimeValue}
+            onChange={handleChange}
+            onTocChange={onTocChange}
+            onTocItemClickReady={onTocItemClickReady}
+            onTocActiveChange={onTocActiveChange}
+            uploadFile={uploadFile}
+            importRemoteImage={importRemoteImage}
+            resolveFileUrl={resolveFileUrl}
+            onWordCountChange={onWordCountChange}
+            onBlockLastModifiedChange={onBlockLastModifiedChange}
+            onSelectionChange={publishSelection}
+            onOpenDocumentByDocId={onOpenDocumentByDocId}
+            attachmentInsertTargetKey={attachmentInsertTargetKey}
+            attachmentCardPath={attachmentCardPath}
+            readOnly={preview}
+            registerGlobalHandlers={!preview}
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-muted-foreground">正在加载文档附件...</div>
+        )}
       </ErrorBoundary>
     </Suspense>
   )
