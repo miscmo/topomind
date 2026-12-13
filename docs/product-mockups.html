@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TopoMind · 产品图示意板</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+  :root{
+    --bg:#f3f5f7; --surface:#ffffff; --panel:#fafbfc; --canvas:#fcfdfe;
+    --ink:#1f2733; --ink-2:#52606d; --ink-3:#8a97a5;
+    --line:#e2e8ee; --line-strong:#d3dbe3;
+    --brand:#3d5a80; --brand-strong:#33506f; --brand-soft:rgba(61,90,128,.10);
+    --brand-line:#8299af; --muted-line:#c4ced8;
+    --danger:#b4463f; --warn:#9a6700; --ok:#2f7d5b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg); color:var(--ink); line-height:1.5;
+  }
+  /* ===== 顶部导航 ===== */
+  .topbar{
+    position:sticky; top:0; z-index:20; background:rgba(255,255,255,.94);
+    backdrop-filter:blur(8px); border-bottom:1px solid var(--line);
+    padding:14px 28px; display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+  }
+  .brand{font-size:18px;font-weight:700;display:flex;align-items:center;gap:9px}
+  .brand .dot{width:11px;height:11px;border-radius:3px;background:var(--brand)}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .tab{
+    border:1px solid var(--line); background:var(--surface); color:var(--ink-2);
+    padding:7px 14px; border-radius:8px; font-size:14px; cursor:pointer; font-family:inherit;
+  }
+  .tab.active{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .hint{font-size:13px;color:var(--ink-3)}
+
+  .stage{max-width:1160px;margin:26px auto;padding:0 24px 60px}
+  .view{display:none}
+  .view.active{display:block}
+  .caption{margin:4px 6px 14px}
+  .caption h2{font-size:20px;margin-bottom:4px}
+  .caption p{font-size:14px;color:var(--ink-2);max-width:820px}
+
+  /* ===== 应用窗口 ===== */
+  .win{
+    background:var(--surface); border:1px solid var(--line); border-radius:14px;
+    overflow:hidden; box-shadow:0 14px 38px rgba(20,32,48,.09);
+  }
+  .titlebar{
+    height:38px; background:var(--panel); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; padding:0 14px; gap:10px;
+  }
+  .tl-dots{display:flex;gap:7px}
+  .tl-dots span{width:11px;height:11px;border-radius:50%}
+  .tl-dots span:nth-child(1){background:#d96b66}
+  .tl-dots span:nth-child(2){background:#d9b45b}
+  .tl-dots span:nth-child(3){background:#6fae86}
+  .tl-title{font-size:13px;color:var(--ink-2);margin-left:6px}
+  .win-body{display:flex; height:640px; position:relative}
+
+  /* ===== 左侧导航轨 ===== */
+  .rail{
+    width:62px; background:var(--surface); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; align-items:center; padding-top:12px; gap:6px;
+  }
+  .rail-item{
+    width:44px;height:44px;border-radius:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;color:var(--ink-3);cursor:pointer;gap:2px;
+  }
+  .rail-item .ic{font-size:17px;line-height:1}
+  .rail-item .lb{font-size:10px;color:var(--ink-3)}
+  .rail-item.active{background:var(--brand-soft);color:var(--brand)}
+  .rail-item.active .lb{color:var(--brand)}
+
+  /* ===== 通用工具条 ===== */
+  .toolbar{
+    height:48px; flex:0 0 auto; border-bottom:1px solid var(--line); background:var(--surface);
+    display:flex; align-items:center; padding:0 18px; gap:12px;
+  }
+  .crumb{font-size:14px;color:var(--ink-2)}
+  .crumb b{color:var(--ink);font-weight:600}
+  .spacer{flex:1}
+  .search{
+    width:210px;height:32px;border:1px solid var(--line);border-radius:8px;
+    background:var(--panel);display:flex;align-items:center;padding:0 11px;gap:8px;
+    color:var(--ink-3);font-size:13px;
+  }
+  .btn{
+    height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--line);
+    background:var(--surface);color:var(--ink-2);font-size:13px;cursor:pointer;font-family:inherit;white-space:nowrap;
+  }
+  .btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .btn.ghost{border-color:transparent;background:transparent;color:var(--ink-2)}
+  .btn.sm{height:28px;padding:0 11px;font-size:12.5px}
+
+  /* ===== 视图1：漫游画布（固定坐标系） ===== */
+  .canvas-col{flex:1;display:flex;flex-direction:column}
+  .canvas{
+    flex:1; position:relative; background:var(--canvas);
+    background-image:radial-gradient(#e7ecf1 1.2px, transparent 1.2px);
+    background-size:26px 26px; overflow:hidden;
+  }
+  .fit-wrap{position:relative;overflow:hidden;width:100%}
+  .graph{position:relative;width:760px;height:420px;transform-origin:top left;margin:18px 0 0}
+  .node{
+    position:absolute; background:var(--surface); border:1px solid var(--line-strong);
+    border-radius:11px; padding:11px 14px; width:176px;
+    box-shadow:0 3px 12px rgba(20,32,48,.06);
+  }
+  .node .n-tag{font-size:11px;color:var(--ink-3);letter-spacing:.02em}
+  .node .n-title{font-size:14.5px;font-weight:600;margin-top:3px;color:var(--ink)}
+  .node .n-sub{font-size:12px;color:var(--ink-2);margin-top:2px}
+  .node.center{
+    background:var(--brand); border-color:var(--brand); color:#fff; width:200px;
+    box-shadow:0 10px 26px rgba(61,90,128,.34);
+  }
+  .node.center .n-tag{color:rgba(255,255,255,.72)}
+  .node.center .n-title{color:#fff;font-size:16px}
+  .node.center .n-sub{color:rgba(255,255,255,.82)}
+  .legend{
+    position:absolute;right:18px;top:14px;background:var(--surface);
+    border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:12.5px;color:var(--ink-2);
+    box-shadow:0 4px 14px rgba(20,32,48,.06);z-index:5;
+  }
+  .legend .row{display:flex;align-items:center;gap:8px;margin:3px 0}
+  .legend .sw{width:22px;height:0;border-top:2px solid var(--brand-line)}
+  .legend .sw.dash{border-top:2px dashed var(--muted-line)}
+  .zoombox{
+    position:absolute; right:18px; bottom:16px; display:flex; align-items:center; gap:2px;
+    background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:4px;
+    box-shadow:0 4px 14px rgba(20,32,48,.06);
+  }
+  .zoombox button{width:30px;height:30px;border:none;background:transparent;border-radius:7px;cursor:pointer;font-size:15px;color:var(--ink-2)}
+  .zoombox button:hover{background:var(--panel)}
+  .zoombox .pct{font-size:13px;color:var(--ink-2);min-width:48px;text-align:center}
+  .hud{
+    position:absolute;left:18px;top:14px;font-size:12.5px;color:var(--ink-3);
+    background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 11px;z-index:5;
+  }
+
+  /* ===== 视图2：知识库主页 ===== */
+  .kb-wrap{flex:1;overflow:auto;padding:24px 28px;background:var(--panel)}
+  .kb-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .kb-head h2{font-size:21px}
+  .kb-meta{font-size:13.5px;color:var(--ink-3);margin-bottom:18px}
+  .filter-row{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}
+  .chip-f{font-size:12.5px;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);padding:5px 12px;border-radius:999px;cursor:pointer}
+  .chip-f.on{background:var(--brand-soft);color:var(--brand);border-color:transparent}
+  .kb-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .kb-card{
+    background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;
+    cursor:pointer;transition:.15s;
+  }
+  .kb-card:hover{box-shadow:0 8px 20px rgba(20,32,48,.09);transform:translateY(-2px)}
+  .kb-icon{
+    width:40px;height:40px;border-radius:10px;background:var(--brand-soft);
+    display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--brand);margin-bottom:12px;
+  }
+  .kb-card .t{font-size:15.5px;font-weight:600;color:var(--ink)}
+  .kb-card .d{font-size:13px;color:var(--ink-2);margin-top:5px}
+  .kb-card .foot{display:flex;justify-content:space-between;margin-top:12px;padding-top:11px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink-3)}
+
+  /* ===== 视图3：知识卡片 ===== */
+  .outline{width:216px;border-right:1px solid var(--line);background:var(--surface);padding:14px 10px;overflow:auto;flex-shrink:0}
+  .outline h4{font-size:12.5px;color:var(--ink-3);padding:6px 10px;text-transform:uppercase;letter-spacing:.04em}
+  .ol-item{padding:8px 12px;border-radius:8px;font-size:14px;color:var(--ink-2);cursor:pointer}
+  .ol-item.active{background:var(--brand-soft);color:var(--brand);font-weight:600}
+  .card-main{flex:1;overflow:auto;padding:28px 32px;background:var(--canvas)}
+  .doc-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:26px;max-width:720px}
+  .doc-card .kicker{font-size:12.5px;color:var(--brand);letter-spacing:.03em}
+  .doc-card h1{font-size:22px;margin:6px 0 10px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .chip{font-size:12.5px;background:var(--brand-soft);color:var(--brand);padding:4px 11px;border-radius:999px}
+  .doc-card p{font-size:14.5px;color:var(--ink-2);margin:10px 0}
+  .doc-card h3{font-size:16px;margin:18px 0 6px;color:var(--ink)}
+  .doc-card ul{margin:8px 0 0 18px;color:var(--ink-2);font-size:14.5px}
+  .doc-card li{margin:6px 0}
+  .embed{
+    margin-top:18px;border:1px solid var(--line);border-radius:12px;height:190px;
+    background:var(--panel);position:relative;overflow:hidden;
+    background-image:radial-gradient(#e7ecf1 1.2px, transparent 1.2px);background-size:22px 22px;
+  }
+  .embed .cap{position:absolute;left:12px;top:10px;font-size:12px;color:var(--ink-3)}
+  .flow{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:0}
+  .fbox{
+    background:var(--surface);border:1px solid var(--line-strong);border-radius:9px;
+    padding:10px 16px;font-size:13.5px;color:var(--ink);box-shadow:0 2px 8px rgba(20,32,48,.05);
+  }
+  .fbox.start{border-color:var(--brand);color:var(--brand)}
+  .farr{width:34px;height:1.5px;background:var(--brand-line);position:relative}
+  .farr:after{content:"";position:absolute;right:-1px;top:-3.5px;border:4px solid transparent;border-left-color:var(--brand-line)}
+  .props{width:236px;border-left:1px solid var(--line);background:var(--surface);padding:18px;flex-shrink:0;overflow:auto}
+  .props h4{font-size:12.5px;color:var(--ink-3);margin-bottom:10px;text-transform:uppercase;letter-spacing:.04em}
+  .prop-row{display:flex;justify-content:space-between;font-size:13.5px;padding:8px 0;border-bottom:1px solid var(--line)}
+  .prop-row span:first-child{color:var(--ink-3)}
+  .rel-list{margin-top:14px}
+  .rel{font-size:13px;color:var(--ink-2);padding:7px 8px;border-radius:8px;cursor:pointer}
+  .rel:hover{background:var(--panel)}
+
+  /* ===== 视图4：AI 助手 ===== */
+  .ai-canvas{flex:1;background:var(--canvas);position:relative;
+    background-image:radial-gradient(#e7ecf1 1.2px, transparent 1.2px);background-size:26px 26px}
+  .mini-node{
+    position:absolute;background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;
+    padding:9px 13px;font-size:13.5px;color:var(--ink);box-shadow:0 3px 10px rgba(20,32,48,.06);
+  }
+  .mini-node.hl{border-color:var(--brand);background:var(--brand-soft);color:var(--brand)}
+  .ai-panel{width:332px;border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;flex-shrink:0}
+  .ai-head{padding:15px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+  .ai-head h3{font-size:16px}
+  .ai-model{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
+  .ai-model select{
+    margin-left:auto;border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:13px;
+    font-family:inherit;color:var(--ink-2);background:var(--surface);
+  }
+  .ai-body{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+  .bubble{max-width:94%;padding:11px 14px;border-radius:12px;font-size:14px}
+  .bubble.user{align-self:flex-end;background:var(--brand);color:#fff;border-bottom-right-radius:4px}
+  .bubble.ai{align-self:flex-start;background:var(--panel);border-bottom-left-radius:4px;color:var(--ink)}
+  .bubble.ai ul{margin:6px 0 0 18px;color:var(--ink-2)}
+  .toolbar{
+    background:var(--brand-soft);border-radius:10px;padding:9px 12px;font-size:12.5px;color:var(--brand);
+    display:flex;align-items:center;gap:8px;
+  }
+  .refs{display:flex;flex-direction:column;gap:6px}
+  .ref{
+    font-size:12.5px;color:var(--ink-2);background:var(--panel);border:1px solid var(--line);
+    border-radius:8px;padding:8px 10px;display:flex;gap:8px;
+  }
+  .ref .n{color:var(--brand);font-weight:600}
+  .ai-foot{padding:14px 16px;border-top:1px solid var(--line)}
+  .ai-input{
+    min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--panel);
+    display:flex;align-items:center;padding:0 12px;color:var(--ink-3);font-size:13.5px;
+  }
+  .ai-actions{display:flex;gap:10px;margin-top:11px}
+  .ai-actions .btn{flex:1}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="dot"></span><span>TopoMind 产品图示意板</span></div>
+  <nav class="tabs">
+    <button class="tab active" data-v="v1">① 漫游关系画布</button>
+    <button class="tab" data-v="v2">② 知识库主页</button>
+    <button class="tab" data-v="v3">③ 知识卡片详情</button>
+    <button class="tab" data-v="v4">④ 内置 AI 助手</button>
+  </nav>
+  <span class="hint">纯 HTML/CSS 高保真示意，用于 README 配图参考（示例数据）</span>
+</header>
+
+<main class="stage">
+
+  <!-- ============ 视图 1：漫游关系画布 ============ -->
+  <section class="view active" id="v1">
+    <div class="caption">
+      <h2>图 1 · 可缩放漫游的关系画布（首屏主图）</h2>
+      <p>核心卖点：知识不是线性文档，而是铺在一张可自由缩放、平移、从一个主题发散浏览到关联内容的画布上。中心为主题，周围节点用不同线型表达依赖与关联。</p>
+    </div>
+    <div class="win">
+      <div class="titlebar">
+        <div class="tl-dots"><span></span><span></span><span></span></div>
+        <div class="tl-title">TopoMind — AI Agent 系统设计</div>
+      </div>
+      <div class="win-body">
+        <aside class="rail">
+          <div class="rail-item"><span class="ic">⌂</span><span class="lb">首页</span></div>
+          <div class="rail-item"><span class="ic">▦</span><span class="lb">知识库</span></div>
+          <div class="rail-item active"><span class="ic">◎</span><span class="lb">画布</span></div>
+          <div class="rail-item"><span class="ic">◈</span><span class="lb">AI</span></div>
+          <div class="rail-item"><span class="ic">⚙</span><span class="lb">设置</span></div>
+        </aside>
+        <div class="canvas-col">
+          <div class="toolbar">
+            <span class="crumb">全部知识 / <b>AI Agent 系统设计</b></span>
+            <span class="spacer"></span>
+            <div class="search">搜索节点…</div>
+            <button class="btn ghost">视图布局</button>
+            <button class="btn ghost">收藏</button>
+          </div>
+          <div class="canvas">
+            <div class="hud">10 个节点 · 9 条关系 · 已缩放 100%</div>
+            <div class="fit-wrap">
+            <div class="graph">
+              <svg style="position:absolute;inset:0;width:760px;height:420px" viewBox="0 0 760 420" fill="none">
+                <g stroke-width="1.6">
+                  <path d="M380,210 C380,150 380,90 380,55" stroke="#3d5a80"/>
+                  <path d="M380,210 C260,160 190,130 150,110" stroke="#3d5a80"/>
+                  <path d="M380,210 C250,210 170,210 90,210" stroke="#3d5a80"/>
+                  <path d="M380,210 C270,260 200,295 160,310" stroke="#8299af"/>
+                  <path d="M380,210 C500,160 570,130 595,110" stroke="#3d5a80"/>
+                  <path d="M380,210 C510,210 590,210 650,210" stroke="#3d5a80"/>
+                  <path d="M380,210 C490,260 560,295 590,310" stroke="#8299af"/>
+                  <path d="M380,210 C330,290 290,325 270,340" stroke="#c4ced8" stroke-dasharray="6 5"/>
+                  <path d="M380,210 C430,285 470,320 490,335" stroke="#c4ced8" stroke-dasharray="6 5"/>
+                </g>
+              </svg>
+              <!-- 中心 -->
+              <div class="node center" style="left:280px;top:180px">
+                <div class="n-tag">主题</div>
+                <div class="n-title">AI Agent 系统设计</div>
+                <div class="n-sub">24 个关联节点 · 最近编辑 2 小时前</div>
+              </div>
+              <!-- 周围 -->
+              <div class="node" style="left:296px;top:14px">
+                <div class="n-tag">规划</div><div class="n-title">任务分解 Planning</div><div class="n-sub">目标 → 子任务链</div>
+              </div>
+              <div class="node" style="left:36px;top:65px">
+                <div class="n-tag">协议</div><div class="n-title">MCP 工具接入</div><div class="n-sub">统一 Schema 发现与调用</div>
+              </div>
+              <div class="node" style="left:6px;top:180px">
+                <div class="n-tag">存储</div><div class="n-title">知识图谱存储</div><div class="n-sub">节点、关系与分片</div>
+              </div>
+              <div class="node" style="left:46px;top:290px">
+                <div class="n-tag">检索</div><div class="n-title">RAG 本地索引</div><div class="n-sub">倒排 · 增量重建</div>
+              </div>
+              <div class="node" style="left:536px;top:65px">
+                <div class="n-tag">执行</div><div class="n-title">工具调用 Tool Use</div><div class="n-sub">tool_calls 全链路</div>
+              </div>
+              <div class="node" style="left:566px;top:180px">
+                <div class="n-tag">上下文</div><div class="n-title">窗口管理</div><div class="n-sub">裁剪 · 摘要压缩</div>
+              </div>
+              <div class="node" style="left:526px;top:290px">
+                <div class="n-tag">记忆</div><div class="n-title">记忆系统</div><div class="n-sub">会话持久化与回读</div>
+              </div>
+              <div class="node" style="left:166px;top:325px">
+                <div class="n-tag">日志</div><div class="n-title">会话与事件流</div><div class="n-sub">可审计操作记录</div>
+              </div>
+              <div class="node" style="left:416px;top:315px">
+                <div class="n-tag">观测</div><div class="n-title">评估与可观测</div><div class="n-sub">指标 · 轨迹回放</div>
+              </div>
+            </div>
+            </div>
+            <div class="legend">
+              <div class="row"><span class="sw"></span><span>主依赖（实线）</span></div>
+              <div class="row"><span class="sw" style="border-top-color:#8299af"></span><span>关联（蓝灰线）</span></div>
+              <div class="row"><span class="sw dash"></span><span>弱相关（虚线）</span></div>
+            </div>
+            <div class="zoombox">
+              <button>−</button><span class="pct">100%</span><button>＋</button><button>⤢</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 视图 2：知识库主页 ============ -->
+  <section class="view" id="v2">
+    <div class="caption">
+      <h2>图 2 · 知识库主页（卡片网格）</h2>
+      <p>进入应用首先看到：多个知识库以克制的卡片陈列，名称、节点规模与更新时间一目了然，便于快速进入某个主题库。</p>
+    </div>
+    <div class="win">
+      <div class="titlebar">
+        <div class="tl-dots"><span></span><span></span><span></span></div>
+        <div class="tl-title">TopoMind — 我的知识库</div>
+      </div>
+      <div class="win-body">
+        <aside class="rail">
+          <div class="rail-item"><span class="ic">⌂</span><span class="lb">首页</span></div>
+          <div class="rail-item active"><span class="ic">▦</span><span class="lb">知识库</span></div>
+          <div class="rail-item"><span class="ic">◎</span><span class="lb">画布</span></div>
+          <div class="rail-item"><span class="ic">◈</span><span class="lb">AI</span></div>
+          <div class="rail-item"><span class="ic">⚙</span><span class="lb">设置</span></div>
+        </aside>
+        <div class="kb-wrap">
+          <div class="kb-head">
+            <h2>我的知识库</h2>
+            <button class="btn primary">＋ 新建知识库</button>
+          </div>
+          <div class="kb-meta">共 6 个知识库 · 419 个节点 · 最近更新于 2 小时前</div>
+          <div class="filter-row">
+            <span class="chip-f on">全部</span><span class="chip-f">最近打开</span>
+            <span class="chip-f">我创建的</span><span class="chip-f">共享给我</span>
+          </div>
+          <div class="kb-grid">
+            <div class="kb-card">
+              <div class="kb-icon">◈</div>
+              <div class="t">AI Agent 研究</div>
+              <div class="d">Agent 架构、工具调用与上下文管理的持续整理。</div>
+              <div class="foot"><span>128 节点</span><span>更新于 2 小时前</span></div>
+            </div>
+            <div class="kb-card">
+              <div class="kb-icon">▤</div>
+              <div class="t">后端技术笔记</div>
+              <div class="d">Go / C++、存储、网络与分布式的实践记录。</div>
+              <div class="foot"><span>86 节点</span><span>更新于 昨天</span></div>
+            </div>
+            <div class="kb-card">
+              <div class="kb-icon">▯</div>
+              <div class="t">读书与思考</div>
+              <div class="d">读书笔记、观点摘录与长期复盘。</div>
+              <div class="foot"><span>54 节点</span><span>更新于 3 天前</span></div>
+            </div>
+            <div class="kb-card">
+              <div class="kb-icon">➤</div>
+              <div class="t">创业与产品</div>
+              <div class="d">产品判断、市场观察与决策备忘。</div>
+              <div class="foot"><span>41 节点</span><span>更新于 1 周前</span></div>
+            </div>
+            <div class="kb-card">
+              <div class="kb-icon">✦</div>
+              <div class="t">设计与美学</div>
+              <div class="d">视觉、交互与设计系统的收集。</div>
+              <div class="foot"><span>33 节点</span><span>更新于 2 周前</span></div>
+            </div>
+            <div class="kb-card">
+              <div class="kb-icon">⚙</div>
+              <div class="t">工具与效率</div>
+              <div class="d">日常工具、工作流与效率方法。</div>
+              <div class="foot"><span>27 节点</span><span>更新于 3 周前</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 视图 3：知识卡片详情 ============ -->
+  <section class="view" id="v3">
+    <div class="caption">
+      <h2>图 3 · 知识卡片详情（可内嵌白板 / 流程图）</h2>
+      <p>点开一个节点即进入知识卡片：左侧大纲导航，中间结构化正文与标签，卡片内可嵌入 Excalidraw 白板或流程图，右侧为属性与关联。</p>
+    </div>
+    <div class="win">
+      <div class="titlebar">
+        <div class="tl-dots"><span></span><span></span><span></span></div>
+        <div class="tl-title">TopoMind — MCP 协议</div>
+      </div>
+      <div class="win-body">
+        <aside class="outline">
+          <h4>大纲</h4>
+          <div class="ol-item active">1. 协议概述</div>
+          <div class="ol-item">2. 核心概念</div>
+          <div class="ol-item">3. 工具接入流程</div>
+          <div class="ol-item">4. 与 Agent 对接</div>
+          <div class="ol-item">5. 最佳实践</div>
+        </aside>
+        <div class="card-main">
+          <div class="doc-card">
+            <div class="kicker">协议 · 标准</div>
+            <h1>MCP 协议概述</h1>
+            <div class="chips"><span class="chip">协议</span><span class="chip">AI Agent</span><span class="chip">工具接入</span><span class="chip">开放标准</span></div>
+            <p>MCP（Model Context Protocol）是让大模型安全接入外部工具与数据源的开放标准，通过统一的 Schema 描述能力，使 Agent 能够发现、调用并回读工具结果。</p>
+            <h3>核心要点</h3>
+            <ul>
+              <li>以统一描述声明工具的入参、出参与权限边界。</li>
+              <li>Agent 通过握手发现能力，按需发起调用并处理返回。</li>
+              <li>本项目以插件注册表方式接入工具，所有变更需人工确认后应用。</li>
+            </ul>
+            <div class="embed">
+              <div class="cap">内嵌流程图（容器节点 · Excalidraw）</div>
+              <div class="flow">
+                <div class="fbox start">Agent 发起</div>
+                <div class="farr"></div>
+                <div class="fbox">能力发现</div>
+                <div class="farr"></div>
+                <div class="fbox">工具调用</div>
+                <div class="farr"></div>
+                <div class="fbox">结果回读</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="props">
+          <h4>属性</h4>
+          <div class="prop-row"><span>创建时间</span><span>2026-11-20</span></div>
+          <div class="prop-row"><span>所属知识库</span><span>AI Agent 研究</span></div>
+          <div class="prop-row"><span>关联节点</span><span>6</span></div>
+          <div class="prop-row"><span>被引用</span><span>4 次</span></div>
+          <div class="prop-row"><span>标签</span><span>协议 / 标准</span></div>
+          <h4 style="margin-top:16px">关联节点</h4>
+          <div class="rel">↳ 工具调用 Tool Use</div>
+          <div class="rel">↳ 知识图谱存储</div>
+          <div class="rel">↳ 上下文窗口管理</div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 视图 4：AI 助手 ============ -->
+  <section class="view" id="v4">
+    <div class="caption">
+      <h2>图 4 · 内置 AI 助手（预览后确认应用）</h2>
+      <p>右侧 AI 面板可提问、整理知识结构；AI 读取本地知识库并给出带引用的回答，所有修改先预览、由你确认后才应用到画布。</p>
+    </div>
+    <div class="win">
+      <div class="titlebar">
+        <div class="tl-dots"><span></span><span></span><span></span></div>
+        <div class="tl-title">TopoMind — AI 助手</div>
+      </div>
+      <div class="win-body">
+        <div class="ai-canvas">
+          <div class="mini-node hl" style="left:60px;top:80px">AI Agent 系统设计</div>
+          <div class="mini-node" style="left:90px;top:210px">MCP 工具接入</div>
+          <div class="mini-node" style="left:250px;top:150px">工具调用 Tool Use</div>
+        </div>
+        <aside class="ai-panel">
+          <div class="ai-head"><h3>AI 助手</h3><button class="btn ghost">⋯</button></div>
+          <div class="ai-model">模型<select><option>通用模型（自带 Key）</option><option>深度推理模型</option></select></div>
+          <div class="ai-body">
+            <div class="bubble user">帮我梳理这个主题的知识结构，找出缺失的环节。</div>
+            <div class="toolbar">⚙ 已读取本地知识库 · 命中 4 条引用</div>
+            <div class="bubble ai">
+              已基于知识库整理出结构，建议补充以下环节：
+              <ul>
+                <li>规划与任务分解（Planning）</li>
+                <li>工具调用的错误重试与回退</li>
+                <li>长期记忆的写入与遗忘策略</li>
+              </ul>
+            </div>
+            <div class="refs">
+              <div class="ref"><span class="n">[1]</span><span>工具调用 Tool Use · 第三章 错误处理</span></div>
+              <div class="ref"><span class="n">[2]</span><span>记忆系统 · 会话持久化</span></div>
+              <div class="ref"><span class="n">[3]</span><span>规划 Planning · 任务分解方法</span></div>
+            </div>
+          </div>
+          <div class="ai-foot">
+            <div class="ai-input">输入你的问题，或让 AI 整理当前画布…</div>
+            <div class="ai-actions">
+              <button class="btn">预览变更</button>
+              <button class="btn primary">确认应用</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  const tabs = document.querySelectorAll('.tab');
+  const views = document.querySelectorAll('.view');
+  function fitV1(){
+    const canvas = document.querySelector('#v1 .canvas');
+    const wrap = document.querySelector('#v1 .fit-wrap');
+    const graph = document.querySelector('#v1 .graph');
+    if(!canvas || !wrap || !graph) return;
+    const scale = canvas.clientWidth/760;
+    wrap.style.height = (420*scale) + 'px';
+    graph.style.transform = `scale(${scale})`;
+  }
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.classList.remove('active'));
+    views.forEach(v => v.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById(t.dataset.v).classList.add('active');
+    window.scrollTo(0,0);
+    requestAnimationFrame(fitV1);
+  }));
+  window.addEventListener('resize', fitV1);
+  window.addEventListener('load', fitV1);
+</script>
+</body>
+</html>
