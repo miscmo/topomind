@@ -11,6 +11,7 @@
 
 import { DOCUMENT_BLOCK_TYPES } from '../patch/agentPatchTypes'
 import { CARDSPEC_LAYOUTS } from '../../documents/CardSpecDocument/cardSpecTypes'
+import { SKETCH_ELEMENT_TYPES } from '../../documents/SketchDocument/sketchDocumentTypes'
 
 type Schema = Record<string, unknown>
 
@@ -68,6 +69,58 @@ const CARD_SPEC: Schema = OBJ({
   theme: { type: 'object', description: '主题 token 引用' },
   metadata: { type: 'object', description: '生成元信息，由写链路覆写，不信任模型输入' },
 }, ['components'])
+
+/**
+ * 画板元素。字段与 SketchElement 严格对齐 —— OBJ 是 additionalProperties:false，
+ * 少声明一个字段，模型带了就会被 pi 的 validateToolArguments 直接拒掉。
+ *
+ * 颜色只接受 #rgb / #rrggbb / #rrggbbaa / transparent：normalize 里有同一条
+ * COLOR_PATTERN，schema 层再挡一次是为了让模型早失败、少浪费一轮工具调用。
+ */
+const SKETCH_ELEMENT: Schema = OBJ({
+  id: S('元素 id；同一画板内必须唯一，省略则由写链路按顺序补确定性 id', 128),
+  type: { type: 'string', enum: [...SKETCH_ELEMENT_TYPES], description: '元素类型' },
+  x: NUMBER('左上角 x（逻辑像素）'),
+  y: NUMBER('左上角 y（逻辑像素）'),
+  w: NUMBER('宽；line / arrow / path 可留 0'),
+  h: NUMBER('高；line / arrow / path 可留 0'),
+  stroke: S('描边颜色 #rrggbb 或 transparent', 32),
+  strokeWidth: NUMBER('描边粗细 0~64'),
+  fill: S('填充颜色 #rrggbb 或 transparent', 32),
+  opacity: NUMBER('不透明度 0~1'),
+  points: {
+    type: 'array',
+    description: 'line / arrow / path 必填：相对 (x, y) 的折线点，至少 2 个',
+    maxItems: 4096,
+    items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
+  },
+  text: S('text 必填：单行文本', 2000),
+  fontSize: NUMBER('text 字号 8~200'),
+}, ['type', 'x', 'y'])
+
+/**
+ * 画板块。schema 层把元素数上限定在 500（normalize 的硬上限是 2000）：
+ * AI 写的是整篇 JSON，元素数直接等于 token 成本，放到 2000 只会让模型
+ * 在超长输出里截断出半张画板，而半张画板会被 normalize 判为「元素被丢弃」直接拒绝。
+ */
+const SKETCH_BLOCK: Schema = OBJ({
+  id: S('块 id；省略则由写链路补确定性 id', 128),
+  type: { type: 'string', enum: ['sketch'], description: '固定为 sketch' },
+  props: OBJ({
+    width: NUMBER('逻辑画布宽（默认 960）'),
+    height: NUMBER('逻辑画布高（默认 600）'),
+    background: S('画布底色 #rrggbb', 32),
+    gridSize: NUMBER('网格间距；0 表示不画网格'),
+    elements: { type: 'array', description: '元素列表', maxItems: 500, items: SKETCH_ELEMENT },
+  }, ['elements']),
+}, ['type', 'props'])
+
+const SKETCH_CONTENT: Schema = OBJ({
+  schema: S('文档 schema 标识', 128),
+  version: NUMBER('画板文档版本'),
+  title: S('画板标题', 200),
+  blocks: { type: 'array', description: '画板块，v1 只允许 1 个', maxItems: 1, items: SKETCH_BLOCK },
+}, ['blocks'])
 
 export interface ToolSchemaEntry {
   description: string
@@ -174,6 +227,38 @@ export const TOOL_SCHEMAS: Readonly<Record<string, ToolSchemaEntry>> = Object.fr
       documentId: ID('更新已有卡片文档'),
     }, ['spec']),
   },
+  'sketch.generate': {
+    description: '生成画板容器（创建或更新）。载荷是整篇 topomind.sketch-document JSON：blocks[0].props.elements 描述矩形 / 椭圆 / 直线 / 箭头 / 文本 / 自由曲线。产出预览后需人工确认。元素 id 可省略（按顺序补确定性 id），但同一画板内不得重复；折线类元素 points 至少 2 个。',
+    parameters: OBJ({
+      roomPath: S('房间路径（新建时必填）', 256),
+      title: S('画板标题（新建时必填）', 200),
+      content: SKETCH_CONTENT,
+      nodeId: ID('绑定到已有节点'),
+      documentId: ID('更新已有画板文档；给了它就走 update，不给则新建'),
+    }, ['content']),
+  },
+  'card.html': {
+    description: [
+      '编写一张**沙箱卡片**：一段完整的 HTML（可含 <style> 与 <script>），运行在隔离的 iframe 中。产出预览后需人工确认。',
+      '可用能力：任意 HTML / CSS / SVG / Canvas / JS；CSS 变量 --tm-bg --tm-fg --tm-muted --tm-border --tm-accent --tm-danger --tm-success --tm-radius --tm-font；明暗主题通过 <html data-theme="light|dark"> 切换。',
+      '与宿主通信（唯一方式）是 window.tm：读入参 tm.input（theme / size / node / room / locale），变化时用 tm.on(\'input\', fn) 订阅——tm.input 在首个入参到达前为 null，不能假设它已就绪；触发动作 tm.action(name, args)，白名单为 openDocument / openRoom / focusNode / openUrl / createDocument，动作只在卡片被选中（交互态）时才生效；请求高度 tm.requestResize(420)（宽度不可请求）；声明完成 tm.ready()。',
+      '必须遵守：①同时适配 light 与 dark，优先用 var(--tm-*)，写死颜色时必须提供 :root[data-theme="dark"] 覆盖；②内容只能画在卡片范围内，不得假设能弹出卡片边界（tooltip / 下拉会被裁掉，需要弹层请走 tm.action）；③不得使用网络请求、localStorage / cookie、访问 parent / top、alert / confirm / prompt（沙箱内均不可用）；④不得阻塞主线程（无无限循环、无高频 setInterval、无大面积 filter: blur）；⑤不得伪装成系统界面（系统弹窗、登录框、权限提示等）；⑥尺寸自适应：按 tm.input.size 布局，内容超出时自行滚动或收敛；⑦<script> 写在整段 HTML 的最后。',
+      '必须同时产出 summary：一句话纯文本，≤ 500 字，概括卡片内容（用于搜索、导出与无障碍）。',
+      '【原地修改已有卡片 · 必读】用户说「改一下这张卡片 / 这个节点」时必须**更新**，不能新建：',
+      '① 先用 document.read（docId）读到卡片现有源码，基于原文改写，不要凭空重写；',
+      '② 传 documentId（或该卡片节点的 nodeId，两者任一即可）—— 系统会走 update 原地覆盖，并把旧版本压进可回滚历史；',
+      '③ 只传 roomPath + title 是**新建一张卡片**，原卡片一个字节都不会变；',
+      '④ 工具回执只代表「已生成变更建议」，用户确认后才落盘，不要回复「已经改好了」。',
+    ].join('\n'),
+    parameters: OBJ({
+      roomPath: S('房间路径（新建时必填）', 256),
+      title: S('卡片标题（新建时必填）', 200),
+      html: S('整篇 HTML + CSS + JS 源码，不超过 64000 字符', 64000),
+      summary: S('纯文本摘要，不超过 500 字', 500),
+      nodeId: ID('绑定到已有节点'),
+      documentId: ID('更新已有卡片文档；给了它就走 update，不给则新建'),
+    }, ['html', 'summary']),
+  },
   'agent.delegate': {
     description: '把一项子任务委托给配置白名单内的子智能体独立处理；该子智能体使用自己的系统提示词、模型参数与只读工具子集。只有真实工具调用会触发调度，不会解析自由文本。',
     parameters: OBJ({
@@ -189,6 +274,32 @@ export const TOOL_SCHEMAS: Readonly<Record<string, ToolSchemaEntry>> = Object.fr
       scope: { type: 'string', enum: ['all', 'kb', 'room'], description: '范围：全库 / 当前知识库 / 当前房间' },
       topK: { type: 'integer', minimum: 1, maximum: 10, description: '返回片段条数上限' },
     }, ['question']),
+  },
+  // ---- 任务计划：不碰业务数据，只维护渲染层内存里的待办清单 ----
+  'plan.update': {
+    description: [
+      '维护本轮任务的待办清单，让用户能看到你要做哪几步、做到哪了。',
+      '何时用：任务需要 2 步以上（多文档处理、先检索再改、多处修改）时，先提交完整清单再动手；每完成一步就把该步改成 done 并把下一步标成 in_progress；全部完成或任务取消时把剩余步骤标成 skipped 或直接清空。',
+      '何时不用：一步就能答完的问题不要提交清单（会显得啰嗦）。',
+      '每次调用都提交**完整清单**（整份覆盖，不是增量）；同一时刻最多一步是 in_progress；最多 12 步。',
+      '计划只是你的待办，不写入任何业务数据，也不需要用户确认。',
+    ].join('\n'),
+    parameters: OBJ({
+      steps: {
+        type: 'array',
+        description: '完整步骤清单（整份覆盖）',
+        maxItems: 12,
+        items: OBJ({
+          id: S('步骤稳定 id；省略则按顺序自动补', 64),
+          title: S('一句话说明这一步要做什么', 120),
+          status: {
+            type: 'string',
+            enum: ['pending', 'in_progress', 'done', 'skipped'],
+            description: '步骤状态',
+          },
+        }, ['title', 'status']),
+      },
+    }, ['steps']),
   },
 })
 

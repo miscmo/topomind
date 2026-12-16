@@ -221,6 +221,7 @@ export function useGraph(tabId: string) {
     renameGroup: edit(ops.renameGroup, noResult),
     updateGroupFrame: edit(ops.updateGroupFrame, noResult),
     updateGroupFrameStyle: edit(ops.updateGroupFrameStyle, noResult),
+    setGroupHeaderVisible: edit(ops.setGroupHeaderVisible, noResult),
     // 拖整组：逐帧位移同样过写闸门（事务中途切到只读时不能继续改内存）。
     // 取消不过闸门，保证任何情况下都能把暂停的历史恢复回来。
     beginGroupMove: edit(ops.beginGroupMove, noBool),
@@ -278,6 +279,7 @@ export function useGraph(tabId: string) {
     ops.renameGroup,
     ops.updateGroupFrame,
     ops.updateGroupFrameStyle,
+    ops.setGroupHeaderVisible,
     ops.beginGroupMove,
     ops.applyGroupMove,
     ops.endGroupMove,

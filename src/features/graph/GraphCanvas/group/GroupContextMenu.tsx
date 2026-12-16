@@ -18,6 +18,8 @@ export interface GroupMenuInfo {
   childCount: number
   parentName?: string
   frameStyle: string
+  /** header 是否常驻（缺省常驻；显式 false 才隐藏成浮出态）。 */
+  headerPinned: boolean
 }
 
 export default memo(function GroupContextMenu({
@@ -27,6 +29,8 @@ export default memo(function GroupContextMenu({
   onStyle,
   onDissolve,
   onSelectParent,
+  onToggleHeader,
+  onMoveToRoom,
   onClose,
 }: {
   menu: GroupMenuState
@@ -36,6 +40,10 @@ export default memo(function GroupContextMenu({
   onDissolve: () => void
   /** 无父组时不渲染该项；由编排层按派生结果决定是否传。 */
   onSelectParent: (() => void) | null
+  /** 显隐组 header：与节点右键「隐藏 / 显示标题栏」同一语义。 */
+  onToggleHeader: () => void
+  /** 整组（含后代子组与成员）移动到别的房间；缺省不渲染该项。 */
+  onMoveToRoom: (() => void) | null
   onClose: () => void
 }) {
   const [renaming, setRenaming] = useState(false)
@@ -114,6 +122,26 @@ export default memo(function GroupContextMenu({
           onClick={() => { onSelectParent(); onClose() }}
         >
           选择上级组
+        </button>
+      )}
+      <button
+        type="button"
+        data-tm-group-menu-header=""
+        data-tm-group-header-pinned={info.headerPinned ? 'true' : 'false'}
+        className="flex items-center gap-2 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium text-[var(--color-text-primary)] bg-transparent hover:bg-[var(--color-hover-bg)]"
+        onClick={() => { onToggleHeader(); onClose() }}
+      >
+        {info.headerPinned ? '隐藏标题栏' : '显示标题栏'}
+      </button>
+      {onMoveToRoom && (
+        <button
+          type="button"
+          data-tm-group-menu-move-room=""
+          className="flex items-center gap-2 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium text-[var(--color-text-primary)] bg-transparent hover:bg-[var(--color-hover-bg)]"
+          // 先收菜单再开对话框：对话框是模态，菜单残留在它上面只会挡视线。
+          onClick={() => { onClose(); onMoveToRoom() }}
+        >
+          移动到房间…
         </button>
       )}
       <div className="h-px bg-[var(--color-border-subtle)] mx-1 my-1" />

@@ -22,6 +22,7 @@ import {
   type SmartDocumentContent,
 } from '../../documents/SmartDocumentEditor/smartDocumentTypes'
 import { normalizeCardSpecContent } from '../../documents/CardSpecDocument/cardSpecTypes'
+import type { SketchDocumentContent } from '../../documents/SketchDocument/sketchDocumentTypes'
 import {
   AgentPatchError,
   type AgentDocumentState,
@@ -146,7 +147,31 @@ function summarizeBlocks(op: AgentPatchOp): unknown {
   if (op.op === 'cardspec.create' || op.op === 'cardspec.update') {
     return { title: op.spec.title, components: op.spec.components.length }
   }
+  if (op.op === 'sketch.create' || op.op === 'sketch.update') {
+    return {
+      title: op.content.title,
+      elements: op.content.blocks[0]?.props.elements.length ?? 0,
+      // 元素类型分布：预览里能一眼看出 AI 画的是流程图还是一堆文字。
+      types: countSketchElementTypes(op.content),
+    }
+  }
+  if (op.op === 'htmlcard.create' || op.op === 'htmlcard.update') {
+    return {
+      title: op.content.title,
+      // 源码长度而不是「元素数」：卡片没有结构可数，长度是唯一能预判「会不会撑爆」的量。
+      htmlLength: op.content.html.length,
+      summaryLength: op.content.summary.length,
+    }
+  }
   return null
+}
+
+function countSketchElementTypes(content: SketchDocumentContent): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const element of content.blocks[0]?.props.elements ?? []) {
+    counts[element.type] = (counts[element.type] ?? 0) + 1
+  }
+  return counts
 }
 
 function withAiMark(content: Record<string, unknown>): Record<string, unknown> {
@@ -238,8 +263,67 @@ export function buildDocumentWrite(
     }
   }
 
+  if (op.op === 'sketch.create') {
+    const nodeId = op.nodeId || `agent-n-${index}-${taskId.slice(-6)}`
+    // op.content 已在 normalizeAgentPatch 过过 normalize 闸；这里**不再重跑** ——
+    // 重跑会把 withAiMark 写进去的 metadata.generatedBy 抹掉（sketch 的 normalize
+    // 只保留 createdAt / updatedAt / editor）。
+    const content = withAiMark(op.content as unknown as Record<string, unknown>)
+    const write: AgentDocumentWrite = {
+      opId,
+      documentId: `pending-${nodeId}`,
+      cardPath: joinRoomChildRef(op.roomPath, nodeId),
+      kind: 'sketch-create',
+      baseDigest: '',
+      content,
+      title: op.title,
+      nodeId,
+      roomPath: op.roomPath || roomPath,
+    }
+    return {
+      write,
+      before: null,
+      after: after(),
+      affectedCount: 1,
+      summary: `新建画板容器「${op.title}」并写入 ${op.content.blocks[0]?.props.elements.length ?? 0} 个图形`,
+      targetId: nodeId,
+    }
+  }
+
+  if (op.op === 'htmlcard.create') {
+    const nodeId = op.nodeId || `agent-n-${index}-${taskId.slice(-6)}`
+    // 与 sketch.create 同口径：op.content 已在 normalizeAgentPatch 过过闸，这里**不再重跑**
+    // normalize（重跑会把 withAiMark 写进去的 metadata.generatedBy 抹掉）。
+    const content = withAiMark(op.content as unknown as Record<string, unknown>)
+    const write: AgentDocumentWrite = {
+      opId,
+      documentId: `pending-${nodeId}`,
+      cardPath: joinRoomChildRef(op.roomPath, nodeId),
+      kind: 'htmlcard-create',
+      baseDigest: '',
+      content,
+      title: op.title,
+      nodeId,
+      roomPath: op.roomPath || roomPath,
+    }
+    return {
+      write,
+      before: null,
+      after: after(),
+      affectedCount: 1,
+      summary: `新建 HTML 卡片容器「${op.title}」（源码 ${op.content.html.length} 字）`,
+      targetId: nodeId,
+    }
+  }
+
   const state = requireState(op, states)
-  const expectedKind = op.op === 'cardspec.update' ? 'cardspec' : 'smart'
+  const expectedKind = op.op === 'cardspec.update'
+    ? 'cardspec'
+    : op.op === 'sketch.update'
+      ? 'sketch'
+      : op.op === 'htmlcard.update'
+        ? 'htmlcard'
+        : 'smart'
   if (state.type !== expectedKind) {
     fail('document_target_invalid', `文档 ${state.documentId} 类型为 ${state.type}，不接受 ${op.op}`)
   }
@@ -249,6 +333,28 @@ export function buildDocumentWrite(
   if (op.op === 'cardspec.update') {
     content = withAiMark(normalizeCardSpecContent(op.spec, state.title) as unknown as Record<string, unknown>)
     affectedCount = op.spec.components.length
+  } else if (op.op === 'sketch.update') {
+    // 标题以磁盘上的文档为准：AI 载荷里的 title 常常是「未命名画板」，
+    // 覆盖掉会让右栏 / 节点名与内容对不上。content.title 不参与场景版本号，
+    // 因此这里改它不会引起额外重绘。
+    content = withAiMark({
+      ...(op.content as unknown as Record<string, unknown>),
+      title: state.title,
+    })
+    affectedCount = op.content.blocks[0]?.props.elements.length ?? 0
+  } else if (op.op === 'htmlcard.update') {
+    // 标题以磁盘上的文档为准：AI 载荷里的 title 常常是「未命名卡片」，
+    // 覆盖掉会让右栏 / 节点名与内容对不上。title 不参与内容版本哈希，
+    // 因此这里改它不会引起额外的 iframe 重挂。
+    //
+    // 刻意**不**在这里压 `metadata.history`：buildDocumentWrite 是纯函数，
+    // 压历史需要「现在」这个时间戳，会让同一份 patch 两次预览产出不同载荷。
+    // 版本快照与回滚按设计文档排在 P3（与源码编辑面板一起做）。
+    content = withAiMark({
+      ...(op.content as unknown as Record<string, unknown>),
+      title: state.title,
+    })
+    affectedCount = 1
   } else if (
     op.op === 'document.insert_blocks'
     || op.op === 'document.replace_blocks'
@@ -267,7 +373,13 @@ export function buildDocumentWrite(
     opId,
     documentId: state.documentId,
     cardPath: state.cardPath,
-    kind: op.op === 'cardspec.update' ? 'cardspec' : 'smart',
+    kind: op.op === 'cardspec.update'
+      ? 'cardspec'
+      : op.op === 'sketch.update'
+        ? 'sketch'
+        : op.op === 'htmlcard.update'
+          ? 'htmlcard'
+          : 'smart',
     baseDigest: state.digest,
     content,
     title: op.op === 'document.update_meta' ? op.patch.title : undefined,

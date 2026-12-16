@@ -39,8 +39,12 @@ const {
   compensateScrollOffsetForBounds, zoomAtViewportTopLeft,
   clampCanvasOriginPosition, clampCanvasPositionChanges,
   computeCanvasMigrationOffset, applyCanvasMigrationOffset,
-  clampScrollOffset, clampFixedViewport,
+  clampScrollOffset, clampFixedViewport, unionScrollContentBounds,
 } = await loadBundled('../src/domain/graph/canvasPan.ts')
+
+const {
+  planCanvasAutoScroll, isAutoScrolling, CANVAS_DRAG_AUTOPAN_EDGE_ZONE_PX,
+} = await loadBundled('../src/domain/graph/canvasAutoScroll.ts')
 
 const approx = (a: number, b: number, message = '', eps = 1e-6) =>
   assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b} ${message}`)
@@ -502,5 +506,156 @@ assert.deepEqual(withRuler.viewport, { x: -1844, y: -1426, zoom: 1 })
 
 const dirty = clampFixedViewport(legalBounds, { x: NaN, y: -Infinity, zoom: 0 }, legalSize)
 assert.deepEqual(dirty.viewport, { x: 0, y: 0, zoom: 1 }, '脏 viewport 保守收敛到世界原点')
+
+// ---- 11) 拖节点 / 拖组贴边自动滚 + 拖拽期间包围盒单调（2026-12-16）----
+// 两个手感问题：① 拖到窗口贴边时画布不滚；② 往回拖时画布却自动缩小（包围盒
+// 实时收缩 ⇒ spacer 变短 ⇒ 浏览器把 scroll 钳回新上界 ⇒ 屏幕内容整体跳）。
+// 规则全部收在纯函数里真跑，接线用静态断言锁死。
+{
+  const rect = { left: 100, top: 100, right: 900, bottom: 700 }
+  const zone = CANVAS_DRAG_AUTOPAN_EDGE_ZONE_PX
+  assert.ok(zone > 0, '拖拽感应带必须是正数')
+
+  // 11a) 缺省 edgeZone = 0：只有真正越界才滚 —— 选区手势的既有手感一行不变
+  assert.deepEqual(planCanvasAutoScroll({ x: 500, y: 400 }, rect), { dx: 0, dy: 0 }, '画布内一律不滚')
+  assert.deepEqual(planCanvasAutoScroll({ x: 880, y: 400 }, rect), { dx: 0, dy: 0 },
+    '缺省口径下贴边不算越界')
+  const outside = planCanvasAutoScroll({ x: 940, y: 400 }, rect)
+  assert.ok(outside.dx > 0 && outside.dy === 0, '越界才滚，且两轴独立')
+
+  // 11b) edgeZone > 0：进入边缘带就开始滚，四向对称，越靠边越快
+  assert.deepEqual(planCanvasAutoScroll({ x: 500, y: 400 }, rect, { edgeZone: zone }), { dx: 0, dy: 0 },
+    '感应带之外仍然不滚')
+  const inBand = planCanvasAutoScroll({ x: 880, y: 400 }, rect, { edgeZone: zone })
+  assert.ok(inBand.dx > 0 && inBand.dy === 0, '进入右边缘带就开始往右滚')
+  const deeper = planCanvasAutoScroll({ x: 895, y: 400 }, rect, { edgeZone: zone })
+  assert.ok(deeper.dx >= inBand.dx, '越靠边越快')
+  assert.ok(planCanvasAutoScroll({ x: 110, y: 400 }, rect, { edgeZone: zone }).dx < 0,
+    '左边缘带往回滚：左上还有可滚距离时必须能往回滚')
+  const topBand = planCanvasAutoScroll({ x: 500, y: 105 }, rect, { edgeZone: zone })
+  assert.ok(topBand.dy < 0 && topBand.dx === 0, '上边缘带往上滚')
+  assert.ok(planCanvasAutoScroll({ x: 500, y: 695 }, rect, { edgeZone: zone }).dy > 0, '下边缘带往下滚')
+  assert.deepEqual(planCanvasAutoScroll({ x: 900 - zone, y: 400 }, rect, { edgeZone: zone }),
+    { dx: 0, dy: 0 }, '带边界上恰好为 0：连续，不会在边缘来回抖')
+
+  // 11c) 退化保护：zone 再大也不许把矩形收缩成「指针在哪都算越界」
+  assert.deepEqual(planCanvasAutoScroll({ x: 15, y: 10 }, { left: 0, top: 0, right: 30, bottom: 20 },
+    { edgeZone: 9999 }), { dx: 0, dy: 0 }, '收缩后内矩形至少留 2px：正中间永远不滚')
+  assert.deepEqual(planCanvasAutoScroll({ x: 15, y: 10 }, { left: 0, top: 0, right: 0, bottom: 0 },
+    { edgeZone: zone }), { dx: 0, dy: 0 }, '退化矩形一律不滚')
+  assert.deepEqual(planCanvasAutoScroll({ x: NaN, y: NaN }, rect, { edgeZone: zone }), { dx: 0, dy: 0 },
+    '脏指针不滚')
+  assert.deepEqual(planCanvasAutoScroll(null, rect, { edgeZone: zone }), { dx: 0, dy: 0 })
+  assert.equal(isAutoScrolling({ dx: 0, dy: 0 }), false)
+  assert.equal(isAutoScrolling({ dx: 1, dy: 0 }), true)
+
+  // 11d) 拖拽期间包围盒只增不减；没有会话（floor = null）时行为一行不变
+  const tight = { minX: 0, minY: 0, maxX: 1200, maxY: 900 }
+  const grown = { minX: 0, minY: 0, maxX: 3000, maxY: 2400 }
+  assert.deepEqual(unionScrollContentBounds(tight, null), tight)
+  assert.deepEqual(unionScrollContentBounds(tight, grown), grown, 'floor 更大 ⇒ 托住不缩')
+  assert.deepEqual(unionScrollContentBounds(grown, tight), grown, 'floor 更小 ⇒ 允许增长')
+  assert.deepEqual(unionScrollContentBounds(tight, { minX: -500, minY: -400, maxX: 100, maxY: 80 }),
+    { minX: 0, minY: 0, maxX: 1200, maxY: 900 },
+    '左上恒为世界原点：floor 的负 min 绝不参与并集（否则滚动 0 位会被拖到负坐标）')
+  assert.deepEqual(unionScrollContentBounds({ minX: 0, minY: 0, maxX: NaN, maxY: Infinity }, null),
+    { minX: 0, minY: 0, maxX: 0, maxY: 0 }, '脏值保守归原点，不把内容尺寸撑爆')
+  let floor: any = null
+  const widths: number[] = []
+  for (const t of [tight, { minX: 0, minY: 0, maxX: 2000, maxY: 900 },
+    { minX: 0, minY: 0, maxX: 800, maxY: 600 }, tight]) {
+    floor = unionScrollContentBounds(t, floor)
+    widths.push(floor.maxX)
+  }
+  assert.deepEqual(widths, [1200, 2000, 2000, 2000], '往回拖时包围盒不得收缩')
+
+  // 11e) 接线：画布 / 组手势 / 跟随循环 / 会话真源
+  const [dragSessionSrc, dragAutoPanSrc, groupGestureSrc, rangeGestureSrc] = await Promise.all([
+    readSrc('src/features/graph/GraphCanvas/model/canvasDragSession.ts'),
+    readSrc('src/features/graph/GraphCanvas/model/useCanvasDragAutoPan.ts'),
+    readSrc('src/features/graph/GraphCanvas/group/useGroupGesture.ts'),
+    readSrc('src/features/graph/GraphCanvas/model/useCellRangeSelectionGesture.ts'),
+  ])
+  const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  const autoPanCode = strip(dragAutoPanSrc)
+  const groupGestureCode = strip(groupGestureSrc)
+
+  assert.ok(canvasSrc.includes('useCanvasDragAutoPan(containerRef)'), '画布必须挂上拖拽跟随循环')
+  assert.ok(canvasSrc.includes('unionScrollContentBounds(tightContentBounds, boundsFloorRef.current)')
+    && canvasSrc.includes('boundsFloorRef.current = null'),
+    '拖拽期间包围盒必须走单调 union；松手后必须清空 floor 才能自动收紧')
+  assert.ok(canvasSrc.includes('onNodeDragStart={beginCanvasDragSession}')
+    && canvasSrc.includes('onNodeDragStop={endCanvasDragSession}')
+    && canvasSrc.includes('onSelectionDragStart={beginCanvasDragSession}')
+    && canvasSrc.includes('onSelectionDragStop={endCanvasDragSession}'),
+    'xyflow 节点 / 选区拖拽必须开关拖拽会话')
+
+  assert.ok(autoPanCode.includes('host.scrollLeft = beforeLeft + delta.dx')
+    && autoPanCode.includes('host.scrollTop = beforeTop + delta.dy'),
+    '跟随循环只写 scrollLeft/Top：镜头唯一真源仍是原生滚动')
+  assert.ok(!autoPanCode.includes('setViewport') && !autoPanCode.includes('panBy')
+    && !autoPanCode.includes('applyFixedViewport'),
+    '跟随循环绝不写 transform：绕过滚动条会让网格向负世界漂移')
+  assert.ok(autoPanCode.includes('CANVAS_DRAG_AUTOPAN_EDGE_ZONE_PX'),
+    '拖拽必须用贴边感应带（选区手势保持 0）')
+  assert.ok(!rangeGestureSrc.includes('edgeZone'),
+    '选区手势不得传 edgeZone：画布内一律不滚，既有框选手感不变')
+  assert.ok(autoPanCode.includes("new PointerEvent('pointermove'") && autoPanCode.includes("new MouseEvent('mousemove'"),
+    '必须同时补发 pointermove（组手势）与 mousemove（d3-drag / xyflow）')
+  assert.ok(autoPanCode.includes('pointerId: move.pointerId') && autoPanCode.includes('view: window'),
+    '合成事件必须带 pointerId（组手势按它过滤会话）与 view: window（d3 的 select(event.view)）')
+  const dispatchIdx = autoPanCode.indexOf('dispatchSyntheticMove(move)')
+  const scrollIdx = autoPanCode.indexOf('host.scrollLeft = beforeLeft + delta.dx')
+  assert.ok(dispatchIdx > 0 && scrollIdx > dispatchIdx,
+    '顺序必须是「先补发上一帧的合成事件、再滚本帧」：同帧补发会读到旧 transform')
+  assert.ok(autoPanCode.includes('resetCanvasDragSession()')
+    && autoPanCode.includes('event.buttons === 0')
+    && autoPanCode.includes("event.key === 'Escape'")
+    && autoPanCode.includes("window.addEventListener('blur', onEnd)"),
+    '安全网必须齐全：blur / Escape / pointerup / pointercancel / buttons === 0')
+  assert.ok(autoPanCode.includes('window.cancelAnimationFrame(raf)'),
+    '松手后跟随循环必须立刻停，否则镜头会被带离用户松手的位置')
+
+  assert.ok(dragSessionSrc.includes('export function resetCanvasDragSession')
+    && dragSessionSrc.includes('useSyncExternalStore'),
+    '会话真源必须模块级 + 计数器 + reset 兜底')
+
+  assert.ok(groupGestureCode.includes('beginCanvasDragSession()')
+    && groupGestureCode.includes('endCanvasDragSession()'),
+    '组 move / resize 同样要开关拖拽会话')
+  assert.ok(groupGestureCode.includes('openDragSession()') && groupGestureCode.includes('closeDragSession()'),
+    '组手势必须用 ref 记账开关会话：提前 return 的分支太多，靠 begin/end 配对会漏')
+
+  // 11f) 【2026-12-16】节点 resize 也是「拖」：必须走同一套会话（否则贴边不自动滚、往回缩画布立刻缩小）
+  const canvasModelSrc2 = await readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
+  const canvasModelCode2 = strip(canvasModelSrc2)
+  assert.ok(canvasModelCode2.includes('syncResizeDragSession(changes)')
+    && canvasModelCode2.includes('beginCanvasDragSession()')
+    && canvasModelCode2.includes('endCanvasDragSession()'),
+    '节点 resize 必须开关拖拽会话：接在 handleNodesChange 这个唯一尺寸收口点，不必每种卡片各接一遍')
+  assert.ok(canvasModelCode2.includes("if (change.type !== 'dimensions') continue")
+    && canvasModelCode2.includes('change.resizing === true')
+    && canvasModelCode2.includes('change.resizing === false'),
+    '只认手动 resize（带 resizing 标记）：xyflow 自动测量派发的 dimensions 不得误开会话')
+  assert.ok(canvasModelCode2.includes('resizeSessionOpenRef.current && getCanvasDragSessionSnapshot().active'),
+    'resize 逐帧都会派发 resizing:true，必须用 ref 防重复 begin；且要核对快照仍 active，否则安全网 reset 后 resize 会永久失去跟随')
+  assert.ok(canvasModelCode2.includes('if (!resizeSessionOpenRef.current) return')
+    && canvasModelCode2.includes('useEffect(() => () => {'),
+    '切 tab / 卸载时必须收掉 resize 会话：否则跟随循环与单调包围盒会常驻')
+
+  // 11g) 【2026-12-16】组拖拽的收口安全网必须覆盖**事务**，不只是镜头
+  // 只 reset 镜头会话时，写回层 moveSession 会一直挂着：temporal.pause() 冻结撤销历史，
+  // 且 beginGroupMove 因 moveSession 非空永久拒绝后续所有组拖拽（组再也拖不动，只能刷新）。
+  assert.ok(groupGestureCode.includes('if (event.isTrusted && event.buttons === 0)'),
+    'pointermove 必须识别「真实事件但没有任何按键」= 手势早就结束了（窗口外松手收不到 pointerup）')
+  const buttonsGuardAt = groupGestureCode.indexOf('if (event.isTrusted && event.buttons === 0)')
+  const cancelAt = groupGestureCode.indexOf('cancelActiveSession()', buttonsGuardAt)
+  assert.ok(buttonsGuardAt > 0 && cancelAt > buttonsGuardAt,
+    '识别到按键全松开时必须 cancelActiveSession（收口事务），不能只关镜头会话')
+  assert.ok(/cancelActiveSession\(\)\s*\n\s*setGroupDropTargets\(\[\]\)/.test(groupGestureCode),
+    '新一次 pointerdown 必须先收口可能悬挂的上一次会话：否则 beginGroupMove 会被残留的 moveSession 拒绝')
+  assert.ok(!/closeDragSession\(\)\s*\n\s*setGroupDropTargets\(\[\]\)/.test(groupGestureCode),
+    'pointerdown 不得退回「只关镜头会话」：那正是「组再也拖不动」的根因')
+}
 
 console.log('Canvas pan mode (fixed world origin + viewport clamp guard + migration) verified')

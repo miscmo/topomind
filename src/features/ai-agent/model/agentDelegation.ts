@@ -36,6 +36,7 @@ import type {
 import { clearPiToolOverride, registerPiToolOverride } from '../pi/piToolEndpoint'
 import { useAgentDefinitionStore } from './agentDefinitionStore'
 import { useAiModelStore } from './aiModelStore'
+import { useAgentPreferencesStore } from './agentPreferencesStore'
 
 export const MAX_PARALLEL_DELEGATIONS = 3
 export const MAX_DELEGATIONS_PER_TASK = 4
@@ -113,8 +114,24 @@ function resolveSubAgent(subAgentId: string): {
       effort: agent.model.reasoning.effort,
     },
     toolIds: agent.toolIds,
-    modelId: useAiModelStore.getState().resolveActive(agent.modelId ?? null)?.id ?? '',
+    modelId: resolveDelegateModelId(agent.modelId ?? null),
   }
+}
+
+/**
+ * P1-4 模型路由：子委托优先走用户在设置里指定的「子委托模型」（通常更便宜更快）。
+ *
+ * 路由只在**确实可用**时生效：指定的模型必须存在且已配置 Key，否则回落到子 Agent 自己的
+ * 绑定 —— 路由失败绝不能让委托整体失败。返回的 id 一定是一个真实存在的 profile id。
+ */
+function resolveDelegateModelId(agentModelId: string | null): string {
+  const models = useAiModelStore.getState()
+  const routedId = useAgentPreferencesStore.getState().delegateModelId
+  if (routedId) {
+    const routed = models.profiles.find((profile) => profile.id === routedId)
+    if (routed?.hasKey) return routed.id
+  }
+  return models.resolveActive(agentModelId)?.id ?? ''
 }
 
 function failure(
@@ -134,6 +151,7 @@ function failure(
     elapsedMs: Date.now() - startedAt,
     rounds: 0,
     toolIds: [],
+    ...(partial.modelId ? { modelId: partial.modelId } : {}),
     code,
     error,
   }
@@ -222,6 +240,7 @@ export async function runAgentDelegation(
         elapsedMs: Date.now() - startedAt,
         rounds: outcome.rounds,
         toolIds: outcome.toolIds.length > 0 ? outcome.toolIds : toolIds,
+        ...(resolved.modelId ? { modelId: resolved.modelId } : {}),
       }
     } catch (cause) {
       return failure(request, { agentName: resolved.name, systemPrompt, toolIds },

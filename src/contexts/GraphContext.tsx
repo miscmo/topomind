@@ -81,6 +81,8 @@ export interface GraphContextValue {
   updateGroupFrame: (groupId: string, frame: GroupCellRect) => Promise<boolean>
   /** 改边框样式：纯渲染外观，判定恒以外沿矩形为准，不影响成员归属 */
   updateGroupFrameStyle: (groupId: string, frameStyle: string) => Promise<boolean>
+  /** 组 header 显隐：缺省常驻，显式 false 才隐藏（与节点「隐藏标题栏」同语义） */
+  setGroupHeaderVisible: (groupId: string, visible: boolean) => Promise<boolean>
   /** 拖整组：冻结基线并暂停历史；逐帧 applyGroupMove，松手 endGroupMove 才落盘 */
   beginGroupMove: (groupId: string) => boolean
   applyGroupMove: (dCol: number, dRow: number) => boolean
@@ -155,6 +157,7 @@ function createGraphContextValue(graph: GraphContextSource): GraphContextValue {
     renameGroup: graph.renameGroup,
     updateGroupFrame: graph.updateGroupFrame,
     updateGroupFrameStyle: graph.updateGroupFrameStyle,
+    setGroupHeaderVisible: graph.setGroupHeaderVisible,
     beginGroupMove: graph.beginGroupMove,
     applyGroupMove: graph.applyGroupMove,
     endGroupMove: graph.endGroupMove,

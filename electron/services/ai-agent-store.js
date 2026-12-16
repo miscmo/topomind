@@ -51,19 +51,60 @@ const ALLOWED_TOOL_IDS = new Set([
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
   'graph.relations', 'kb.list', 'document.draft', 'document.polish',
   'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
-  'canvas.layout', 'cardspec.generate', 'kb.ask', 'agent.delegate',
+  'canvas.layout', 'cardspec.generate', 'sketch.generate', 'card.html',
+  'kb.ask', 'agent.delegate', 'plan.update',
 ]);
 /** 破坏性工具：即使被写进 toolIds 也直接过滤，永不注册。 */
 const NEVER_TOOL_IDS = new Set(['node.delete', 'node.move_room', 'document.clear']);
 
+/**
+ * 内置工具集版本。每给默认工具集新增一批工具就 +1，并登记该版本应补齐的 id。
+ *
+ * 【为什么必须有】`defaultConfig()` 只在 agents.json **不存在**时生效，已落盘的老
+ * 工作区配置永远不会迁移到新工具集 —— 用户升级了软件，工作区里的 Agent 却还是
+ * 老快照，模型于是「没有」新工具（实测：11 月落盘的配置里没有 card.html，
+ * AI 直接回答「我调用不了写 HTML 节点的工具」，而它说的是实话）。
+ *
+ * 【迁移只补新增】只补「该 Agent 尚未见过的版本」里新增的工具，绝不重开用户
+ * 手动关掉的旧工具 —— 否则用户刻意关掉的能力会被每次启动重新打开。
+ */
+const TOOL_SET_VERSION = 1;
+const TOOL_SET_ADDITIONS = Object.freeze({
+  1: ['sketch.generate', 'card.html', 'plan.update'],
+});
+
+/**
+ * 已改名的工具 id：老配置里的旧 id 映射到新 id，而不是被 ALLOWED_TOOL_IDS
+ * 静默丢弃（用户既拿不到新工具，也不知道自己配的东西失效了）。
+ */
+const TOOL_ID_ALIASES = Object.freeze({
+  'node.style': 'node.template',
+});
+
+/**
+ * 补齐 card.html / plan.update 时一并补的提示词规范。
+ *
+ * 工具能用但没有沙箱约束，模型会写出越界 HTML（网络请求 / localStorage / alert），
+ * 然后被 htmlCardGuard 拒绝 —— 用户看到的是「生成失败」而不是「工具没有」。
+ * 只在 systemPrompt 里没有对应关键字时**插入**，绝不覆盖用户自定义内容。
+ */
+const HTML_CARD_PROMPT_SECTION = [
+  '编写 HTML 卡片（card.html）时：卡片跑在隔离的沙箱 iframe 里，只能通过 window.tm 与宿主通信；',
+  '同时适配明暗主题（优先用 var(--tm-*) 变量）；不得使用网络请求、localStorage / cookie、parent / top、alert / confirm / prompt；',
+  '必须同时产出 summary 纯文本摘要（宿主拿不到卡片 DOM，搜索 / 导出 / 降级占位全靠它）。',
+].join('\n');
+const PLAN_PROMPT_SECTION =
+  '任务需要两步以上（多文档处理、先检索再改、多处修改）时，先用 plan.update 提交完整步骤清单，每完成一步就更新状态；一步能答完的问题不要提交清单。';
+
 const DEFAULT_ORCHESTRATOR_ID = 'orchestrator.default';
 
-/** P2 + S3 + P3：默认开放 7 个读 + 9 个写 + 1 个调度元工具；写工具一律只产预览。 */
+/** P2 + S3 + P3：默认开放 7 个读 + 10 个写 + 1 个调度元工具；写工具一律只产预览。 */
 const DEFAULT_TOOL_IDS = [
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
   'graph.relations', 'kb.list', 'kb.ask', 'document.draft', 'document.polish',
   'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
-  'canvas.layout', 'cardspec.generate', 'agent.delegate',
+  'canvas.layout', 'cardspec.generate', 'sketch.generate', 'card.html', 'agent.delegate',
+  'plan.update',
 ];
 
 function defaultConfig() {
@@ -81,12 +122,17 @@ function defaultConfig() {
         '你是 TopoMind 内置的 AI 助手。TopoMind 是一款本地优先的拓扑知识管理工具。',
         '需要了解当前工作区、文档或图谱时，优先调用已开放的工具，不要凭空猜测。',
         '写类工具只会生成变更建议，必须由用户在预览中确认后才会写入；不要声称已经修改任何数据。',
+        '编写 HTML 卡片（card.html）时：卡片跑在隔离的沙箱 iframe 里，只能通过 window.tm 与宿主通信；',
+        '同时适配明暗主题（优先用 var(--tm-*) 变量）；不得使用网络请求、localStorage / cookie、parent / top、alert / confirm / prompt；',
+        '必须同时产出 summary 纯文本摘要（宿主拿不到卡片 DOM，搜索 / 导出 / 降级占位全靠它）。',
+        '任务需要两步以上（多文档处理、先检索再改、多处修改）时，先用 plan.update 提交完整步骤清单，每完成一步就更新状态；一步能答完的问题不要提交清单。',
         '本次会话可用工具：{{tools}}。',
         '回答使用简体中文，简洁准确，不确定的地方明确说明。',
       ].join('\n'),
       promptVars: ['tools'],
       model: { reasoning: { mode: 'auto', protocol: 'auto' } },
       toolIds: [...DEFAULT_TOOL_IDS],
+      toolIdsVersion: TOOL_SET_VERSION,
       enabled: true,
       origin: 'template',
       templateId: 'builtin.general',
@@ -166,7 +212,29 @@ function normalizeModel(raw) {
   return result;
 }
 
-function normalizeAgent(raw, fallbackId) {
+/**
+ * 工具 id 归一化：旧 id 先映射到新 id，再按白名单过滤并去重。
+ *
+ * report 传入时把「改名的」与「被丢弃的」如实记下来 —— 旧实现静默丢弃，
+ * 用户既拿不到新工具，也不知道自己配的东西已经失效。
+ */
+function normalizeToolIds(raw, report) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const id of raw) {
+    if (typeof id !== 'string') continue;
+    const mapped = TOOL_ID_ALIASES[id] ?? id;
+    if (mapped !== id) report?.renamed.push({ from: id, to: mapped });
+    if (!ALLOWED_TOOL_IDS.has(mapped) || NEVER_TOOL_IDS.has(mapped)) {
+      report?.dropped.push(id);
+      continue;
+    }
+    if (!out.includes(mapped)) out.push(mapped);
+  }
+  return out.slice(0, LIMITS.maxToolIds);
+}
+
+function normalizeAgent(raw, fallbackId, report) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const systemPrompt = typeof input.systemPrompt === 'string'
     ? input.systemPrompt.slice(0, LIMITS.systemPromptMax)
@@ -174,14 +242,16 @@ function normalizeAgent(raw, fallbackId) {
   const promptVars = Array.isArray(input.promptVars)
     ? [...new Set(input.promptVars.filter((id) => PROMPT_VAR_IDS.has(id)))].slice(0, PROMPT_VAR_IDS.size)
     : [];
-  const toolIds = Array.isArray(input.toolIds)
-    ? [...new Set(input.toolIds.filter((id) => typeof id === 'string'
-      && ALLOWED_TOOL_IDS.has(id) && !NEVER_TOOL_IDS.has(id)))].slice(0, LIMITS.maxToolIds)
-    : [];
+  const toolIds = normalizeToolIds(input.toolIds, report);
   const tags = Array.isArray(input.tags)
     ? [...new Set(input.tags.filter((tag) => typeof tag === 'string' && tag.trim())
       .map((tag) => tag.trim().slice(0, LIMITS.tagMax)))].slice(0, LIMITS.maxTags)
     : [];
+  // 工具集版本：读盘时如实保留（迁移据此判断该不该补），保存时由调用方决定。
+  const rawVersion = Number(input.toolIdsVersion);
+  const toolIdsVersion = Number.isFinite(rawVersion)
+    ? Math.min(TOOL_SET_VERSION, Math.max(0, Math.floor(rawVersion)))
+    : 0;
   const result = {
     schema: AGENT_DEFINITION_SCHEMA,
     version: AGENT_CONFIG_VERSION,
@@ -193,6 +263,7 @@ function normalizeAgent(raw, fallbackId) {
     promptVars,
     model: normalizeModel(input.model),
     toolIds,
+    toolIdsVersion,
     enabled: boolOr(input.enabled, true),
     origin: ORIGINS.has(input.origin) ? input.origin : 'user',
     tags,
@@ -211,7 +282,7 @@ function normalizeAgent(raw, fallbackId) {
  * 写入归一化。校验失败抛带 code 的 Error，调用方转成 IPC 错误响应，
  * **绝不半写、绝不回写默认值**。
  */
-export function normalizeAgentConfig(raw) {
+export function normalizeAgentConfig(raw, report) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   if (input.version !== AGENT_CONFIG_VERSION) {
     throw agentError('agent_version_invalid', 'Agent 配置版本不兼容');
@@ -222,7 +293,7 @@ export function normalizeAgentConfig(raw) {
   if (input.agents.length > LIMITS.maxAgents) {
     throw agentError('agent_invalid_shape', `Agent 数量超过上限 ${LIMITS.maxAgents}`);
   }
-  const agents = input.agents.map((agent, index) => normalizeAgent(agent, `agent.${index + 1}`));
+  const agents = input.agents.map((agent, index) => normalizeAgent(agent, `agent.${index + 1}`, report));
   const ids = agents.map((agent) => agent.id);
   if (new Set(ids).size !== ids.length) {
     throw agentError('agent_duplicate_id', 'Agent id 重复');
@@ -250,23 +321,114 @@ export function normalizeAgentConfig(raw) {
   };
 }
 
+/**
+ * 把已落盘的 Agent 配置迁移到当前内置工具集。
+ *
+ * 只补「该 Agent 尚未见过的版本」里新增的工具，**绝不重开用户手动关掉的旧工具**；
+ * 工具补齐后若 systemPrompt 缺对应规范则插入（不覆盖用户自定义内容）。
+ * 迁移是幂等的：补完把 toolIdsVersion 推到当前版本并写盘，之后用户再手动关掉
+ * 也不会被下次启动重新打开。
+ *
+ * @returns {{ config: object, report: object, changed: boolean }}
+ */
+export function dedupeMigrationReport(report) {
+  const seenRenamed = new Set();
+  return {
+    added: [...new Set(report.added)],
+    renamed: report.renamed.filter((item) => {
+      const key = `${item.from}->${item.to}`;
+      if (seenRenamed.has(key)) return false;
+      seenRenamed.add(key);
+      return true;
+    }),
+    dropped: [...new Set(report.dropped)],
+    promptPatched: [...new Set(report.promptPatched)],
+  };
+}
+
+export function migrateAgentConfig(config) {
+  const report = { added: [], renamed: [], dropped: [], promptPatched: [] };
+  let changed = false;
+  const agents = config.agents.map((agent) => {
+    const toolIds = [...agent.toolIds];
+    const seen = Number(agent.toolIdsVersion) || 0;
+    for (let version = seen + 1; version <= TOOL_SET_VERSION; version += 1) {
+      for (const id of TOOL_SET_ADDITIONS[version] ?? []) {
+        if (!ALLOWED_TOOL_IDS.has(id) || NEVER_TOOL_IDS.has(id) || toolIds.includes(id)) continue;
+        toolIds.push(id);
+        report.added.push(id);
+        changed = true;
+      }
+    }
+    if (seen < TOOL_SET_VERSION) changed = true;
+
+    let systemPrompt = agent.systemPrompt;
+    for (const [toolId, section] of [
+      ['card.html', HTML_CARD_PROMPT_SECTION],
+      ['plan.update', PLAN_PROMPT_SECTION],
+    ]) {
+      if (!toolIds.includes(toolId) || systemPrompt.includes(toolId)) continue;
+      // 优先插在 {{tools}} 之前，保持「可用工具清单」仍是收尾；找不到就追加末尾。
+      const next = systemPrompt.includes('{{tools}}')
+        ? systemPrompt.replace('{{tools}}', `${section}\n{{tools}}`)
+        : `${systemPrompt}\n${section}`;
+      // 超长就不补：宁可不补规范，也不能把用户原有提示词挤掉。
+      if (next.length > LIMITS.systemPromptMax) continue;
+      systemPrompt = next;
+      report.promptPatched.push(toolId);
+      changed = true;
+    }
+
+    return { ...agent, toolIds: toolIds.slice(0, LIMITS.maxToolIds), systemPrompt, toolIdsVersion: TOOL_SET_VERSION };
+  });
+
+  return { config: { ...config, agents }, report: dedupeMigrationReport(report), changed };
+}
+
 /** @param {{ getWorkDir: () => string }} deps */
 export function createAiAgentStore({ getWorkDir }) {
   function getConfig() {
     const data = readJsonSafe(configPath(getWorkDir()));
     if (!data || data.version !== AGENT_CONFIG_VERSION) return defaultConfig();
+    // 归一化阶段的改名 / 丢弃也要收集，否则「失效 id 提示」永远是空的。
+    const report = { added: [], renamed: [], dropped: [], promptPatched: [] };
+    let config;
     try {
-      return normalizeAgentConfig(data);
+      config = normalizeAgentConfig(data, report);
     } catch {
       // 派生数据损坏时自愈：回退默认，不覆盖原文件，等用户主动保存再重建。
       return defaultConfig();
     }
+    const migrated = migrateAgentConfig(config);
+    // 报告跨 agent 聚合，去重后再给设置页，避免同一 id 重复显示。
+    const migration = dedupeMigrationReport({
+      added: migrated.report.added,
+      renamed: report.renamed,
+      dropped: report.dropped,
+      promptPatched: migrated.report.promptPatched,
+    });
+    // 改名 / 丢弃同样要落盘：否则每次启动都会重新提示同一条失效 id。
+    const dirty = migrated.changed || migration.renamed.length > 0 || migration.dropped.length > 0;
+    if (dirty) {
+      // 必须落盘：不写回的话，用户手动关掉的新工具会被每次启动重新打开。
+      try {
+        writeJsonAtomic(configPath(getWorkDir()), migrated.config);
+      } catch {
+        // 写不回不影响本次使用：迁移结果仍在内存里生效，下次启动再试。
+      }
+    }
+    return { ...migrated.config, migration };
   }
 
   function saveConfig(payload) {
     const next = normalizeAgentConfig(payload);
-    writeJsonAtomic(configPath(getWorkDir()), next);
-    return next;
+    // 保存即视为「用户已确认当前工具集」，版本直接推到最新，避免下次启动再迁移。
+    const stamped = {
+      ...next,
+      agents: next.agents.map((agent) => ({ ...agent, toolIdsVersion: TOOL_SET_VERSION })),
+    };
+    writeJsonAtomic(configPath(getWorkDir()), stamped);
+    return stamped;
   }
 
   return { getConfig, saveConfig };

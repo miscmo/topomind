@@ -52,6 +52,17 @@ export interface ContainerTypeSpec<T = unknown> {
    * 自适应一次，ratio 供 NodeResizer 锁定宽高比；其他容器返回 null 保持既有行为。
    */
   getPreferredNodeSize?(value: T, limits: ContainerNodeSizeLimits, context?: ContainerSizeContext): PreferredNodeSize | null
+  /**
+   * 可选：预览渲染器自己读盘（按 documentId 定向订阅外部写），本节点不再代读。
+   *
+   * 存在的唯一理由：activeContainerStore.revision 是**全局**信号 —— 任何一个容器
+   * 落盘都会让房间内所有容器节点重读磁盘 + 重新 normalize。对「自己订阅
+   * documentExternalWriteBus」的预览来说，那次读盘既是浪费也是扇出源。
+   *
+   * 置 true 后：ContainerCard 跳过读盘 effect、直接挂 Preview，content 恒为 undefined。
+   * 现有三类容器都不设这个字段，行为零变化。
+   */
+  ownsDataRead?: boolean
 }
 
 const CONTAINER_TYPE_REGISTRY = new Map<string, ContainerTypeSpec>()

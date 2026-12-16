@@ -122,6 +122,16 @@ export interface DBRoomNodeTarget {
 /** 跨房间移动的可选参数：撤销时按目标 basename 精确恢复原坐标。 */
 export interface DBNodeMoveOptions {
   positionsByNode?: Record<string, { x: number; y: number } | null>
+  /**
+   * 要随节点一起迁到目标房间的组 id（整组移动）。
+   * 组定义存在 rooms.groups_json、节点归属存在 nodes.group_id，两份真源必须同步迁移。
+   */
+  groupIds?: string[]
+  /**
+   * 组定义快照（id → 定义）：撤销时用移动前冻结的定义在原房间重建，
+   * 保留移动前的 parentGroupId / 边框样式 / header 显隐。缺省以源房间当前定义为准。
+   */
+  groupSnapshots?: Record<string, unknown>
 }
 
 export interface DBDocumentCandidate {

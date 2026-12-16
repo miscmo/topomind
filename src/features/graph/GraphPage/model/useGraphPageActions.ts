@@ -16,6 +16,8 @@ import { toast } from '../../../../shared/ui/Toaster/toastStore'
 import { useLinkedDocumentStore } from '../../linkedDocumentStore'
 import { useStorage } from '../../../../core/storage'
 import { topoDocumentPath } from '../../../documents/types/documentTypes'
+import { HTMLCARD_CONTAINER_TYPE } from '../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
+import { useHtmlCardSourcePanelStore } from '../../../documents/HtmlCardDocument/htmlCardSourcePanelStore'
 import { ensureNodeBodyForNode } from '../../GraphCanvas/nodes/KnowledgeCard/model/nodeBodyDocument'
 import { useActiveRoomGrid } from '../../../../hooks/useActiveRoomGrid'
 import { gridCellsToDimensions, snapCanvasGridPosition } from '../../../../domain/graph/canvasGrid'
@@ -49,6 +51,8 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     handleNewContainerChild,
     handleNewCardSpecContainerChild,
     handleNewImageContainerChild,
+    handleNewSketchContainerChild,
+    handleNewHtmlCardContainerChild,
     handleEnterNode,
     handleDelete,
     handleDeleteSelection,
@@ -59,9 +63,10 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     moveState,
     openMoveToRoom,
     openMoveIdsToRoom,
+    openGroupMoveToRoom,
     closeMoveToRoom,
     handleMoveNodesToRoom,
-  } = useNodeMoveToRoom({ graph })
+  } = useNodeMoveToRoom({ graph, tabId })
 
   const readSelectionSnapshot = useCallback(() => {
     return graphStoreApi.getState().selectedNodeIds.map(normalizeRef)
@@ -137,6 +142,14 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
    */
   const removeNodeBody = useCallback((nodeId: string) =>
     graph.clearNodeBodyDocumentId(nodeId), [graph])
+
+  /**
+   * 节点标题栏显隐（容器节点可隐藏 header）。走 applyNodeTemplate：它与左栏
+   * 「选中节点」设置是同一条落盘链路（data.nodeStyle.showNodeTitle），不新增字段。
+   */
+  const setNodeTitleVisible = useCallback(async (nodeId: string, visible: boolean) => {
+    await graph.applyNodeTemplate([nodeId], { showNodeTitle: visible })
+  }, [graph])
 
   const closeContextMenu = useCallback(() => {
     const store = contextMenuStore.getState()
@@ -306,9 +319,42 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     void handleNewImageContainerChild(flowPosition)
   }, [handleNewImageContainerChild, screenToFlowPosition])
 
+  const handleContextMenuNewSketchContainerChild = useCallback((position?: { x: number; y: number }) => {
+    const flowPosition = position ? screenToFlowPosition(position) : undefined
+    void handleNewSketchContainerChild(flowPosition)
+  }, [handleNewSketchContainerChild, screenToFlowPosition])
+
+  const handleContextMenuNewHtmlCardContainerChild = useCallback((position?: { x: number; y: number }) => {
+    const flowPosition = position ? screenToFlowPosition(position) : undefined
+    void handleNewHtmlCardContainerChild(flowPosition)
+  }, [handleNewHtmlCardContainerChild, screenToFlowPosition])
+
   const handleCanvasEdgeContextMenu = useCallback((edgeId: string, event: React.MouseEvent) => {
     openEdgeMenu(edgeId, event)
   }, [openEdgeMenu])
+
+  /**
+   * 打开 HTML 卡片的只读源码面板。
+   *
+   * cardPath 的推导必须与 ContainerCard 完全一致（`data.parent` + `data.cardRef`），
+   * 否则面板读到的不是预览正在渲染的那份载荷 —— 源码面板与画面对不上比没有面板更糟。
+   * 非 htmlcard 节点直接忽略：菜单项本身也只在 htmlcard 上出现，这里是兜底闸门。
+   */
+  const handleViewHtmlCardSource = useCallback((nodeId: string) => {
+    const node = graphStoreApi.getState().nodesMap.get(nodeId)
+    const data = node?.data
+    const container = data?.container
+    if (!data || !container || container.type !== HTMLCARD_CONTAINER_TYPE) return
+    useHtmlCardSourcePanelStore.getState().open({
+      nodeId,
+      documentId: container.documentId,
+      cardPath: resolveRoomChildRef(
+        typeof data.parent === 'string' ? data.parent : '',
+        typeof data.cardRef === 'string' ? data.cardRef : nodeId,
+      ),
+      title: typeof data.label === 'string' ? data.label : '',
+    })
+  }, [graphStoreApi])
 
   /**
    * 覆盖层动作：构造一次并注册进 per-tab 状态源，菜单组件自行订阅。
@@ -321,6 +367,9 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     onNewContainerChild: handleContextMenuNewContainerChild,
     onNewCardSpecContainerChild: handleContextMenuNewCardSpecContainerChild,
     onNewImageContainerChild: handleContextMenuNewImageContainerChild,
+    onNewSketchContainerChild: handleContextMenuNewSketchContainerChild,
+    onNewHtmlCardContainerChild: handleContextMenuNewHtmlCardContainerChild,
+    onViewHtmlCardSource: handleViewHtmlCardSource,
     onEnterNode: handleEnterNode,
     onSelectSubtree: (nodeId: string) => {
       // 右键指定了明确的根：即使画布当前选中了别的节点，也只选中这一棵子树。
@@ -345,6 +394,7 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     onEditNodeBody: editNodeBody,
     onRemoveNodeBody: removeNodeBody,
     onLinkDocument: openLinkDocument,
+    onSetNodeTitleVisible: setNodeTitleVisible,
     onFlipSelection: flipSelection,
     onGroupSelection: groupSelection,
     onPasteImport: openPasteImport,
@@ -352,9 +402,12 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
   }), [
     handleContextMenuNewChild, handleContextMenuNewContainerChild,
     handleContextMenuNewCardSpecContainerChild, handleContextMenuNewImageContainerChild,
+    handleContextMenuNewSketchContainerChild, handleContextMenuNewHtmlCardContainerChild,
+    handleViewHtmlCardSource,
     handleEnterNode, graph, handleDelete, handleDeleteSelection,
     handleEdgeDelete, handleEdgeStyle, openMoveToRoom, openMoveIdsToRoom,
     openNodeDocument, editNodeBody, removeNodeBody, openLinkDocument,
+    setNodeTitleVisible,
     flipSelection, groupSelection,
     openPasteImport, closeContextMenu, contextMenuStore,
   ])
@@ -370,11 +423,22 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     onPaneContextMenu: openPaneMenu,
     onSelectionContextMenu: openSelectionMenu,
     onCloseContextMenu: closeContextMenu,
-  }), [openNodeMenu, handleCanvasEdgeContextMenu, openPaneMenu, openSelectionMenu, closeContextMenu])
+    // 组右键「移动到房间…」：搬运对象在打开对话框那一刻由显式归属冻结。
+    onGroupMoveToRoom: openGroupMoveToRoom,
+  }), [openNodeMenu, handleCanvasEdgeContextMenu, openPaneMenu, openSelectionMenu, closeContextMenu, openGroupMoveToRoom])
 
   return {
     canvasProps,
-    moveDialogProps: { moveState, closeMoveToRoom, handleMoveNodesToRoom },
+    moveDialogProps: {
+      moveState,
+      closeMoveToRoom,
+      handleMoveNodesToRoom,
+      // 整组移动时对话框按「组」措辞：成员数 / 子组数在打开那一刻已冻结。
+      subjectLabel: moveState?.origin === 'group'
+        ? `组「${moveState.groupName ?? '未命名组'}」（${moveState.nodeIds.length} 个成员`
+          + `${moveState.groupIds.length > 1 ? `、${moveState.groupIds.length - 1} 个子组` : ''}）`
+        : undefined,
+    },
     pasteImportProps: {
       origin: pasteImportOrigin,
       onConfirm: handlePasteImport,

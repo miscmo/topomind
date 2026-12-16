@@ -192,9 +192,21 @@ async function main() {
     await fill(page, 'storage-region', REGION)
     await fill(page, 'storage-secret-id', 'fake-secret-id-for-persistence-test')
     await fill(page, 'storage-secret-key', 'fake-secret-key-for-persistence-test')
+    // 方案 B：保存前挂上渲染侧监听，验证「不重启也收到配置变更广播」。
+    await page.evaluate(() => {
+      window.__tmConfigChanged = []
+      window.electronAPI.on('storage:config-changed', (payload) => window.__tmConfigChanged.push(payload))
+    })
     check('点击保存并启用', await clickText(page, '保存并启用'))
     check('保存成功提示', await waitFor(page, () =>
       document.querySelector('[data-tm-storage-message]')?.getAttribute('data-tm-storage-message') === 'ok'))
+    check('方案 B：保存后不重启即收到配置变更广播',
+      await waitFor(page, () => (window.__tmConfigChanged || []).length >= 1))
+    check('方案 B：广播载荷含 workDir 与 epoch',
+      await page.evaluate(() => {
+        const payload = (window.__tmConfigChanged || [])[0] || {}
+        return typeof payload.workDir === 'string' && typeof payload.epoch === 'number'
+      }))
     const saved = config()
     check('storage 段落盘且含桶/地域',
       saved.storage?.private?.cos?.bucket === BUCKET && saved.storage?.private?.cos?.region === REGION)

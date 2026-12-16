@@ -105,11 +105,16 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
                 旧状态抽屉（最近打开 / 撤销前进 / 查看深度）与缩放滑动条已整体下线；
                 视图配置项在左栏「画布设置」页。这里不叠第二层绝对定位组件。 */}
 
-            {isActive ? (
-              <GraphCanvas tabId={tabId} {...canvasProps} />
-            ) : (
-              <div className="h-full w-full bg-[var(--color-canvas-bg)]" aria-hidden="true" />
-            )}
+            {/* 【2026-12-16】画布必须**常驻挂载**，不能按 isActive 卸载。
+                旧实现是 `isActive ? <GraphCanvas/> : <占位 div/>`：标签页一失活，
+                整张画布（ReactFlow + 全部节点 + 全部 HTML 卡片 iframe）被 React 真实卸载，
+                切回来要从头重建 —— GUI 实测切走 2ms 内 iframe 全从 DOM 消失，切回 93~125ms
+                才全部回来，且全是新元素：卡片内部状态全丢、srcdoc 重新解析、文档重新读盘。
+                App 层已经用 visibility:hidden + inert + pointer-events:none 把非活跃标签页
+                藏起来（不绘制、不命中），这里只需要保住 React 树与 iframe 存活即可。
+                注意：正因为画布常驻，App 层**不能**再给非活跃标签页加 content-visibility:hidden
+                —— 那会跳过子树 layout，xyflow 读到 0×0 后 onlyRenderVisibleElements 会把节点全裁掉。 */}
+            <GraphCanvas tabId={tabId} {...canvasProps} />
             {/* v1.4 覆盖式编辑：与 GraphCanvas 同级（不是它的后代），React 事件不会回流到画布；
                 也不进 .react-flow__viewport，编辑层没有 CSS transform 祖先。
                 【2026-12-10】宿主挂在 #graph-panel 内用 absolute inset-0 铺满**画布**，
@@ -136,6 +141,7 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
             nodeIds={moveDialogProps.moveState.nodeIds}
             sourceRoomPath={moveDialogProps.moveState.sourceRoomPath}
             kbPath={moveDialogProps.moveState.kbPath}
+            subjectLabel={moveDialogProps.subjectLabel}
             onConfirm={moveDialogProps.handleMoveNodesToRoom}
             onClose={moveDialogProps.closeMoveToRoom}
           />

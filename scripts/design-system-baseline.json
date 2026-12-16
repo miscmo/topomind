@@ -94,6 +94,7 @@
     "src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/NodeDocumentPreview.tsx",
+    "src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx",
     "src/features/graph/GraphPage/GraphPage.tsx",
     "src/features/graph/GraphPage/components/AgentPlaceholder.tsx",
     "src/features/graph/GraphPage/components/CanvasCellShiftSettings.tsx",
@@ -245,7 +246,10 @@
       "palette": 1
     },
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx": {
-      "shadow": 3
+      "shadow": 1
+    },
+    "src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx": {
+      "shadow": 2
     },
     "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx": {
       "zIndex": 1

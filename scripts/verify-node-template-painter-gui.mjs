@@ -21,6 +21,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_PAINTER_CDP_PORT || 9264)
@@ -66,6 +68,9 @@ function setupWorkDir() {
     edges: [{ id: EDGE_ID, source: NODE_A, target: NODE_B, relation: 'subordinate', weight: 'main' }],
     zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {

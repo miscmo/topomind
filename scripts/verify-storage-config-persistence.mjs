@@ -108,6 +108,49 @@ try {
   check('file-service 委托配置写入真源', service.includes('patchAppConfigFile') && service.includes('writeAppConfigFile'));
   check('主进程存储配置保存显式携带 storage 段', /writeStorageSection\(section\)/.test(main) && /storage: section/.test(main));
   check('渲染层白名单不拥有 storage 段', !/\bstorage\b/.test(normalize));
+
+  // ---- 静态契约：方案 B（配置变更后图片/封面自动刷新）整条链路不许回退 ----
+  // 事故背景：主进程 facade 保存即热切换，但渲染层把解析失败永久记成 null、
+  // <img onError> 直接隐藏节点、首页常驻挂载不重跑，用户必须重启软件才看到图片。
+  const handlerBlock = (channel) => {
+    const start = main.indexOf(`ipcMain.handle('${channel}'`);
+    if (start < 0) return '';
+    const end = main.indexOf('ipcMain.handle(', start + 10);
+    return end < 0 ? main.slice(start) : main.slice(start, end);
+  };
+  const receiveStart = preload.indexOf('const ALLOWED_RECEIVE_CHANNELS');
+  const receiveBlock = receiveStart < 0
+    ? ''
+    : preload.slice(receiveStart, preload.indexOf(']);', receiveStart));
+  const epochModule = source('src/core/storage/storageConfigEpoch.ts');
+  const cardAsset = source('src/features/graph/GraphCanvas/containers/cardspec/useCardAssetUrl.ts');
+  const homeKB = source('src/features/kb/model/useHomeKnowledgeBases.ts');
+  const kbGrid = source('src/features/kb/components/KnowledgeBaseGrid.tsx');
+  const viteConfig = source('vite.config.js');
+  check('方案 B：主进程广播 storage:config-changed',
+    /function broadcastStorageConfigChanged\(\)/.test(main)
+    && main.includes("win.webContents.send('storage:config-changed'"));
+  for (const channel of ['storage:config:save', 'storage:credentials:unlock', 'storage:credentials:clear']) {
+    check(`方案 B：${channel} 成功后广播`, handlerBlock(channel).includes('broadcastStorageConfigChanged();'));
+  }
+  check('方案 B：preload RECEIVE 白名单放行广播', receiveBlock.includes("'storage:config-changed'"));
+  check('方案 B：渲染层单点订阅且失效先于 epoch 推进',
+    epochModule.includes('useSyncExternalStore')
+    && (epochModule.match(/api\.on\('storage:config-changed'/g) || []).length === 1
+    && epochModule.indexOf('invalidate()') < epochModule.indexOf('epoch += 1'));
+  check('方案 B：卡片资源缓存可失效并按 epoch 重解析',
+    cardAsset.includes('invalidateCardAssetUrlCache')
+    && cardAsset.includes('registerAssetEpochInvalidation')
+    && cardAsset.includes('useAssetEpoch()')
+    && cardAsset.includes('requestedGeneration === generation')
+    && /\[storage, cardPath, src, enabled, key, stateKey, epoch\]/.test(cardAsset));
+  check('方案 B：首页列表与封面消费 epoch',
+    homeKB.includes('useAssetEpoch()') && homeKB.includes('${epoch}:') && kbGrid.includes('key={epoch}'));
+  check('dev 启动不再关闭 Chromium 沙箱', !viteConfig.includes("'--no-sandbox'"));
+  // monitor:open 由主进程菜单反向发 app:menu-action，不需要 invoke 白名单；
+  // 把「有意例外」写成断言，避免未来 68 个 db:* 对拍之外的漏配被当成惯例。
+  check('monitor:open 是主进程菜单专用通道',
+    /ipcMain\.handle\('monitor:open'/.test(main) && !preload.includes("'monitor:open'"));
 } finally {
   if (fs.existsSync(ROOT)) fs.rmSync(ROOT, { recursive: true, force: true });
 }

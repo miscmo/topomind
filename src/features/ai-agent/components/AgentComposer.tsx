@@ -13,7 +13,7 @@
  * chips 行横向滚动、提示文字 truncate，面板绝不产生横向溢出。
  */
 import { useEffect, useRef, useState } from 'react'
-import { Bot, ChevronDown, History, Plus, Send, X } from 'lucide-react'
+import { Bot, ChevronDown, History, ImagePlus, Plus, Send, X } from 'lucide-react'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { allQuickReplies, useAgentComposerStore } from '../model/agentComposerStore'
 import { resolveModelId, useAiModelStore } from '../model/aiModelStore'
@@ -21,11 +21,28 @@ import { useAgentPreferencesStore } from '../model/agentPreferencesStore'
 import { useAgentDefinitionStore } from '../model/agentDefinitionStore'
 import { useAiSelectionStore } from '../model/aiSelectionStore'
 import { targetForBlocks, targetForDocument } from '../model/aiSelectionActions'
+import {
+  MAX_IMAGE_ATTACHMENTS,
+  validateAttachmentCount,
+  validateImageFile,
+  type ImageAttachment,
+} from '../model/imageAttachments'
+import { toast } from '@/shared/ui/Toaster/toastStore'
+
+/** 读取一张图片为 data URL；读失败返回 null（调用方给提示即可）。 */
+function readImageAsDataUrl(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onerror = () => resolve(null)
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+    reader.readAsDataURL(file)
+  })
+}
 
 interface AgentComposerProps {
   value: string
   onChange: (next: string) => void
-  onSend: (text: string) => void
+  onSend: (text: string, images?: ImageAttachment[]) => void
   onStop: () => void
   streaming: boolean
   /** 有未处理的变更预览时禁止发送，避免两份 pendingPatch 互相覆盖。 */
@@ -38,6 +55,9 @@ export default function AgentComposer({
 }: AgentComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const modelPickerRef = useRef<HTMLDivElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  /** 待发图片附件；只在内存，发送后清空。 */
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([])
   const [showHistory, setShowHistory] = useState(false)
   const [showModels, setShowModels] = useState(false)
   const inputHistory = useAgentComposerStore((state) => state.inputHistory)
@@ -72,7 +92,8 @@ export default function AgentComposer({
   const activeModel = profiles.find((item) => item.id === activeModelId) ?? null
   const followModelId = resolveModelId(profiles, defaultModelId, null, agentModelId)
   const followModelName = profiles.find((item) => item.id === followModelId)?.name ?? '全局默认'
-  const canSend = !streaming && !blocked
+  // 运行中不再禁止发送：任务在跑时发出去的是「插话」，走 pi 官方 steer()。
+  const canSend = !blocked
   const normalizedDraft = value.trim().replace(/\s+/g, ' ')
   const canAddQuick = Boolean(normalizedDraft) && !quickReplies.includes(normalizedDraft)
 
@@ -105,11 +126,49 @@ export default function AgentComposer({
     node.style.height = `${node.scrollHeight}px`
   }, [value, fontClass])
 
+  /** 接收一批文件：逐张校验 → 读成 data URL → 追加到待发附件。 */
+  const acceptFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files)
+    if (list.length === 0) return
+    const countError = validateAttachmentCount(attachments.length, list.length)
+    if (countError) {
+      toast({ level: 'warn', title: '图片过多', message: countError })
+      return
+    }
+    const next: ImageAttachment[] = []
+    for (const file of list) {
+      const reason = validateImageFile(file)
+      if (reason) {
+        toast({ level: 'warn', title: '无法添加图片', message: `${file.name}：${reason}` })
+        continue
+      }
+      const dataUrl = await readImageAsDataUrl(file)
+      if (!dataUrl) {
+        toast({ level: 'warn', title: '无法添加图片', message: `${file.name}：读取失败` })
+        continue
+      }
+      next.push({
+        id: `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name,
+        mimeType: file.type,
+        dataUrl,
+      })
+    }
+    if (next.length > 0) setAttachments((prev) => [...prev, ...next])
+  }
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== id))
+  }
+
   const submit = (raw: string) => {
     const text = raw.trim()
-    if (!text || !canSend) return
+    // 允许「只发图不打字」：有附件时文本可以为空。
+    if ((!text && attachments.length === 0) || !canSend) return
+    const images = attachments
     onChange('')
-    onSend(text)
+    setAttachments([])
+    onSend(text, images.length > 0 ? images : undefined)
   }
 
   const restoreFromHistory = (text: string) => {
@@ -140,7 +199,18 @@ export default function AgentComposer({
   }
 
   return (
-    <div className="shrink-0 border-t border-[var(--color-border-light)] p-2" data-tm-ai-composer-host="">
+    <div
+      className="shrink-0 border-t border-[var(--color-border-light)] p-2"
+      data-tm-ai-composer-host=""
+      onDragOver={(event) => { event.preventDefault() }}
+      onDrop={(event) => {
+        const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => file.type.startsWith('image/'))
+        if (files.length > 0) {
+          event.preventDefault()
+          void acceptFiles(files)
+        }
+      }}
+    >
       {pinned.length > 0 || documentId ? (
         <div className="mb-2 flex min-w-0 items-center gap-1" data-tm-ai-selection-refs="">
           <span className="tm-hint shrink-0">引用</span>
@@ -267,6 +337,45 @@ export default function AgentComposer({
         </div>
       )}
 
+      {attachments.length > 0 ? (
+        <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1" data-tm-ai-attachments="">
+          {attachments.map((item) => (
+            <span key={item.id} className="relative inline-flex shrink-0">
+              <img
+                src={item.dataUrl}
+                alt={item.name}
+                title={item.name}
+                className="h-10 w-10 rounded border border-[var(--color-border-light)] object-cover"
+              />
+              <button
+                type="button"
+                title={`移除图片：${item.name}`}
+                aria-label={`移除图片：${item.name}`}
+                onClick={() => removeAttachment(item.id)}
+                className={tmUI(TM_UI.iconButton, 'absolute -right-1 -top-1 h-4 w-4 p-0')}
+                data-tm-ai-attachment-remove={item.id}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </span>
+          ))}
+          <span className="tm-hint shrink-0">{attachments.length}/{MAX_IMAGE_ATTACHMENTS}</span>
+        </div>
+      ) : null}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        className="hidden"
+        data-tm-ai-attachment-input=""
+        onChange={(event) => {
+          if (event.target.files) void acceptFiles(event.target.files)
+          event.target.value = ''
+        }}
+      />
+
       <div className={TM_UI.composer}>
         <textarea
           ref={textareaRef}
@@ -274,6 +383,14 @@ export default function AgentComposer({
           data-tm-ai-composer=""
           value={value}
           onChange={(event) => onChange(event.target.value)}
+          onPaste={(event) => {
+            // 直接粘贴截图：剪贴板里的图片文件不进文本框，拦下来当附件。
+            const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
+            if (files.length > 0) {
+              event.preventDefault()
+              void acceptFiles(files)
+            }
+          }}
           onKeyDown={(event) => {
             // 中文输入法选词时的 Enter 不能当成发送。
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -282,7 +399,7 @@ export default function AgentComposer({
             }
           }}
           rows={1}
-          placeholder="输入问题…"
+          placeholder={streaming ? '补充一句，纠正方向…' : '输入问题…'}
           className={tmUI(TM_UI.composerInput, TM_UI.scroll, fontClass)}
         />
         <div className={TM_UI.composerFoot} data-tm-ai-composer-foot="">
@@ -353,16 +470,38 @@ export default function AgentComposer({
               </div>
             )}
           </div>
+          <button
+            type="button"
+            title="添加图片（也可直接粘贴或拖入）"
+            aria-label="添加图片"
+            onClick={() => fileInputRef.current?.click()}
+            className={TM_UI.iconButton}
+            data-tm-ai-attachment-add=""
+          >
+            <ImagePlus className="h-3.5 w-3.5" />
+          </button>
           <span className="tm-hint min-w-0 flex-1 truncate">↵ 发送 · ⇧↵ 换行</span>
           {streaming ? (
-            <button type="button" onClick={onStop} className={TM_UI.button}>
-              停止
-            </button>
+            <>
+              <button type="button" onClick={onStop} className={TM_UI.button}>
+                停止
+              </button>
+              <button
+                type="button"
+                onClick={() => submit(value)}
+                disabled={(!value.trim() && attachments.length === 0) || !canSend}
+                title="任务进行中：这句话会在当前轮工具跑完后立刻送达，用来纠偏"
+                className={tmUI(TM_UI.buttonPrimary, 'disabled:opacity-50')}
+                data-tm-ai-steer=""
+              >
+                <Send className="mr-1 inline h-3.5 w-3.5" />插话
+              </button>
+            </>
           ) : (
             <button
               type="button"
               onClick={() => submit(value)}
-              disabled={!value.trim() || !canSend}
+              disabled={(!value.trim() && attachments.length === 0) || !canSend}
               className={tmUI(TM_UI.buttonPrimary, 'disabled:opacity-50')}
               data-tm-ai-send=""
             >

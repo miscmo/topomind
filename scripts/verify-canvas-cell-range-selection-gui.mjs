@@ -19,6 +19,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_RANGE_CDP_PORT || 9268)
@@ -47,6 +49,8 @@ function setupWorkDir() {
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
   fs.mkdirSync(KB_DIR, { recursive: true })
   // 全部对齐 30×24 格：a/b 占 col2..5 / col8..11、row2..5；c/d 在 row10..13。
+  // e / f 是**视野外**节点（一个在很右、一个在很下）：专供「选区拖出画布时镜头跟随」用例，
+  // 它们让内容尺寸超出视口，滚动宿主才有可滚距离。
   const node = (name, x, y) => ({ name, x, y, width: 120, height: 96 })
   fs.writeFileSync(GRAPH_FILE, JSON.stringify({
     children: {
@@ -54,13 +58,19 @@ function setupWorkDir() {
       'node-b': node('节点 B', 240, 48),
       'node-c': node('节点 C', 60, 240),
       'node-d': node('节点 D', 240, 240),
+      'node-e': node('节点 E（视野外·右）', 1620, 48),
+      'node-f': node('节点 F（视野外·下）', 60, 1200),
     },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
-  for (const id of ['node-a', 'node-b', 'node-c', 'node-d']) {
+  for (const id of ['node-a', 'node-b', 'node-c', 'node-d', 'node-e', 'node-f']) {
     fs.mkdirSync(path.join(KB_DIR, id, '_docs'), { recursive: true })
     fs.writeFileSync(path.join(KB_DIR, id, '_docs', 'tree.json'), JSON.stringify({ version: 2, documents: {} }), 'utf8')
   }
+  // 旧档自动迁移已从运行时下线：夹具必须显式调用归档的离线迁移器把造好的目录导入 SQLite，
+  // 否则应用会停在「缺少 SQLite 知识库 topomind.db」（本门禁曾因此整体跑不起来）。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -207,8 +217,20 @@ async function main() {
   const browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null, protocolTimeout: 300000 })
   try {
     const page = await findRendererPage(browser)
+    page.on('pageerror', (error) => console.error('[pageerror]', error.message))
+    page.on('console', (message) => {
+      if (message.type() === 'error') console.error('[console.error]', message.text())
+    })
     check('隔离测试库构造完成', fs.existsSync(GRAPH_FILE))
-    check('进入工作空间并渲染 4 个节点', await enterWorkspace(page))
+    const entered = await enterWorkspace(page)
+    check('进入工作空间并渲染 4 个节点', entered)
+    if (!entered) {
+      console.error('[debug]', await page.evaluate(() => ({
+        url: location.href,
+        nodes: document.querySelectorAll('.react-flow__node').length,
+        text: (document.body.innerText || '').slice(0, 400),
+      })))
+    }
 
     const readRects = () => page.evaluate(() => Object.fromEntries(['node-a', 'node-b', 'node-c', 'node-d'].map((id) => {
       const el = document.querySelector(`.react-flow__node[data-id="${id}"]`)
@@ -415,6 +437,112 @@ async function main() {
         String(highlightWhileMovingNodes))
     } else {
       check('固定模式节点可定位', false, JSON.stringify(fixedRects))
+    }
+
+    // 9) 【2026-12-16】选区拖出画布：镜头必须跟随，视野外的节点要能一次选进来。
+    //    需求：Shift 拖拽多选时鼠标一旦离开画布，画布要跟着滚，否则选区永远停在边缘。
+    //    两个方向各跑一遍（右 → node-e，下 → node-f），每遍跑完把镜头复位。
+    const hostInfo = await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (!host) return null
+      const r = host.getBoundingClientRect()
+      return {
+        left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+        maxLeft: host.scrollWidth - host.clientWidth,
+        maxTop: host.scrollHeight - host.clientHeight,
+        winW: window.innerWidth, winH: window.innerHeight,
+      }
+    })
+    check('滚动宿主可定位且两个方向都有可滚距离',
+      !!hostInfo && hostInfo.maxLeft > 0 && hostInfo.maxTop > 0, JSON.stringify(hostInfo))
+    if (hostInfo && hostInfo.maxLeft > 0 && hostInfo.maxTop > 0) {
+      const readScroll = () => page.evaluate(() => {
+        const host = document.querySelector('[data-tm-canvas-scroll-host]')
+        return { left: host.scrollLeft, top: host.scrollTop }
+      })
+      // 锚点用**世界坐标**反推屏幕：node-c / node-d 都没被前面的用例移动过，
+      // 用它们的 180 世界像素间距反推 zoom，anchor 落在空白格（世界 30,30 = col1/row1）。
+      const stable = await readRects()
+      const autoZoom = (stable['node-d'].x - stable['node-c'].x) / 180
+      const autoScreen = (wx, wy) => ({
+        x: stable['node-c'].x + (wx - 60) * autoZoom,
+        y: stable['node-c'].y + (wy - 240) * autoZoom,
+      })
+      const anchor = autoScreen(30, 30)
+
+      const cases = [
+        {
+          label: '往右越界',
+          axis: 'left',
+          targetId: 'node-e',
+          // 指针必须真的落在画布外、但仍在窗口内（窗口边缘留 2px）。
+          exit: { x: Math.round(Math.min(hostInfo.right + 24, hostInfo.winW - 2)), y: Math.round(autoScreen(400, 200).y) },
+        },
+        {
+          label: '往下越界',
+          axis: 'top',
+          targetId: 'node-f',
+          exit: { x: Math.round(autoScreen(400, 200).x), y: Math.round(Math.min(hostInfo.bottom + 24, hostInfo.winH - 2)) },
+        },
+      ]
+
+      for (const item of cases) {
+        await page.keyboard.press('Escape')
+        await page.evaluate(() => {
+          const host = document.querySelector('[data-tm-canvas-scroll-host]')
+          host.scrollLeft = 0
+          host.scrollTop = 0
+        })
+        await sleep(500)
+
+        await page.keyboard.down('Shift')
+        await page.mouse.move(anchor.x, anchor.y)
+        await page.mouse.down()
+        await page.mouse.move(item.exit.x, item.exit.y, { steps: 12 })
+        const scrollAtExit = await readScroll()
+        // 指针停在画布外**不动**：镜头仍要持续跟随，选区持续向外扩。
+        let followed = false
+        for (let i = 0; i < 40 && !followed; i += 1) {
+          await sleep(300)
+          const now = await readScroll()
+          followed = now[item.axis] > scrollAtExit[item.axis] + 120
+        }
+        check(`${item.label}：指针停在画布外时镜头持续跟随`, followed,
+          JSON.stringify({ exit: item.exit, scrollAtExit, now: await readScroll() }))
+
+        let selectedFar = []
+        for (let i = 0; i < 40; i += 1) {
+          selectedFar = await selectedIds(page)
+          if (selectedFar.includes(item.targetId)) break
+          await sleep(300)
+        }
+        check(`${item.label}：视野外节点被一次选进来（${item.targetId}）`,
+          selectedFar.includes(item.targetId), JSON.stringify(selectedFar))
+        const dragRects = await rangeRects(page)
+        check(`${item.label}：跟随期间选区仍贴格线`,
+          dragRects.length > 0 && dragRects.every((r) => r.x % GRID.width === 0 && r.y % GRID.height === 0
+            && r.width % GRID.width === 0 && r.height % GRID.height === 0), JSON.stringify(dragRects))
+
+        await page.mouse.up()
+        await page.keyboard.up('Shift')
+        const atRelease = await readScroll()
+        await sleep(700)
+        const afterRelease = await readScroll()
+        check(`${item.label}：松手后镜头立刻停住（不得继续滚）`,
+          Math.abs(afterRelease.left - atRelease.left) < 1 && Math.abs(afterRelease.top - atRelease.top) < 1,
+          JSON.stringify({ atRelease, afterRelease }))
+        check(`${item.label}：松手后选中集合保留`, (await selectedIds(page)).includes(item.targetId),
+          JSON.stringify(await selectedIds(page)))
+      }
+
+      // 复位镜头与选中，避免影响人工复查。
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => {
+        const host = document.querySelector('[data-tm-canvas-scroll-host]')
+        host.scrollLeft = 0
+        host.scrollTop = 0
+      })
+      await sleep(400)
     }
 
     const failed = results.filter((r) => !r.ok)

@@ -24,12 +24,27 @@ import { useGraphStore, useGraphStoreApi } from '../../../../../stores/graphStor
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { useActiveRoomGrid } from '../../../../../hooks/useActiveRoomGrid'
 import { snapCanvasGridDimensions } from '../../../../../domain/graph/canvasGrid'
-import { buildCenteredNodeStroke } from '../KnowledgeCard/utils/styles'
+import { buildCenteredNodeStroke, getKnowledgeCardStyles } from '../KnowledgeCard/utils/styles'
+import { useKnowledgeCardModel } from '../KnowledgeCard/model/useKnowledgeCardModel'
+import { NODE_BODY_MIN_HEIGHT, NODE_TITLE_HEADER_HEIGHT } from '../KnowledgeCard/model/cardSizeLimits'
+import {
+  NodeHeader,
+  NodeHeaderLeading,
+  NodeHeaderTrailing,
+  useNodeHeaderEmoji,
+} from '../shared/nodeHeader'
+import { resolveNodeTitleAlign } from '../../../../../domain/style/nodeTitleAlign'
+import { useRightPanelStore } from '../../../../../stores/rightPanelStore'
+import { useLinkedDocumentStore } from '../../../linkedDocumentStore'
 import { resolveRoomChildRef } from '../../../../../domain/graph/path-utils'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { getContainerType } from '../../../../../domain/container/containerTypes'
 import { getContainerRenderer } from '../../containers/containerRenderers'
+import { getContainerTypeLabel } from '../../containers/containerTypeLabels'
+import { subscribeNodeHover } from './nodeHoverTracker'
 import { useActiveContainerStore } from '../../containers/activeContainerStore'
+import { useHtmlCardSourcePanelStore } from '../../../../documents/HtmlCardDocument/htmlCardSourcePanelStore'
+import { HTMLCARD_CONTAINER_TYPE } from '../../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
 
 /**
  * 图片首次适配时的内容上限：只用于把超大原图压到可读范围，不是节点的尺寸约束。
@@ -37,6 +52,8 @@ import { useActiveContainerStore } from '../../containers/activeContainerStore'
  */
 const CONTAINER_FIT_MAX_WIDTH = 1600
 const CONTAINER_FIT_MAX_HEIGHT = 1200
+/** 外框控制层向外扩出的命中环宽度（px），与 `-inset-1.5`（0.375rem）保持一致。 */
+const NODE_CONTROL_FRAME_INSET_PX = 6
 
 function ContainerMessage({ text }: { text: string }) {
   return (
@@ -46,7 +63,7 @@ function ContainerMessage({ text }: { text: string }) {
   )
 }
 
-function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
+function ContainerCard({ id, data, selected, width, height }: NodeProps<KnowledgeNode>) {
   const containerRef = data.container
   const renderer = containerRef ? getContainerRenderer(containerRef.type) : undefined
   const spec = containerRef ? getContainerType(containerRef.type) : undefined
@@ -155,10 +172,14 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
     void graph.flushCurrentRoomSave()
   }, [preferred, canvasReadOnly, isEditingThis, id, storeApi, graph, grid.width, grid.height])
 
+  const ownsDataRead = spec?.ownsDataRead === true
   useEffect(() => {
     // 全屏编辑期间本节点只显示上一次的静态预览（且被覆盖层遮住），不读盘；
     // 退出后由 isEditingThis / revision 变化触发一次重读，拿到宿主刚落盘的内容。
     if (isEditingThis) return
+    // 预览自己读盘的类型（sketch）：本节点再读一次纯属浪费，而且会跟着全局
+    // revision 一起重新 normalize —— 那正是 ownsDataRead 要消除的扇出。
+    if (ownsDataRead) return
     let cancelled = false
     setLoadError(false)
     if (!containerRef || !spec) return
@@ -168,15 +189,150 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
       catch { setLoadError(true) }
     }).catch(() => { if (!cancelled) setLoadError(true) })
     return () => { cancelled = true }
-  }, [docKey, cardPath, containerRef?.documentId, spec, storage, title, revision, isEditingThis])
+  }, [docKey, cardPath, containerRef?.documentId, spec, storage, title, revision, isEditingThis, ownsDataRead])
 
   const Preview = renderer?.Preview
-  // 与 KnowledgeCard 同一套交互契约：hover 不产生任何反馈，只有点击选中后
-  // 才出现四角 resize 控件。只读期 / 全屏会话中同样不挂手柄。
-  const showResizeHandles = !canvasReadOnly && !isEditingThis && !!selected
+  // 预览即最终形态的容器（HTML 卡片）：双击不 activating 全屏会话，内容区恒归卡片。
+  const interactivePreview = renderer?.interactivePreview === true
+  /**
+   * 节点级操作全部交给外框控制层：hover 即出现，**不再要求先选中**。
+   *
+   * 【为什么要拆层】可交互容器（HTML 卡片）的内容区一旦裸露，指针落进跨源 iframe 后
+   * 宿主就收不到 pointermove / pointerup —— 节点拖不动，宿主手势还会被吞掉松手而
+   * 永久卡在 dragging。所以「节点控制」必须有一条宿主可命中的通道：四边 = 拖拽移动，
+   * 四角 = resize（NodeResizer），右键 / 点击选中同样落在这条通道上。
+   *
+   * 【为什么不能用 CSS `group-hover`】实测：指针停在跨源 iframe 上时，父文档祖先链的
+   * `:hover` 全部为 false。于是「hover 才可命中的环带」会死锁——指针要碰到环带才会
+   * hover，而环带未 hover 时又不可命中。改为：
+   *   - **命中恒开**：四边条带与四角手柄常驻可命中（它们画在节点矩形外侧 / 四角，
+   *     不占内容区，不会抢走卡片交互）；
+   *   - **可见性走宿主几何 hover**（`subscribeNodeHover`）：宿主最后一次可见指针位置
+   *     落在节点外扩矩形内即显示；指针进入 iframe 后状态自然保持，移出节点立刻收起。
+   */
+  const showResizeHandles = !canvasReadOnly && !isEditingThis
+  const handlesAlwaysVisible = !!selected
+  const hoverRootRef = useRef<HTMLDivElement>(null)
+  const [hovered, setHovered] = useState(false)
+  useEffect(() => {
+    if (!showResizeHandles) return
+    return subscribeNodeHover(
+      () => hoverRootRef.current?.getBoundingClientRect() ?? null,
+      NODE_CONTROL_FRAME_INSET_PX,
+      setHovered,
+    )
+  }, [showResizeHandles])
+  const controlVisible = showResizeHandles && (handlesAlwaysVisible || hovered)
+
+  // ===== 统一 header（与普通节点同一套组件 / 同一套交互） =====
+  // 容器节点此前刻意不渲染标题栏，移动只能靠外框控制层；现在所有节点统一成
+  // header + body：header 负责移动 / 标题 / 表情 / 徽章，body 一律 nodrag，
+  // 内容区归内容本身。容器与普通节点唯一的区别是 header 可以隐藏。
+  const { state: cardState, actions: cardActions, refs: cardRefs } = useKnowledgeCardModel(id, data, selected, width, height)
+  const { emojis, childCount, linkedDocumentCount, horizontalPadding } = cardState.decorations
+  const { nodeStyle, titleLayout, titleEditing, contentInteractionsEnabled, nodeHeight } = cardState
+  const { startTitleEdit, confirmTitleEdit, cancelTitleEdit, handleDrillDown } = cardActions
+  const { titleInputRef, titleDraftRef } = cardRefs
+  const titleAlign = resolveNodeTitleAlign(nodeStyle.headerTextAlign, titleLayout)
+  const { badgeStyle, docIconStyle, docIconSvgStyle, headerStyle, titleFieldStyle } = useMemo(
+    () => getKnowledgeCardStyles(nodeStyle),
+    [nodeStyle],
+  )
+  const { rootRef: emojiRootRef, openPickerAt, pickerElement } = useNodeHeaderEmoji({
+    nodeId: id,
+    emojis,
+    canvasReadOnly,
+  })
+  const setRootRefs = useCallback((element: HTMLDivElement | null) => {
+    hoverRootRef.current = element
+    emojiRootRef.current = element
+  }, [emojiRootRef])
+  // 「隐藏标题栏」是节点级排版开关（data.nodeStyle.showNodeTitle），与普通节点共用
+  // 同一个落盘字段；容器默认显示（缺省 = 显示），显式 false 才隐藏。
+  const headerPinned = data.nodeStyle?.showNodeTitle !== false
+  const headerHeight = Math.max(24, Math.min(NODE_TITLE_HEADER_HEIGHT, nodeHeight - NODE_BODY_MIN_HEIGHT))
+  const openContainerDocument = useCallback(() => {
+    if (!containerRef) return
+    if (interactivePreview) {
+      // 预览即最终形态（HTML 卡片）：没有全屏编辑器，文档图标打开只读源码面板。
+      if (containerRef.type !== HTMLCARD_CONTAINER_TYPE) return
+      useHtmlCardSourcePanelStore.getState().open({
+        nodeId: id,
+        documentId: containerRef.documentId,
+        cardPath,
+        title,
+      })
+      return
+    }
+    activate({
+      nodeId: id,
+      tabId: tabStore.getState().activeTabId,
+      cardPath,
+      documentId: containerRef.documentId,
+      containerType: containerRef.type,
+      title,
+    })
+  }, [containerRef, interactivePreview, id, cardPath, title, activate])
+  const decorationProps = {
+    nodeId: id,
+    isVerticalTitle: titleLayout === 'vertical',
+    linkedDocumentCount,
+    emojis,
+    // 容器载荷本身就是一份文档：只要挂了 documentId 就出文档图标。
+    hasDetail: Boolean(containerRef?.documentId),
+    childCount,
+    badgeStyle,
+    docIconStyle,
+    docIconSvgStyle,
+    canvasReadOnly,
+    onEmojiClick: (index: number, position: { x: number; y: number }) => openPickerAt(index, position),
+    onOpenLinkedDocuments: () => {
+      const rightPanel = useRightPanelStore.getState()
+      rightPanel.applyRightPanelAutoVisibility(true)
+      rightPanel.setRightPanelTab('detail')
+      useLinkedDocumentStore.getState().requestLinkedView(id, tabStore.getState().activeTabId ?? '')
+    },
+    onOpenDocument: openContainerDocument,
+    documentIconTitle: interactivePreview ? '查看卡片源码' : '打开容器编辑器',
+    onDrillDown: handleDrillDown,
+  }
+  const headerNode = (
+    <NodeHeader
+      nodeId={id}
+      label={title}
+      titleLayout={titleLayout}
+      titleAlign={titleAlign}
+      headerStyle={headerStyle}
+      titleFieldStyle={titleFieldStyle}
+      horizontalPadding={horizontalPadding}
+      height={headerHeight}
+      editing={titleEditing}
+      inputRef={titleInputRef}
+      draftRef={titleDraftRef}
+      onDraftChange={(value) => { titleDraftRef.current = value }}
+      onStartEdit={contentInteractionsEnabled ? startTitleEdit : undefined}
+      editTitleHint={contentInteractionsEnabled ? '双击编辑标题' : undefined}
+      onConfirmEdit={(options) => { void confirmTitleEdit(options) }}
+      onCancelEdit={(options) => { cancelTitleEdit(options) }}
+      leading={<NodeHeaderLeading {...decorationProps} />}
+      trailing={(
+        <>
+          <NodeHeaderTrailing {...decorationProps} />
+          <span
+            data-tm-container-type-chip={containerRef?.type ?? ''}
+            className="shrink-0 select-none rounded px-[3px] leading-none text-[var(--color-text-muted)] bg-[var(--color-hover-subtle)]"
+            style={{ fontSize: '0.82em' }}
+          >{getContainerTypeLabel(containerRef?.type)}</span>
+        </>
+      )}
+      floating={!headerPinned}
+      floatingVisible={controlVisible}
+    />
+  )
 
   return (
     <div
+      ref={setRootRefs}
       data-tm-container-card={id}
       data-tm-container-active={isEditingThis ? 'true' : 'false'}
       data-tm-container-resizable={showResizeHandles ? 'true' : 'false'}
@@ -186,6 +342,9 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
         if ((event.target as Element | null)?.closest?.('.react-flow__resize-control')) return
         event.stopPropagation()
         if (!containerRef || !renderer) return
+        // 预览即最终形态（HTML 卡片）：没有全屏编辑器可进，双击只保留选中态。
+        // 选中态由 onPointerDownCapture 已经写好了，这里直接返回，绝不 activate。
+        if (interactivePreview) return
         activate({
           nodeId: id,
           tabId: tabStore.getState().activeTabId,
@@ -196,7 +355,9 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
         })
       }}
       className="relative h-full w-full overflow-visible"
-      title={`${title} · 双击进入全屏编辑（节点仅显示预览）；拖拽边框可调整节点大小`}
+      title={interactivePreview
+        ? `${title} · 鼠标移入即可与卡片交互；拖外框可移动节点，拖四角可调整大小`
+        : `${title} · 双击进入全屏编辑（节点仅显示预览）；拖外框可移动节点，拖四角可调整大小`}
       aria-label={title}
     >
       <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
@@ -221,22 +382,65 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
           // 图片容器节点已被纠正成图片的宽高比，锁住比例后任意拖边框都不会
           // 让图片与节点之间出现空隙或拉伸；其他容器保持自由 resize。
           keepAspectRatio={Boolean(preferred)}
-          handleClassName="w-2 h-2 bg-[var(--color-surface)] border-[1.5px] border-[var(--color-accent)] rounded-sm shadow-sm z-30"
-          lineClassName="border-transparent z-20"
+          // 四角 = resize；命中恒开（见上方「为什么不能用 CSS group-hover」），
+          // 可见性由宿主几何 hover / 选中态决定。四边交给外框控制层做「移动」，
+          // 因此这里把 NodeResizer 的边线命中区关掉，避免两套手势抢同一条边。
+          handleClassName={`w-2 h-2 bg-[var(--color-surface)] border-[1.5px] border-[var(--color-accent)] rounded-sm shadow-sm z-30 transition-opacity ${controlVisible ? 'opacity-100' : 'opacity-0'}`}
+          lineClassName="pointer-events-none border-transparent z-20"
         />
       )}
 
+      {showResizeHandles && (
+        // 外框控制层：画在节点矩形**外侧**，不占内容区；命中恒开、hover / 选中时可见。
+        // 四边命中区归 xyflow 的节点拖拽（它们是节点 DOM 的后代，天然可拖、可选中、可右键）。
+        // 代价：紧贴节点 6px 的画布空白不再能起框选 / 平移——这是让 hover 通道在
+        // 跨源 iframe 上不死锁的必要取舍。
+        <div
+          data-tm-node-control-frame="true"
+          aria-hidden="true"
+          className={`pointer-events-none absolute -inset-1.5 z-20 border border-dashed border-[var(--color-accent)] transition-opacity ${controlVisible ? 'opacity-100' : 'opacity-0'}`}
+        >
+          <div data-tm-node-frame="top" className="pointer-events-auto absolute inset-x-0 top-0 h-1.5 cursor-move" />
+          <div data-tm-node-frame="bottom" className="pointer-events-auto absolute inset-x-0 bottom-0 h-1.5 cursor-move" />
+          <div data-tm-node-frame="left" className="pointer-events-auto absolute inset-y-0 left-0 w-1.5 cursor-move" />
+          <div data-tm-node-frame="right" className="pointer-events-auto absolute inset-y-0 right-0 w-1.5 cursor-move" />
+        </div>
+      )}
+
       <div
-        className="absolute inset-0 overflow-hidden bg-[var(--color-surface)]"
+        className="absolute inset-0 flex flex-col overflow-hidden bg-[var(--color-surface)]"
         style={{ borderRadius: 0 } as CSSProperties}
       >
-        {/* 【2026-11-23】容器节点默认不渲染 28px 标题栏，整块区域只放内容预览：
-            节点名由外层 title / aria-label 承载，全屏编辑态由
-            data-tm-container-active 暴露（GUI 回归与无障碍仍可识别），
-            不再吃掉流程图的可视高度。 */}
-        <div className="relative h-full w-full">
+        {/* header：常驻时占固定高度；隐藏时（showNodeTitle === false）改为浮出态，
+            hover / 选中才临时盖在 body 顶部 —— body 尺寸不因 hover 跳动。 */}
+        {headerPinned && headerNode}
+        {/* body：内容区恒归内容本身。nodrag / nowheel 让指针落进 body 不再启动
+            节点拖拽，节点移动统一走 header（或外框控制层兜底）。 */}
+        <div
+          data-tm-node-body={id}
+          className={`relative min-h-0 flex-1 nodrag nowheel${headerPinned ? ' border-t border-[var(--color-border-light)]' : ''}`}
+        >
           {!renderer || !spec || !containerRef ? (
             <ContainerMessage text={`未知容器类型：${containerRef?.type ?? '未配置'}（原始数据已保留）`} />
+          ) : ownsDataRead ? (
+            // 预览自持读盘与错误态：content 恒为 undefined，本节点不做任何判空，
+            // 否则「正在加载」会永远停在这里。
+            Preview ? (
+              <Preview
+                nodeId={id}
+                documentId={containerRef.documentId}
+                cardPath={cardPath}
+                content={undefined}
+                title={title}
+                visible
+                onIntrinsicSize={handleIntrinsicSize}
+                nodeData={data}
+                selected={Boolean(selected)}
+                readOnly={canvasReadOnly}
+              />
+            ) : (
+              <ContainerMessage text="容器缺少预览渲染器" />
+            )
           ) : loadError ? (
             <ContainerMessage text="载荷读取失败或版本不受支持，原始文件已保留" />
           ) : content === undefined ? (
@@ -250,11 +454,15 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
               title={title}
               visible
               onIntrinsicSize={handleIntrinsicSize}
+              nodeData={data}
+              selected={Boolean(selected)}
+              readOnly={canvasReadOnly}
             />
           ) : (
             <ContainerMessage text="容器缺少预览渲染器" />
           )}
         </div>
+        {!headerPinned && headerNode}
       </div>
 
       {/* 描边层：与 KnowledgeCard 同一套重合契约 —— 中心线落在盒边界（=格线）上，
@@ -272,6 +480,8 @@ function ContainerCard({ id, data, selected }: NodeProps<KnowledgeNode>) {
           '--tm-card-border': selected ? 'var(--color-accent)' : 'var(--color-border)',
         } as CSSProperties}
       />
+
+      {pickerElement}
     </div>
   )
 }

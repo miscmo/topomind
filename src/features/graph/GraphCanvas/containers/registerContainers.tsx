@@ -15,9 +15,15 @@ import { CARDSPEC_CONTAINER_TYPE } from '../../../documents/CardSpecDocument/car
 import { IMAGE_CONTAINER_TYPE } from '../../../documents/ImageDocument/imageDocumentTypes'
 import { CardSpecPreview } from './cardspec/CardSpecPreview'
 import { ImageContainerPreview } from './image/ImageContainerPreview'
+import { SketchCanvasPreview } from './sketch/SketchCanvasPreview'
+import { SKETCH_CONTAINER_TYPE } from '../../../documents/SketchDocument/sketchDocumentTypes'
+import { HtmlCardPreview } from './htmlcard/HtmlCardPreview'
+import { HTMLCARD_CONTAINER_TYPE } from '../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
 import './excalidrawContainerType'
 import './cardSpecContainerType'
 import './imageContainerType'
+import './sketchContainerType'
+import './htmlCardContainerType'
 
 const ExcalidrawEditor = lazy(() => import('./ExcalidrawContainerEditor').then(m => ({
   default: m.ExcalidrawContainerEditor,
@@ -29,6 +35,11 @@ const CardSpecEditor = lazy(() => import('./cardspec/CardSpecEditor').then(m => 
 
 const ImageEditor = lazy(() => import('./image/ImageContainerEditor').then(m => ({
   default: m.ImageContainerEditor,
+})))
+
+// 画板编辑器含工具栏 / 命中检测 / 文本浮层，体积不小，必须 lazy。
+const SketchEditor = lazy(() => import('./sketch/SketchContainerEditor').then(m => ({
+  default: m.SketchContainerEditor,
 })))
 
 registerContainerRenderer({
@@ -47,4 +58,20 @@ registerContainerRenderer({
   type: IMAGE_CONTAINER_TYPE,
   Preview: ImageContainerPreview,
   Editor: ImageEditor,
+})
+
+// sketch 画板：预览自己按 documentId 订阅外部写、version 不变零重绘（见 SketchCanvasPreview）。
+registerContainerRenderer({
+  type: SKETCH_CONTAINER_TYPE,
+  Preview: SketchCanvasPreview,
+  Editor: SketchEditor,
+})
+
+// HTML 卡片：预览即最终形态 —— 内容是模型写的整段源码，没有可视化编辑器，
+// 因此**不注册 Editor** 且标记 interactivePreview，让 ContainerCard 双击时不开
+// 全屏会话（否则会开出一个「容器缺少编辑器」的空页）。
+registerContainerRenderer({
+  type: HTMLCARD_CONTAINER_TYPE,
+  Preview: HtmlCardPreview,
+  interactivePreview: true,
 })

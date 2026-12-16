@@ -118,6 +118,34 @@ export function boundsAreEqual(a: ScrollContentBounds, b: ScrollContentBounds): 
   return a.minX === b.minX && a.minY === b.minY && a.maxX === b.maxX && a.maxY === b.maxY
 }
 
+/**
+ * 【2026-12-16 拖拽期间包围盒单调】拖节点 / 拖组时内容包围盒**只增不减**。
+ *
+ * 【为什么】包围盒实时跟随节点最大边界，往回（左 / 上）拖时右下会立刻收缩，
+ * spacer 变短 ⇒ 浏览器把 scrollLeft/Top 钳回新上界 ⇒ 屏幕上所有内容突然跳一下。
+ * 用户要的是「拖动过程中画布不缩小，移动结束后再自动收紧」，所以拖拽会话期间
+ * 用一份**只增不减的 floor** 把 tight 包围盒托住：
+ *   floor 为 null（没有会话）⇒ 原样返回 tight，行为一行不变；
+ *   floor 存在 ⇒ 逐轴取 max，floor 自身也用返回值继续抬高（调用方写回）。
+ *
+ * 左上恒为世界原点：minX / minY 永远不参与并集，避免把滚动 0 位拖到负坐标。
+ * 脏值（NaN / 非有限数）保守归到原点，绝不因为脏读数把内容尺寸撑爆。
+ */
+export function unionScrollContentBounds(
+  tight: ScrollContentBounds | null | undefined,
+  floor: ScrollContentBounds | null | undefined,
+): ScrollContentBounds {
+  const maxX = Math.max(CANVAS_ORIGIN.x, finiteOr(tight?.maxX, CANVAS_ORIGIN.x))
+  const maxY = Math.max(CANVAS_ORIGIN.y, finiteOr(tight?.maxY, CANVAS_ORIGIN.y))
+  if (!floor) return { minX: CANVAS_ORIGIN.x, minY: CANVAS_ORIGIN.y, maxX, maxY }
+  return {
+    minX: CANVAS_ORIGIN.x,
+    minY: CANVAS_ORIGIN.y,
+    maxX: Math.max(maxX, Math.max(CANVAS_ORIGIN.x, finiteOr(floor.maxX, CANVAS_ORIGIN.x))),
+    maxY: Math.max(maxY, Math.max(CANVAS_ORIGIN.y, finiteOr(floor.maxY, CANVAS_ORIGIN.y))),
+  }
+}
+
 /** 宽松坐标输入：AI / 磁盘 / xyflow 的 position 结构都收敛成 x/y 两个有限数。 */
 export interface CanvasPointLike {
   x?: number | null

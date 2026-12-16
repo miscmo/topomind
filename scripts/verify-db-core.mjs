@@ -219,6 +219,170 @@ await check('跨房间移动节点冻结 scope 且连线按 SQL 重分配', asyn
   assert.equal(after.room_id, '目标房间')
 })
 
+await check('跨房间移动只处理相关边：与移动无关的边必须原地保留', async () => {
+  core.setGraphMeta(WORK, '边库', {
+    children: { a: { name: 'A' }, b: { name: 'B' }, c: { name: 'C' }, d: { name: 'D' } },
+    edges: [
+      { id: 'e-ab', source: 'a', target: 'b' },
+      { id: 'e-ac', source: 'a', target: 'c' },
+      { id: 'e-cd', source: 'c', target: 'd' },
+    ],
+  })
+  core.setGraphMeta(WORK, '边库目标', { children: {}, edges: [] })
+  const result = await docs.moveTopoNodesToRoom(WORK, '边库', ['a', 'b'], '边库目标')
+  assert.equal(result.keptEdges, 1, '两端都在集合内的边随节点迁走')
+  assert.equal(result.droppedEdges, 1, '只有恰好一端在集合内的边算丢弃')
+  const source = core.getGraphMeta(WORK, '边库')
+  assert.deepEqual(source.edges.map((e) => e.id), ['e-cd'],
+    '与移动无关的边必须原地保留（旧实现用 `OR 1` 把源房间的边整片删掉）')
+  const target = core.getGraphMeta(WORK, '边库目标')
+  assert.deepEqual(target.edges.map((e) => e.id), ['e-ab'])
+})
+
+await check('整组移动：组定义随成员迁移，悬空父指针摘掉、撤销时恢复', async () => {
+  const innerDefinition = {
+    id: 'grp-inner', name: '内层组',
+    frame: { col: 1, row: 1, columns: 2, rows: 2 },
+    parentGroupId: 'grp-outer', showHeader: false,
+  }
+  core.setGraphMeta(WORK, '组库', {
+    children: {
+      n1: { name: '内层成员', groupId: 'grp-inner' },
+      n2: { name: '外层成员', groupId: 'grp-outer' },
+      n3: { name: '无组成员' },
+    },
+    edges: [],
+    groups: {
+      'grp-outer': { id: 'grp-outer', name: '外层组', frame: { col: 0, row: 0, columns: 4, rows: 4 }, frameStyle: 'double' },
+      'grp-inner': innerDefinition,
+    },
+  })
+  core.setGraphMeta(WORK, '组库目标', { children: {}, edges: [] })
+
+  // 移动内层组：成员 n1 一起走，父组留在源房间。
+  const moved = await docs.moveTopoNodesToRoom(WORK, '组库', ['n1'], '组库目标', { groupIds: ['grp-inner'] })
+  assert.deepEqual(moved.movedGroups, ['grp-inner'])
+  const source = core.getGraphMeta(WORK, '组库')
+  assert.deepEqual(Object.keys(source.groups ?? {}), ['grp-outer'], '源房间只剩外层组')
+  assert.equal(source.children.n1, undefined, '成员节点已离开源房间')
+  const target = core.getGraphMeta(WORK, '组库目标')
+  assert.equal(target.groups['grp-inner'].name, '内层组')
+  assert.equal(target.groups['grp-inner'].showHeader, false, 'header 显隐等字段原样迁移')
+  assert.equal(target.groups['grp-inner'].parentGroupId, undefined,
+    '父组留在源房间 → 目标房间不存在它，悬空父指针必须摘掉')
+  assert.equal(target.children.n1.groupId, 'grp-inner', '节点归属（nodes.group_id）随节点迁移')
+
+  // 撤销：带冻结快照搬回去，parentGroupId 必须恢复成移动前的样子。
+  const undone = await docs.moveTopoNodesToRoom(WORK, '组库目标', ['n1'], '组库', {
+    groupIds: ['grp-inner'],
+    groupSnapshots: { 'grp-inner': innerDefinition },
+  })
+  assert.deepEqual(undone.movedGroups, ['grp-inner'])
+  const restored = core.getGraphMeta(WORK, '组库')
+  assert.equal(restored.groups['grp-inner'].parentGroupId, 'grp-outer', '撤销必须恢复原父指针')
+  assert.equal(restored.children.n1.groupId, 'grp-inner')
+  assert.deepEqual(Object.keys(core.getGraphMeta(WORK, '组库目标').groups ?? {}), [],
+    '目标房间不留任何组定义（空组表 `{}` 与缺省等价）')
+})
+
+await check('空组（无成员）移动：只迁组定义，节点与连线一律不动', async () => {
+  core.setGraphMeta(WORK, '空组库', {
+    children: { m1: { name: 'M1' }, m2: { name: 'M2' } },
+    edges: [{ id: 'e-m1-m2', source: 'm1', target: 'm2' }],
+    groups: { 'grp-empty': { id: 'grp-empty', name: '空组', frame: { col: 0, row: 0, columns: 2, rows: 2 } } },
+  })
+  core.setGraphMeta(WORK, '空组库目标', { children: {}, edges: [] })
+  const result = await docs.moveTopoNodesToRoom(WORK, '空组库', [], '空组库目标', { groupIds: ['grp-empty'] })
+  assert.deepEqual(result.moved, [])
+  assert.deepEqual(result.movedGroups, ['grp-empty'])
+  assert.equal(result.keptEdges, 0)
+  assert.equal(result.droppedEdges, 0, '没有节点被移动 → 没有任何边该被丢弃')
+  const source = core.getGraphMeta(WORK, '空组库')
+  assert.equal(source.groups?.['grp-empty'], undefined, '组定义已离开源房间')
+  assert.ok(source.children.m1 && source.children.m2, '节点一个都不能动')
+  assert.deepEqual(source.edges.map((e) => e.id), ['e-m1-m2'], '连线必须原地保留')
+  assert.equal(core.getGraphMeta(WORK, '空组库目标').groups['grp-empty'].name, '空组')
+})
+
+await check('嵌套子组随父组一起移动：层级关系保留，成员与内部连线一并迁走', async () => {
+  const childDefinition = {
+    id: 'nest-child', name: '子组',
+    frame: { col: 4, row: 4, columns: 2, rows: 2 },
+    parentGroupId: 'nest-parent', showHeader: false,
+  }
+  const grandDefinition = {
+    id: 'nest-grand', name: '孙组',
+    frame: { col: 5, row: 5, columns: 1, rows: 1 },
+    parentGroupId: 'nest-child',
+  }
+  const parentDefinition = {
+    id: 'nest-parent', name: '父组',
+    frame: { col: 0, row: 0, columns: 8, rows: 8 }, frameStyle: 'double',
+  }
+  core.setGraphMeta(WORK, '嵌套库', {
+    children: {
+      p1: { name: '父组成员', groupId: 'nest-parent' },
+      c1: { name: '子组成员', groupId: 'nest-child' },
+      g1: { name: '孙组成员', groupId: 'nest-grand' },
+      o1: { name: '组外节点' },
+    },
+    edges: [
+      { id: 'ne-p1-c1', source: 'p1', target: 'c1' },
+      { id: 'ne-c1-g1', source: 'c1', target: 'g1' },
+      { id: 'ne-o1-p1', source: 'o1', target: 'p1' },
+    ],
+    groups: {
+      'nest-parent': parentDefinition,
+      'nest-child': childDefinition,
+      'nest-grand': grandDefinition,
+    },
+  })
+  core.setGraphMeta(WORK, '嵌套库目标', { children: {}, edges: [] })
+
+  // 移动父组：递归展开的后代组（子组 / 孙组）与它们的成员必须一起走。
+  const moved = await docs.moveTopoNodesToRoom(WORK, '嵌套库', ['p1', 'c1', 'g1'], '嵌套库目标', {
+    groupIds: ['nest-parent', 'nest-child', 'nest-grand'],
+  })
+  assert.deepEqual([...moved.movedGroups].sort(), ['nest-child', 'nest-grand', 'nest-parent'],
+    '三层组定义全部迁移')
+  assert.equal(moved.keptEdges, 2, '组内连线（父-子、子-孙）随节点迁走')
+  assert.equal(moved.droppedEdges, 1, '跨边界连线（组外 → 组内）丢弃')
+
+  const source = core.getGraphMeta(WORK, '嵌套库')
+  assert.deepEqual(Object.keys(source.groups ?? {}), [], '源房间不留任何组定义')
+  assert.deepEqual(Object.keys(source.children), ['o1'], '组外节点原地不动')
+  assert.deepEqual(source.edges.map((e) => e.id), [], '跨边界边已随迁移清掉')
+
+  const target = core.getGraphMeta(WORK, '嵌套库目标')
+  assert.deepEqual(Object.keys(target.groups).sort(), ['nest-child', 'nest-grand', 'nest-parent'])
+  assert.equal(target.groups['nest-child'].parentGroupId, 'nest-parent',
+    '父子组一起移动 → 层级指针必须保留（不能当悬空指针摘掉）')
+  assert.equal(target.groups['nest-grand'].parentGroupId, 'nest-child', '孙组的父指针同样保留')
+  assert.equal(target.groups['nest-child'].showHeader, false, 'header 显隐等字段原样迁移')
+  assert.equal(target.groups['nest-parent'].frameStyle, 'double', '边框样式原样迁移')
+  assert.equal(target.children.c1.groupId, 'nest-child', '节点归属随节点迁移')
+  assert.equal(target.children.g1.groupId, 'nest-grand')
+  assert.deepEqual(target.edges.map((e) => e.id).sort(), ['ne-c1-g1', 'ne-p1-c1'])
+
+  // 撤销：三层组定义按冻结快照原样写回，层级与样式都不能丢。
+  const undone = await docs.moveTopoNodesToRoom(WORK, '嵌套库目标', ['p1', 'c1', 'g1'], '嵌套库', {
+    groupIds: ['nest-parent', 'nest-child', 'nest-grand'],
+    groupSnapshots: {
+      'nest-parent': parentDefinition,
+      'nest-child': childDefinition,
+      'nest-grand': grandDefinition,
+    },
+  })
+  assert.equal(undone.movedGroups.length, 3)
+  const restored = core.getGraphMeta(WORK, '嵌套库')
+  assert.equal(restored.groups['nest-child'].parentGroupId, 'nest-parent', '撤销后层级指针恢复')
+  assert.equal(restored.groups['nest-grand'].parentGroupId, 'nest-child')
+  assert.equal(restored.groups['nest-child'].showHeader, false)
+  assert.deepEqual(Object.keys(core.getGraphMeta(WORK, '嵌套库目标').groups ?? {}), [],
+    '目标房间不留任何组定义')
+  assert.equal(restored.children.g1.groupId, 'nest-grand')
+})
+
 await check('关联 cardRef / 删节点裁边 / 回收站恢复保持渲染层契约', () => {
   core.setGraphMeta(WORK, '契约库', {
     children: { 'n-a': { name: 'A' }, 'n-b': { name: 'B' }, 'n-c': { name: 'C' } },

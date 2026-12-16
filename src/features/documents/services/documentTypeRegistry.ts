@@ -61,6 +61,22 @@ export const TOPO_DOCUMENT_TYPE_DEFINITIONS: Record<TopoDocumentType, DocumentTy
     createLogName: 'container.create',
     surface: 'container-only',
   },
+  sketch: {
+    type: 'sketch',
+    label: '画板容器',
+    icon: '✎',
+    defaultTitle: '未命名画板',
+    createLogName: 'container.create',
+    surface: 'container-only',
+  },
+  htmlcard: {
+    type: 'htmlcard',
+    label: 'HTML 卡片',
+    icon: '🧩',
+    defaultTitle: '未命名卡片',
+    createLogName: 'container.create',
+    surface: 'container-only',
+  },
   html: {
     type: 'html',
     label: 'HTML 文档',

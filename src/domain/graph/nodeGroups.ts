@@ -2,7 +2,7 @@
  * 节点编组的唯一规则源（纯领域层，零 import，可被 esbuild 打包真跑）。
  *
  * 【心智模型 2026-12-11 三次修订】**矩形与归属都是落盘真源，互不派生**：
- *   - 组表只存「名字 + 整格矩形 + 边框样式 + 父组 id」；
+ *   - 组表只存「名字 + 整格矩形 + 边框样式 + 父组 id + header 显隐」；
  *   - 节点存 `groupId`（单父），组存 `parentGroupId`（单父）—— 组在归属语义上就是一个节点；
  *   - 归属只在三种**显式用户动作**下写入：编组动作 / 组内新建 / 从组外完整拖入；
  *     拖出（含跨组）是对称的显式解除。移动组、拉框扩缩、缩放、撤销、区域平移等
@@ -58,6 +58,17 @@ export interface NodeGroup {
   frameStyle?: string
   /** 落盘真源：本组的直接父组。组在归属语义上就是一个节点，与 node.groupId 同口径。 */
   parentGroupId?: string
+  /**
+   * 组 header 是否常驻（与节点 `data.nodeStyle.showNodeTitle` 同语义）：
+   * 缺省 / true = 常驻显示；**只有显式 false 才隐藏**，隐藏后回到「指针进组 / 已选中 /
+   * 按住 Space 才浮出」的临时态。字段刻意只在 false 时落盘，缺省不写。
+   */
+  showHeader?: boolean
+}
+
+/** 组 header 是否常驻：缺省即常驻，只有显式 false 才隐藏。 */
+export function isGroupHeaderPinned(group: Pick<NodeGroup, 'showHeader'>): boolean {
+  return group.showHeader !== false
 }
 
 /** 只需宽高两个数：本文件刻意不 import canvasGrid，保持零依赖可单独打包。 */
@@ -213,6 +224,8 @@ export function normalizeNodeGroups(raw: unknown): Record<string, NodeGroup> {
       frame,
       frameStyle: normalizeNodeGroupFrameStyle(record.frameStyle),
       ...(parentId && parentId !== id ? { parentGroupId: parentId } : {}),
+      // header 显隐与节点同口径：只有显式 false 才落盘，缺省 / true 一律不写字段。
+      ...(record.showHeader === false ? { showHeader: false } : {}),
     }
   }
   for (const id of Object.keys(result).sort()) {
@@ -550,6 +563,79 @@ export function planGroupFrameFromNodeRects(
   const col = Math.max(0, minCol - pad)
   const row = Math.max(0, minRow - pad)
   return { col, row, columns: maxCol - col + 1 + pad, rows: maxRow - row + 1 + pad }
+}
+
+/**
+ * 组 header 画在**框外上方**，因此组框上方必须有画布空间。
+ * 这个函数把「header 高度（世界像素）」换算成「至少要留几行」：
+ * 缺省格子 24px 高、header 28px ⇒ 至少 2 行。
+ *
+ * 【为什么不 import UI 常量】领域层刻意零依赖，header 高度由调用方注入
+ * （ops / 手势层 import 节点 header 常量后传进来）。
+ *
+ * 【为什么是「下限」而不是「强制值」】组框 = 成员包围盒（零留白），成员本来就贴在
+ * 世界原点时框不可能让出上方空间；这类历史组由渲染层把 header 改画到框外下方，
+ * 绝不回到「header 压住本组内容第一行」的老路（见 GroupHeader 的 placement）。
+ * 这里只约束**用户手势**（拖动 / 拉框）不要主动把组推到放不下 header 的位置。
+ */
+export function planGroupHeaderMinRow(headerHeightPx: number, grid: GridSizeLike): number {
+  const height = Number.isFinite(headerHeightPx) ? headerHeightPx : 0
+  const cell = Number.isFinite(grid.height) ? grid.height : 0
+  if (height <= 0 || cell <= 0) return 0
+  return Math.max(0, Math.ceil(height / cell))
+}
+
+/**
+ * header 相对组框的放置：**唯一判定真源**（渲染层与 hover 命中面都用它，不再各判各的）。
+ *
+ * - `above`：组框上方有画布空间（frame.y ≥ header 高度）⇒ 画在框外上方（缺省形态）；
+ * - `below`：上方放不下（历史组 / 成员贴世界原点）⇒ 画在框外下方。
+ *
+ * **header 永不进入组框**（铁律 13）：组框 = 成员包围盒（零留白），框内顶部必然压住成员第一行。
+ * 脏值一律按 `below` 处理 —— 与旧口径 `frame.y >= headerHeight` 的真值表完全一致
+ * （NaN / undefined 比较恒为 false）。
+ */
+export type GroupHeaderPlacement = 'above' | 'below'
+
+export function planGroupHeaderPlacement(frameYPx: number, headerHeightPx: number): GroupHeaderPlacement {
+  // 脏值一律 below：与旧口径 `frame.y >= headerHeight` 的真值表逐格一致（任何 NaN 比较恒 false）。
+  if (!Number.isFinite(frameYPx) || !Number.isFinite(headerHeightPx)) return 'below'
+  return frameYPx >= headerHeightPx ? 'above' : 'below'
+}
+
+/**
+ * 拖整组的位移钳制（**逐轴**）。
+ *
+ * 【为什么不再「越界整条拒绝」】旧口径是 `shiftGroupFrame` 返回 null ⇒ 整条不动：
+ * 往上顶到头之后，连左右拖都拖不动，用户看到的是「组卡死了」。
+ * 位移钳制不会压扁队形（columns / rows 一个都不改），只是让组停在边界上，
+ * 另一个轴照常跟手 —— 这与节点拖到画布边缘的手感一致。
+ *
+ * - 所有参与框（含后代子组）都不得越过世界原点（col / row ≥ 0）；
+ * - 被拖的根组额外不得低于 `minRow`，但**只在它本来就合规时**才生效：
+ *   历史组（row 已 < minRow）不会被强行往下推，只是不能继续往上。
+ */
+export function clampGroupShiftDelta(
+  frames: readonly GroupCellRect[],
+  dCol: number,
+  dRow: number,
+  minRow = 0,
+  rootFrame?: GroupCellRect | null,
+): { dCol: number; dRow: number } {
+  let floorCol = -Infinity
+  let floorRow = -Infinity
+  for (const frame of frames) {
+    if (!Number.isFinite(frame.col) || !Number.isFinite(frame.row)) continue
+    floorCol = Math.max(floorCol, -frame.col)
+    floorRow = Math.max(floorRow, -frame.row)
+  }
+  if (rootFrame && Number.isFinite(rootFrame.row)) {
+    const rootFloor = rootFrame.row >= minRow ? minRow : 0
+    floorRow = Math.max(floorRow, rootFloor - rootFrame.row)
+  }
+  const col = Math.round(Number.isFinite(dCol) ? dCol : 0)
+  const row = Math.round(Number.isFinite(dRow) ? dRow : 0)
+  return { dCol: Math.max(col, floorCol), dRow: Math.max(row, floorRow) }
 }
 
 /** 矩形平移（整格）；向左 / 向上越界时整条不动（不静默截断，避免组被压扁）。 */

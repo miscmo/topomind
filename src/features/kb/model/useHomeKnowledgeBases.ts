@@ -4,6 +4,7 @@ import { logAction } from '../../../core/log-backend'
 import { PERFORMANCE_METRICS, startPerformanceSpan } from '../../../core/performance-log'
 import { logger } from '../../../core/logger'
 import { tabStore } from '../../../stores/tabs/tabStore'
+import { useAssetEpoch } from '@/core/storage/storageConfigEpoch'
 import { markHomeKBListReady } from './homeKBListReady'
 
 export interface KBItem {
@@ -154,6 +155,8 @@ interface UseHomeKnowledgeBasesOptions {
 export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
   const { currentWorkDir, setMessage, setMessageError } = options
   const storage = useStorage()
+  // 方案 B：存储配置变更后重跑加载，且不复用配置前的在途封面解析结果。
+  const epoch = useAssetEpoch()
   const [loading, setLoading] = useState(false)
   const [kbs, setKbs] = useState<KBItem[]>([])
   const requestSeqRef = useRef(0)
@@ -173,7 +176,7 @@ export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
     let perfError: unknown = null
     setLoading(true)
     try {
-      const { initial, covers, counts } = await getHomeKBLoadData(String(currentWorkDir ?? ''), storage, currentWorkDir)
+      const { initial, covers, counts } = await getHomeKBLoadData(`${epoch}:${currentWorkDir ?? ''}`, storage, currentWorkDir)
       if (!isCurrentRequest()) return
       latestKbsRef.current = initial
       confirmedOrderRef.current = initial.map((kb) => kb.name)
@@ -223,7 +226,7 @@ export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
       // 无论成败，首屏链路已结束，才允许画布 chunk 预热抢空闲时间。
       markHomeKBListReady()
     }
-  }, [currentWorkDir, setMessage, setMessageError, storage])
+  }, [currentWorkDir, setMessage, setMessageError, storage, epoch])
 
   useEffect(() => {
     loadKBList()

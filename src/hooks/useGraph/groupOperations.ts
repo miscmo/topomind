@@ -27,20 +27,24 @@ import { toGroupNodes } from '../../domain/graph/nodeGroupMembers'
 import {
   canAssignGroupParent,
   clampGroupFrameToMinimum,
+  clampGroupShiftDelta,
   collectGroupLineage,
   collectMoveTargets,
   DEFAULT_NODE_GROUP_NAME,
   DEFAULT_NODE_GROUP_FRAME_STYLE,
+  isGroupHeaderPinned,
   NODE_GROUP_ID_PREFIX,
   normalizeNodeGroupFrameStyle,
   nodeCellRect,
   planGroupFrameFromNodeRects,
+  planGroupHeaderMinRow,
   planMinimumGroupFrame,
   resolveDropTargetGroup,
   shiftGroupFrame,
   type GroupCellRect,
   type NodeGroup,
 } from '../../domain/graph/nodeGroups'
+import { NODE_TITLE_HEADER_HEIGHT } from '../../features/graph/GraphCanvas/nodes/KnowledgeCard/model/cardSizeLimits'
 import { getRoomGrid } from '../../stores/graphUiStore'
 import { generateId } from './graphBuilder'
 import type { KnowledgeNode } from '../../types'
@@ -57,6 +61,14 @@ interface GroupMoveSession {
   groupId: string
   baselineNodes: Map<string, { x: number; y: number }>
   baselineGroups: Map<string, GroupCellRect>
+  /**
+   * 【2026-12-16】成员节点的格矩形：位移钳制必须把节点也算进去。
+   * 归属是显式真源、与矩形互不派生，「成员一定在框内」不是硬不变量
+   * （AI 直接写 groupId / 老档脏数据 / 跨房间迁移的中间态都可能打破它），
+   * 只钳组框的话节点会被推到负坐标 —— 而 `computeScrollContentBounds` 把负坐标按 0
+   * 处理，节点会被画布左上角裁掉且永远滚不到。
+   */
+  baselineNodeCells: GroupCellRect[]
   historyBaseline: ReturnType<typeof captureGraphHistorySnapshot>
 }
 
@@ -190,6 +202,23 @@ export function buildGroupOperations({
   }
 
   /**
+   * 组 header 显隐（与节点「显示 / 隐藏标题栏」同语义）：缺省 = 常驻，显式 false 才隐藏。
+   * 只写组表一个字段、零归属改动；重新常驻时**删掉字段**回到缺省，不留 `showHeader: true` 噪声。
+   */
+  const setGroupHeaderVisible = async (groupId: string, visible: boolean): Promise<boolean> => {
+    const store = storeApi.getState()
+    const group = store.groups[groupId]
+    if (!group) return false
+    const nextPinned = visible !== false
+    if (isGroupHeaderPinned(group) === nextPinned) return false
+    const next: NodeGroup = { ...group }
+    if (nextPinned) delete next.showHeader
+    else next.showHeader = false
+    await commitOwnership({ ...store.groups, [groupId]: next }, new Map(), 'header-visible', 1)
+    return true
+  }
+
+  /**
    * 改组矩形（拉框 resize）：**只读不写归属**，且钳到最小框 —— 直接成员节点 +
    * 直接子组矩形的包围盒（零留白）。继续缩小只会停住，成员绝不出框。
    */
@@ -197,14 +226,18 @@ export function buildGroupOperations({
     const store = storeApi.getState()
     const group = store.groups[groupId]
     if (!group) return false
+    const grid = getRoomGrid(resolveRoomPath())
+    // 上边不得越过 header 的下限（只对本来就合规的组生效，历史组不强行下推）。
+    const minRow = planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)
+    const rowFloor = group.frame.row >= minRow ? minRow : 0
     const candidate: GroupCellRect = {
       col: Math.max(0, Math.round(frame.col)),
-      row: Math.max(0, Math.round(frame.row)),
+      row: Math.max(rowFloor, Math.round(frame.row)),
       columns: Math.max(1, Math.round(frame.columns)),
       rows: Math.max(1, Math.round(frame.rows)),
     }
     const minimum = planMinimumGroupFrame(
-      store.groups, toGroupNodes(store.nodes), getRoomGrid(resolveRoomPath()), groupId,
+      store.groups, toGroupNodes(store.nodes), grid, groupId,
     )
     const next = clampGroupFrameToMinimum(candidate, minimum)
     const current = group.frame
@@ -224,10 +257,19 @@ export function buildGroupOperations({
     // 搬运对象由**显式归属**递归展开，不再按当前矩形现场算 —— 拖组扫过别的节点
     // 绝不会把它顺手编进来。
     const { nodeIds, groupIds } = collectMoveTargets(store.groups, toGroupNodes(store.nodes), groupId)
+    const grid = getRoomGrid(resolveRoomPath())
     const baselineNodes = new Map<string, { x: number; y: number }>()
+    const baselineNodeCells: GroupCellRect[] = []
     for (const id of nodeIds) {
       const node = store.nodesMap.get(id)
-      if (node) baselineNodes.set(id, { x: node.position.x, y: node.position.y })
+      if (!node) continue
+      baselineNodes.set(id, { x: node.position.x, y: node.position.y })
+      baselineNodeCells.push(nodeCellRect({
+        id,
+        position: node.position,
+        width: node.width ?? node.measured?.width ?? node.initialWidth,
+        height: node.height ?? node.measured?.height ?? node.initialHeight,
+      }, grid))
     }
     const baselineGroups = new Map<string, GroupCellRect>()
     for (const id of groupIds) {
@@ -240,27 +282,39 @@ export function buildGroupOperations({
       groupId,
       baselineNodes,
       baselineGroups,
+      baselineNodeCells,
       historyBaseline: captureGraphHistorySnapshot(store),
     }
     return true
   }
 
   /**
-   * 逐帧位移：节点与组矩形同向同量。向左 / 向上越界时**整条不动**（不静默截断），
-   * 否则队形被压扁。只改内存，不写归属。
+   * 逐帧位移：节点与组矩形同向同量。
+   *
+   * 【2026-12-16 改】越界从「整条不动」改成**逐轴钳制**：组停在边界上，另一轴照常跟手。
+   * 旧口径下往上顶到头之后连左右都拖不动，看起来像组卡死了；钳制只改位置不改尺寸，
+   * 队形不会被压扁。同时把「被拖的组不得低于 header 下限」交给 clampGroupShiftDelta，
+   * 保证 header 永远画得进框外上方（不会盖住本组内容第一行）。
    */
   const applyGroupMove = (dCol: number, dRow: number): boolean => {
     const session = moveSession
     if (!session) return false
     const grid = getRoomGrid(resolveRoomPath())
+    const clamped = clampGroupShiftDelta(
+      [...session.baselineGroups.values(), ...session.baselineNodeCells],
+      dCol,
+      dRow,
+      planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid),
+      session.baselineGroups.get(session.groupId) ?? null,
+    )
     const nextFrames = new Map<string, GroupCellRect>()
     for (const [id, frame] of session.baselineGroups) {
-      const shifted = shiftGroupFrame(frame, dCol, dRow)
+      const shifted = shiftGroupFrame(frame, clamped.dCol, clamped.dRow)
       if (!shifted) return false
       nextFrames.set(id, shifted)
     }
-    const dx = Math.round(dCol) * grid.width
-    const dy = Math.round(dRow) * grid.height
+    const dx = clamped.dCol * grid.width
+    const dy = clamped.dRow * grid.height
     const store = storeApi.getState()
     const changesById = new Map<string, { x: number; y: number }>()
     for (const [id, position] of session.baselineNodes) {
@@ -363,6 +417,7 @@ export function buildGroupOperations({
     renameGroup,
     updateGroupFrame,
     updateGroupFrameStyle,
+    setGroupHeaderVisible,
     beginGroupMove,
     applyGroupMove,
     endGroupMove,

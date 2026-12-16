@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Book, Settings, GripVertical, FileText } from 'lucide-react'
 import { logAction } from '../../../core/log-backend'
+import { useAssetEpoch } from '@/core/storage/storageConfigEpoch'
 import { toKBLogInfo, type KBItem } from '../model/useHomeKnowledgeBases'
 
 interface KnowledgeBaseGridProps {
@@ -12,6 +13,8 @@ interface KnowledgeBaseGridProps {
 
 export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
   const { kbs, onOpenKB, onOpenSettings, onReorder } = props
+  // 方案 B：配置变更后重建 <img>，复位 onError 直接改 DOM 留下的 display:none / hidden 回退态。
+  const epoch = useAssetEpoch()
   const [draggedItem, setDraggedItem] = useState<string | null>(null)
   const [dragOverItem, setDragOverItem] = useState<string | null>(null)
   const [reorderAnnouncement, setReorderAnnouncement] = useState('')
@@ -100,7 +103,7 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
         >
           <div className="relative aspect-[1/1] w-full overflow-hidden rounded-t-lg bg-muted">
               {kb.coverUrl ? (
-                <div className="relative h-full w-full">
+                <div key={epoch} className="relative h-full w-full">
                   <img
                     src={kb.coverUrl}
                     alt={kb.name}

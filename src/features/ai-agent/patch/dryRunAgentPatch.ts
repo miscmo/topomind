@@ -23,6 +23,7 @@ import {
   type WorkspaceSnapshot,
 } from './agentPatchTypes'
 import { buildDocumentWrite } from './documentWrite'
+import { snapshotHasNode } from './htmlCardTarget'
 import { clampCanvasOriginPosition } from '../../../domain/graph/canvasPan'
 
 export interface GraphDeltaState {
@@ -324,6 +325,12 @@ function summarizeBlocks(op: AgentPatchOp): unknown {
   if (op.op === 'cardspec.create' || op.op === 'cardspec.update') {
     return { title: op.spec.title, components: op.spec.components.length }
   }
+  if (op.op === 'sketch.create' || op.op === 'sketch.update') {
+    return { title: op.content.title, elements: op.content.blocks[0]?.props.elements.length ?? 0 }
+  }
+  if (op.op === 'htmlcard.create' || op.op === 'htmlcard.update') {
+    return { title: op.content.title, htmlLength: op.content.html.length }
+  }
   return null
 }
 
@@ -354,7 +361,9 @@ function previewDocumentOp(
     affectedCount: 1,
     risk: 'medium',
     summary,
-    targetId: documentId || (op.op === 'cardspec.create' ? op.nodeId ?? op.title : ''),
+    targetId: documentId || (op.op === 'cardspec.create' || op.op === 'sketch.create' || op.op === 'htmlcard.create'
+      ? op.nodeId ?? op.title
+      : ''),
     status: 'blocked',
     blockedReason: code,
   })
@@ -366,6 +375,20 @@ function previewDocumentOp(
     if (doc && expected !== undefined && expected !== doc.revision) {
       return blockedItem('document_revision_mismatch', `${op.op} → ${documentId}（文档版本已变化，请重跑预览）`)
     }
+  }
+
+  // create 复用已存在的 nodeId 会追加一个同 id 节点（图里出现两条同 id 记录），
+  // 而用户想要的是「原地修改这个节点」。这里一律阻断，让模型改走 update。
+  if (
+    (op.op === 'cardspec.create' || op.op === 'sketch.create' || op.op === 'htmlcard.create')
+    && op.nodeId
+    && snapshotHasNode(snapshot, op.nodeId)
+  ) {
+    return blockedItem(
+      'document_target_invalid',
+      `${op.op} 被阻断：节点 ${op.nodeId} 已存在，create 会新建文档并追加同 id 节点；`
+      + '原地修改请改用 update（card.html 传 documentId，或传该卡片的 nodeId）',
+    )
   }
 
   if (!documentStates) {

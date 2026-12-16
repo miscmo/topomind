@@ -27,10 +27,52 @@ const PROTOCOL = Object.freeze({
   GEMINI: 'gemini.thinking_config',
 });
 
+/** 输出预算硬上限：与 ai-key-store 的 normalizeConnection 同口径。 */
+export const MAX_OUTPUT_TOKENS = 32768;
+
+/**
+ * 开深度思考时 max_tokens 的放大倍数。
+ *
+ * 根因（实测）：reasoning token 与正文**共享**同一个 max_tokens。默认 2048 的预算
+ * 被思考过程吃光后，模型一个正文字符都吐不出来，只留 stopReason:'length'。
+ * 因此只要本轮真的会发推理字段，就必须给思考留出独立余量，否则「上下文窗口明明
+ * 还很空」也会被截断。倍数取 2：思考与正文各占一半预算，仍受 MAX_OUTPUT_TOKENS 约束。
+ */
+export const REASONING_OUTPUT_MULTIPLIER = 2;
+
+/** pi-ai 的 clampMaxTokensToContext 固定保留量：contextWindow - estimatedInput - 4096。 */
+export const OUTPUT_RESERVE_TOKENS = 4096;
+
+/** 低于这个输出预算就属于「输入把窗口挤没了」，继续硬发只会拿到 1 个 token。 */
+export const MIN_OUTPUT_TOKENS = 512;
+
 function clampNumber(value, min, max, fallback) {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(max, Math.max(min, num));
+}
+
+/**
+ * 按真实窗口自适应夹取输出预算，并判定是否已被输入「饿死」。
+ *
+ * 语义与 pi-ai 的 clampMaxTokensToContext 同口径（窗口 − 输入 − 4096，下限 1），
+ * 但**不覆盖** pi 自己的夹取结果 —— pi 用的是它那一刻的输入估算，我们这里只做
+ * 诊断：把「预算被夹到多少」「是否已经饿死」如实告诉 UI，用户才知道该压缩上下文
+ * 还是该调大最大输出。窗口未知时一律原样返回，绝不凭空收紧预算。
+ *
+ * @param {{ requested?: number, contextWindow?: number, estimatedInput?: number }} input
+ * @returns {{ budget: number, capped: boolean, starved: boolean, headroom: number | null }}
+ */
+export function resolveOutputBudget({ requested, contextWindow, estimatedInput } = {}) {
+  const want = Math.round(clampNumber(requested, 1, MAX_OUTPUT_TOKENS, 2048));
+  const window = Number(contextWindow);
+  if (!Number.isFinite(window) || window <= 0) {
+    return { budget: want, capped: false, starved: false, headroom: null };
+  }
+  const used = Number(estimatedInput);
+  const headroom = Math.round(window - (Number.isFinite(used) ? Math.max(0, used) : 0) - OUTPUT_RESERVE_TOKENS);
+  const budget = Math.max(1, Math.min(want, headroom));
+  return { budget, capped: budget < want, starved: headroom < MIN_OUTPUT_TOKENS, headroom };
 }
 
 function pick(override, fallback) {
@@ -98,7 +140,6 @@ export function buildRequestBody(config, agent) {
       ? agentModel.model.trim().slice(0, 120)
       : String(config.model),
     temperature: clampNumber(pick(agentModel.temperature, config.temperature), 0, 2, 0.7),
-    max_tokens: Math.round(clampNumber(pick(agentModel.maxTokens, config.maxTokens), 1, 32768, 2048)),
   };
   if (agentModel.topP !== undefined) fields.top_p = clampNumber(agentModel.topP, 0, 1, 1);
   if (agentModel.presencePenalty !== undefined) {
@@ -121,6 +162,15 @@ export function buildRequestBody(config, agent) {
       warnings.push('未识别推理协议，已忽略深度思考设置');
     }
   }
+
+  // max_tokens 必须在「是否真的发推理字段」之后决定：reasoning token 与正文共享
+  // 这一个预算，不放大就会出现「思考把预算吃光、正文 0 token、stopReason:length」。
+  const baseMaxTokens = Math.round(
+    clampNumber(pick(agentModel.maxTokens, config.maxTokens), 1, MAX_OUTPUT_TOKENS, 2048),
+  );
+  fields.max_tokens = reasoningSent
+    ? Math.min(MAX_OUTPUT_TOKENS, Math.round(baseMaxTokens * REASONING_OUTPUT_MULTIPLIER))
+    : baseMaxTokens;
 
   // 开推理后的采样冲突：reasoning_effort 体系不允许携带采样参数。
   if (reasoningSent && protocol === PROTOCOL.OPENAI) {
@@ -145,6 +195,12 @@ export function buildRequestBody(config, agent) {
       mode,
       protocol: protocol ?? null,
       reasoningSent,
+      /** 用户 / Agent 配置的原始预算（未做深度思考放大）。 */
+      baseMaxTokens,
+      /** 本轮真正下发的输出预算。 */
+      outputBudget: fields.max_tokens,
+      /** 预算是否因深度思考被放大。 */
+      reasoningBudgetBoost: reasoningSent,
       warnings,
     },
   };

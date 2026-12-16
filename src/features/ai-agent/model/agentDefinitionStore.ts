@@ -10,12 +10,17 @@
 import { create } from 'zustand'
 import { getAiAgentConfig, saveAiAgentConfig } from '@/core/ai-backend'
 import { recordUser } from '@/core/observe'
-import type { AgentConfigFile, AgentDefinition } from '../config/agentTypes'
+import type { AgentConfigFile, AgentConfigResult, AgentDefinition, AgentMigrationReport } from '../config/agentTypes'
 import { createAgentFromTemplate } from '../config/agentTemplates'
 import { isAssignableToolId } from '../config/toolCatalog'
 
 interface AgentDefinitionState {
   config: AgentConfigFile | null
+  /**
+   * 主进程读盘时做工具集迁移的回报（补了哪些工具 / 改了哪些 id / 丢了哪些 id）。
+   * 只在内存、不落盘；设置页据此提示用户「已为你启用 N 个新工具」。
+   */
+  migration: AgentMigrationReport | null
   activeAgentId: string | null
   loading: boolean
   error: string | null
@@ -26,6 +31,8 @@ interface AgentDefinitionState {
   remove: (id: string) => Promise<boolean>
   /** 成功返回新 Agent 的 id，失败返回 null。 */
   createFromTemplate: (templateId: string) => Promise<string | null>
+  /** 用户已知悉迁移提示。 */
+  dismissMigration: () => void
 }
 
 let inflight: Promise<void> | null = null
@@ -40,6 +47,7 @@ function sanitizeAgent(agent: AgentDefinition): AgentDefinition {
 
 export const useAgentDefinitionStore = create<AgentDefinitionState>((set, get) => ({
   config: null,
+  migration: null,
   activeAgentId: null,
   loading: false,
   error: null,
@@ -50,12 +58,14 @@ export const useAgentDefinitionStore = create<AgentDefinitionState>((set, get) =
     set({ loading: true })
     inflight = (async () => {
       try {
-        const config = await getAiAgentConfig<AgentConfigFile>()
+        const result = await getAiAgentConfig<AgentConfigResult>()
         const active = get().activeAgentId
-        const exists = config.agents.some((agent) => agent.id === active && agent.enabled)
+        const exists = result.agents.some((agent) => agent.id === active && agent.enabled)
         set({
-          config,
-          activeAgentId: exists ? active : config.orchestratorId,
+          config: result,
+          // 主进程可能刚做过工具集迁移；回报只在本轮有效，存下来给设置页提示。
+          migration: result.migration ?? null,
+          activeAgentId: exists ? active : result.orchestratorId,
           error: null,
         })
       } catch (error) {
@@ -67,6 +77,8 @@ export const useAgentDefinitionStore = create<AgentDefinitionState>((set, get) =
     })()
     return inflight
   },
+
+  dismissMigration: () => set({ migration: null }),
 
   setActiveAgent: (id) => {
     const config = get().config

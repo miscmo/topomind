@@ -19,6 +19,8 @@ import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_CONTAINER_CDP_PORT || 9223)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -52,6 +54,9 @@ function setupWorkDir() {
     },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -94,6 +99,16 @@ async function waitFor(page, fn, timeout = 10000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
     if (await page.evaluate(fn)) return true
+    await sleep(200)
+  }
+  return false
+}
+
+/** 与 waitFor 同语义，但允许给页面内函数传参（waitFor 只能跑无参闭包）。 */
+async function waitForArg(page, fn, arg, timeout = 10000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (await page.evaluate(fn, arg)) return true
     await sleep(200)
   }
   return false
@@ -189,6 +204,121 @@ async function clickCanvasMenuItem(page, text, x = 760, y = 520) {
     target.click()
     return true
   }, text)
+}
+
+/**
+ * 在指定节点上派发右键菜单，再按文本点击菜单项。
+ *
+ * 菜单是异步挂载的，且「菜单已开时再派发 contextmenu」会被 document 的
+ * 「点在菜单外」兜底吞掉动作 —— 所以这里必须先等菜单项出现再点，失败重派。
+ */
+async function clickNodeMenuItem(page, nodeId, text) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await page.evaluate((id) => {
+      const n = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      if (!n) return
+      const r = n.getBoundingClientRect()
+      n.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, button: 2, buttons: 2,
+        clientX: Math.round(r.x + r.width / 2), clientY: Math.round(r.y + r.height / 2),
+      }))
+    }, nodeId)
+    const appeared = await waitForArg(page, (label) => {
+      return [...document.querySelectorAll('*')].some((e) =>
+        e.children.length === 0 && (e.textContent || '').trim() === label)
+    }, text, 3000)
+    if (!appeared) { await sleep(300); continue }
+    const clicked = await page.evaluate((label) => {
+      const leaf = [...document.querySelectorAll('*')].find((e) =>
+        e.children.length === 0 && (e.textContent || '').trim() === label)
+      const target = leaf?.closest('button,[role="menuitem"]') || leaf?.parentElement || leaf
+      if (!target) return false
+      target.click()
+      return true
+    }, text)
+    if (clicked) return true
+    await sleep(300)
+  }
+  return false
+}
+
+/** 读节点 / header / body 的几何与关键属性（统一两段式的运行时快照）。 */
+function readNodeLayout(page, nodeId) {
+  return page.evaluate((id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+    const header = document.querySelector(`[data-tm-node-title="${id}"]`)
+    const body = document.querySelector(`[data-tm-node-body="${id}"]`)
+    const chip = document.querySelector('[data-tm-container-type-chip]')
+    const rect = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, w: r.width, h: r.height }
+    }
+    const hr = rect(header)
+    const br = rect(body)
+    const nr = rect(node)
+    return {
+      node: nr,
+      header: hr,
+      body: br,
+      headerPresent: !!header,
+      headerFloating: header?.getAttribute('data-tm-node-title-floating') ?? null,
+      headerLayout: header?.getAttribute('data-tm-node-title-layout') ?? null,
+      headerPosition: header ? getComputedStyle(header).position : null,
+      headerOpacity: header ? Number(getComputedStyle(header).opacity) : null,
+      headerPointerEvents: header ? getComputedStyle(header).pointerEvents : null,
+      bodyClass: body?.className ?? null,
+      bodyNodrag: !!body?.classList.contains('nodrag'),
+      bodyNowheel: !!body?.classList.contains('nowheel'),
+      chipText: (chip?.textContent || '').trim() || null,
+      headerBelowNodeTop: !!nr && !!hr ? hr.y - nr.y : null,
+      bodyBelowHeader: !!hr && !!br ? br.y - (hr.y + hr.h) : null,
+      bodyBelowNodeTop: !!nr && !!br ? br.y - nr.y : null,
+    }
+  }, nodeId)
+}
+
+/**
+ * 在 header / body 上找一个「真实鼠标能命中、且不是按钮」的落点。
+ * 按钮（文档图标 / 子节点徽章）自己吃 pointerdown，会让拖拽断言失去意义。
+ */
+function pickDragPoint(page, nodeId, part) {
+  return page.evaluate(({ id, target }) => {
+    const host = target === 'header'
+      ? document.querySelector(`[data-tm-node-title="${id}"]`)
+      : document.querySelector(`[data-tm-node-body="${id}"]`)
+    if (!host) return null
+    const r = host.getBoundingClientRect()
+    const candidates = []
+    if (target === 'header') {
+      const label = host.querySelector('[data-tm-node-title-label]')
+      const lr = label?.getBoundingClientRect()
+      if (lr && lr.width > 4) candidates.push({ x: lr.x + lr.width / 2, y: lr.y + lr.height / 2 })
+    }
+    for (const f of [0.5, 0.3, 0.7, 0.2, 0.8]) {
+      candidates.push({ x: r.x + r.width * f, y: r.y + r.height / 2 })
+    }
+    for (const c of candidates) {
+      if (c.x < 4 || c.y < 4 || c.x > window.innerWidth - 4 || c.y > window.innerHeight - 4) continue
+      const el = document.elementFromPoint(c.x, c.y)
+      if (!el || !host.contains(el)) continue
+      if (el.closest('button')) continue
+      return { x: Math.round(c.x), y: Math.round(c.y), tag: el.tagName }
+    }
+    return null
+  }, { id: nodeId, target: part })
+}
+
+/** 真实鼠标按下 → 移动 → 松手。 */
+async function dragBy(page, point, dx, dy) {
+  await page.mouse.move(point.x, point.y)
+  await sleep(200)
+  await page.mouse.down()
+  await sleep(120)
+  await page.mouse.move(point.x + dx, point.y + dy, { steps: 14 })
+  await sleep(150)
+  await page.mouse.up()
+  await sleep(200)
 }
 
 function readContainerMeta() {
@@ -630,6 +760,160 @@ async function main() {
         afterReloadBox, reloadedChild }))
     check('重开后仍无渲染进程异常', pageErrors.length === 0 && selfHostedFailures.length === 0,
       JSON.stringify({ pageErrors: pageErrors.slice(0, 3), selfHostedFailures: selfHostedFailures.slice(0, 3) }))
+
+    // ---- 8. 统一两段式：header 负责移动 / 标题 / 徽章，body 只是个容器 ----
+    // 这一组是「所有节点统一 header + body」改造的运行时验收：静态门禁与 build
+    // 都覆盖不到「header 真的占位」「body 真的不拖节点」「header 真的能拖走节点
+    // 并落盘」「隐藏后 hover 才浮出」这四条手势契约。
+    await setRightPanelCollapsed(page)
+
+    const pinned = await readNodeLayout(page, nodeId)
+    check('容器节点常驻统一 header：占固定高度、body 紧接其下、body 为 nodrag nowheel',
+      pinned.headerPresent
+      && pinned.headerFloating === 'false'
+      && pinned.headerPosition !== 'absolute'
+      && Math.round(pinned.header?.h ?? 0) === 28
+      && pinned.bodyNodrag && pinned.bodyNowheel
+      && Math.abs(pinned.headerBelowNodeTop ?? 99) <= 1.5
+      && Math.abs(pinned.bodyBelowHeader ?? 99) <= 1.5
+      && (pinned.body?.h ?? 0) > 60
+      && pinned.chipText === '流程图',
+      JSON.stringify(pinned))
+
+    // body 上按下拖动：节点必须纹丝不动（内容区归内容本身）。
+    const diskBefore = readGraph().children?.[nodeId] ?? null
+    const bodyPoint = await pickDragPoint(page, nodeId, 'body')
+    let bodyDragged = false
+    if (bodyPoint) {
+      await dragBy(page, bodyPoint, 90, 60)
+      bodyDragged = true
+    }
+    await sleep(800)
+    const afterBodyDrag = await readNodeLayout(page, nodeId)
+    const diskAfterBodyDrag = readGraph().children?.[nodeId] ?? null
+    check('在 body 上按下拖动不会移动节点（body 恒 nodrag）',
+      bodyDragged
+      && Math.abs((afterBodyDrag.node?.x ?? 0) - (pinned.node?.x ?? 0)) <= 2
+      && Math.abs((afterBodyDrag.node?.y ?? 0) - (pinned.node?.y ?? 0)) <= 2
+      && Number(diskAfterBodyDrag?.x ?? 0) === Number(diskBefore?.x ?? 0)
+      && Number(diskAfterBodyDrag?.y ?? 0) === Number(diskBefore?.y ?? 0),
+      JSON.stringify({ bodyPoint, bodyDragged,
+        before: pinned.node, after: afterBodyDrag.node,
+        disk: { before: { x: diskBefore?.x, y: diskBefore?.y },
+          after: { x: diskAfterBodyDrag?.x, y: diskAfterBodyDrag?.y } } }))
+
+    // header 上按下拖动：节点移动并落盘（与普通节点同一套拖拽通道）。
+    const headerPoint = await pickDragPoint(page, nodeId, 'header')
+    let headerDragged = false
+    if (headerPoint) {
+      await dragBy(page, headerPoint, 90, 60)
+      headerDragged = true
+    }
+    const afterHeaderDrag = await readNodeLayout(page, nodeId)
+    let diskAfterHeaderDrag = null
+    for (let i = 0; i < 25; i += 1) {
+      diskAfterHeaderDrag = readGraph().children?.[nodeId] ?? null
+      if (Number(diskAfterHeaderDrag?.x ?? 0) !== Number(diskBefore?.x ?? 0)) break
+      await sleep(300)
+    }
+    check('在 header 上按住拖动可移动节点并落盘',
+      headerDragged
+      && (afterHeaderDrag.node?.x ?? 0) - (afterBodyDrag.node?.x ?? 0) > 40
+      && (afterHeaderDrag.node?.y ?? 0) - (afterBodyDrag.node?.y ?? 0) > 30
+      && Number(diskAfterHeaderDrag?.x ?? 0) !== Number(diskBefore?.x ?? 0)
+      && Number(diskAfterHeaderDrag?.y ?? 0) !== Number(diskBefore?.y ?? 0),
+      JSON.stringify({ headerPoint, headerDragged,
+        before: afterBodyDrag.node, after: afterHeaderDrag.node,
+        disk: { before: { x: diskBefore?.x, y: diskBefore?.y },
+          after: { x: diskAfterHeaderDrag?.x, y: diskAfterHeaderDrag?.y } } }))
+
+    // 右键「隐藏标题栏」：header 改成浮出态、不再占布局高度，body 吃掉那 28px。
+    const bodyHeightPinned = afterHeaderDrag.body?.h ?? 0
+    const hideClicked = await clickNodeMenuItem(page, nodeId, '隐藏标题栏')
+    const hidden = await waitForArg(page, (id) =>
+      document.querySelector(`[data-tm-node-title="${id}"]`)
+        ?.getAttribute('data-tm-node-title-floating') === 'true', nodeId, 8000)
+    await sleep(600)
+    const afterHide = await readNodeLayout(page, nodeId)
+    let diskAfterHide = null
+    for (let i = 0; i < 25; i += 1) {
+      diskAfterHide = readGraph().children?.[nodeId] ?? null
+      if (diskAfterHide?.style?.showNodeTitle === false) break
+      await sleep(300)
+    }
+    check('右键「隐藏标题栏」：header 转浮出态且不占布局、body 高度补回、开关落盘',
+      hideClicked && hidden
+      && afterHide.headerFloating === 'true'
+      && afterHide.headerPosition === 'absolute'
+      && Math.abs(afterHide.bodyBelowNodeTop ?? 99) <= 1.5
+      && (afterHide.body?.h ?? 0) - bodyHeightPinned >= 24
+      && diskAfterHide?.style?.showNodeTitle === false,
+      JSON.stringify({ hideClicked, hidden, bodyHeightPinned,
+        bodyHeightHidden: afterHide.body?.h, afterHide,
+        diskStyle: diskAfterHide?.style ?? null }))
+
+    // 浮出态的显隐由宿主几何 hover 驱动：移开即收，移入才出（不要求先选中）。
+    const emptyPoint = await page.evaluate((id) => {
+      const pane = document.querySelector('.react-flow__pane')
+      if (!pane) return null
+      const node = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+      const nr = node?.getBoundingClientRect()
+      for (const [fx, fy] of [[0.04, 0.5], [0.96, 0.5], [0.5, 0.94], [0.04, 0.94], [0.96, 0.06]]) {
+        const x = Math.round(window.innerWidth * fx)
+        const y = Math.round(window.innerHeight * fy)
+        const el = document.elementFromPoint(x, y)
+        if (!el || !pane.contains(el)) continue
+        if (nr && x >= nr.x - 12 && x <= nr.x + nr.width + 12
+          && y >= nr.y - 12 && y <= nr.y + nr.height + 12) continue
+        return { x, y }
+      }
+      return null
+    }, nodeId)
+    let deselected = false
+    if (emptyPoint) {
+      await page.mouse.click(emptyPoint.x, emptyPoint.y)
+      await sleep(400)
+      await page.mouse.move(emptyPoint.x, emptyPoint.y)
+      await sleep(400)
+      deselected = true
+    }
+    const faded = await waitForArg(page, (id) => {
+      const h = document.querySelector(`[data-tm-node-title="${id}"]`)
+      return !!h && Number(getComputedStyle(h).opacity) === 0
+    }, nodeId, 6000)
+    const nodeCenter = await page.evaluate((id) => {
+      const r = document.querySelector(`.react-flow__node[data-id="${id}"]`)?.getBoundingClientRect()
+      return r ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null
+    }, nodeId)
+    let floated = false
+    if (nodeCenter) {
+      await page.mouse.move(nodeCenter.x, nodeCenter.y, { steps: 8 })
+      floated = await waitForArg(page, (id) => {
+        const h = document.querySelector(`[data-tm-node-title="${id}"]`)
+        return !!h && Number(getComputedStyle(h).opacity) === 1
+      }, nodeId, 6000)
+    }
+    const floatState = await readNodeLayout(page, nodeId)
+    check('隐藏后 header 不占布局：指针移开即收起、移入节点才浮出（无需先选中）',
+      deselected && faded && floated
+      && floatState.headerFloating === 'true'
+      && floatState.headerPointerEvents === 'auto',
+      JSON.stringify({ emptyPoint, deselected, faded, floated, nodeCenter, floatState }))
+
+    // 还原成常驻 header，并确认整轮没有渲染进程异常。
+    const showClicked = await clickNodeMenuItem(page, nodeId, '显示标题栏')
+    const restored = await waitForArg(page, (id) =>
+      document.querySelector(`[data-tm-node-title="${id}"]`)
+        ?.getAttribute('data-tm-node-title-floating') === 'false', nodeId, 8000)
+    await sleep(600)
+    const afterRestore = await readNodeLayout(page, nodeId)
+    check('右键「显示标题栏」可还原常驻 header，且整轮零渲染进程异常',
+      showClicked && restored
+      && afterRestore.headerFloating === 'false'
+      && afterRestore.headerPosition !== 'absolute'
+      && Math.round(afterRestore.header?.h ?? 0) === 28
+      && pageErrors.length === 0,
+      JSON.stringify({ showClicked, restored, afterRestore, pageErrors: pageErrors.slice(0, 3) }))
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

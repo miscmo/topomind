@@ -2,7 +2,7 @@
  * 事件目录（v3）—— 全应用唯一的事件注册表。
  *
  * 目标不是再加一份清单，而是把 v2 已有的 LOG_ACTIONS（50+ 条）与
- * PERFORMANCE_METRICS（21 条）通过**适配器**归入同一目录，因此新增 action /
+ * PERFORMANCE_METRICS（22 条）通过**适配器**归入同一目录，因此新增 action /
  * 指标时目录、UI 筛选器、中文标签、门禁规则会自动同步，不需要四处补字符串。
  *
  * 每条事件定义：id / category / label / level / module / retentionDays /

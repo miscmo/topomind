@@ -10,7 +10,7 @@
  *  - 历史会话真源 → `pi-backend.ts` 的 `piSessions`（pi JSONL）；
  *  - 启动 / 停止 → `startPiRun` / `abortPiRun`。
  *
- * 本文件只保留与引擎无关的 4 类通道：配置、密钥测试、Agent 定义、本地 RAG 索引。
+ * 本文件只保留与引擎无关的 5 类通道：配置、密钥测试、Agent 定义、跨会话记忆、本地 RAG 索引。
  */
 import type { ElectronAPI } from '../types/electron-api'
 import type {
@@ -62,6 +62,30 @@ export function getAiAgentConfig<T = unknown>(): Promise<T> {
 
 export function saveAiAgentConfig<T = unknown>(config: T): Promise<T> {
   return invoke<T>('ai:agents:set', config)
+}
+
+/**
+ * P1-5：跨会话记忆读 / 写，独立 .topomind/ai/memory.json。
+ * 契约类型同样由调用方以泛型注入（features/ai-agent 会传 MemoryFile）。
+ */
+export function getAiMemory<T = unknown>(): Promise<T> {
+  return invoke<T>('ai:memory:get')
+}
+
+export function saveAiMemory<T = unknown>(memory: T): Promise<T> {
+  return invoke<T>('ai:memory:set', memory)
+}
+
+/**
+ * P2-1：回答反馈读 / 写，独立 .topomind/ai/feedback.json。
+ * 只存问题、评分、工具轨迹与用户备注，**绝不存回答正文**。
+ */
+export function getAiFeedback<T = unknown>(): Promise<T> {
+  return invoke<T>('ai:feedback:get')
+}
+
+export function saveAiFeedback<T = unknown>(feedback: T): Promise<T> {
+  return invoke<T>('ai:feedback:set', feedback)
 }
 
 /**

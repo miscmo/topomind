@@ -5,7 +5,7 @@
  * tool calling 的唯一真源；exportToolSchemas() 的产物才允许进入主进程请求体。
  *
  * 安全边界（§2.2 / §6.2）：
- *  - 注册 17 个已实现工具（含 S3 调度元工具 agent.delegate 与 P3 的 kb.ask）；
+ *  - 注册 19 个已实现工具（含 S3 调度元工具 agent.delegate、P3 的 kb.ask 与 card.html）；
  *    3 个破坏性工具永不注册；
  *  - 每个 call 先比对「本轮会话固定的 tools 快照」白名单，再解析 arguments；
  *  - 写工具只返回 AgentPatch op，不 import commitAgentPatch，auto 档没有代码路径；
@@ -134,6 +134,7 @@ export async function executeToolCall({ call, runtime, allowedIds }: ExecuteTool
       content: toWireContent(outcome),
       ...(outcome.kind === 'delegate' ? { delegation: outcome.delegation } : {}),
       ...(outcome.kind === 'references' ? { references: outcome.references } : {}),
+      ...(outcome.kind === 'plan' ? { plan: outcome.steps } : {}),
     }
   } catch (cause) {
     const outcome: ToolOutcome = {

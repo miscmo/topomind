@@ -8,7 +8,7 @@ import {
   type EdgeProps,
 } from '@xyflow/react'
 import { STYLE_CONFIG_DEFAULTS } from '../../../../domain/style/styleDefaults'
-import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, clampNumber } from '../../../../domain/style/styleConstraints'
+import { EDGE_LINE_WIDTH_LIMIT, clampNumber } from '../../../../domain/style/styleConstraints'
 import type { EdgeStylePatch, KnowledgeEdge } from '../../../../types'
 import { normalizeEdgeAnchor, type EdgeAnchorPatch } from '../../../../domain/graph/edgeAnchors'
 import {
@@ -33,15 +33,7 @@ import type { QuickEdgeStyle } from './QuickEdgeStylePopover'
 import EdgeAnchorHandles, { type EdgeAnchorPreview } from './EdgeAnchorHandles'
 import EdgeBendHandle from './EdgeBendHandle'
 import EdgeToolbarAnchor from './EdgeToolbarAnchor'
-
-/**
- * 箭头几何：在 12x12 的 viewBox 内画一个朝右的箭头，尖端位于 x=12、垂直居中于 y=6。
- * 配合 markerUnits="userSpaceOnUse" 与 markerWidth=arrowSize，
- * viewBox 单位与像素 1:1，因此 arrowSize 就是箭头的像素长度。
- */
-const ARROW_VIEWBOX = 12
-const ARROW_PATH = 'M 0 0 L 12 6 L 0 12'
-const ARROW_STROKE_WIDTH = 1.2
+import { resolveEdgeMarkerSpec } from './edgeArrowMarkers'
 
 /** 从连线数据里取出完整样式快照（缺字段回落到默认样式），供格式刷复制 */
 function readEdgeStyleSnapshot(edgeData: KnowledgeEdge['data'] | undefined): EdgeStylePatch {
@@ -204,20 +196,16 @@ function FloatingEdge({
   // 拖动弯曲控制柄时只做路径预览，松手才写库；预览优先于已保存值
   const liveControl = curvePreview ?? normalizeCurveControl(edgeData?.curveControl) ?? DEFAULT_CURVE_CONTROL
   // showArrows 订阅已上移到组件顶部，保证 hook 顺序稳定
-  const arrowEnabled = edgeData?.arrow !== false && showArrows
-  const arrowSize = clampNumber(
-    edgeData?.arrowSize ?? STYLE_CONFIG_DEFAULTS.defaultEdgeStyle.arrowSize,
-    EDGE_ARROW_SIZE_LIMIT.min,
-    EDGE_ARROW_SIZE_LIMIT.max
-  )
-  const arrowShape = edgeData?.arrowShape ?? STYLE_CONFIG_DEFAULTS.defaultEdgeStyle.arrowShape
+  // 【2026-12-15】箭头 marker 不再由本条边自带 <defs>：画布层按（颜色 / 尺寸 / 实心 /
+  // 不透明度）去重后统一声明（见 edgeArrowMarkers.tsx），这里只解析「用哪一个」。
+  // 推导口径与改造前逐字一致，只是收敛到共享函数，避免两边算出不同 id。
+  const markerSpec = resolveEdgeMarkerSpec(edgeData, style, showArrows)
+  const arrowEnabled = markerSpec !== null
   const arrowPosition = edgeData?.arrowPosition ?? STYLE_CONFIG_DEFAULTS.defaultEdgeStyle.arrowPosition
   const showStart = arrowEnabled && (arrowPosition === 'start' || arrowPosition === 'both')
   const showEnd = arrowEnabled && (arrowPosition === 'end' || arrowPosition === 'both')
 
-  const markerId = `topomind-arrow-${id}`
-  const markerColor = typeof style?.stroke === 'string' ? style.stroke : STYLE_CONFIG_DEFAULTS.defaultEdgeStyle.color
-  const markerOpacity = style?.opacity
+  const markerId = markerSpec?.id ?? ''
 
   // 曲线模式下 label 点即「曲线上的控制点」（与 EdgeBendHandle 抓取点严格一致），
   // 既作为工具栏默认挂靠点，也并入工具栏避让锚点，避免工具条盖住弯曲手柄。
@@ -241,8 +229,6 @@ function FloatingEdge({
         })
   const curveMid: { x: number; y: number } | null = isCurve ? { x: labelX, y: labelY } : null
 
-  const isSolid = arrowShape === 'solid'
-
   // 【用户决策 2026-11-09】语义契约只约束「关系名文字」（唯一规则源 edgeRelations.ts）：
   //   - 关联边：关系名恒显示（没写默认「关联」），不受「显示关系名」开关影响；
   //   - 从属边：恢复原样式，线条只走 BaseEdge 的 style（关系配置 / 单条边 / 格式刷可改），
@@ -258,34 +244,6 @@ function FloatingEdge({
 
   return (
     <>
-      {arrowEnabled && (
-        <defs>
-          {/*
-            orient="auto-start-reverse"：同一个箭头定义用于 marker-start 时会自动翻转 180°，
-            因此起点箭头朝外，无需再定义一份反向的 marker。
-          */}
-          <marker
-            id={markerId}
-            viewBox={`0 0 ${ARROW_VIEWBOX} ${ARROW_VIEWBOX}`}
-            markerWidth={arrowSize}
-            markerHeight={arrowSize}
-            refX={ARROW_VIEWBOX}
-            refY={ARROW_VIEWBOX / 2}
-            orient="auto-start-reverse"
-            markerUnits="userSpaceOnUse"
-          >
-            <path
-              d={isSolid ? `${ARROW_PATH} Z` : ARROW_PATH}
-              fill={isSolid ? markerColor : 'none'}
-              stroke={markerColor}
-              strokeWidth={ARROW_STROKE_WIDTH}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              opacity={markerOpacity}
-            />
-          </marker>
-        </defs>
-      )}
       <BaseEdge
         id={id}
         path={edgePath}

@@ -110,7 +110,18 @@ export const CATEGORY_BY_ACTION = {
   "ai.patch_preview": "internal",
   "ai.patch_commit": "internal",
   "ai.patch_reject": "error",
-  "ai.tool": "internal"
+  "ai.tool": "internal",
+  "htmlcard.action": "internal",
+  "htmlcard.action_rejected": "error",
+  "htmlcard.action_failed": "error",
+  "htmlcard.error": "error",
+  "htmlcard.degraded": "internal",
+  "htmlcard.reload": "internal",
+  "htmlcard.resize_rejected": "error",
+  "htmlcard.output_rejected": "error",
+  "htmlcard.log": "internal",
+  "htmlcard.rollback": "internal",
+  "htmlcard.rollback_failed": "error"
 };
 export const ACTION_LABELS = {
   "app.startup": "应用启动",
@@ -202,7 +213,18 @@ export const ACTION_LABELS = {
   "ai.patch_preview": "AI 变更预览",
   "ai.patch_commit": "AI 变更提交",
   "ai.patch_reject": "AI 变更放弃",
-  "ai.tool": "AI 工具调用摘要"
+  "ai.tool": "AI 工具调用摘要",
+  "htmlcard.action": "卡片触发动作",
+  "htmlcard.action_rejected": "卡片动作被拒",
+  "htmlcard.action_failed": "卡片动作失败",
+  "htmlcard.error": "卡片运行报错",
+  "htmlcard.degraded": "卡片熔断降级",
+  "htmlcard.reload": "卡片心跳重载",
+  "htmlcard.resize_rejected": "卡片尺寸请求被拒",
+  "htmlcard.output_rejected": "卡片出参被拒",
+  "htmlcard.log": "卡片调试日志",
+  "htmlcard.rollback": "卡片版本回滚",
+  "htmlcard.rollback_failed": "卡片回滚失败"
 };
 export const PERFORMANCE_ACTION_ID = "性能:记录";
 export const DEFAULT_CATEGORY = "internal";
@@ -228,7 +250,8 @@ export const CATEGORY_RULES = {
     "internal.",
     "performance.",
     "ipc.",
-    "timer."
+    "timer.",
+    "htmlcard."
   ],
   "errorActionPattern": "(?:_failed|failed|\\.error|\\.crash|_reject|crash_recovered)",
   "defaultCategory": "internal"

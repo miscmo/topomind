@@ -128,11 +128,18 @@ export const FACT_KIND_GROUPS: Record<LogFactKind, readonly string[]> = {
     'document.style_update', 'document.export', 'attachment.upload', 'attachment.delete', 'attachment.open',
     'ui.context_menu', 'ui.shortcut', 'ui.view', 'ui.tab',
     'ai.agent_save', 'ai.patch_preview', 'ai.patch_reject', 'ai.tool',
+    // 回滚是用户主动发起的一次内容写盘（不是撤销），按交互意图归类。
+    'htmlcard.rollback',
   ],
-  state: ['node.select', 'room.load', 'room.load_discard', 'kb.list_load', 'kb.node_count_load', 'ai.agent_select', 'ai.patch_commit'],
-  process: ['kb.create_dialog', 'kb.import_dialog', 'store.call'],
+  state: ['node.select', 'room.load', 'room.load_discard', 'kb.list_load', 'kb.node_count_load', 'ai.agent_select', 'ai.patch_commit', 'htmlcard.degraded'],
+  process: ['kb.create_dialog', 'kb.import_dialog', 'store.call', 'htmlcard.action', 'htmlcard.reload', 'htmlcard.log'],
   periodic: ['ipc.invoke', 'ipc.audit', 'timer.aggregate', 'app.lifecycle', 'app.startup', 'app.quit', 'app.diagnostic_export', 'plugin.state', 'plugin.activate', 'plugin.deactivate', 'plugin.log'],
-  failure: ['app.crash', 'app.error', 'app.crash_recovered'],
+  failure: [
+    'app.crash', 'app.error', 'app.crash_recovered',
+    // 卡片是任意 JS：被拒 / 失败 / 报错都是「哪里断了」，必须进 error 类（90 天保留）。
+    'htmlcard.action_rejected', 'htmlcard.action_failed', 'htmlcard.error',
+    'htmlcard.resize_rejected', 'htmlcard.output_rejected', 'htmlcard.rollback_failed',
+  ],
   metric: [],
 }
 
@@ -180,7 +187,7 @@ export const CATEGORY_RULES = {
   ],
   internalPrefixes: [
     'app.', 'workspace.', 'plugin.', 'store.', 'room.load', 'internal.', 'performance.',
-    'ipc.', 'timer.',
+    'ipc.', 'timer.', 'htmlcard.',
   ],
   errorActionPattern: '(?:_failed|failed|\\.error|\\.crash|_reject|crash_recovered)',
   defaultCategory: 'internal',
@@ -389,6 +396,34 @@ export const LOG_ACTIONS = {
   aiPatchReject: 'ai.patch_reject',
   // P2：一次任务结束聚合记 1 条工具调用摘要；逐次明细走内存，不逐条落盘（C10 / C15）。
   aiTool: 'ai.tool',
+  // ---- HTML 卡片沙箱（htmlcard）：卡片是任意 JS，静态门禁管不到，只能运行时审计 ----
+  /** 卡片在交互态触发了一个白名单 action。 */
+  htmlcardAction: 'htmlcard.action',
+  /** action 被拒（画布只读 / 非交互态 / 频率超限 / 目标不可用 / 白名单未实现）。 */
+  htmlcardActionRejected: 'htmlcard.action_rejected',
+  /** action 分发过程中抛错。 */
+  htmlcardActionFailed: 'htmlcard.action_failed',
+  /** 卡片自身抛错或未处理 Promise 拒绝（回传宿主）。 */
+  htmlcardError: 'htmlcard.error',
+  /** 熔断降级为摘要占位（连续 error / 心跳超时且重载预算用尽）。 */
+  htmlcardDegraded: 'htmlcard.degraded',
+  /** 心跳超时后重载 iframe。 */
+  htmlcardReload: 'htmlcard.reload',
+  /** resize 请求被拒（画布只读 / 频率超限）。 */
+  htmlcardResizeRejected: 'htmlcard.resize_rejected',
+  /** 出参没通过 parseCardOutput（形状 / 标记 / 白名单）。 */
+  htmlcardOutputRejected: 'htmlcard.output_rejected',
+  /** 卡片主动调 tm.log 上报的调试信息。 */
+  htmlcardLog: 'htmlcard.log',
+  /**
+   * 用户在源码面板里把卡片回滚到某个历史快照。
+   *
+   * 回滚 = 再写一版（当前内容同样压进 history），因此它是一次**内容写盘**而不是
+   * 撤销，必须留下与 AI 写通道同等级别的痕迹，否则「卡片为什么变了」查不出来。
+   */
+  htmlcardRollback: 'htmlcard.rollback',
+  /** 回滚写盘失败（面板会提示卡片保持原状）。 */
+  htmlcardRollbackFailed: 'htmlcard.rollback_failed',
 } as const
 
 export type LogActionId = (typeof LOG_ACTIONS)[keyof typeof LOG_ACTIONS]
@@ -505,6 +540,18 @@ export const LOG_ACTION_META: Record<LogActionId, ActionMeta> = {
   'ai.patch_commit': { label: 'AI 变更提交', module: 'app', level: 'INFO' },
   'ai.patch_reject': { label: 'AI 变更放弃', module: 'app', level: 'INFO' },
   'ai.tool': { label: 'AI 工具调用摘要', module: 'app', level: 'INFO' },
+  // ---- HTML 卡片沙箱审计：卡片是任意 JS，静态门禁管不到，只能靠运行时观测 ----
+  'htmlcard.action': { label: '卡片触发动作', module: 'graph', level: 'INFO' },
+  'htmlcard.action_rejected': { label: '卡片动作被拒', module: 'graph', level: 'WARN' },
+  'htmlcard.action_failed': { label: '卡片动作失败', module: 'graph', level: 'ERROR' },
+  'htmlcard.error': { label: '卡片运行报错', module: 'graph', level: 'ERROR' },
+  'htmlcard.degraded': { label: '卡片熔断降级', module: 'graph', level: 'WARN' },
+  'htmlcard.reload': { label: '卡片心跳重载', module: 'graph', level: 'WARN' },
+  'htmlcard.resize_rejected': { label: '卡片尺寸请求被拒', module: 'graph', level: 'WARN' },
+  'htmlcard.output_rejected': { label: '卡片出参被拒', module: 'graph', level: 'WARN' },
+  'htmlcard.log': { label: '卡片调试日志', module: 'graph', level: 'DEBUG' },
+  'htmlcard.rollback': { label: '卡片版本回滚', module: 'graph', level: 'INFO' },
+  'htmlcard.rollback_failed': { label: '卡片回滚失败', module: 'graph', level: 'ERROR' },
 }
 
 function cardinalityFor(kind: LogFactKind): FactCardinality {

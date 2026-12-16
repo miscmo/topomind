@@ -185,7 +185,13 @@ export function reindexDocument(database, doc) {
     .run(doc.id, doc.scope ?? '', doc.title ?? '', body)
 }
 
-/** 只收白名单键的纯文本，避免把 id / 颜色 / base64 塞进全文索引。 */
+/**
+ * 只收白名单键的纯文本，避免把 id / 颜色 / base64 塞进全文索引。
+ *
+ * `summary` 是 HTML 卡片（htmlcard）唯一的可搜索文本：卡片本体跑在跨源 iframe 里，
+ * 宿主拿不到 DOM，而它的 `html` 字段是 CSS + JS + 标记的混合源码，绝不能进索引
+ * （否则搜「div」会命中所有卡片）。因此索引只吃 `summary`，`html` 刻意不在白名单。
+ */
 export function extractPlainText(contentJson) {
   if (!contentJson) return ''
   let parsed
@@ -196,7 +202,7 @@ export function extractPlainText(contentJson) {
     if (typeof value === 'string') { parts.push(value); return }
     if (Array.isArray(value)) { value.forEach((item) => scan(item, depth + 1)); return }
     if (typeof value === 'object') {
-      const textKeys = new Set(['text', 'content', 'title', 'label', 'name', 'plainText'])
+      const textKeys = new Set(['text', 'content', 'title', 'label', 'name', 'plainText', 'summary'])
       for (const [key, child] of Object.entries(value)) {
         if (typeof child === 'string' && textKeys.has(key)) parts.push(child)
         else if (child && typeof child === 'object') scan(child, depth + 1)

@@ -7,13 +7,14 @@ import {
   type ContextMenuViewState,
 } from '../model/contextMenuStore'
 import { useOverlayGeometry } from '@/shared/ui/overlayGeometry'
-import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, ArrowLeftRight, ClipboardPaste, FileMinus2, Group } from 'lucide-react'
+import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, PenTool, ArrowLeftRight, ClipboardPaste, FileMinus2, Group, Code2, PanelTop } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { resolveContextMenuGroupScope } from '@/hooks/useGraph/contextMenuSelection'
 import { MIRROR_MIN_SELECTED_NODES } from '@/domain/graph/mirrorSelection'
 import { requestAiEdit, targetForNode, targetForNodes } from '@/features/ai-agent/model/aiSelectionActions'
+import { HTMLCARD_CONTAINER_TYPE } from '@/features/documents/HtmlCardDocument/htmlCardDocumentTypes'
 
 interface MenuItem {
   label: string
@@ -60,6 +61,9 @@ const ContextMenuBody = memo(function ContextMenuBody({
   onNewContainerChild,
   onNewCardSpecContainerChild,
   onNewImageContainerChild,
+  onNewSketchContainerChild,
+  onNewHtmlCardContainerChild,
+  onViewHtmlCardSource,
   onPasteImport,
   onEnterNode,
   onSelectSubtree,
@@ -78,6 +82,7 @@ const ContextMenuBody = memo(function ContextMenuBody({
   onEditNodeBody,
   onRemoveNodeBody,
   onLinkDocument,
+  onSetNodeTitleVisible,
   onFlipSelection,
   onGroupSelection,
   onClose,
@@ -171,6 +176,14 @@ const ContextMenuBody = memo(function ContextMenuBody({
   const primaryDocumentId = nodesMap.get(targetId ?? '')?.data?.primaryDocumentId
   const hasNodeBody = typeof primaryDocumentId === 'string' && primaryDocumentId.length > 0
   const editNodeBodyLabel = hasNodeBody ? '编辑节点正文' : '添加节点正文并编辑'
+  // HTML 卡片源码面板只在 htmlcard 容器上出现：其它容器要么有可视化编辑器，
+  // 要么根本没有「源码」这回事。面板是只读的（看 + 回滚），没有任何编辑入口。
+  const targetContainer = nodesMap.get(targetId ?? '')?.data?.container
+  const isHtmlCardNode = targetContainer?.type === HTMLCARD_CONTAINER_TYPE
+    && typeof targetContainer.documentId === 'string'
+    && targetContainer.documentId.length > 0
+  // 容器节点的 header 可隐藏：缺省 = 显示，只有显式 false 才隐藏（与普通节点共用字段）。
+  const targetTitleVisible = nodesMap.get(targetId ?? '')?.data?.nodeStyle?.showNodeTitle !== false
 
   // 框选后右键画布空白处也能发起批量移动，不必再逐个右键选中节点。
   const paneItems: MenuEntry[] = [
@@ -215,6 +228,25 @@ const ContextMenuBody = memo(function ContextMenuBody({
       icon: <ImageIcon className="w-4 h-4" />,
       action: async () => {
         await onNewImageContainerChild({ x, y })
+        onClose()
+      },
+    },
+    {
+      label: '新建画板容器',
+      icon: <PenTool className="w-4 h-4" />,
+      action: async () => {
+        await onNewSketchContainerChild({ x, y })
+        onClose()
+      },
+    },
+    {
+      // 建出来是空白占位：卡片源码只能由模型整篇写入，用户不能手改。
+      // 菜单文案刻意不写「新建并编辑」，免得用户以为下一步能自己填。
+      label: '新建 HTML 卡片容器',
+      icon: <Code2 className="w-4 h-4" />,
+      disabled: canvasReadOnly,
+      action: async () => {
+        await onNewHtmlCardContainerChild({ x, y })
         onClose()
       },
     },
@@ -362,6 +394,28 @@ const ContextMenuBody = memo(function ContextMenuBody({
         onClose()
       },
     },
+    ...(targetContainer ? [{
+      // 容器节点的 header 可以隐藏：隐藏后 hover / 选中时临时浮出，body 尺寸不变。
+      // 普通节点只有 header，不提供这个开关。
+      label: targetTitleVisible ? '隐藏标题栏' : '显示标题栏',
+      icon: <PanelTop className="w-4 h-4" />,
+      disabled: canvasReadOnly,
+      action: async () => {
+        // 先关菜单再 await：落盘期间菜单挂着会吞掉下一次右键。
+        onClose()
+        if (targetId) await onSetNodeTitleVisible(targetId, !targetTitleVisible)
+      },
+    }] : []),
+    ...(isHtmlCardNode ? [{
+      // 只读面板：看源码 / 看摘要 / 看历史快照 / 点回滚。卡片源码只能由模型整篇写入，
+      // 因此文案刻意写「查看」而不是「编辑源码」，免得用户以为这里能改。
+      label: '查看卡片源码…',
+      icon: <Code2 className="w-4 h-4" />,
+      action: () => {
+        if (targetId) onViewHtmlCardSource(targetId)
+        onClose()
+      },
+    }] : []),
     ...(targetHasEdges ? [subtreeItem] : []),
     // 多选后右键落在选区内某个节点上：同样给镜像入口，不必非得点在包围盒空白处。
     ...(canMirror && targetInSelection ? [separatorItem, mirrorItem] : []),

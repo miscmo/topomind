@@ -1,7 +1,7 @@
 /**
  * 工具只读目录（S1-2）——编译期静态数据，运行时永不修改。
  *
- * 唯一数据源：docs/design/native-ai-agent-design.md §6.1（16 行 / 20 个 id）。
+ * 唯一数据源：docs/design/native-ai-agent-design.md §6.1（18 行 / 22 个 id）。
  * §6.1 里「node.create / node.rename / node.link」与三个破坏性工具是合并行，
  * 这里按 §15.3 交付口径**一行一 id**，scripts/verify-ai-agent-contracts.mts
  * 会双向比对，任一漂移即门禁失败。
@@ -9,8 +9,8 @@
  * 注意（§15.3）：
  *  - `params` 只是最小草案（参数名 / 类型 / 必填 / 说明），不是完整 JSON Schema；
  *    P2 由 toolRegistry 从实现侧导出完整 schema，本目录**永远不进发给模型的 tools 请求体**；
- *  - `status` 是编译期字段：P2 的 6 个读 + 9 个写，加 S3 的调度元工具
- *    agent.delegate 与 P3 / D 的 kb.ask，共 17 个已接入（wired）；
+ *  - `status` 是编译期字段：P2 的 6 个读 + 10 个写，加 S3 的调度元工具
+ *    agent.delegate 与 P3 / D 的 kb.ask，共 19 个已接入（wired）；
  *    三个破坏性工具为 never，not-wired 当前为 0 条；
  *    UI 的「已接入」状态由本目录 status 只读派生，契约门禁
  *    （verify-ai-agent-contracts.mts）双向比对 toolRegistry 的 WIRED_TOOL_IDS，
@@ -141,6 +141,33 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     output: 'cardspec.create / cardspec.update Patch',
     source: 'builtin', status: 'wired',
   },
+  {
+    id: 'sketch.generate', kind: 'write', permission: 'suggest',
+    params: [
+      P('roomPath', 'string', '房间路径', false),
+      P('title', 'string', '画板标题', false),
+      P('content', 'object', '整篇画板 JSON'),
+      P('nodeId', 'string', '节点 id', false),
+      P('documentId', 'string', '文档 id', false),
+    ],
+    output: 'sketch.create / sketch.update Patch',
+    source: 'builtin', status: 'wired',
+    note: '整篇写入不做增量；元素 id 省略时由写链路补确定性 id',
+  },
+  {
+    id: 'card.html', kind: 'write', permission: 'suggest',
+    params: [
+      P('roomPath', 'string', '房间路径（新建时必填）', false),
+      P('title', 'string', '卡片标题（新建时必填）', false),
+      P('html', 'string', '整篇 HTML + CSS + JS 源码'),
+      P('summary', 'string', '纯文本摘要（≤ 500 字）'),
+      P('nodeId', 'string', '绑定已有节点', false),
+      P('documentId', 'string', '更新已有卡片文档；给了它就走 update', false),
+    ],
+    output: 'htmlcard.create / htmlcard.update Patch',
+    source: 'builtin', status: 'wired',
+    note: '卡片 = 沙箱 iframe 里的函数；源码整篇覆盖，自由度由沙箱换取',
+  },
 
   // ---- S3 调度元工具（仅总调度 Agent 可分配；由真实 tool_call 触发）----
   {
@@ -157,6 +184,15 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     params: [P('question', 'string', '问题'), P('scope', 'string', '检索范围：all / kb / room', false), P('topK', 'number', '片段条数', false)],
     output: '带 [ref:i] 引用的本地检索片段', source: 'builtin', status: 'wired',
     note: 'P3 / D 简版 RAG；未命中明确说明「未检索到」，不编造',
+  },
+
+  // ---- 任务计划：不写业务数据、不进写闸门，只维护渲染层内存里的待办清单 ----
+  {
+    id: 'plan.update', kind: 'read', permission: 'read-only',
+    params: [P('steps', 'object', '完整步骤清单（整份覆盖）：[{ id?, title, status }]')],
+    output: '计划已更新确认 + 面板进度条',
+    source: 'builtin', status: 'wired',
+    note: '调度元工具：整份覆盖、最多 12 步、同一时刻最多一步 in_progress',
   },
 
   // ---- 永不开放（3）：即使有预览也不注册 ----
@@ -177,11 +213,15 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
 /**
  * S3 子调用可用工具：只取已接入的只读工具，并显式剔除调度元工具本身，
  * 从根上杜绝递归委托与「子调用自动 commit」。编译期静态，门禁可真跑比对。
+ *
+ * `plan.update` 同样是调度元工具：子调用跑在独立子会话里，它的计划不该出现在
+ * 主会话的进度条上，所以一并剔除。
  */
 export const SUB_AGENT_TOOL_IDS: readonly string[] = TOOL_CATALOG
   .filter((entry) => entry.status === 'wired'
     && entry.permission === 'read-only'
-    && entry.id !== 'agent.delegate')
+    && entry.id !== 'agent.delegate'
+    && entry.id !== 'plan.update')
   .map((entry) => entry.id)
 
 export const TOOL_CATALOG_IDS: readonly string[] = TOOL_CATALOG.map((entry) => entry.id)

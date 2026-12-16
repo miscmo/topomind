@@ -42,14 +42,24 @@ const ALLOWED_CHANNELS = new Set([
   'ai:config:get', 'ai:config:save',
   // AI（S1）：智能体定义读 / 写，独立 agents.json，不含任何连接配置
   'ai:agents:get', 'ai:agents:set',
+  // AI（P1-5）：跨会话记忆读 / 写，独立 memory.json；只存用户手动维护的一句话事实
+  'ai:memory:get', 'ai:memory:set',
+  // AI（P2-1）：回答反馈读 / 写，独立 feedback.json；只存问题与评分，不存回答正文
+  'ai:feedback:get', 'ai:feedback:set',
   // AI（P3 / D）：本地简版 RAG 检索；只走主进程本地磁盘，不发起外部网络请求
   'ai:index:query',
   // 阶段 2B：pi 是唯一引擎。会话正文只走结构化小载荷，不进日志。
   'pi:agent:probe', 'pi:agent:status', 'pi:agent:test',
-  'pi:agent:start', 'pi:agent:abort', 'pi:delegate:run',
+  'pi:agent:start', 'pi:agent:abort', 'pi:agent:steer', 'pi:agent:queue:clear', 'pi:delegate:run',
+  // 上下文占用检视（只读）与手动压缩（pi 官方 compact）
+  'pi:context:inspect', 'pi:context:compact',
+  // 模型真实上下文窗口探测（只读，不写配置）
+  'pi:model:probe-window',
   'pi:tool:response', 'pi:patch:decision',
   // 历史会话唯一真源：pi JSONL（旧 sessions.json 只读归档，不再写入）
   'pi:sessions:list', 'pi:sessions:get', 'pi:sessions:upsert', 'pi:sessions:delete',
+  // 历史回溯：列出当前分支的提问点 / 回到某个提问点重新提问（pi 官方 navigateTree）
+  'pi:session:fork:points', 'pi:session:fork',
   // 会话树可视化（只读）：主进程 SessionManager 的树快照 + 单条 entry 原文
   'pi:session:tree:get', 'pi:session:entry:get',
 ]);
@@ -69,6 +79,8 @@ const ALLOWED_RECEIVE_CHANNELS = new Set([
   'app:window-state-change',
   'log:entry',
   'log:level',
+  // 存储配置 / 凭证变更广播：渲染层据此作废图片 URL 缓存与封面重试态（方案 B）
+  'storage:config-changed',
   // 阶段 2B：pi 引擎的流式事件 / 工具反向请求 / 写闸门变更建议
   'pi:agent:event', 'pi:tool:request', 'pi:patch:request',
 ]);

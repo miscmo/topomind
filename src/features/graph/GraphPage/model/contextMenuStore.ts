@@ -64,6 +64,19 @@ export interface ContextMenuActions {
   onNewContainerChild: (position?: { x: number; y: number }) => void
   onNewCardSpecContainerChild: (position?: { x: number; y: number }) => void
   onNewImageContainerChild: (position?: { x: number; y: number }) => void
+  /** 新建画板容器（sketch）：载荷是 topomind.sketch-document JSON，节点内只读 canvas 预览 */
+  onNewSketchContainerChild: (position?: { x: number; y: number }) => void
+  /**
+   * 新建 HTML 卡片容器（htmlcard）：建出来是空白占位，源码只能由模型整篇写入，
+   * 用户不能手改 —— 因此这里只有「建」，没有任何编辑入口。
+   */
+  onNewHtmlCardContainerChild: (position?: { x: number; y: number }) => void
+  /**
+   * 打开 HTML 卡片的**只读**源码面板（看源码 / 看摘要 / 看历史快照 / 点回滚）。
+   *
+   * 只有「看」和「回滚」，没有任何编辑入口：卡片源码只能由模型整篇写入。
+   */
+  onViewHtmlCardSource: (nodeId: string) => void
   /** 粘贴表格纯文本导入：记下右键屏幕坐标，弹窗确认后整块表格落在该点 */
   onPasteImport: (position: { x: number; y: number }) => void
   onEnterNode: (nodeId: string) => void
@@ -83,6 +96,11 @@ export interface ContextMenuActions {
   /** 移除节点正文：只清主文档指针，文档保留，节点回退为只显示标题的普通节点 */
   onRemoveNodeBody: (nodeId: string) => void | Promise<void>
   onLinkDocument: (nodeId: string) => void
+  /**
+   * 节点标题栏（header）显隐：容器节点的 header 可以隐藏，隐藏后 hover / 选中时
+   * 临时浮出。落盘字段与普通节点共用 `data.nodeStyle.showNodeTitle`。
+   */
+  onSetNodeTitleVisible: (nodeId: string, visible: boolean) => void | Promise<void>
   /** 多选水平镜像：唯一入口是右键菜单（顶部浮动菜单已整体下线） */
   onFlipSelection: () => Promise<void>
   /** 编组：默认用打开菜单时冻结的选中集合；单选节点菜单会显式传入该节点 id */
@@ -96,6 +114,9 @@ export const NOOP_CONTEXT_MENU_ACTIONS: ContextMenuActions = {
   onNewContainerChild: () => {},
   onNewCardSpecContainerChild: () => {},
   onNewImageContainerChild: () => {},
+  onNewSketchContainerChild: () => {},
+  onNewHtmlCardContainerChild: () => {},
+  onViewHtmlCardSource: () => {},
   onPasteImport: () => {},
   onEnterNode: () => {},
   onSelectSubtree: () => {},
@@ -111,6 +132,7 @@ export const NOOP_CONTEXT_MENU_ACTIONS: ContextMenuActions = {
   onEditNodeBody: () => {},
   onRemoveNodeBody: () => {},
   onLinkDocument: () => {},
+  onSetNodeTitleVisible: () => {},
   onFlipSelection: async () => {},
   onGroupSelection: async () => {},
   onClose: () => {},

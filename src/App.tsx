@@ -9,6 +9,9 @@ const SetupPage = lazy(() => import('./features/setup/SetupPage'))
 const PromptModal = lazy(() => import('./shared/ui/PromptModal/PromptModal').then(m => ({ default: m.PromptModal })))
 const ConfirmModal = lazy(() => import('./shared/ui/ConfirmModal/ConfirmModal').then(m => ({ default: m.ConfirmModal })))
 const ShortcutsDialog = lazy(() => import('./features/settings/ShortcutsDialog').then(m => ({ default: m.ShortcutsDialog })))
+// HTML 卡片源码面板：只读（看源码 / 看摘要 / 回滚），没有 target 时恒返回 null，
+// 因此常驻挂载在根层即可；状态源是全局单例，不随知识库标签页隔离。
+const HtmlCardSourcePanel = lazy(() => import('./features/documents/HtmlCardDocument/HtmlCardSourcePanel').then(m => ({ default: m.HtmlCardSourcePanel })))
 const CustomTitleBar = lazy(() => import('./features/layout/CustomTitleBar/CustomTitleBar'))
 import { useTabStore } from './stores/tabs/tabStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
@@ -119,6 +122,7 @@ export default memo(function App() {
             <PromptModal />
             <ShortcutsDialog />
             <LinkDocumentDialog />
+            <HtmlCardSourcePanel />
             {!isSetup && graphWarmupReady && <StartupGraphWarmup />}
           </Suspense>
           <Toaster />
@@ -204,9 +208,14 @@ export default memo(function App() {
                         visibility: activeTabId === tab.id ? 'visible' : 'hidden',
                         opacity: activeTabId === tab.id ? 1 : 0,
                         pointerEvents: activeTabId === tab.id ? 'auto' : 'none',
-                        // Keep the tab's React/store state alive, but let Chromium skip
-                        // painting and layout work for inactive graph pages.
-                        contentVisibility: activeTabId === tab.id ? 'visible' : 'hidden',
+                        // 【2026-12-16】这里刻意**不能**用 `content-visibility: hidden`。
+                        // 它会连带跳过子树的 layout：xyflow 的 ResizeObserver 读到 0×0，
+                        // `onlyRenderVisibleElements` 于是把整张画布的节点全部裁掉 →
+                        // 节点组件（含 HTML 卡片的跨源 iframe）被 React 真实卸载。
+                        // GUI 实测：切走 2ms 内 iframe 全部从 DOM 消失，切回要 125ms 才全部
+                        // 重建，且是全新元素 —— 卡片内部状态全丢、srcdoc 重新解析、重新读盘。
+                        // `visibility: hidden` 已足够让 Chromium 跳过绘制，同时保留 layout，
+                        // 节点与 iframe 原地存活，切回零重建。
                         zIndex: activeTabId === tab.id ? 5 : -1,
                       }}
                     >

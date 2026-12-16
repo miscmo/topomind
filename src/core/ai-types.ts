@@ -23,6 +23,12 @@ export interface AiModelProfile {
   maxTokens: number
   timeoutMs: number
   contextBudget: number
+  /**
+   * 模型真实上下文窗口（token）。null = 「自动」，由主进程按
+   * 网关探测 → 内置表 → 兜底 的顺序解析，并把来源随用量快照回传。
+   * 与 contextBudget 语义不同：后者是历史裁剪预算，不是模型硬上限。
+   */
+  contextWindow: number | null
   hasKey: boolean
 }
 
@@ -38,6 +44,7 @@ export interface AiPublicConfig {
   maxTokens: number
   timeoutMs: number
   contextBudget: number
+  contextWindow: number | null
   hasKey: boolean
   models: AiModelProfile[]
   defaultModelId: string
@@ -76,6 +83,16 @@ export interface AiChatMessage {
   /** S2：本轮使用的 Agent 与深度思考三态，便于事后复盘模型行为。 */
   agentId?: string
   reasoningMode?: 'off' | 'on' | 'auto'
+  /** P1-2：本轮随消息发出的图片附件（data URL）。只在内存，不落盘、不进日志。 */
+  images?: AiChatImage[]
+}
+
+/** 一张随消息外发的图片附件。 */
+export interface AiChatImage {
+  name: string
+  mimeType: string
+  /** 形如 data:image/png;base64,... */
+  dataUrl: string
 }
 
 /**

@@ -38,6 +38,9 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   maxTokens: 2048,
   timeoutMs: 60000,
   contextBudget: 8000,
+  // 模型真实上下文窗口（token）；null = 「自动」，由网关探测 / 内置表 / 兜底值决定。
+  // 与 contextBudget 语义完全不同：后者是「我们愿意回放多少历史」的裁剪预算。
+  contextWindow: null,
 });
 
 export const DEFAULT_MODEL_ID = 'model.default';
@@ -97,6 +100,21 @@ function shortString(value, max, fallback) {
   return trimmed ? trimmed.slice(0, max) : fallback;
 }
 
+/**
+ * 可选的上下文窗口字段：留空（null / '' / 0 / 非数字）一律归一成 null = 「自动」，
+ * 此时由 pi-agent-host 走 网关探测 → 内置表 → 兜底 的解析链。
+ * 有值时夹到 [1024, 10_000_000]，与 pi-context-window.js 的合理区间一致。
+ *
+ * 刻意不做「从 base 继承」：顶层字段本身就是默认模型的镜像，继承只会让
+ * 「用户清空了这个模型的手填值」变成「悄悄继承到别人的值」。
+ */
+function normalizeOptionalWindow(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(clampNumber(num, 1024, 10_000_000, 0)) || null;
+}
+
 /** 单个模型 / 顶层共用的连接参数白名单；base 让新模型继承全局服务地址与参数。 */
 function normalizeConnection(raw, base = DEFAULT_AI_CONFIG) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -108,6 +126,7 @@ function normalizeConnection(raw, base = DEFAULT_AI_CONFIG) {
     maxTokens: Math.round(clampNumber(input.maxTokens, 1, 32768, base.maxTokens)),
     timeoutMs: Math.round(clampNumber(input.timeoutMs, 5000, 300000, base.timeoutMs)),
     contextBudget: Math.round(clampNumber(input.contextBudget, 1000, 128000, base.contextBudget)),
+    contextWindow: normalizeOptionalWindow(input.contextWindow),
   };
 }
 

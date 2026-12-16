@@ -77,13 +77,13 @@ const catalog = catalogModule.TOOL_CATALOG as Array<{
 }>
 const catalogIds = catalog.map((entry) => entry.id)
 
-check('§6.1 表格解析出 20 个工具 id', () => {
-  assert.equal(docIds.length, 20, `实际解析到 ${docIds.length} 个：${docIds.join(', ')}`)
+check('§6.1 表格解析出 23 个工具 id', () => {
+  assert.equal(docIds.length, 23, `实际解析到 ${docIds.length} 个：${docIds.join(', ')}`)
 })
 check('目录与 §6.1 双向一致（无遗漏 / 无多余 / 无重复）', () => {
   assert.deepEqual([...catalogIds].sort(), [...docIds].sort())
   assert.equal(new Set(catalogIds).size, catalogIds.length)
-  assert.equal(catalogIds.length, 20)
+  assert.equal(catalogIds.length, 23)
 })
 check('每条目录项字段完整且为纯静态数据', () => {
   for (const entry of catalog) {
@@ -96,8 +96,8 @@ check('每条目录项字段完整且为纯静态数据', () => {
     assert.ok(['not-wired', 'wired', 'never'].includes(entry.status), `${entry.id} status 非法`)
   }
 })
-check('P3 目录状态：17 条 wired + 0 条 not-wired + 3 条 never', () => {
-  assert.equal(catalog.filter((e) => e.status === 'wired').length, 17)
+check('目录状态：20 条 wired + 0 条 not-wired + 3 条 never', () => {
+  assert.equal(catalog.filter((e) => e.status === 'wired').length, 20)
   assert.deepEqual(catalog.filter((e) => e.status === 'not-wired').map((e) => e.id), [])
   const neverIds = catalog.filter((e) => e.status === 'never').map((e) => e.id).sort()
   assert.deepEqual(neverIds, ['document.clear', 'node.delete', 'node.move_room'])
@@ -386,6 +386,59 @@ check('pi Model 覆盖项：openai.reasoning_effort 剔除冲突采样参数并�
 })
 
 // ---------------------------------------------------------------------------
+// 6b) 输出预算：深度思考必须放大预算，窗口自适应夹取只做诊断（length 截断修复）
+// ---------------------------------------------------------------------------
+const resolveOutputBudget = builderModule.resolveOutputBudget as (input?: {
+  requested?: number
+  contextWindow?: number
+  estimatedInput?: number
+}) => { budget: number; capped: boolean; starved: boolean; headroom: number | null }
+
+check('开深度思考时输出预算翻倍（reasoning 与正文共享 max_tokens）', () => {
+  // 实测根因：2048 的预算被思考过程吃光后正文 0 token，只留 stopReason:'length'。
+  const volc = buildRequestBody(
+    { ...BASE_CONFIG, baseURL: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-1-6' },
+    { reasoning: { mode: 'on', protocol: 'auto' } },
+  ) as { fields: Record<string, unknown>; meta: Record<string, unknown> }
+  assert.equal(volc.meta.reasoningSent, true)
+  assert.equal(volc.meta.baseMaxTokens, 2048, '原始预算必须如实记录，供诊断对比')
+  assert.equal(volc.fields.max_tokens, 4096, '发推理字段时预算必须翻倍')
+  assert.equal(volc.meta.reasoningBudgetBoost, true)
+  // 不发推理字段时预算必须原样，不能因为「模式是 on 但协议没识别」而误放大。
+  const unknown = buildRequestBody(
+    { ...BASE_CONFIG, baseURL: 'https://example.invalid/v1', model: 'unknown-model' },
+    { reasoning: { mode: 'on', protocol: 'auto' } },
+  ) as { fields: Record<string, unknown>; meta: Record<string, unknown> }
+  assert.equal(unknown.meta.reasoningSent, false)
+  assert.equal(unknown.fields.max_tokens, 2048, '未识别协议时不得放大预算')
+  // 放大后仍受硬上限约束。
+  const huge = buildRequestBody(
+    { ...BASE_CONFIG, baseURL: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-1-6', maxTokens: 30000 },
+    { reasoning: { mode: 'on', protocol: 'auto' } },
+  ) as { fields: Record<string, unknown> }
+  assert.equal(huge.fields.max_tokens, 32768, '放大不得突破输出硬上限')
+})
+
+check('输出预算按真实窗口自适应夹取，并判定是否已被输入饿死', () => {
+  // 窗口充足：预算原样保留，绝不因为「有窗口」就凭空收紧。
+  const roomy = resolveOutputBudget({ requested: 4096, contextWindow: 32768, estimatedInput: 8000 })
+  assert.equal(roomy.budget, 4096)
+  assert.equal(roomy.capped, false)
+  assert.equal(roomy.starved, false)
+  assert.equal(roomy.headroom, 32768 - 8000 - 4096)
+  // 输入把窗口挤满：与 pi-ai 同口径夹到 1，并标记 starved —— 这才是「调大输出没用」的情形。
+  const starved = resolveOutputBudget({ requested: 4096, contextWindow: 8000, estimatedInput: 6000 })
+  assert.equal(starved.budget, 1, '必须能复现 pi-ai 的 1 token 夹取')
+  assert.equal(starved.capped, true)
+  assert.equal(starved.starved, true)
+  // 窗口未知：一律原样返回，不做任何猜测。
+  const unknown = resolveOutputBudget({ requested: 2048 })
+  assert.equal(unknown.budget, 2048)
+  assert.equal(unknown.headroom, null)
+  assert.equal(unknown.starved, false)
+})
+
+// ---------------------------------------------------------------------------
 // 7) AgentPatch v1 normalize 校验闸真跑（§5）
 // ---------------------------------------------------------------------------
 const normalizeModule = await loadBundle('../src/features/ai-agent/patch/normalizeAgentPatch.ts')
@@ -517,6 +570,84 @@ check('CardSpec 拒绝 html 组件，合法载荷二次归一化', () => {
     { op: 'cardspec.update', documentId: 'doc-1', spec: legalSpec },
   ])) as { ops: Array<{ spec: { components: unknown[] } }> }
   assert.equal(ok.ops[0].spec.components.length, 1)
+})
+const legalSketch = {
+  blocks: [{
+    type: 'sketch',
+    props: {
+      width: 960, height: 600,
+      elements: [
+        { type: 'rect', x: 10, y: 10, w: 120, h: 60 },
+        { type: 'arrow', x: 140, y: 40, w: 80, h: 0, points: [[0, 0], [80, 0]] },
+        { type: 'text', x: 20, y: 90, w: 120, h: 30, text: '开始' },
+      ],
+    },
+  }],
+}
+const sketchOp = (content: unknown, extra: Record<string, unknown> = {}) => ({
+  op: 'sketch.create', roomPath: 'kb/room-a', title: '新画板', content, ...extra,
+})
+// 写链路下游（buildDocumentWrite / commit）拿到的永远是 normalize 之后的 content，
+// 断言里也必须用这一份，否则会测出「真实链路根本不会出现」的载荷形态。
+const legalSketchContent = (normalizeAgentPatch(makePatch([sketchOp(legalSketch)])) as {
+  ops: Array<{ content: never }>
+}).ops[0].content
+
+const sketchTypesModule = await loadBundle('../src/features/documents/SketchDocument/sketchDocumentTypes.ts')
+const sketchSceneVersion = sketchTypesModule.sketchSceneVersion as (content: unknown) => number
+
+check('Sketch 写入闸：缺 id 自动补确定性 id，重复 normalize 结果一致（不抖动版本号）', () => {
+  // 关键：normalize 自己绝不补随机 id（随机 id ⇒ 每次读盘版本号都变 ⇒ 每次重绘），
+  // 补 id 是 AI 写入层的责任，且必须是确定性的。
+  const first = normalizeAgentPatch(makePatch([sketchOp(legalSketch)])) as {
+    ops: Array<{ content: { blocks: Array<{ id: string; props: { elements: Array<{ id: string; rev: number }> } }> } }>
+  }
+  const second = normalizeAgentPatch(makePatch([sketchOp(legalSketch)]))
+  // 刻意**不**比整份对象：normalize 会把 metadata.createdAt / updatedAt 写成 Date.now()，
+  // 两次调用跨毫秒就不逐字相同。真正必须稳定的是场景版本号与元素 (id, rev) ——
+  // 版本号抖动 = 每次读盘都重绘，这才是要防的东西。
+  const versionOf = (patch: typeof first) => sketchSceneVersion(patch.ops[0].content as never)
+  assert.equal(versionOf(first), versionOf(second), '两次 normalize 的场景版本号必须一致')
+  assert.deepEqual(
+    first.ops[0].content.blocks[0].props.elements.map((e) => [e.id, e.rev]),
+    second.ops[0].content.blocks[0].props.elements.map((e) => [e.id, e.rev]),
+    '元素 (id, rev) 必须逐字稳定',
+  )
+  const block0 = first.ops[0].content.blocks[0]
+  assert.equal(block0.id, 'ai-blk-0')
+  assert.deepEqual(block0.props.elements.map((e) => e.id), ['ai-el-0', 'ai-el-1', 'ai-el-2'])
+  assert.ok(block0.props.elements.every((e) => Number.isInteger(e.rev)), 'rev 必须是内容哈希整数')
+})
+check('Sketch 写入闸：元素被丢弃 / 空画板 / 版本不符一律 sketch_invalid，绝不静默少画', () => {
+  // sketch 的 normalize 是「丢弃而非抛错」语义；AI 写入层必须把它升级成硬失败，
+  // 否则「模型画 5 个、只落盘 3 个」在预览里完全看不出来。
+  const withElements = (elements: unknown[]) => ({ blocks: [{ type: 'sketch', props: { elements } }] })
+  const rect = { type: 'rect', x: 0, y: 0, w: 10, h: 10 }
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([sketchOp(
+    withElements([rect, { ...rect, id: 'dup', type: 'polygon' }]),
+  )]))), 'sketch_invalid', '未知类型必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([sketchOp(
+    withElements([{ ...rect, id: 'a' }, { ...rect, id: 'a' }]),
+  )]))), 'sketch_invalid', 'id 重复必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([sketchOp(
+    withElements([{ id: 'l1', type: 'line', x: 0, y: 0, points: [[0, 0]] }]),
+  )]))), 'sketch_invalid', '点数不足 2 个必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([sketchOp(
+    withElements([]),
+  )]))), 'sketch_invalid', '空画板等同清空，破坏性操作不开放')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([sketchOp(
+    { ...legalSketch, version: 2 },
+  )]))), 'sketch_invalid', '版本不符必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([sketchOp('not-an-object')]))), 'sketch_invalid')
+})
+check('Sketch 写入闸：sketch.update 只认 documentId 与 content，不接受 roomPath', () => {
+  const ok = normalizeAgentPatch(makePatch([
+    { op: 'sketch.update', documentId: 'doc-1', content: legalSketch, roomPath: 'kb/evil' },
+  ])) as { ops: Array<Record<string, unknown>> }
+  assert.equal('roomPath' in ok.ops[0], false)
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'sketch.update', content: legalSketch },
+  ]))), 'schema_invalid')
 })
 check('baseRevision 结构非法被拒绝', () => {
   assert.equal(errorCode(() => normalizeAgentPatch(makePatch([], { roomRev: -1 }))), 'base_revision_invalid')
@@ -876,7 +1007,7 @@ const schemasModule = await loadBundle('../src/features/ai-agent/tools/toolSchem
 const toolSchemaIds = schemasModule.TOOL_SCHEMA_IDS as string[]
 const handlersModule = await loadBundle('../src/features/ai-agent/tools/toolHandlers.ts')
 const mapWriteToolToOp = handlersModule.mapWriteToolToOp as (
-  id: string, args: Record<string, unknown>,
+  id: string, args: Record<string, unknown>, runtime?: unknown,
 ) => Record<string, unknown>
 const registryModule = await loadBundle('../src/features/ai-agent/tools/toolRegistry.ts')
 const wiredToolIds = registryModule.WIRED_TOOL_IDS as string[]
@@ -895,7 +1026,7 @@ check('P2 注册表与目录 wired 集合双向一致', () => {
   const catalogWired = catalog.filter((entry) => entry.status === 'wired').map((entry) => entry.id).sort()
   assert.deepEqual([...wiredToolIds].sort(), catalogWired)
   assert.deepEqual([...toolSchemaIds].sort(), catalogWired)
-  assert.equal(wiredToolIds.length, 17)
+  assert.equal(wiredToolIds.length, 20)
 })
 check('阶段 2B：cardspec.generate 的 spec schema 与 CardSpecContent 对齐，pi 严格校验不误杀', () => {
   // pi-agent-core 的 validateToolArguments() 会按 TOOL_SCHEMAS 严格校验 arguments；
@@ -911,6 +1042,52 @@ check('阶段 2B：cardspec.generate 的 spec schema 与 CardSpecContent 对齐�
   assert.ok(spec.properties.schema, 'schema 字段必须声明')
   assert.ok(spec.properties.metadata, 'metadata 字段必须声明')
 })
+check('sketch.generate 四处同源（目录 / schema / 注册表 / handler），且 schema 严格不误杀', () => {
+  assert.ok(catalogIds.includes('sketch.generate'))
+  const entry = catalog.find((item) => item.id === 'sketch.generate')
+  assert.equal(entry?.status, 'wired')
+  assert.equal(entry?.kind, 'write')
+  assert.equal(entry?.permission, 'suggest')
+  assert.ok(toolSchemaIds.includes('sketch.generate'))
+  assert.ok(wiredToolIds.includes('sketch.generate'))
+  assert.equal((handlersModule.isWriteToolId as (id: string) => boolean)('sketch.generate'), true)
+  assert.equal(functionNameToToolId('sketch_generate'), 'sketch.generate')
+  // pi 的 validateToolArguments() 按 TOOL_SCHEMAS 严格校验；OBJ 是 additionalProperties:false，
+  // 漏声明任一字段都会让写工具直接失败、写闸门永不触发、主 loop 空转到轮次上限。
+  const exported = exportToolSchemas(['sketch.generate'])[0]
+  assert.equal(exported.function.name, 'sketch_generate')
+  const parameters = exported.function.parameters as {
+    required?: string[]
+    properties: {
+      content: {
+        required?: string[]
+        additionalProperties: boolean
+        properties: {
+          blocks: {
+            maxItems: number
+            items: {
+              required?: string[]
+              properties: { props: { required?: string[]; properties: { elements: { maxItems: number; items: { additionalProperties: boolean; required?: string[] } } } } }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(parameters.required, ['content'])
+  const content = parameters.properties.content
+  assert.deepEqual(content.required, ['blocks'])
+  assert.equal(content.properties.blocks.maxItems, 1)
+  const blockItem = content.properties.blocks.items
+  assert.deepEqual(blockItem.required, ['type', 'props'])
+  assert.deepEqual(blockItem.properties.props.required, ['elements'])
+  const element = blockItem.properties.props.properties.elements.items
+  assert.equal(element.additionalProperties, false)
+  assert.deepEqual(element.required, ['type', 'x', 'y'])
+  // schema 层刻意比 normalize 的 2000 更严：AI 写整篇 JSON，元素数就是 token 成本，
+  // 放到 2000 只会让模型截断出半张画板，而半张画板会被判「元素被丢弃」直接拒绝。
+  assert.equal(blockItem.properties.props.properties.elements.maxItems, 500)
+})
 check('三个破坏性工具没有被注册；P3 的 kb.ask 已接入', () => {
   for (const id of ['node.delete', 'node.move_room', 'document.clear']) {
     assert.ok(!wiredToolIds.includes(id), `${id} 不应出现在注册表`)
@@ -921,7 +1098,7 @@ check('三个破坏性工具没有被注册；P3 的 kb.ask 已接入', () => {
 })
 check('工具 name 无点号且可反查，schema 结构完整', () => {
   const schemas = exportToolSchemas(wiredToolIds)
-  assert.equal(schemas.length, 17)
+  assert.equal(schemas.length, 20)
   for (const schema of schemas) {
     assert.equal(schema.type, 'function')
     assert.match(schema.function.name, /^[A-Za-z][A-Za-z0-9_-]*$/)
@@ -940,7 +1117,7 @@ check('注册表源码无写执行点 / 网络 / 动态求值（auto 档无代�
   assert.ok(!/\beval\s*\(/.test(registrySource))
   assert.ok(!registrySource.includes('new Function'))
 })
-check('默认 orchestrator 开放 17 个已接入工具（含 kb.ask / agent.delegate）且不再声明「不能修改」', () => {
+check('默认 orchestrator 开放 20 个已接入工具（含 kb.ask / agent.delegate / card.html / plan.update）且不再声明「不能修改」', () => {
   const block = agentStoreSource.match(/const DEFAULT_TOOL_IDS = \[([\s\S]*?)\]/)
   assert.ok(block, '缺少 DEFAULT_TOOL_IDS')
   const ids = [...(block?.[1] ?? '').matchAll(/'([^']+)'/g)].map((match) => match[1]).sort()
@@ -950,7 +1127,8 @@ check('默认 orchestrator 开放 17 个已接入工具（含 kb.ask / agent.del
 
 check('pi 工具白名单：noTools:all + tools 显式白名单 + renderer 二次校验', () => {
   assert.ok(piHostSource.includes("noTools: 'all'"), 'pi 内置工具必须全关')
-  assert.ok(piHostSource.includes('tools: names') && piHostSource.includes('customTools: tools'))
+  assert.ok(/tools: (deferHeavyTools \? \[\.\.\.names, 'tool_search'\] : names)/.test(piHostSource), '工具白名单必须按开关决定是否带 tool_search')
+  assert.ok(piHostSource.includes('customTools: tools'))
   assert.ok(piHostSource.includes('allowed.has(name)'), '主进程按 renderer 下发的白名单过滤')
   assert.ok(piToolEndpointSource.includes('setPiToolAllowlist'))
   assert.ok(piToolEndpointSource.includes('allowedIds'))
@@ -960,7 +1138,7 @@ check('SSE / tool_calls 分片解析交给 pi-ai，产品侧不再有第二套�
   assert.ok(!piHostSource.includes('flushFrame'))
   assert.ok(!preloadSource.includes("'ai:chat:chunk'"))
   assert.ok(piHostSource.includes("api: 'openai-completions'"))
-  assert.ok(piHostSource.includes('created.session.subscribe((event) => forwardEvent(run, event))'))
+  assert.ok(piHostSource.includes('session.subscribe((event) => forwardEvent(run, event))'))
 })
 check('parseToolArguments 拒绝数组 / 非 JSON / 超长', () => {
   assert.throws(() => parseToolArguments('[1,2]'))
@@ -1027,7 +1205,7 @@ await checkAsync('未授权工具 / 非法参数被拒绝，不执行任何 hand
   assert.equal(invalid.outcome.kind, 'error')
   assert.equal(invalid.outcome.code, 'tool_args_invalid')
 })
-check('写工具映射：9 类 op 全部结构化产出，不解析自由文本', () => {
+check('写工具映射：10 类 op 全部结构化产出，不解析自由文本', () => {
   const cases: Array<[string, Record<string, unknown>, string]> = [
     ['document.draft', { documentId: 'd1', blocks: [{ type: 'paragraph', text: '正文' }] }, 'document.insert_blocks'],
     ['document.polish', { documentId: 'd1', blockIds: ['b1'], blocks: [{ type: 'paragraph', text: '改' }] }, 'document.replace_blocks'],
@@ -1038,6 +1216,8 @@ check('写工具映射：9 类 op 全部结构化产出，不解析自由文本'
     ['node.link', { roomPath: 'KB/A', source: 'n1', target: 'n2', relation: 'related' }, 'edge.create'],
     ['canvas.layout', { roomPath: 'KB/A', algorithm: 'grid' }, 'canvas.layout'],
     ['cardspec.generate', { documentId: 'd1', spec: { components: [] } }, 'cardspec.update'],
+    ['sketch.generate', { documentId: 'd1', content: legalSketchContent }, 'sketch.update'],
+    ['sketch.generate', { roomPath: 'KB/A', title: '新画板', content: legalSketchContent }, 'sketch.create'],
   ]
   for (const [id, args, expected] of cases) {
     assert.equal(mapWriteToolToOp(id, args).op, expected, `${id} 映射错误`)
@@ -1092,6 +1272,14 @@ const rawCardSpec = {
   schema: 'topomind.card-spec', version: 1, title: '卡片', layout: 'stack',
   components: [{ id: 'c1', type: 'text', props: { text: '旧正文' } }],
   metadata: { createdAt: 1, updatedAt: 1, generatedBy: 'user' },
+}
+const rawSketch = {
+  schema: 'topomind.sketch-document', version: 1, title: '旧画板',
+  blocks: [{
+    id: 'blk-1', type: 'sketch',
+    props: { width: 960, height: 600, background: '#ffffff', gridSize: 0, elements: [] },
+  }],
+  metadata: { createdAt: 1, updatedAt: 1 },
 }
 const makeDocStates = (content: unknown = rawSmartDoc(BASE_BLOCKS), overrides: Record<string, unknown> = {}) => ({
   'doc-1': {
@@ -1198,6 +1386,48 @@ check('cardspec.create 纯变换：生成容器路径与新建指令', () => {
   assert.equal(built.write.kind, 'cardspec-create')
   assert.equal(built.write.baseDigest, '')
   assert.ok(String(built.write.cardPath).startsWith('kb/room-a/agent-n-'))
+})
+check('sketch.update 纯变换：写 kind=sketch，标题以磁盘为准，保留 generatedBy=ai', () => {
+  const states = makeDocStates(rawSketch, { type: 'sketch' })
+  const built = buildDocumentWrite(
+    { op: 'sketch.update', documentId: 'doc-1', content: { ...legalSketchContent, title: '未命名画板' } },
+    '0:sketch.update', states, 'kb/room-a', 0, 'task-001',
+  )
+  const content = built.write.content as Record<string, unknown>
+  assert.equal(built.write.kind, 'sketch')
+  assert.equal(content.schema, 'topomind.sketch-document')
+  // AI 载荷里的标题常是「未命名画板」；覆盖成磁盘标题才不会让节点名与内容对不上。
+  assert.equal(content.title, '文档一')
+  assert.equal((content.metadata as Record<string, unknown>).generatedBy, 'ai')
+  assert.equal(built.write.baseDigest, (states as Record<string, { digest: string }>)['doc-1'].digest)
+  assert.equal(built.affectedCount, 3)
+})
+check('sketch.create 纯变换：kind=sketch-create、空摘要、容器路径，且不重跑 normalize 抹掉 ai 标记', () => {
+  const built = buildDocumentWrite(
+    { op: 'sketch.create', roomPath: 'kb/room-a', title: '新画板', content: legalSketchContent },
+    '0:sketch.create', {}, 'kb/room-a', 0, 'task-001',
+  )
+  assert.equal(built.write.kind, 'sketch-create')
+  assert.equal(built.write.baseDigest, '')
+  assert.ok(String(built.write.cardPath).startsWith('kb/room-a/agent-n-'))
+  // 回归：这里若再跑一次 normalizeSketchDocumentContent，generatedBy 会被抹掉。
+  assert.equal((built.write.content as Record<string, unknown>).metadata !== undefined, true)
+  assert.equal(((built.write.content as Record<string, unknown>).metadata as Record<string, unknown>).generatedBy, 'ai')
+  assert.equal(built.affectedCount, 1)
+})
+check('sketch op 目标类型必须匹配：smart 文档拒绝 sketch.update', () => {
+  const codeOf = (states: unknown) => {
+    try {
+      buildDocumentWrite(
+        { op: 'sketch.update', documentId: 'doc-1', content: legalSketchContent },
+        '0:sketch.update', states, 'kb/room-a', 0, 'task-001',
+      )
+      return 'no-throw'
+    } catch (error) { return String((error as { code?: string }).code ?? 'unknown') }
+  }
+  assert.equal(codeOf(makeDocStates()), 'document_target_invalid')
+  assert.equal(codeOf(makeDocStates(rawSketch, { type: 'sketch', dirty: true })), 'document_dirty')
+  assert.equal(codeOf({}), 'target_not_found')
 })
 check('文档写入硬门槛：脏草稿 / 类型不匹配 / 目标不存在全部阻断', () => {
   const dirty = makeDocStates(rawSmartDoc(BASE_BLOCKS), { dirty: true })
@@ -1352,6 +1582,33 @@ await checkAsync('commit 真跑：cardspec.create 建文档 + 建容器节点并
   })
 })
 
+await checkAsync('commit 真跑：sketch.create 建文档 + 建 containerType=sketch 容器节点', async () => {
+  const h = makeDocHarness()
+  const { patch, plan } = runPlanWithDocs(h, [
+    { op: 'sketch.create', roomPath: 'kb/room-a', title: '新画板', content: legalSketchContent },
+  ], {})
+  assert.equal(plan.items[0].status, 'ready')
+  const result = await commitAgentPatch(patch, plan, [plan.items[0].opId], h.api) as {
+    ok: boolean; undoSteps: number
+  }
+  assert.equal(result.ok, true)
+  assert.equal(result.undoSteps, 1)
+  assert.equal(h.created.length, 1)
+  assert.equal(h.writes.length, 1)
+  assert.equal(h.writes[0].documentId, 'doc-new-9527')
+  const container = h.state.nodes.find((node) => node.id === String(
+    (plan.items[0] as unknown as { documentWrite?: { nodeId?: string } }).documentWrite?.nodeId,
+  ))
+  assert.ok(container, '应新建容器节点')
+  // 容器类型必须与写入载荷一致：写 sketch 却挂 cardspec 容器，节点会永远空白。
+  assert.deepEqual((container?.data as Record<string, unknown>).container, {
+    type: 'sketch', documentId: 'doc-new-9527',
+  })
+  const written = h.writes[0].content as Record<string, unknown>
+  assert.equal(written.schema, 'topomind.sketch-document')
+  assert.equal(((written.metadata as Record<string, unknown>).generatedBy), 'ai')
+})
+
 await checkAsync('P2 遗留回归：右栏会话登记脏草稿、认领外部写入、拦截在途陈旧 autosave', async () => {
   const session = await readText('../src/features/right-panel/model/useDetailDocumentSession.ts')
   assert.ok(session.includes('markDocumentDirty'), '缺少脏草稿登记')
@@ -1400,7 +1657,12 @@ check('S3 子调用工具子集：7 个已接入只读工具（含 kb.ask），�
     assert.equal(entry?.status, 'wired', `${id} 不是 wired`)
     assert.equal(entry?.permission, 'read-only', `${id} 不是只读`)
   }
-  assert.deepEqual([...subAgentToolIds].sort(), [...readToolIds].sort())
+  assert.deepEqual(
+    [...subAgentToolIds].sort(),
+    readToolIds.filter((id) => id !== 'agent.delegate' && id !== 'plan.update').sort(),
+    '子调用工具集必须等于已实现读工具去掉两个调度元工具',
+  )
+  assert.ok(!subAgentToolIds.includes('plan.update'), '子委托的计划不得出现在主会话进度条上')
 })
 await checkAsync('S3 delegate handler 真跑：注入端口才执行，回灌结构化摘要；无端口直接拒绝', async () => {
   const handler = getReadHandler('agent.delegate')
@@ -1592,15 +1854,53 @@ nodeFs.writeFileSync(ragBPath, JSON.stringify({
 }), 'utf8')
 nodeFs.writeFileSync(nodePathMod.join(ragDocsDir, 'doc-rag-card.cardspec.json'), JSON.stringify({
   schema: 'topomind.card-spec',
-  title: '不应被索引',
-  components: [{ type: 'text', props: { text: 'CARDSPEC_SECRET_MARKER' } }],
+  title: '知识卡片',
+  components: [{ type: 'text', props: { text: '卡片组件里的可见文案 RAGCARDVISIBLE' } }],
+}), 'utf8')
+nodeFs.writeFileSync(nodePathMod.join(ragDocsDir, 'doc-rag-sketch.tsketch.json'), JSON.stringify({
+  schema: 'topomind.sketch-document',
+  version: 1,
+  title: '手绘画板',
+  blocks: [{
+    id: 'sk1',
+    type: 'sketch',
+    props: {
+      width: 800,
+      height: 600,
+      background: '#ffffff',
+      gridSize: 20,
+      elements: [
+        { id: 'e1', type: 'text', rev: 1, x: 0, y: 0, w: 10, h: 10, stroke: '#1f2937', strokeWidth: 1, fill: 'transparent', opacity: 1, text: '画板里的手写标注 RAGSKETCHVISIBLE' },
+        { id: 'e2', type: 'rect', rev: 1, x: 5, y: 5, w: 50, h: 50, stroke: '#ff0000', strokeWidth: 2, fill: '#00ff00', opacity: 1 },
+      ],
+    },
+  }],
+}), 'utf8')
+nodeFs.writeFileSync(nodePathMod.join(ragDocsDir, 'doc-rag-htmlcard.thtmlcard.json'), JSON.stringify({
+  schema: 'topomind.htmlcard-document',
+  version: 1,
+  title: 'HTML 卡片',
+  html: '<div>HTMLSOURCEONLYMARKER</div>',
+  summary: '卡片摘要里的可检索文字 RAGHTMLSUMMARY',
+}), 'utf8')
+nodeFs.writeFileSync(nodePathMod.join(ragDocsDir, 'doc-rag-draw.exdraw.json'), JSON.stringify({
+  type: 'excalidraw',
+  version: 2,
+  title: '白板',
+  elements: [
+    { id: 'x1', type: 'text', text: '白板上的手写说明 RAGDRAWVISIBLE' },
+    { id: 'x2', type: 'arrow', label: { text: '箭头标签 RAGDRAWLABEL' } },
+  ],
 }), 'utf8')
 nodeFs.writeFileSync(nodePathMod.join(ragDocsDir, 'tree.json'), JSON.stringify({
   version: 2,
   documents: {
     [ragA]: { id: ragA, type: 'smart', title: '量子纠缠笔记', path: `${ragA}.tdoc.json`, parentId: null, sortOrder: 0 },
     [ragB]: { id: ragB, type: 'mindmap', title: '脑图标签', path: `${ragB}.tmind.json`, parentId: null, sortOrder: 1 },
-    'doc-rag-card': { id: 'doc-rag-card', type: 'cardspec', title: '不应被索引', path: 'doc-rag-card.cardspec.json', parentId: null, sortOrder: 2 },
+    'doc-rag-card': { id: 'doc-rag-card', type: 'cardspec', title: '知识卡片', path: 'doc-rag-card.cardspec.json', parentId: null, sortOrder: 2 },
+    'doc-rag-sketch': { id: 'doc-rag-sketch', type: 'sketch', title: '手绘画板', path: 'doc-rag-sketch.tsketch.json', parentId: null, sortOrder: 3 },
+    'doc-rag-htmlcard': { id: 'doc-rag-htmlcard', type: 'htmlcard', title: 'HTML 卡片', path: 'doc-rag-htmlcard.thtmlcard.json', parentId: null, sortOrder: 4 },
+    'doc-rag-draw': { id: 'doc-rag-draw', type: 'excalidraw', title: '白板', path: 'doc-rag-draw.exdraw.json', parentId: null, sortOrder: 5 },
   },
 }), 'utf8')
 nodeFs.writeFileSync(nodePathMod.join(ragDir, 'kbs', '契约知识库', '_graph.json'), JSON.stringify({
@@ -1610,18 +1910,26 @@ nodeFs.writeFileSync(nodePathMod.join(ragDir, 'kbs', '契约知识库', '_graph.
 const ragService = createAiIndexService({ getWorkDir: () => ragDir })
 const ragIndexPath = nodePathMod.join(ragDir, '.topomind', 'ai-index', 'documents.json')
 
-check('P3 索引首次问答才建：只索引 .tdoc / .tmind，cardspec 正文不入索引', () => {
+check('P3 索引首次问答才建：smart / mindmap / 画板 / 卡片的人可见文字都入索引，源码与颜色不入索引', () => {
   assert.equal(nodeFs.existsSync(ragIndexPath), false)
   const first = ragService.query({ question: '量子纠缠' })
   assert.equal(first.ok, true)
   assert.equal(first.meta.created, true)
-  assert.equal(first.meta.rebuiltSources, 2)
-  assert.equal(first.meta.totalSources, 2)
+  assert.equal(first.meta.rebuiltSources, 6)
+  assert.equal(first.meta.totalSources, 6)
   assert.equal(first.hits[0]?.docId, ragA)
   assert.equal(first.hits[0]?.cardPath, '契约知识库/节点甲')
   assert.equal(first.hits[0]?.charRange.length, 2)
   assert.ok(first.hits[0]?.text.includes('量子纠缠'))
-  assert.equal(ragService.query({ question: 'CARDSPEC_SECRET_MARKER' }).meta.noHit, true)
+  // P2-2：画板 / 卡片的人可见文字现在可检索（此前整类被排除，AI 画的内容搜不到）。
+  assert.equal(ragService.query({ question: 'RAGCARDVISIBLE' }).meta.noHit, false)
+  assert.equal(ragService.query({ question: 'RAGSKETCHVISIBLE' }).meta.noHit, false)
+  assert.equal(ragService.query({ question: 'RAGHTMLSUMMARY' }).meta.noHit, false)
+  assert.equal(ragService.query({ question: 'RAGDRAWVISIBLE' }).meta.noHit, false)
+  assert.equal(ragService.query({ question: 'RAGDRAWLABEL' }).meta.noHit, false)
+  // 源码与样式绝不入索引：html 正文、颜色值都不是内容。
+  assert.equal(ragService.query({ question: 'HTMLSOURCEONLYMARKER' }).meta.noHit, true)
+  assert.equal(ragService.query({ question: 'ff0000' }).meta.noHit, true)
   const index = JSON.parse(nodeFs.readFileSync(ragIndexPath, 'utf8')) as { version: number; postings: Record<string, unknown> }
   assert.equal(index.version, 1)
   assert.ok(Object.keys(index.postings).length > 0)
@@ -1673,7 +1981,7 @@ check('P3 索引损坏自愈：坏 JSON / 版本不符一律全量重建', () =>
   const healed = ragService.query({ question: '量子纠缠' })
   assert.equal(healed.ok, true)
   assert.equal(healed.meta.created, true)
-  assert.equal(healed.meta.totalSources, 2)
+  assert.equal(healed.meta.totalSources, 6)
   assert.equal((JSON.parse(nodeFs.readFileSync(ragIndexPath, 'utf8')) as { version: number }).version, 1)
 })
 
@@ -1935,6 +2243,7 @@ check('P4-S 历史会话：四条 pi IPC 白名单 + pi JSONL 真源 + 恢复 / 
 })
 
 const composerSource = stripComments(await readText('../src/features/ai-agent/components/AgentComposer.tsx'))
+const adapterSource = stripComments(await readText('../src/features/ai-agent/pi/piEventAdapter.ts'))
 const composerStoreSource = stripComments(await readText('../src/features/ai-agent/model/agentComposerStore.ts'))
 const controlsCssSource = stripComments(await readText('../src/styles/controls.css'))
 const tokensCssSource = stripComments(await readText('../src/styles/tokens.css'))
@@ -2121,8 +2430,15 @@ check('现场回归：contextWindow 不得把输出预算夹到 1（第二轮静
   assert.equal(clampMaxTokensToContext({ contextWindow: 32768, maxTokens: 2048 }, heavyContext, 2048), 2048,
     '修复后的窗口必须保留完整输出预算')
   assert.ok(piHostSource.includes('PI_MIN_CONTEXT_WINDOW = 32768'))
-  assert.ok(piHostSource.includes('Math.max(PI_MIN_CONTEXT_WINDOW, Number(config.contextBudget) || PI_MIN_CONTEXT_WINDOW)'))
+  assert.ok(piHostSource.includes('resolveWindowForConfig'),
+    'host 必须走真实窗口解析链，而不是直接用 contextBudget')
   assert.ok(!piHostSource.includes('Math.max(4096, Number(config.contextBudget) || 8000)'))
+  // 语义铁律：裁剪预算永远不能当窗口。
+  assert.ok(!piHostSource.includes('Number(config.contextBudget) || PI_MIN_CONTEXT_WINDOW'),
+    'contextBudget（历史裁剪预算）不得再被当作 contextWindow')
+  // 真实窗口不得被统一抬到下限：手填 / 网关 / 内置表给的是模型硬上限，如实采用。
+  assert.ok(!piHostSource.includes('Math.max(PI_MIN_CONTEXT_WINDOW, resolved.value)'),
+    '真实窗口不得被既有 32k 止血下限覆盖')
 })
 
 check('现场回归：length 零正文显式报错，轮次诊断日志只记元数据', () => {
@@ -2135,6 +2451,33 @@ check('现场回归：length 零正文显式报错，轮次诊断日志只记元
   // 诊断日志只写元数据，不把会话正文 / 工具参数 / 密钥写进日志。
   assert.ok(piHostSource.includes('textChars: run.accumulatedText.length'))
   assert.ok(!piHostSource.includes('text: run.accumulatedText,'))
+})
+
+check('length 截断四件套：预算入口 / 思考放大 / 截断可见 / 自适应诊断', () => {
+  // ① 设置页必须有 max_tokens 入口：旧版只有 Agent 设置里有，用户根本无处可调。
+  assert.ok(aiSettingsSource.includes('data-tm-ai-max-tokens'), '设置页必须暴露最大输出入口')
+  assert.ok(aiSettingsSource.includes('parseMaxTokens'), '必须走钳制解析，非数字沿用原值')
+  assert.ok(aiSettingsSource.includes('maxTokens: parseMaxTokens(form.maxTokens, item.maxTokens)'))
+  // ② 开深度思考时预算必须放大：reasoning 与正文共享 max_tokens。
+  assert.ok(piRequestBuilderSource.includes('REASONING_OUTPUT_MULTIPLIER'))
+  assert.ok(piRequestBuilderSource.includes('MAX_OUTPUT_TOKENS'))
+  assert.ok(piRequestBuilderSource.includes('reasoningBudgetBoost'))
+  // ③ 截断必须可见：有正文时也要推 truncated，并给「继续生成」。
+  assert.ok(piHostSource.includes("truncated: run.lastStopReason === 'length'"))
+  assert.ok(piHostSource.includes('outputBudget: run.outputBudget'))
+  assert.ok(piHostSource.includes('outputStarved: budget.starved'))
+  assert.ok(piBackendSource.includes('truncated?: boolean'))
+  assert.ok(piEventAdapterSource.includes('truncated: Boolean(event.truncated)'))
+  assert.ok(sessionSource.includes('truncation: AgentTruncation | null'))
+  assert.ok(sessionSource.includes('clearTruncation'))
+  assert.ok(panelSource.includes('data-tm-ai-truncation=""'))
+  assert.ok(panelSource.includes('data-tm-ai-truncation-continue=""'))
+  assert.ok(panelSource.includes('CONTINUE_AFTER_TRUNCATION_PROMPT'))
+  // 「继续生成」必须禁止重复与重新开头，否则用户看到同一段被重讲一遍。
+  assert.ok(panelSource.includes('不要重复已经写过的内容'))
+  // ④ 自适应夹取只做诊断，不得覆盖 pi 自己的夹取结果。
+  assert.ok(piHostSource.includes('resolveOutputBudget'))
+  assert.ok(piRequestBuilderSource.includes('OUTPUT_RESERVE_TOKENS'))
 })
 
 check('主会话静默看门狗：连续无 pi 事件时主动报错并 abort，避免永久 streaming', () => {
@@ -2159,7 +2502,8 @@ check('旧 SSE 网关 / 消息窗口 / 流式通道已随 2B 一并删除', () =
   assert.ok(!preloadSource.includes("'ai:chat:chunk'"))
   assert.ok(!preloadSource.includes("'ai:chat:cancel'"))
   assert.ok(!piBackendSource.includes('subscribeAiEvent'))
-  assert.ok(piHostSource.includes('contextWindow: Math.max(PI_MIN_CONTEXT_WINDOW'))
+  assert.ok(piHostSource.includes('contextWindow: window.value'),
+    '窗口必须来自真实解析链，而不是直接用裁剪预算')
   assert.ok(piHostSource.includes("if (type === 'compaction')"))
 })
 
@@ -2238,7 +2582,7 @@ check('P5 请求链路：modelId 随本轮快照贯通 renderer → pi IPC → �
   assert.ok(piBackendSource.includes('modelId?: string'))
   assert.ok(mainSource.includes("'pi:agent:start'"))
   assert.ok(piHostSource.includes('host.keyStore.resolveModel(modelId)'))
-  assert.ok(piHostSource.includes('resolveModel(modelRuntime, payload.modelId, payload.agentSnapshot)'))
+  assert.ok(piHostSource.includes('resolveModel(modelRuntime, payload.modelId, payload.agentSnapshot, run)'))
   assert.ok(aiTypesSource.includes('modelId?: string'))
   assert.ok(panelSource.includes('modelId: activeModel.id'))
   assert.ok(delegationSource.includes('modelId: resolved.modelId'))
@@ -2268,6 +2612,1445 @@ check('P5 优先级与隔离：会话覆盖 > Agent 绑定 > 全局默认，工�
   assert.ok(preferencesSource.includes('setSessionModelId'))
   assert.ok(sessionResetSource.includes('useAiModelStore.getState().resetForWorkspace()'))
   assert.ok(typesSource.includes('modelId?: string'))
+})
+
+// ---------------------------------------------------------------------------
+// 10) htmlcard：AI 写通道（card.html）+ readHtmlCard 闸 + 静态扫描 + 回归防线
+// ---------------------------------------------------------------------------
+const htmlCardGuardModule = await loadBundle('../src/features/ai-agent/patch/htmlCardGuard.ts')
+const scanHtmlCardSource = htmlCardGuardModule.scanHtmlCardSource as (
+  html: string,
+) => { rule: string; reason: string } | null
+const HTMLCARD_SCAN_RULE_IDS = htmlCardGuardModule.HTMLCARD_SCAN_RULE_IDS as string[]
+const htmlCardTypesModule = await loadBundle('../src/features/documents/HtmlCardDocument/htmlCardDocumentTypes.ts')
+const htmlCardLimits = htmlCardTypesModule.HTMLCARD_LIMITS as {
+  maxHtml: number; maxSummary: number; maxTitle: number; maxHistory: number
+}
+const htmlCardContentVersion = htmlCardTypesModule.htmlCardContentVersion as (v: unknown) => number
+const normalizeHtmlCardDocumentContent = htmlCardTypesModule.normalizeHtmlCardDocumentContent as (
+  raw: unknown, title: string,
+) => Record<string, unknown>
+const htmlCardGuardSource = stripComments(await readText('../src/features/ai-agent/patch/htmlCardGuard.ts'))
+
+const LEGAL_HTML = '<div class="card"><style>.card{color:var(--tm-fg)}</style><p>子房间 3 个节点</p></div>'
+const htmlCardOp = (content: unknown, extra: Record<string, unknown> = {}) => ({
+  op: 'htmlcard.create', roomPath: 'kb/room-a', title: '新卡片', content, ...extra,
+})
+const legalHtmlCardContent = (normalizeAgentPatch(makePatch([
+  htmlCardOp({ html: LEGAL_HTML, summary: '一句话摘要' }),
+])) as { ops: Array<{ content: never }> }).ops[0].content
+
+check('card.html 四处同源（目录 / schema / 注册表 / handler），schema 严格不误杀', () => {
+  assert.ok(catalogIds.includes('card.html'))
+  const entry = catalog.find((item) => item.id === 'card.html')
+  assert.equal(entry?.status, 'wired')
+  assert.equal(entry?.kind, 'write')
+  assert.equal(entry?.permission, 'suggest')
+  assert.ok(toolSchemaIds.includes('card.html'))
+  assert.ok(wiredToolIds.includes('card.html'))
+  assert.equal((handlersModule.isWriteToolId as (id: string) => boolean)('card.html'), true)
+  assert.equal(functionNameToToolId('card_html'), 'card.html')
+  // pi 的 validateToolArguments 按 TOOL_SCHEMAS 严格校验；OBJ 是 additionalProperties:false，
+  // 漏声明任一字段都会让写工具直接失败、写闸门永不触发、主 loop 空转到轮次上限。
+  const exported = exportToolSchemas(['card.html'])[0]
+  assert.equal(exported.function.name, 'card_html')
+  const parameters = exported.function.parameters as {
+    required?: string[]
+    additionalProperties: boolean
+    properties: Record<string, { maxLength?: number }>
+  }
+  assert.equal(parameters.additionalProperties, false)
+  assert.deepEqual([...(parameters.required ?? [])].sort(), ['html', 'summary'])
+  assert.equal(parameters.properties.html?.maxLength, htmlCardLimits.maxHtml)
+  assert.equal(parameters.properties.summary?.maxLength, htmlCardLimits.maxSummary)
+  // 提示词规范必须真的落在 description 里：模型看不到设计文档。
+  for (const token of ['window.tm', 'tm.on(\'input\'', 'data-theme', 'summary', '<script>']) {
+    assert.ok(exported.function.description.includes(token), `card.html description 缺少「${token}」`)
+  }
+})
+
+check('card.html 映射：给了 documentId 走 update，不给走 create；写工具不解析自由文本', () => {
+  assert.equal(
+    mapWriteToolToOp('card.html', { documentId: 'd1', html: LEGAL_HTML, summary: 'S' }).op,
+    'htmlcard.update',
+  )
+  const created = mapWriteToolToOp('card.html', {
+    roomPath: 'KB/A', title: '新卡片', html: LEGAL_HTML, summary: 'S', nodeId: 'n1',
+  })
+  assert.equal(created.op, 'htmlcard.create')
+  assert.equal((created as { nodeId?: string }).nodeId, 'n1')
+  // 缺必填参数必须抛错（由 executeToolCall 转成 error outcome，不中断整轮会话）。
+  assert.throws(() => mapWriteToolToOp('card.html', { summary: 'S' }))
+  assert.throws(() => mapWriteToolToOp('card.html', { html: LEGAL_HTML }))
+})
+
+check('card.html 是写工具：不得进子 Agent 只读子集', () => {
+  assert.ok(!subAgentToolIds.includes('card.html'))
+  assert.ok(!readToolIds.includes('card.html'))
+})
+
+check('readHtmlCard 硬失败：超长 / 空源码 / 缺摘要 / 摘要超长 / 版本不符 / 非对象', () => {
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: 'x'.repeat(htmlCardLimits.maxHtml + 1), summary: 'S' }),
+  ]))), 'htmlcard_invalid', '超长必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: '   ', summary: 'S' }),
+  ]))), 'htmlcard_invalid', '空源码等同清空，破坏性操作不开放')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: LEGAL_HTML }),
+  ]))), 'htmlcard_invalid', '缺摘要必须拒绝（宿主拿不到跨源 iframe 的 DOM）')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: LEGAL_HTML, summary: '   ' }),
+  ]))), 'htmlcard_invalid', '空白摘要必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: LEGAL_HTML, summary: 'x'.repeat(htmlCardLimits.maxSummary + 1) }),
+  ]))), 'htmlcard_invalid', '摘要超长必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: LEGAL_HTML, summary: 'S', version: 2 }),
+  ]))), 'htmlcard_invalid', '版本不符必须拒绝')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp('not-an-object'),
+  ]))), 'htmlcard_invalid')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    htmlCardOp({ html: 42, summary: 'S' }),
+  ]))), 'htmlcard_invalid', 'html 非字符串必须拒绝')
+})
+
+check('readHtmlCard 静态扫描：设计文档列的越界写法一条不漏', () => {
+  // 设计文档 §9.2 的清单。命中只是「早失败」，真边界在 sandbox + CSP。
+  const cases: Array<[string, string]> = [
+    ['script-src', '<script src="https://cdn.example.com/x.js"></script>'],
+    ['link', '<link rel="stylesheet" href="x.css">'],
+    ['import-css', '<style>@import url(x.css);</style>'],
+    ['iframe', '<iframe src="x"></iframe>'],
+    ['object', '<object data="x"></object>'],
+    ['embed', '<embed src="x">'],
+    ['form', '<form action="/x"></form>'],
+    ['fetch', '<script>fetch("/api")</script>'],
+    ['xhr', '<script>new XMLHttpRequest()</script>'],
+    ['websocket', '<script>new WebSocket("wss://x")</script>'],
+    ['dynamic-import', '<script>import("./m.js")</script>'],
+    ['send-beacon', '<script>navigator.sendBeacon("/x")</script>'],
+    ['local-storage', '<script>localStorage.getItem("k")</script>'],
+    ['session-storage', '<script>sessionStorage.getItem("k")</script>'],
+    ['cookie', '<script>document.cookie</script>'],
+    ['indexed-db', '<script>indexedDB.open("db")</script>'],
+    ['window-parent', '<script>window.parent.postMessage(1, "*")</script>'],
+    ['window-top', '<script>window.top.location</script>'],
+    ['parent', '<script>parent.document</script>'],
+    ['top', '<script>top.document</script>'],
+    ['alert', '<script>alert(1)</script>'],
+    ['confirm', '<script>confirm(1)</script>'],
+    ['prompt', '<script>prompt(1)</script>'],
+    ['url-external', '<style>.a{background:url(https://example.com/a.png)}</style>'],
+  ]
+  for (const [rule, html] of cases) {
+    const hit = scanHtmlCardSource(html)
+    assert.ok(hit, `未命中越界写法: ${html}`)
+    assert.equal(hit?.rule, rule, `${html} 命中规则不符`)
+    assert.equal(
+      errorCode(() => normalizeAgentPatch(makePatch([htmlCardOp({ html, summary: 'S' })]))),
+      'htmlcard_invalid',
+      `${html} 必须被 readHtmlCard 拒绝`,
+    )
+  }
+  assert.equal(cases.length, HTMLCARD_SCAN_RULE_IDS.length, '规则 id 全集必须与用例一一对应')
+})
+
+check('readHtmlCard 不误杀：data: / blob: 内联资源与普通标识符前缀都放行', () => {
+  const safe = [
+    '<style>.a{background:url(data:image/png;base64,AAA)}</style>',
+    '<style>.a{background:url("blob:abc")}</style>',
+    '<script>const myLocalStorage = 1; const stop = 2; const parentNode = 3;</script>',
+    '<div style="margin-top:8px">ok</div>',
+    '<p>这段文字里出现了 fetch 这个词，但没有括号</p>',
+  ]
+  for (const html of safe) {
+    assert.equal(scanHtmlCardSource(html), null, `误杀: ${html}`)
+    assert.equal(
+      errorCode(() => normalizeAgentPatch(makePatch([htmlCardOp({ html, summary: 'S' })]))),
+      'no-throw',
+      `误杀: ${html}`,
+    )
+  }
+})
+
+check('htmlcard 载荷确定性：同一份输入两次 normalize 完全一致（否则 baseDigest 预校验会随机失败）', () => {
+  const first = normalizeAgentPatch(makePatch([htmlCardOp({ html: LEGAL_HTML, summary: 'S' })]))
+  const second = normalizeAgentPatch(makePatch([htmlCardOp({ html: LEGAL_HTML, summary: 'S' })]))
+  assert.deepEqual(first, second)
+  const content = (first as { ops: Array<{ content: Record<string, unknown> }> }).ops[0].content
+  assert.equal(content.schema, 'topomind.htmlcard-document')
+  assert.equal(content.version, 1)
+  assert.equal(content.html, LEGAL_HTML)
+  assert.equal(content.summary, 'S')
+  // 缺失时间戳必须省略字段，绝不能用 Date.now() 补。
+  assert.equal('createdAt' in (content.metadata as Record<string, unknown>), false)
+  assert.equal('updatedAt' in (content.metadata as Record<string, unknown>), false)
+  // 内容版本只覆盖 html + summary：改标题不该让 iframe 重挂。
+  const renamed = { ...content, title: '另一个标题' }
+  assert.equal(htmlCardContentVersion(content), htmlCardContentVersion(renamed))
+  const changed = { ...content, summary: '别的摘要' }
+  assert.notEqual(htmlCardContentVersion(content), htmlCardContentVersion(changed))
+  // normalize 自身不截断 html（截断等于把模型写的源码改成半截坏文档）。
+  const oversized = 'x'.repeat(htmlCardLimits.maxHtml + 10)
+  assert.equal(
+    (normalizeHtmlCardDocumentContent({ version: 1, html: oversized, summary: 'S' }, 'T') as { html: string }).html.length,
+    oversized.length,
+  )
+})
+
+check('htmlcard.update 只认 documentId 与 content，不接受 roomPath / title', () => {
+  const ok = normalizeAgentPatch(makePatch([
+    {
+      op: 'htmlcard.update', documentId: 'doc-1',
+      content: { html: LEGAL_HTML, summary: 'S' },
+      roomPath: 'kb/evil', title: '覆盖标题',
+    },
+  ])) as { ops: Array<Record<string, unknown>> }
+  assert.equal('roomPath' in ok.ops[0], false)
+  assert.equal('title' in ok.ops[0], false)
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'htmlcard.update', content: { html: LEGAL_HTML, summary: 'S' } },
+  ]))), 'schema_invalid')
+})
+
+check('htmlcard.create 纯变换：kind=htmlcard-create、空摘要、容器路径，且保留 generatedBy=ai', () => {
+  const built = buildDocumentWrite(
+    { op: 'htmlcard.create', roomPath: 'kb/room-a', title: '新卡片', content: legalHtmlCardContent },
+    '0:htmlcard.create', {}, 'kb/room-a', 0, 'task-001',
+  )
+  assert.equal(built.write.kind, 'htmlcard-create')
+  assert.equal(built.write.baseDigest, '')
+  assert.ok(String(built.write.cardPath).startsWith('kb/room-a/agent-n-'))
+  const content = built.write.content as Record<string, unknown>
+  assert.equal(content.schema, 'topomind.htmlcard-document')
+  assert.equal((content.metadata as Record<string, unknown>).generatedBy, 'ai')
+  assert.equal(built.affectedCount, 1)
+})
+
+check('htmlcard.update 纯变换：kind=htmlcard，标题以磁盘为准，保留 generatedBy=ai', () => {
+  const previous = {
+    schema: 'topomind.htmlcard-document', version: 1, title: '文档一',
+    html: '<p>旧</p>', summary: '旧摘要',
+    metadata: { createdAt: 1, updatedAt: 1, generatedBy: 'user' },
+  }
+  const states = makeDocStates(previous, { type: 'htmlcard' })
+  const built = buildDocumentWrite(
+    { op: 'htmlcard.update', documentId: 'doc-1', content: legalHtmlCardContent },
+    '0:htmlcard.update', states, 'kb/room-a', 0, 'task-001',
+  )
+  const content = built.write.content as Record<string, unknown>
+  assert.equal(built.write.kind, 'htmlcard')
+  // AI 载荷里的标题来自 create 时的兜底值，与磁盘标题不同；必须被磁盘标题覆盖，
+  // 否则右栏 / 节点名会与内容对不上。
+  assert.notEqual((legalHtmlCardContent as unknown as { title: string }).title, '文档一')
+  assert.equal(content.title, '文档一')
+  assert.equal((content.metadata as Record<string, unknown>).generatedBy, 'ai')
+  assert.equal(built.write.baseDigest, (states as Record<string, { digest: string }>)['doc-1'].digest)
+})
+
+check('htmlcard op 目标类型必须匹配：smart 文档拒绝 htmlcard.update', () => {
+  const codeOf = (states: unknown) => {
+    try {
+      buildDocumentWrite(
+        { op: 'htmlcard.update', documentId: 'doc-1', content: legalHtmlCardContent },
+        '0:htmlcard.update', states, 'kb/room-a', 0, 'task-001',
+      )
+      return 'no-throw'
+    } catch (error) { return String((error as { code?: string }).code ?? 'unknown') }
+  }
+  assert.equal(codeOf(makeDocStates()), 'document_target_invalid')
+  assert.equal(codeOf({}), 'target_not_found')
+})
+
+await checkAsync('commit 真跑：htmlcard.create 建文档 + 建 containerType=htmlcard 容器节点', async () => {
+  const h = makeDocHarness()
+  const { patch, plan } = runPlanWithDocs(h, [
+    { op: 'htmlcard.create', roomPath: 'kb/room-a', title: '新卡片', content: legalHtmlCardContent },
+  ], {})
+  assert.equal(plan.items[0].status, 'ready')
+  const result = await commitAgentPatch(patch, plan, [plan.items[0].opId], h.api) as {
+    ok: boolean; undoSteps: number
+  }
+  assert.equal(result.ok, true)
+  assert.equal(result.undoSteps, 1)
+  assert.equal(h.created.length, 1)
+  assert.ok(h.created[0].endsWith(':htmlcard:新卡片'), `创建类型不符: ${h.created[0]}`)
+  assert.equal(h.writes.length, 1)
+  assert.equal(h.writes[0].documentId, 'doc-new-9527')
+  const container = h.state.nodes.find((node) => node.id === String(
+    (plan.items[0] as unknown as { documentWrite?: { nodeId?: string } }).documentWrite?.nodeId,
+  ))
+  assert.ok(container, '应新建容器节点')
+  // 容器类型必须与写入载荷一致：写 htmlcard 却挂 cardspec 容器，节点会永远空白。
+  assert.deepEqual((container?.data as Record<string, unknown>).container, {
+    type: 'htmlcard', documentId: 'doc-new-9527',
+  })
+  const written = h.writes[0].content as Record<string, unknown>
+  assert.equal(written.schema, 'topomind.htmlcard-document')
+  assert.equal((written.metadata as Record<string, unknown>).generatedBy, 'ai')
+})
+
+check('htmlcard 回归防线：CardSpec 仍拒绝 html 组件，node.template 仍拒绝样式载荷', () => {
+  // 设计文档 §10.2：html 卡片是「新开一条独立通道」，不是放宽既有校验。
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'cardspec.update', documentId: 'doc-1', spec: { ...legalSpec, components: [{ id: 'c1', type: 'html', props: {} }] } },
+  ]))), 'cardspec_invalid')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'cardspec.update', documentId: 'doc-1', spec: { ...legalSpec, components: [{ id: 'c1', type: 'text', props: { text: 'https://evil.example.com' } }] } },
+  ]))), 'cardspec_invalid')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'node.template', nodeIds: ['n1'], patch: { headerColor: '#ff0000' } },
+  ]))), 'schema_invalid')
+  assert.equal(errorCode(() => normalizeAgentPatch(makePatch([
+    { op: 'node.template', nodeIds: ['n1'], templateId: '../evil' },
+  ]))), 'id_invalid')
+})
+
+check('静态扫描模块是纯函数：无 import、无动态求值、无 IO', () => {
+  // 刻意不断言「不出现 document. / window. / fetch(」：本模块的**拒绝原因文案**里
+  // 就写着 `document.cookie` / `window.parent` / `fetch()`（模型要照着改），
+  // 那是字符串字面量而不是调用。真正要防的是「模块自己去碰运行时」。
+  assert.ok(!/^\s*import\s/m.test(htmlCardGuardSource), '不得 import 任何模块')
+  assert.ok(!/\beval\s*\(/.test(htmlCardGuardSource))
+  assert.ok(!htmlCardGuardSource.includes('new Function'))
+  assert.ok(!htmlCardGuardSource.includes('electronAPI'))
+  assert.ok(!htmlCardGuardSource.includes('require('))
+})
+
+// ── 原地修改链路（2026-12-16）：nodeId 必须能解析成 update，且不得产出重复节点 ──
+const htmlCardTargetModule = await loadBundle('../src/features/ai-agent/patch/htmlCardTarget.ts')
+const resolveHtmlCardDocumentId = htmlCardTargetModule.resolveHtmlCardDocumentId as (
+  snapshot: unknown, nodeId: string,
+) => string | null
+const snapshotHasNode = htmlCardTargetModule.snapshotHasNode as (
+  snapshot: unknown, nodeId: string,
+) => boolean
+const toolHandlersSource = stripComments(await readText('../src/features/ai-agent/tools/toolHandlers.ts'))
+const toolRuntimeSource = stripComments(await readText('../src/features/ai-agent/model/useAgentToolRuntime.ts'))
+const selectionSnapshotSource = stripComments(await readText('../src/features/ai-agent/model/aiSelectionSnapshot.ts'))
+const cardTargetSnapshot = {
+  nodes: [
+    { id: 'card-1', containerType: 'htmlcard', linkedDocumentIds: ['doc_x'] },
+    { id: 'card-2', containerType: 'sketch', linkedDocumentIds: ['doc_y'] },
+    { id: 'plain-1' },
+  ],
+}
+
+check('nodeId → 卡片 documentId 解析：只认同类型容器，解析不到一律 null（绝不猜）', () => {
+  assert.equal(resolveHtmlCardDocumentId(cardTargetSnapshot, 'card-1'), 'doc_x')
+  assert.equal(resolveHtmlCardDocumentId(cardTargetSnapshot, 'card-2'), null, '类型不符不得解析')
+  assert.equal(resolveHtmlCardDocumentId(cardTargetSnapshot, 'plain-1'), null)
+  assert.equal(resolveHtmlCardDocumentId(cardTargetSnapshot, 'missing'), null)
+  assert.equal(resolveHtmlCardDocumentId(null, 'card-1'), null)
+  assert.equal(resolveHtmlCardDocumentId(cardTargetSnapshot, ''), null)
+  assert.equal(snapshotHasNode(cardTargetSnapshot, 'plain-1'), true)
+  assert.equal(snapshotHasNode(cardTargetSnapshot, 'missing'), false)
+})
+
+check('card.html 原地修改：nodeId 指向已有 HTML 卡片容器时必须走 update（不得新建）', () => {
+  const runtime = { snapshot: () => cardTargetSnapshot } as never
+  const updated = mapWriteToolToOp(
+    'card.html', { nodeId: 'card-1', html: LEGAL_HTML, summary: 'S' }, runtime,
+  ) as { op: string; documentId?: string }
+  assert.equal(updated.op, 'htmlcard.update')
+  assert.equal(updated.documentId, 'doc_x')
+  // 非卡片容器 / 无 runtime：仍然新建，行为不变。
+  const created = mapWriteToolToOp(
+    'card.html',
+    { nodeId: 'plain-1', roomPath: 'KB/A', title: 'T', html: LEGAL_HTML, summary: 'S' },
+    runtime,
+  ) as { op: string }
+  assert.equal(created.op, 'htmlcard.create')
+  assert.equal(
+    (mapWriteToolToOp('card.html', { nodeId: 'card-1', roomPath: 'KB/A', html: LEGAL_HTML, summary: 'S' }) as { op: string }).op,
+    'htmlcard.create',
+    '没有 runtime 快照时不得臆测目标类型',
+  )
+})
+
+check('create 复用已存在 nodeId 一律阻断（否则图里出现两条同 id 记录，原节点不动）', () => {
+  const snapshot = {
+    roomPath: 'kb/room-a', roomRev: 7, edges: [], documents: [],
+    nodes: [{
+      id: 'card-1', label: '卡片', roomPath: 'kb/room-a', position: { x: 0, y: 0 },
+      containerType: 'htmlcard', linkedDocumentIds: ['doc_x'],
+    }],
+  }
+  const plan = dryRunAgentPatch(
+    normalizeAgentPatch(makePatch([htmlCardOp({ html: LEGAL_HTML, summary: 'S' }, { nodeId: 'card-1' })])),
+    snapshot as never,
+    { now: 0 },
+  ) as unknown as PlanLike
+  assert.equal(plan.items[0].status, 'blocked')
+  assert.equal(plan.items[0].blockedReason, 'document_target_invalid')
+  // 不存在的 nodeId 仍然放行（create 本来就该新建节点）。
+  const fresh = dryRunAgentPatch(
+    normalizeAgentPatch(makePatch([htmlCardOp({ html: LEGAL_HTML, summary: 'S' }, { nodeId: 'card-new' })])),
+    snapshot as never,
+    { now: 0 },
+  ) as unknown as PlanLike
+  assert.notEqual(fresh.items[0].blockedReason, 'document_target_invalid')
+})
+
+check('原地修改的三块前置：读得到源码 / 选区带容器 docId / 回执不说「已改完」', () => {
+  // ① document.read 必须把卡片源码整篇给模型（旧口径只认 blocks ⇒ 返回空正文）。
+  assert.ok(toolRuntimeSource.includes("cardKind: 'htmlcard'"))
+  assert.ok(toolRuntimeSource.includes('MAX_HTMLCARD_SOURCE'))
+  assert.ok(toolRuntimeSource.includes('html: html.slice(0, MAX_HTMLCARD_SOURCE)'))
+  // ② 选中容器节点时必须把 container.documentId 冻进快照并写进信封。
+  assert.ok(toolRuntimeSource.includes('containerDocs'))
+  assert.ok(selectionSnapshotSource.includes('containerDocs'))
+  assert.ok(selectionSnapshotSource.includes('选中容器节点'))
+  // ③ 写工具回执必须说清「尚未写入」，否则模型会直接回复「已经改好了」。
+  assert.ok(toolHandlersSource.includes('尚未写入任何数据'))
+  assert.ok(toolHandlersSource.includes('resolveHtmlCardDocumentId(runtime?.snapshot(), nodeId)'))
+})
+
+// ── 回复时序化：思考与回答分离 + 工具详情可展开（参考 Claude Code / Codex） ──
+const agentPanelSource = stripComments(await readText('../src/features/ai-agent/AgentPanel.tsx'))
+const timelineViewSource = stripComments(await readText('../src/features/ai-agent/components/AgentTimelineView.tsx'))
+const sessionModule = await loadBundle('../src/features/ai-agent/model/agentSessionStore.ts')
+const sessionStore = sessionModule.useAgentSessionStore as {
+  getState: () => Record<string, (...args: never[]) => unknown> & {
+    messages: Array<{ id: string; role: string; content: string }>
+    timeline: Array<Record<string, unknown>>
+    timelines: Record<string, Array<Record<string, unknown>>>
+    timelineMessageId: string | null
+  }
+}
+
+check('主进程转发 thinking 定界事件，渲染层不再丢弃思考内容', () => {
+  assert.ok(piHostSource.includes("streamEvent?.type === 'thinking_start'"))
+  assert.ok(piHostSource.includes("streamEvent?.type === 'thinking_end'"))
+  assert.ok(piHostSource.includes("type: 'thinking_start'"))
+  assert.ok(piHostSource.includes("type: 'thinking_end'"))
+  assert.ok(piEventAdapterSource.includes("case 'thinking_start'"))
+  assert.ok(piEventAdapterSource.includes("case 'thinking'"))
+  assert.ok(piEventAdapterSource.includes("case 'thinking_end'"))
+  assert.ok(piEventAdapterSource.includes('store.appendThinking'))
+  assert.ok(piEventAdapterSource.includes('store.endThinking'))
+  assert.ok(piEventAdapterSource.includes('store.beginRound'))
+})
+
+check('工具条目带参数 / 返回 / 变更内容，且开始即入时间线', () => {
+  assert.ok(piToolEndpointSource.includes('sessionStore.startToolCall('))
+  assert.ok(piToolEndpointSource.includes('finishToolCall('))
+  assert.ok(piToolEndpointSource.includes('stringifyArgs(request.params)'))
+  // 旧的「任务结束才 flush 轮次摘要」必须已经移除，否则跑工具期间面板仍然空白。
+  assert.ok(!piToolEndpointSource.includes('recordToolRound'))
+  assert.ok(!sessionSource.includes('recordToolRound'))
+  assert.ok(!agentPanelSource.includes('data-tm-ai-tool-round'))
+})
+
+check('面板按时间线渲染，思考 / 工具 / 回答三块分离且工具详情可展开', () => {
+  assert.ok(agentPanelSource.includes('AgentTimelineView'))
+  assert.ok(timelineViewSource.includes('<details'))
+  assert.ok(timelineViewSource.includes('深度思考'))
+  assert.ok(timelineViewSource.includes('入参'))
+  assert.ok(timelineViewSource.includes('返回结果'))
+  assert.ok(timelineViewSource.includes('变更内容'))
+  assert.ok(timelineViewSource.includes('data-tm-ai-timeline-round'))
+})
+
+check('时间线真跑：思考与回答分开、条目保序、工具详情完整、任务结束后仍可复盘', () => {
+  const store = sessionStore.getState()
+  store.clearSession()
+  store.addUserMessage('帮我看看这个房间')
+  store.startAssistant('task-tl')
+  store.beginRound(0)
+  store.beginThinking()
+  store.appendThinking('先想一下要读哪个文档')
+  store.endThinking()
+  store.appendDelta('task-tl', 1, '我先读取文档。')
+  store.startToolCall({ callId: 'call-1', toolId: 'document.read', args: '{"documentId":"doc-1"}' })
+  store.finishToolCall('call-1', { outcome: 'result', result: '文档正文', ops: [], durationMs: 12 })
+  store.beginRound(1)
+  store.appendDelta('task-tl', 2, '结论是……')
+
+  const live = sessionStore.getState()
+  const kinds = live.timeline.map((item) => item.kind)
+  assert.deepEqual(kinds, ['thinking', 'text', 'tool', 'text'], '时序必须是 思考 → 回答 → 工具 → 回答')
+  assert.deepEqual(live.timeline.map((item) => item.round), [0, 0, 0, 1], '第二轮的条目必须带轮次序号 1')
+
+  const thinking = live.timeline[0]
+  assert.equal(thinking.text, '先想一下要读哪个文档')
+  assert.equal(thinking.done, true)
+  // 深度思考绝不能混进回答正文。
+  const assistant = live.messages[live.messages.length - 1]
+  assert.ok(!assistant.content.includes('先想一下'), '思考内容不得进入回答正文')
+  assert.equal(assistant.content, '我先读取文档。结论是……')
+
+  const tool = live.timeline[2]
+  assert.equal(tool.toolId, 'document.read')
+  assert.equal(tool.args, '{"documentId":"doc-1"}')
+  assert.equal(tool.result, '文档正文')
+  assert.equal(tool.status, 'done')
+  assert.equal(tool.durationMs, 12)
+
+  const messageId = live.timelineMessageId
+  store.finish('task-tl', false)
+  const settled = sessionStore.getState()
+  assert.equal(settled.timeline.length, 0, '收敛后活动时间线必须清空')
+  assert.equal(settled.timelines[messageId as string].length, 4, '归档必须保留全部 4 条供复盘')
+})
+
+// ── 上下文窗口占用与压缩（走 pi 官方 compact / setAutoCompactionEnabled） ──
+const contextUsageModule = await loadBundle('../electron/services/pi-context-usage.js')
+const estimateContextUsage = contextUsageModule.estimateContextUsage as (input: {
+  messages?: unknown[]
+  systemPrompt?: string
+  contextWindow: number
+}) => {
+  contextWindow: number
+  used: number
+  free: number
+  categories: Array<{ id: string; label: string; tokens: number; ratio: number }>
+}
+const contextMeterSource = stripComments(await readText('../src/features/ai-agent/components/AgentContextMeter.tsx'))
+const sessionStoreSource = stripComments(await readText('../src/features/ai-agent/model/agentSessionStore.ts'))
+const attachmentSource = stripComments(await readText('../src/features/ai-agent/model/imageAttachments.ts'))
+
+check('上下文占用分类真跑：五类齐全、与 pi 同口径、systemPrompt 不重复计', () => {
+  const usage = estimateContextUsage({
+    contextWindow: 1000,
+    // messages 里已有 system 消息时，外部 systemPrompt 必须被忽略，否则提示词被算两遍。
+    systemPrompt: 'x'.repeat(4000),
+    messages: [
+      { role: 'system', content: 'sys', toolsAdded: [{ name: 'document_read' }] },
+      { role: 'user', content: 'hello' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'hi' },
+          { type: 'thinking', thinking: 'think' },
+          { type: 'toolCall', name: 'document_read', arguments: { documentId: 'd1' } },
+        ],
+      },
+      { role: 'toolResult', content: [{ type: 'text', text: 'result body' }] },
+    ],
+  })
+  assert.deepEqual(
+    usage.categories.map((item) => item.id),
+    ['system', 'tools', 'messages', 'toolResults', 'thinking'],
+  )
+  const byId = new Map(usage.categories.map((item) => [item.id, item]))
+  assert.ok(byId.get('system')!.tokens > 0, '系统消息必须计入提示词')
+  assert.ok(byId.get('tools')!.tokens > 0, 'toolsAdded 必须计入工具声明')
+  assert.ok(byId.get('thinking')!.tokens > 0, 'thinking block 必须计入深度思考')
+  assert.ok(byId.get('toolResults')!.tokens > 0, 'toolCall 入参与 toolResult 必须计入工具')
+  // 外部 systemPrompt 被忽略：system 只来自那条 3 字符的 system 消息。
+  assert.ok(byId.get('system')!.tokens < 100, '已有 system 消息时不得再叠加外部 systemPrompt')
+  const sum = usage.categories.reduce((acc, item) => acc + item.tokens, 0)
+  assert.equal(usage.used, sum, '已用必须等于各分类之和')
+  assert.equal(usage.free, usage.contextWindow - usage.used)
+})
+
+check('上下文占用：空闲夹到 0、占比按窗口归一、缺省输入不抛错', () => {
+  const overflow = estimateContextUsage({
+    contextWindow: 10,
+    messages: [{ role: 'user', content: 'x'.repeat(4000) }],
+  })
+  assert.equal(overflow.free, 0, '已用超过窗口时空闲必须夹到 0，不能是负数')
+  const overflowById = new Map(overflow.categories.map((item) => [item.id, item]))
+  assert.ok(overflowById.get('messages')!.ratio > 0, '有内容的分类占比必须为正')
+  assert.ok(overflow.categories.every((item) => item.ratio >= 0), '占比不得为负')
+  const empty = estimateContextUsage({ contextWindow: 0, messages: [] })
+  assert.equal(empty.used, 0)
+  assert.equal(empty.free, empty.contextWindow, '空会话的空闲必须等于整个窗口')
+  assert.ok(empty.categories.every((item) => item.tokens === 0))
+})
+
+check('压缩走 pi 官方 API，不自造第二套策略', () => {
+  assert.ok(piHostSource.includes('await session.compact('), '手动压缩必须调用 pi 的 AgentSession.compact()')
+  assert.ok(piHostSource.includes('session.setAutoCompactionEnabled('), '自动压缩开关必须透传给 pi')
+  // 摘要生成与切点计算由 pi 负责；宿主不得自己调 generateSummary / findCutPoint。
+  assert.ok(!piHostSource.includes('generateSummary('), '不得自行生成压缩摘要')
+  assert.ok(!piHostSource.includes('findCutPoint('), '不得自行计算压缩切点')
+  assert.ok(piHostSource.includes("type: 'compaction_start'"))
+  assert.ok(piHostSource.includes("type: 'compaction_end'"))
+  assert.ok(piHostSource.includes('readContextUsage(session, run)'))
+})
+
+check('占用检视 / 手动压缩的 IPC 三处同源登记', () => {
+  for (const channel of ['pi:context:inspect', 'pi:context:compact']) {
+    assert.ok(piBackendSource.includes(`'${channel}'`), `pi-backend 缺 ${channel}`)
+    assert.ok(preloadSource.includes(`'${channel}'`), `preload 白名单缺 ${channel}`)
+    assert.ok(mainSource.includes(`'${channel}'`), `main.js 缺 ${channel}`)
+  }
+  // 检视必须是只读的：不得 prompt、不得推事件。
+  assert.ok(piHostSource.includes('export async function inspectPiContext('))
+  assert.ok(!/inspectPiContext[\s\S]{0,2000}?\.prompt\(/.test(piHostSource), '检视不得发起对话')
+})
+
+check('面板在对话框下方展示占比，并提供手动压缩与自动压缩开关', () => {
+  assert.ok(agentPanelSource.includes('AgentContextMeter'))
+  assert.ok(agentPanelSource.includes('compactPiContext'))
+  assert.ok(agentPanelSource.includes('inspectPiContext'))
+  assert.ok(agentPanelSource.includes('autoCompact:'))
+  assert.ok(contextMeterSource.includes('压缩上下文'))
+  assert.ok(contextMeterSource.includes('自动压缩'))
+  assert.ok(contextMeterSource.includes('空闲'))
+  assert.ok(preferencesSource.includes('autoCompact'))
+  assert.ok(preferencesSource.includes('setAutoCompact'))
+})
+
+// ── 真实上下文窗口：网关自报 → 内置表 → 手填 → 兜底 ──
+const windowModule = await loadBundle('../electron/services/pi-context-window.js')
+const parseModelsResponse = windowModule.parseModelsResponse as (
+  payload: unknown, modelName?: string,
+) => number | null
+const parseOllamaShowResponse = windowModule.parseOllamaShowResponse as (payload: unknown) => number | null
+const lookupKnownContextWindow = windowModule.lookupKnownContextWindow as (name: string) => number | null
+const resolveContextWindow = windowModule.resolveContextWindow as (input: {
+  configured?: unknown
+  probed?: unknown
+  modelName?: string
+}) => { value: number; source: string }
+
+check('窗口解析真跑：各家网关字段 / Ollama / 精确匹配 / 脏数据', () => {
+  // OpenRouter / vLLM / llama.cpp / OpenAI 官方字段名各不相同，必须统一识别。
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', context_length: 131072 }] }, 'm'), 131072)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', context_window: 200000 }] }, 'm'), 200000)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', max_context_length: 64000 }] }, 'm'), 64000)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', max_input_tokens: 128000 }] }, 'm'), 128000)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', max_model_len: 8192 }] }, 'm'), 8192)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', n_ctx: 4096 }] }, 'm'), 4096)
+  // 部分网关把窗口塞在嵌套对象里。
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', top_provider: { context_length: 32768 } }] }, 'm'), 32768)
+  // 多模型网关必须精确匹配，绝不能拿到邻居模型的窗口。
+  assert.equal(parseModelsResponse({ data: [{ id: 'other', context_length: 1000 }, { id: 'm', context_length: 65536 }] }, 'm'), 65536)
+  assert.equal(parseModelsResponse({ data: [{ id: 'other', context_length: 1000 }] }, 'm'), null)
+  // 脏数据：0 / 负数 / 超小值 / 字符串一律当「网关没报」。
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', context_length: 0 }] }, 'm'), null)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', context_length: -1 }] }, 'm'), null)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', context_length: 12 }] }, 'm'), null)
+  assert.equal(parseModelsResponse({ data: [{ id: 'm', context_length: 'abc' }] }, 'm'), null)
+  assert.equal(parseModelsResponse(null, 'm'), null)
+  assert.equal(parseModelsResponse({ data: [] }, 'm'), null)
+  // Ollama 原生 /api/show：arch 前缀随模型变。
+  assert.equal(parseOllamaShowResponse({ model_info: { 'llama.context_length': 131072 } }), 131072)
+  assert.equal(parseOllamaShowResponse({ model_info: { 'qwen3.context_length': 40960 } }), 40960)
+  assert.equal(parseOllamaShowResponse({ model_info: { 'gemma.context_length': 0 } }), null)
+  assert.equal(parseOllamaShowResponse({}), null)
+})
+
+check('内置已知模型表：带厂商前缀 / 版本后缀也能命中，未知模型诚实返回 null', () => {
+  assert.equal(lookupKnownContextWindow('openai/gpt-4o-2024-08-06'), 128000)
+  assert.equal(lookupKnownContextWindow('qwen3-32b-instruct-q4'), 131072)
+  assert.equal(lookupKnownContextWindow('claude-sonnet-4-5'), 200000)
+  assert.equal(lookupKnownContextWindow('totally-unknown-model'), null)
+  assert.equal(lookupKnownContextWindow(''), null)
+  // 长前缀优先：gpt-4.1 不能被更短的 gpt-4 前缀吃掉。
+  assert.equal(lookupKnownContextWindow('gpt-4.1-mini'), 1047576)
+})
+
+check('窗口来源优先级：手填 > 网关 > 内置表 > 兜底，且来源如实标注', () => {
+  assert.deepEqual(resolveContextWindow({ configured: 200000, probed: 131072, modelName: 'gpt-4o' }),
+    { value: 200000, source: 'configured' })
+  assert.deepEqual(resolveContextWindow({ configured: '', probed: 65536, modelName: 'zzz' }),
+    { value: 65536, source: 'gateway' })
+  assert.deepEqual(resolveContextWindow({ configured: null, probed: null, modelName: 'gpt-4o' }),
+    { value: 128000, source: 'known' })
+  const fallback = resolveContextWindow({ configured: null, probed: null, modelName: 'zzz' })
+  assert.equal(fallback.source, 'fallback', '探不到必须标成估算，不能伪装成真实窗口')
+  assert.ok(fallback.value >= 32768, '兜底窗口不得小于既有下限，否则输出预算会被夹到 1')
+  // 手填的脏值必须回落到自动，而不是把 0 / 负数写进窗口。
+  assert.equal(resolveContextWindow({ configured: 0, probed: null, modelName: 'zzz' }).source, 'fallback')
+  assert.equal(resolveContextWindow({ configured: -5, probed: null, modelName: 'zzz' }).source, 'fallback')
+})
+
+check('窗口配置字段独立于 contextBudget，且探测通道三处同源登记', () => {
+  // 语义铁律：裁剪预算与真实窗口是两个字段，配置层必须分开存。
+  assert.ok(keyStoreSource.includes('contextWindow: normalizeOptionalWindow(input.contextWindow)'),
+    'normalizeConnection 白名单必须收纳 contextWindow')
+  assert.ok(keyStoreSource.includes('contextBudget: Math.round(clampNumber('),
+    'contextBudget 必须保留为独立的历史裁剪预算')
+  assert.ok(keyStoreSource.includes('function normalizeOptionalWindow'),
+    '留空必须归一成 null（自动），不能写 0')
+  // 探测只读、不写配置、不记 Key。
+  assert.ok(piHostSource.includes('export async function probePiContextWindow('))
+  assert.ok(piHostSource.includes('async function probeGatewayWindow('))
+  assert.ok(piHostSource.includes('parseModelsResponse(models.data, modelName)'))
+  assert.ok(piHostSource.includes('parseOllamaShowResponse(show.data)'))
+  assert.ok(piHostSource.includes('windowProbeCache'))
+  for (const channel of ['pi:model:probe-window']) {
+    assert.ok(piBackendSource.includes(`'${channel}'`), `pi-backend 缺 ${channel}`)
+    assert.ok(preloadSource.includes(`'${channel}'`), `preload 缺 ${channel}`)
+    assert.ok(mainSource.includes(`'${channel}'`), `main 缺 ${channel}`)
+  }
+  // 用量快照必须带来源，否则用户无法判断这个百分比该不该信。
+  assert.ok(piHostSource.includes('contextWindowSource'))
+  assert.ok(piBackendSource.includes('contextWindowSource'))
+  assert.ok(contextMeterSource.includes('contextWindowSource'))
+  // 设置页入口：手填 + 自动探测，且不能破坏 GUI 冒烟契约。
+  assert.ok(aiSettingsSource.includes('probePiContextWindow'))
+  assert.ok(aiSettingsSource.includes('ai-context-window'))
+  assert.ok(aiSettingsSource.includes('data-tm-settings-ai'))
+  assert.ok(aiSettingsSource.includes('id="ai-base-url"') && aiSettingsSource.includes('id="ai-model"'))
+  assert.ok(aiSettingsSource.includes('id="ai-api-key"'))
+})
+
+// ── P0-1 运行中插话 / 排队（pi 官方 steer / followUp / clearQueue） ──
+check('运行中插话走 pi 官方 steer / followUp，队列可撤回且三处同源登记', () => {
+  assert.ok(piHostSource.includes('export async function steerPiRun('))
+  assert.ok(/await session\.steer\(text/.test(piHostSource), '插话必须用 pi 官方 AgentSession.steer()')
+  assert.ok(/await session\.followUp\(text/.test(piHostSource), '排队必须用 pi 官方 AgentSession.followUp()')
+  assert.ok(piHostSource.includes('run.session.clearQueue()'), '撤回必须用 pi 官方 clearQueue()')
+  assert.ok(piHostSource.includes("type === 'queue_update'"), '宿主必须转发 pi 官方队列事件')
+  // 插话不得新建 run、不得动会话真源。
+  assert.ok(!/steerPiRun[\s\S]{0,600}?startPiRun/.test(piHostSource), '插话不得另起一次 run')
+  for (const channel of ['pi:agent:steer', 'pi:agent:queue:clear']) {
+    assert.ok(piBackendSource.includes(`'${channel}'`), `pi-backend 缺 ${channel}`)
+    assert.ok(preloadSource.includes(`'${channel}'`), `preload 缺 ${channel}`)
+    assert.ok(mainSource.includes(`'${channel}'`), `main 缺 ${channel}`)
+  }
+  // 中止时必须把未送达的原文还给用户。
+  assert.ok(piHostSource.includes('restored'), 'abort 必须回传未送达的队列原文')
+  // 渲染层：输入框在 streaming 时不再禁止发送，且提供撤回入口。
+  assert.ok(composerSource.includes('data-tm-ai-steer'), '运行中必须有插话入口')
+  assert.ok(composerSource.includes('data-tm-ai-send'), '空闲时的发送按钮契约不得改动')
+  assert.ok(panelSource.includes('steerPiRun') && panelSource.includes('clearPiQueue'))
+  assert.ok(panelSource.includes('data-tm-ai-queue-withdraw'), '待发队列必须可撤回')
+  assert.ok(adapterSource.includes("case 'queue_update'"), '渲染层必须消费 pi 官方队列事件')
+})
+
+// ── P0-2 成本与用量统计（pi 官方 getSessionStats） ──
+check('用量与成本走 pi 官方 getSessionStats，同时给出本轮增量与会话累计', () => {
+  assert.ok(piHostSource.includes('session?.getSessionStats?.()'), '统计必须取 pi 官方 getSessionStats()')
+  // 本轮增量必须有开跑基线，否则「本轮」和「累计」是同一个数。
+  assert.ok(piHostSource.includes('run.statsBaseline = '), '必须记录本轮开跑时的统计基线')
+  assert.ok(piHostSource.includes('statsBaseline: null'), 'run 初始必须显式带基线字段')
+  assert.ok(piHostSource.includes('readSessionStats(session, run)'), '用量快照必须带统计')
+  assert.ok(piBackendSource.includes('stats?: PiSessionStats'))
+  assert.ok(piBackendSource.includes('export interface PiSessionStats'))
+  assert.ok(contextMeterSource.includes('data-tm-ai-usage-stats'), '用量条必须展示统计')
+  // 缓存命中率必须由 cacheRead / input 现算，不许写死。
+  assert.ok(contextMeterSource.includes('stats.session.cacheRead / stats.session.input'))
+})
+
+// ── P0-3 Prompt 缓存预热（pi 官方 setCacheWarmingMode） ──
+check('Prompt 缓存预热走 pi 官方 setCacheWarmingMode，三档可选且默认 idle', () => {
+  assert.ok(piHostSource.includes('created.session.setCacheWarmingMode(warming)'), '必须用 pi 官方缓存预热')
+  assert.ok(piHostSource.includes('cacheWarmingStatus?.state'), '检视结果必须带预热状态')
+  assert.ok(piBackendSource.includes('cacheWarming?:'))
+  assert.ok(preferencesSource.includes('DEFAULT_CACHE_WARMING'))
+  assert.ok(preferencesSource.includes("'off'") && preferencesSource.includes("'streaming'") && preferencesSource.includes("'idle'"))
+  assert.ok(preferencesSource.includes('setCacheWarming'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-cache-warming-group'), '设置页必须提供三档入口')
+  assert.ok(panelSource.includes('cacheWarming: useAgentPreferencesStore.getState().cacheWarming'))
+})
+
+// ── P0-4 历史分叉重跑（pi 官方 navigateTree + 当前分支 getBranch） ──
+check('回到某条提问重新问走 pi 官方 navigateTree，且只列当前分支的提问点', () => {
+  assert.ok(piHostSource.includes('export async function listPiForkPoints('))
+  assert.ok(piHostSource.includes('export async function forkPiSession('))
+  assert.ok(piHostSource.includes('await session.navigateTree(entryId'), '回溯必须用 pi 官方 navigateTree()')
+  assert.ok(piHostSource.includes('session.sessionManager?.getBranch?.()'), '必须按当前分支列提问点')
+  // getUserMessagesForForking 返回文件内全部 user message（跨分支），用它会回溯到另一条分支。
+  assert.ok(!piHostSource.includes('getUserMessagesForForking'), '不得用跨分支的全量提问列表')
+  // 回溯只移叶子指针，不得删历史、不得新建会话文件。
+  assert.ok(!/forkPiSession[\s\S]{0,1200}?\.delete\(/.test(piHostSource), '回溯不得删除历史条目')
+  for (const channel of ['pi:session:fork:points', 'pi:session:fork']) {
+    assert.ok(piBackendSource.includes(`'${channel}'`), `pi-backend 缺 ${channel}`)
+    assert.ok(preloadSource.includes(`'${channel}'`), `preload 缺 ${channel}`)
+    assert.ok(mainSource.includes(`'${channel}'`), `main 缺 ${channel}`)
+  }
+  assert.ok(panelSource.includes('listPiForkPoints') && panelSource.includes('forkPiSession'))
+  assert.ok(panelSource.includes('data-tm-ai-reask'), '用户气泡必须提供回溯入口')
+  // 原文必须回填输入框，且渲染层同步截断到该提问。
+  assert.ok(panelSource.includes('result.editorText || text'), '原文必须回填输入框')
+  assert.ok(panelSource.includes('all.slice(0, index + 1)'), '渲染层必须截断到该提问')
+  // 运行中不得回溯。
+  assert.ok(panelSource.includes("status === 'streaming'"), '运行中必须拒绝回溯')
+})
+
+// ── P0-5 工作区上下文漂移（发问冻结 vs 实时） ──
+const driftModule = await loadBundle('../src/features/ai-agent/model/contextDrift.ts')
+const buildContextFingerprint = driftModule.buildContextFingerprint as (context: unknown) => Record<string, unknown>
+const contextFingerprintKey = driftModule.contextFingerprintKey as (fingerprint: Record<string, unknown>) => string
+const diffContextFingerprint = driftModule.diffContextFingerprint as (
+  sent: unknown, live: unknown,
+) => { changed: boolean; reasons: string[] }
+
+check('上下文漂移真跑：无漂移 / 各项漂移 / 顺序敏感 / 缺字段不抛错', () => {
+  const base = {
+    activeTabId: 'tab-1', roomPath: '/r/a', activeDocumentId: 'doc-1',
+    selection: {
+      documentId: 'doc-1', documentTitle: '标题', documentNodeId: 'n-1',
+      nodeIds: ['n-1', 'n-2'], nodeLabels: ['甲', '乙'],
+      blockIds: ['b-1'], blockExcerpt: '片段',
+      pinned: [{ kind: 'document', id: 'doc-9', label: '引用' }],
+    },
+  }
+  const sent = buildContextFingerprint(base)
+  // 同一份上下文：指纹稳定、判定无漂移。
+  assert.equal(contextFingerprintKey(sent), contextFingerprintKey(buildContextFingerprint(base)))
+  assert.deepEqual(diffContextFingerprint(sent, buildContextFingerprint(base)), { changed: false, reasons: [] })
+  // 缺字段 / null 一律归一，不抛错。
+  assert.equal(diffContextFingerprint(null, sent).changed, false)
+  assert.equal(diffContextFingerprint(sent, null).changed, false)
+  assert.equal(diffContextFingerprint(sent, buildContextFingerprint({})).changed, true)
+  // 逐项漂移都要能报出来。
+  const swapDoc = buildContextFingerprint({ ...base, activeDocumentId: 'doc-2', selection: { ...base.selection, documentId: 'doc-2' } })
+  assert.ok(diffContextFingerprint(sent, swapDoc).reasons.some((r) => r.includes('文档')))
+  const swapNodes = buildContextFingerprint({ ...base, selection: { ...base.selection, nodeIds: ['n-3'] } })
+  assert.ok(diffContextFingerprint(sent, swapNodes).reasons.some((r) => r.includes('节点')))
+  const swapBlocks = buildContextFingerprint({ ...base, selection: { ...base.selection, blockIds: ['b-9'] } })
+  assert.ok(diffContextFingerprint(sent, swapBlocks).reasons.some((r) => r.includes('内容块')))
+  const swapPinned = buildContextFingerprint({ ...base, selection: { ...base.selection, pinned: [] } })
+  assert.ok(diffContextFingerprint(sent, swapPinned).reasons.some((r) => r.includes('引用')))
+  const swapRoom = buildContextFingerprint({ ...base, roomPath: '/r/b' })
+  assert.ok(diffContextFingerprint(sent, swapRoom).reasons.some((r) => r.includes('房间')))
+  const swapTab = buildContextFingerprint({ ...base, activeTabId: 'tab-2' })
+  assert.ok(diffContextFingerprint(sent, swapTab).reasons.some((r) => r.includes('标签页')))
+  // 顺序敏感：信封里节点顺序就是模型看到的顺序，换序也算漂移。
+  const reorder = buildContextFingerprint({ ...base, selection: { ...base.selection, nodeIds: ['n-2', 'n-1'] } })
+  assert.equal(diffContextFingerprint(sent, reorder).changed, true)
+  // 纯展示性字段（标题 / 片段）变化不算漂移。
+  const cosmetic = buildContextFingerprint({ ...base, selection: { ...base.selection, documentTitle: '改名了', blockExcerpt: '别的片段' } })
+  assert.equal(diffContextFingerprint(sent, cosmetic).changed, false)
+})
+
+check('上下文漂移接入面板：发问冻结指纹、实时订阅、同步走 pi 官方 steer', () => {
+  assert.ok(panelSource.includes('setSentContext(buildContextFingerprint(workspaceContext))'), '发问必须冻结指纹')
+  assert.ok(panelSource.includes('diffContextFingerprint(sentContext, liveContext)'), '面板必须比对实时指纹')
+  assert.ok(panelSource.includes('data-tm-ai-context-drift'), '漂移必须可见')
+  assert.ok(panelSource.includes('data-tm-ai-context-sync'), '必须提供同步入口')
+  assert.ok(panelSource.includes('steerPiRun({ taskId: store.taskId, text: payload'), '运行中同步必须走 pi 官方 steer')
+  // 指纹只在内存：换会话 / 新建会话必须清空，否则会把上一个会话的漂移带过来。
+  assert.ok(sessionStoreSource.includes('sentContext: null'))
+  assert.ok(sessionStoreSource.includes('setSentContext'))
+  // 工具 handler 必须读实时状态：一旦有人把 runtime 改成快照，漂移提示就变成假安全。
+  assert.ok(toolRuntimeSource.includes('const getContext = (): ToolWorkspaceContext =>'), '工作区上下文必须是每次调用现读')
+  assert.ok(toolRuntimeSource.includes('storeApi.getState()'), '节点选中必须现读 graphStore')
+})
+
+// ── P1-1 任务计划（plan.update） ──
+const planModule = await loadBundle('../src/features/ai-agent/plan/taskPlan.ts')
+const normalizeTaskPlan = planModule.normalizeTaskPlan as (raw: unknown) => Array<{ id: string; title: string; status: string }>
+const planProgress = planModule.planProgress as (steps: unknown) => { total: number; done: number; percent: number; current: { title: string } | null }
+
+check('任务计划真跑：整份覆盖 / 确定性 id / 唯一 in_progress / 上限 / 空标题丢弃', () => {
+  // 正常清单：缺 id 按顺序补确定性 id。
+  const steps = normalizeTaskPlan([
+    { title: '读取文档', status: 'done' },
+    { title: '生成大纲', status: 'in_progress' },
+    { title: '写回建议', status: 'pending' },
+  ])
+  assert.deepEqual(steps.map((s) => s.id), ['step-1', 'step-2', 'step-3'])
+  assert.deepEqual(steps.map((s) => s.status), ['done', 'in_progress', 'pending'])
+  // 同一份输入两次归一必须完全一致（面板 diff 与回执都依赖它）。
+  assert.deepEqual(
+    normalizeTaskPlan([{ title: 'A', status: 'pending' }]),
+    normalizeTaskPlan([{ title: 'A', status: 'pending' }]),
+  )
+  // id 重复时退回顺序 id，绝不产生两条同 id。
+  const dup = normalizeTaskPlan([{ id: 'x', title: 'A', status: 'pending' }, { id: 'x', title: 'B', status: 'pending' }])
+  assert.equal(new Set(dup.map((s) => s.id)).size, 2)
+  // 多个 in_progress 只保留第一个，其余降级为 pending。
+  const multi = normalizeTaskPlan([
+    { title: 'A', status: 'in_progress' },
+    { title: 'B', status: 'in_progress' },
+  ])
+  assert.deepEqual(multi.map((s) => s.status), ['in_progress', 'pending'])
+  // 非法状态归一为 pending；空标题丢弃；非对象丢弃。
+  const messy = normalizeTaskPlan([
+    { title: '  ', status: 'done' },
+    { title: '有效', status: 'weird' },
+    null,
+    'not-an-object',
+  ])
+  assert.deepEqual(messy, [{ id: 'step-2', title: '有效', status: 'pending' }])
+  // 空数组 = 清空计划，合法。
+  assert.deepEqual(normalizeTaskPlan([]), [])
+  // 非数组必须抛错（静默忽略会让模型以为计划被接受了）。
+  assert.throws(() => normalizeTaskPlan({ steps: [] }))
+  // 超上限必须抛错，不能静默截断。
+  assert.throws(() => normalizeTaskPlan(Array.from({ length: 13 }, (_, i) => ({ title: `步骤 ${i}`, status: 'pending' }))))
+  // 标题限长且剥控制字符。
+  const long = normalizeTaskPlan([{ title: 'a'.repeat(500), status: 'pending' }])[0]
+  assert.equal(long.title.length, 120)
+  // 进度：done 计数 / 百分比 / 当前步。
+  assert.deepEqual(planProgress(steps), { total: 3, done: 1, percent: 33, current: { id: 'step-2', title: '生成大纲', status: 'in_progress' } })
+  assert.deepEqual(planProgress([]), { total: 0, done: 0, percent: 0, current: null })
+})
+
+check('plan.update 四处同源：目录 / schema / 注册表 / handler，且不碰业务数据', () => {
+  assert.ok(catalogIds.includes('plan.update'))
+  const entry = catalog.find((item) => item.id === 'plan.update')
+  assert.equal(entry?.status, 'wired')
+  assert.equal(entry?.permission, 'read-only', '计划不是写操作，不需要人工确认')
+  assert.ok(toolSchemaIds.includes('plan.update'))
+  assert.ok(wiredToolIds.includes('plan.update'))
+  assert.equal(functionNameToToolId('plan_update'), 'plan.update')
+  const exported = exportToolSchemas(['plan.update'])[0]
+  const parameters = exported.function.parameters as {
+    required?: string[]
+    properties: { steps: { maxItems?: number; items?: { required?: string[]; additionalProperties?: boolean } } }
+  }
+  assert.deepEqual(parameters.required, ['steps'])
+  assert.equal(parameters.properties.steps.maxItems, 12)
+  assert.deepEqual(parameters.properties.steps.items?.required, ['title', 'status'])
+  // 计划不得进入写闸门：handler 不产 Patch、不 import commitAgentPatch。
+  assert.ok(!registrySource.includes('commitAgentPatch'))
+  // 面板必须渲染进度；子委托的计划不得污染主会话。
+  assert.ok(panelSource.includes('AgentPlanCard'))
+  assert.ok(piToolEndpointSource.includes('setTaskPlan'))
+  assert.ok(piToolEndpointSource.includes('result.plan && tracked'), '子委托的计划不得写进主会话')
+  assert.ok(sessionStoreSource.includes('setTaskPlan'))
+  // 主进程白名单与默认工具集必须同步，否则新会话拿不到这个工具。
+  assert.ok(agentStoreSource.includes("'plan.update'"))
+})
+
+// ── P1-2 图片输入（pi 官方 ImageContent） ──
+const imageInputModule = await loadBundle('../electron/services/pi-image-input.js')
+const parseImageAttachments = imageInputModule.parseImageAttachments as (raw: unknown) => {
+  ok: boolean; message?: string; images?: Array<{ type: string; data: string; mimeType: string }>
+}
+const attachmentModule = await loadBundle('../src/features/ai-agent/model/imageAttachments.ts')
+const validateImageFile = attachmentModule.validateImageFile as (file: { name: string; type: string; size: number }) => string | null
+const validateAttachmentCount = attachmentModule.validateAttachmentCount as (current: number, incoming: number) => string | null
+const parseImageDataUrl = attachmentModule.parseImageDataUrl as (dataUrl: unknown) => { mimeType: string; data: string; bytes: number } | null
+
+check('图片附件真跑：格式 / 大小 / 数量 / base64 合法性，两层校验同源', () => {
+  const png = 'data:image/png;base64,AAAA'
+  assert.deepEqual(parseImageAttachments([{ dataUrl: png }]), {
+    ok: true, images: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }],
+  })
+  // 空 / 缺省都合法（纯文本消息不带图）。
+  assert.deepEqual(parseImageAttachments(undefined), { ok: true, images: [] })
+  assert.deepEqual(parseImageAttachments(null), { ok: true, images: [] })
+  assert.deepEqual(parseImageAttachments([]), { ok: true, images: [] })
+  // 数量上限。
+  assert.equal(parseImageAttachments(Array.from({ length: 5 }, () => ({ dataUrl: png }))).ok, false)
+  // 格式闸：SVG 可以内嵌脚本，一律不收。
+  assert.equal(parseImageAttachments([{ dataUrl: 'data:image/svg+xml;base64,AAAA' }]).ok, false)
+  assert.equal(parseImageAttachments([{ dataUrl: 'https://example.com/a.png' }]).ok, false)
+  assert.equal(parseImageAttachments([{ dataUrl: 'data:image/png,notbase64' }]).ok, false)
+  // base64 正文必须干净。
+  assert.equal(parseImageAttachments([{ dataUrl: 'data:image/png;base64,AA<script>' }]).ok, false)
+  // 超大图片按字节数拒绝。
+  const huge = 'data:image/png;base64,' + 'A'.repeat(Math.ceil((6 * 1024 * 1024 * 4) / 3))
+  assert.equal(parseImageAttachments([{ dataUrl: huge }]).ok, false)
+  // 非数组必须拒绝。
+  assert.equal(parseImageAttachments({ dataUrl: png }).ok, false)
+
+  // 渲染层同口径。
+  assert.equal(validateImageFile({ name: 'a.png', type: 'image/png', size: 1024 }), null)
+  assert.ok(validateImageFile({ name: 'a.svg', type: 'image/svg+xml', size: 1024 }))
+  assert.ok(validateImageFile({ name: 'a.png', type: 'image/png', size: 0 }))
+  assert.ok(validateImageFile({ name: 'a.png', type: 'image/png', size: 6 * 1024 * 1024 }))
+  assert.equal(validateAttachmentCount(2, 2), null)
+  assert.ok(validateAttachmentCount(3, 2))
+  assert.deepEqual(parseImageDataUrl(png), { mimeType: 'image/png', data: 'AAAA', bytes: 3 })
+  assert.equal(parseImageDataUrl('data:image/svg+xml;base64,AAAA'), null)
+  // 两层上限必须一致，否则渲染层放行、主进程拒绝（或反之）。
+  assert.equal(imageInputModule.MAX_IMAGES, attachmentModule.MAX_IMAGE_ATTACHMENTS)
+  assert.equal(imageInputModule.MAX_IMAGE_BYTES, attachmentModule.MAX_IMAGE_BYTES)
+  assert.deepEqual(imageInputModule.ALLOWED_IMAGE_MIME, attachmentModule.ALLOWED_IMAGE_MIME)
+})
+
+check('图片输入走 pi 官方 ImageContent：模型声明图片模态，宿主三处同源登记', () => {
+  // pi 在 model.input 不含 image 时会**静默丢掉**图片，必须如实声明。
+  assert.ok(piHostSource.includes("input: ['text', 'image']"), '模型必须声明图片输入模态')
+  assert.ok(piHostSource.includes('parseImageAttachments(payload.images)'), 'start 必须解析附件')
+  assert.ok(piHostSource.includes('{ images: parsed.images }'), '必须用 pi 官方 PromptOptions.images')
+  assert.ok(piHostSource.includes('session.steer(text, images)'), '插话必须带图')
+  assert.ok(piHostSource.includes('session.followUp(text, images)'), '排队必须带图')
+  // 图片必须在建 run 之前校验，否则会留下一个空跑的任务。
+  assert.ok(piHostSource.includes('const parsedImages = parseImageAttachments(data.images)'))
+  assert.ok(piBackendSource.includes('images?: PiImageAttachment[]'))
+  // 渲染层：附件入口 + 气泡预览 + 数量上限。
+  assert.ok(composerSource.includes('data-tm-ai-attachment-add'))
+  assert.ok(composerSource.includes('data-tm-ai-attachments'))
+  assert.ok(composerSource.includes('onPaste'))
+  assert.ok(panelSource.includes('data-tm-ai-message-images'))
+  // 附件只在内存：不落盘、不写 localStorage、不进日志。
+  assert.ok(!attachmentSource.includes('localStorage'))
+})
+
+// ── P1-3 工具搜索（pi 官方 tool_search + deferred 暴露） ──
+const hintModule = await loadBundle('../src/features/ai-agent/config/toolSearchHint.ts')
+const withToolSearchHint = hintModule.withToolSearchHint as (prompt: string, enabled: boolean) => string
+
+check('按需加载提示真跑：关闭时一个字节都不改，开启时把三个重工具告诉模型', () => {
+  const base = '你是 TopoMind 内置的 AI 助手。'
+  assert.equal(withToolSearchHint(base, false), base, '关闭开关必须完全退回旧行为')
+  assert.equal(withToolSearchHint('', false), '')
+  const on = withToolSearchHint(base, true)
+  assert.ok(on.startsWith(base), '必须是在原提示词后追加')
+  for (const name of ['sketch_generate', 'card_html', 'cardspec_generate', 'tool_search']) {
+    assert.ok(on.includes(name), `提示必须点名 ${name}`)
+  }
+  // 提示词为空时也不能产出空串，否则模型完全不知道有这回事。
+  assert.equal(withToolSearchHint('', true), hintModule.TOOL_SEARCH_HINT)
+})
+
+check('重工具延迟暴露走 pi 官方 tool_search，且只在开关打开时生效', () => {
+  assert.ok(piHostSource.includes('DEFERRED_TOOL_NAMES'), '必须有明确的重工具名单')
+  for (const name of ['sketch_generate', 'card_html', 'cardspec_generate']) {
+    assert.ok(piHostSource.includes(`'${name}'`), `名单必须含 ${name}`)
+  }
+  // 延迟暴露必须是 pi 官方的 exposure，而不是自己藏工具。
+  assert.ok(piHostSource.includes("exposure: 'deferred'"), '必须用 pi 官方 deferred 暴露')
+  assert.ok(piHostSource.includes('sdk.createToolSearchExtension()(pi)'), '必须挂 pi 官方 tool_search 扩展')
+  // tool_search 注册时 defaultActive: false，不显式进白名单就永远不会被激活。
+  assert.ok(piHostSource.includes("'tool_search'"), 'tool_search 必须进工具白名单')
+  // 关闭开关时不得改变任何行为。
+  assert.ok(piHostSource.includes("payload?.deferHeavyTools === true"), '必须由开关控制')
+  // 渲染层：开关 + 提示词 + 三处透传。
+  assert.ok(preferencesSource.includes('deferHeavyTools'))
+  assert.ok(preferencesSource.includes('setDeferHeavyTools'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-tool-search-group'))
+  assert.ok(panelSource.includes('withToolSearchHint('))
+  assert.ok(panelSource.includes('deferHeavyTools: useAgentPreferencesStore.getState().deferHeavyTools'))
+  assert.ok(panelSource.includes('deferHeavyTools: prefs.deferHeavyTools'))
+  assert.ok(piBackendSource.includes('deferHeavyTools?: boolean'))
+  // 被延迟的工具仍必须在渲染层白名单里，否则加载进来也执行不了。
+  assert.ok(piHostSource.includes('allowed.has(name)'), '渲染层白名单不得随延迟暴露收窄')
+})
+
+
+// ── P1-4 模型路由（子委托走指定模型） ──
+const toolTypesSource = stripComments(await readText('../src/features/ai-agent/tools/toolTypes.ts'))
+
+check('子委托模型路由真跑：只在目标模型存在且已配置密钥时生效，否则回落子 Agent 绑定', () => {
+  assert.ok(delegationSource.includes('function resolveDelegateModelId('), '必须有独立的路由函数')
+  assert.ok(delegationSource.includes('useAgentPreferencesStore.getState().delegateModelId'), '必须读偏好里的子委托模型')
+  assert.ok(delegationSource.includes('if (routed?.hasKey) return routed.id'), '路由目标必须存在且已配置密钥')
+  assert.ok(delegationSource.includes('models.resolveActive(agentModelId)?.id'), '路由不可用时必须回落子 Agent 绑定')
+  assert.ok(delegationSource.includes('modelId: resolveDelegateModelId(agent.modelId ?? null)'), 'resolveSubAgent 必须走路由')
+  assert.ok(delegationSource.includes('...(resolved.modelId ? { modelId: resolved.modelId } : {})'), '成功结果必须回报实际模型')
+  assert.ok(delegationSource.includes('...(partial.modelId ? { modelId: partial.modelId } : {})'), '失败结果也要回报实际模型')
+  // 路由只影响子委托，绝不能改主会话模型。
+  assert.ok(delegationSource.includes('modelId: resolved.modelId || undefined'), '子调用必须用路由后的模型')
+  // 调度层不 import UI：路由是纯逻辑，不许把设置页拖进来。
+  assert.ok(!delegationSource.includes('components/'), 'agentDelegation 不得依赖 UI 组件')
+})
+
+check('子委托模型四处同源：偏好 store / 结果类型 / 委托卡片 / 设置页', () => {
+  assert.ok(preferencesSource.includes('DELEGATE_MODEL_KEY'))
+  assert.ok(preferencesSource.includes('delegateModelId'))
+  assert.ok(preferencesSource.includes('setDelegateModelId'))
+  // 只存短 id，不存 baseURL / key。
+  assert.ok(!preferencesSource.includes('apiKey'), '偏好里绝不能出现密钥')
+  assert.ok(toolTypesSource.includes('modelId?: string'), 'AgentDelegateResult 必须能带模型 id')
+  assert.ok(cardSource.includes('record.modelId'), '委托卡片必须显示实际使用的模型')
+  assert.ok(aiSettingsSource.includes('data-tm-ai-delegate-model-group'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-delegate-model='))
+  assert.ok(aiSettingsSource.includes('setDelegateModelId(event.target.value || null)'), '选「跟随绑定」必须写回 null')
+  assert.ok(aiSettingsSource.includes('disabled={!profile.hasKey}'), '未配置密钥的模型不可选')
+})
+
+
+// ── P1-5 跨会话记忆（用户显式维护，不自动抽取） ──
+const memoryModule = await loadBundle('../src/features/ai-agent/model/agentMemory.ts')
+const memoryHostModule = await loadBundle('../electron/services/ai-memory-store.js')
+const memorySource = stripComments(await readText('../src/features/ai-agent/model/agentMemory.ts'))
+const memoryStoreSource = stripComments(await readText('../src/features/ai-agent/model/agentMemoryStore.ts'))
+const memoryHostSource = stripComments(await readText('../electron/services/ai-memory-store.js'))
+const withMemorySection = memoryModule.withMemorySection as (p: string, e: unknown, on: boolean) => string
+const normalizeMemoryList = memoryModule.normalizeMemoryList as (raw: unknown) => Array<{ id: string; text: string; createdAt: number }>
+
+check('跨会话记忆真跑：关闭 / 空列表逐字节不改，上限 / 去重 / 脏数据确定性', () => {
+  const base = '你是 TopoMind 内置的 AI 助手。'
+  assert.equal(withMemorySection(base, [], true), base, '空列表必须完全退回旧行为')
+  assert.equal(withMemorySection(base, [{ id: 'a', text: 'x' }], false), base, '关闭开关必须完全退回旧行为')
+  assert.equal(withMemorySection('', [], true), '')
+  const on = withMemorySection(base, [{ id: 'a', text: 'x', createdAt: 1 }], true)
+  assert.ok(on.startsWith(base), '必须是在原提示词后追加')
+  assert.ok(on.includes(memoryModule.MEMORY_SECTION_TITLE as string))
+  assert.ok(on.includes('1. x'), '必须编号列出')
+  // 脏数据。
+  assert.deepEqual(normalizeMemoryList(null), [])
+  assert.deepEqual(normalizeMemoryList('nope'), [])
+  assert.deepEqual(normalizeMemoryList([null, 1, {}, { text: '   ' }]), [])
+  // 去重（id 与文本都算）。
+  assert.equal(normalizeMemoryList([
+    { id: 'a', text: 'x' }, { id: 'a', text: 'y' }, { id: 'b', text: 'x' }, { id: 'c', text: 'z' },
+  ]).length, 2)
+  // 上限截断。
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, text: `t${i}` }))
+  assert.equal(normalizeMemoryList(many).length, memoryModule.MAX_MEMORY_ENTRIES)
+  // 超长文本截断到上限。
+  assert.equal(normalizeMemoryList([{ id: 'a', text: 'x'.repeat(1000) }])[0].text.length, memoryModule.MAX_MEMORY_TEXT)
+  // 幂等：再跑一次结果不变。
+  assert.deepEqual(normalizeMemoryList(normalizeMemoryList(many)), normalizeMemoryList(many))
+  // 记忆只允许出现在 system prompt，绝不允许被当成工具参数外发。
+  assert.ok(!memorySource.includes('localStorage'))
+})
+
+check('跨会话记忆两层同源：上限常量一致，IPC 三处登记，写入校验不半写', () => {
+  assert.equal(memoryHostModule.MAX_MEMORY_ENTRIES, memoryModule.MAX_MEMORY_ENTRIES, '条数上限必须两层一致')
+  assert.equal(memoryHostModule.MAX_MEMORY_TEXT, memoryModule.MAX_MEMORY_TEXT, '文本上限必须两层一致')
+  // 主进程：独立文件 + 原子写 + 版本校验抛错。
+  assert.ok(memoryHostSource.includes("'memory.json'"))
+  assert.ok(memoryHostSource.includes('writeJsonAtomic'))
+  assert.ok(memoryHostSource.includes("throw memoryError('memory_version_invalid'"))
+  assert.ok(memoryHostSource.includes("throw memoryError('memory_duplicate_id'"))
+  assert.ok(memoryHostSource.includes('export function normalizeMemoryFile'))
+  // IPC 三处同源。
+  assert.ok(mainSource.includes("ipcMain.handle('ai:memory:get'"))
+  assert.ok(mainSource.includes("ipcMain.handle('ai:memory:set'"))
+  assert.ok(preloadSource.includes("'ai:memory:get', 'ai:memory:set'"))
+  assert.ok(aiBackendSource.includes("invoke<T>('ai:memory:get')"))
+  assert.ok(aiBackendSource.includes("invoke<T>('ai:memory:set', memory)"))
+})
+
+check('跨会话记忆只由用户显式写入：AI 没有写记忆的工具，且按工作区隔离', () => {
+  // 目录里绝不能出现记忆类工具：自动写入会跨会话污染每一次回答。
+  assert.ok(!catalogSource.includes('memory.'), '工具目录不得提供写记忆的工具')
+  // 渲染层 store：只在用户触发时写，且不落 localStorage。
+  assert.ok(memoryStoreSource.includes('addEntry'))
+  assert.ok(memoryStoreSource.includes('removeEntry'))
+  assert.ok(memoryStoreSource.includes('clearEntries'))
+  assert.ok(memoryStoreSource.includes('resetForWorkspace'))
+  assert.ok(!memoryStoreSource.includes('localStorage'), '记忆正文不得进 localStorage')
+  // 换工作区必须重读，否则会把上一份记忆带进新工作区。
+  assert.ok(sessionResetSource.includes('useAgentMemoryStore.getState().resetForWorkspace()'))
+  // 面板：发问 / 检视两处都要注入，且注入前必须先读盘。
+  assert.ok(panelSource.includes('await useAgentMemoryStore.getState().ensureLoaded()'))
+  assert.ok(panelSource.includes('withMemorySection('))
+  assert.ok(panelSource.includes('data-tm-ai-remember'))
+  // 偏好开关 + 设置页管理入口。
+  assert.ok(preferencesSource.includes('memoryEnabled'))
+  assert.ok(preferencesSource.includes('setMemoryEnabled'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-memory-group'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-memory-input'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-memory-add'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-memory-remove'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-memory-clear'))
+})
+
+
+// ── P2-1 回答反馈与评测集 ──
+const feedbackModule = await loadBundle('../src/features/ai-agent/model/agentFeedback.ts')
+const feedbackHostModule = await loadBundle('../electron/services/ai-feedback-store.js')
+const feedbackSource = stripComments(await readText('../src/features/ai-agent/model/agentFeedback.ts'))
+const feedbackStoreSource = stripComments(await readText('../src/features/ai-agent/model/agentFeedbackStore.ts'))
+const feedbackHostSource = stripComments(await readText('../electron/services/ai-feedback-store.js'))
+const normalizeFeedbackList = feedbackModule.normalizeFeedbackList as (raw: unknown) => Array<Record<string, unknown>>
+const feedbackStats = feedbackModule.feedbackStats as (raw: unknown) => { total: number; up: number; down: number; ratio: number; byModel: Record<string, unknown> }
+const buildEvalCases = feedbackModule.buildEvalCases as (raw: unknown, options?: { onlyDown?: boolean }) => string
+
+check('回答反馈真跑：非法评分丢弃、同答只留最新、统计不出现 NaN、评测集只导差评', () => {
+  assert.deepEqual(normalizeFeedbackList(null), [])
+  assert.deepEqual(normalizeFeedbackList([null, 1, {}, { rating: 'maybe' }, { rating: 'up' }]), [])
+  const list = normalizeFeedbackList([
+    { id: 'a', messageId: 'm1', rating: 'up', question: 'q1', createdAt: 1 },
+    { id: 'b', messageId: 'm1', rating: 'down', question: 'q1b', createdAt: 2 },
+    { id: 'c', messageId: 'm2', rating: 'down', question: 'q2', toolIds: ['z', 'a', 'a'], createdAt: 3 },
+  ])
+  assert.equal(list.length, 2, '同一 messageId 只保留最后一条')
+  assert.equal(list[0].messageId, 'm1')
+  assert.equal(list[0].rating, 'down')
+  assert.deepEqual(list[1].toolIds, ['a', 'z'], '工具 id 必须去重且排序')
+  // 空统计不出现 NaN。
+  const empty = feedbackStats([])
+  assert.equal(empty.total, 0)
+  assert.equal(empty.ratio, 0)
+  const stats = feedbackStats(list)
+  assert.equal(stats.total, 2)
+  assert.equal(stats.down, 2)
+  assert.equal(stats.ratio, 0)
+  // 评测集默认只导差评，且一行一个用例、不含回答正文字段。
+  const jsonl = buildEvalCases(list)
+  const lines = jsonl.split('\n')
+  assert.equal(lines.length, 2)
+  for (const line of lines) {
+    const parsed = JSON.parse(line) as Record<string, unknown>
+    assert.ok(typeof parsed.question === 'string')
+    assert.ok(!('content' in parsed) && !('answer' in parsed), '评测集不得包含回答正文')
+  }
+  assert.equal(buildEvalCases(list, { onlyDown: false }).split('\n').length, 2)
+  assert.equal(buildEvalCases([]), '')
+  // 隐私：反馈不得进 localStorage。
+  assert.ok(!feedbackSource.includes('localStorage'))
+  assert.ok(!feedbackStoreSource.includes('localStorage'))
+})
+
+check('回答反馈两层同源：上限一致、IPC 三处登记、写入校验不半写', () => {
+  for (const key of ['MAX_FEEDBACK_RECORDS', 'MAX_FEEDBACK_QUESTION', 'MAX_FEEDBACK_NOTE', 'MAX_FEEDBACK_TOOL_IDS']) {
+    assert.equal(feedbackHostModule[key], feedbackModule[key], `${key} 必须两层一致`)
+  }
+  assert.ok(feedbackHostSource.includes("'feedback.json'"))
+  assert.ok(feedbackHostSource.includes('writeJsonAtomic'))
+  assert.ok(feedbackHostSource.includes("throw feedbackError('feedback_version_invalid'"))
+  assert.ok(feedbackHostSource.includes("throw feedbackError('feedback_duplicate_message'"))
+  assert.ok(mainSource.includes("ipcMain.handle('ai:feedback:get'"))
+  assert.ok(mainSource.includes("ipcMain.handle('ai:feedback:set'"))
+  assert.ok(preloadSource.includes("'ai:feedback:get', 'ai:feedback:set'"))
+  assert.ok(aiBackendSource.includes("invoke<T>('ai:feedback:get')"))
+  assert.ok(aiBackendSource.includes("invoke<T>('ai:feedback:set', feedback)"))
+  // 反馈文件只存问题与评分，绝不存回答正文。
+  assert.ok(!feedbackHostSource.includes('content'), '反馈存储不得出现回答正文字段')
+})
+
+check('回答反馈接入面板与设置页：气泡打分、按工作区隔离、可导出评测集', () => {
+  assert.ok(panelSource.includes('useAgentFeedbackStore.getState().rate('))
+  assert.ok(panelSource.includes('data-tm-ai-feedback="up"'))
+  assert.ok(panelSource.includes('data-tm-ai-feedback="down"'))
+  // 评价必须带上当时的问题与工具轨迹，否则评测集没法回放。
+  assert.ok(panelSource.includes("item.role === 'user'"))
+  assert.ok(panelSource.includes("entry.kind === 'tool' ? [entry.toolId] : []"))
+  // 换工作区必须重读。
+  assert.ok(feedbackStoreSource.includes('resetForWorkspace'))
+  assert.ok(sessionResetSource.includes('useAgentFeedbackStore.getState().resetForWorkspace()'))
+  // 设置页：统计 / 导出 / 清空。
+  assert.ok(aiSettingsSource.includes('data-tm-ai-feedback-group'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-feedback-stats'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-feedback-export'))
+  assert.ok(aiSettingsSource.includes('data-tm-ai-feedback-clear'))
+  assert.ok(aiSettingsSource.includes('buildEvalCases(feedbackRecords)'))
+})
+
+
+// ── P2-2 检索升级：画板 / 卡片入索引 + 本地轻量重排 ──
+const rerankScore = indexModule.rerankScore as (
+  chunkText: string, baseScore: number, terms: string[], question: string,
+) => number
+const extractBlockSpans = indexModule.extractBlockSpans as (
+  content: unknown, type: string, prefixLength?: number,
+) => Array<{ start: number; end: number; label: string }>
+
+check('P2-2 轻量重排真跑：未命中不动分，覆盖率 / 整句 / 位置只在同分附近改写名次', () => {
+  const terms = ['量子', '纠缠']
+  // 空片段 / 零分 / 一个词都没命中：一律原样返回，绝不凭空加分。
+  assert.equal(rerankScore('', 5, terms, '量子纠缠'), 5)
+  assert.equal(rerankScore('abc', 0, terms, '量子纠缠'), 0)
+  assert.equal(rerankScore('完全不相关的正文', 3, terms, '量子纠缠'), 3)
+  // 覆盖率越高分越高。
+  const both = rerankScore('量子与纠缠都在这段里', 2, terms, '量子纠缠')
+  const one = rerankScore('只有量子没有另一个词', 2, terms, '量子纠缠')
+  assert.ok(both > one, '两个词都命中必须高于只命中一个')
+  assert.ok(one >= 2, '命中一个词也必须不低于原始 BM25 分')
+  // 整句原样出现有额外加成。
+  const exact = rerankScore('这段讲量子纠缠的原理', 2, terms, '量子纠缠')
+  const scattered = rerankScore('量子……后面隔很远才出现纠缠', 2, terms, '量子纠缠')
+  assert.ok(exact > scattered, '整句命中必须高于分散命中')
+  // 命中越靠前越好。
+  const early = rerankScore('量子纠缠是主题，后面是一大段无关内容'.repeat(3), 2, terms, '量子纠缠')
+  const late = rerankScore('一大段无关内容'.repeat(10) + '量子纠缠', 2, terms, '量子纠缠')
+  assert.ok(early > late, '主题句靠前必须高于靠后')
+  // 确定性：同输入同输出。
+  assert.equal(rerankScore('量子纠缠', 2, terms, '量子纠缠'), rerankScore('量子纠缠', 2, terms, '量子纠缠'))
+})
+
+check('P2-2 画板 / 卡片抽取真跑：只取人可见文字，源码 / 资源路径 / 颜色不入索引', () => {
+  const sketch = {
+    blocks: [{
+      props: {
+        background: '#ffffff',
+        elements: [
+          { type: 'text', text: '画板文字', stroke: '#ff0000', fill: '#00ff00' },
+          { type: 'rect', stroke: '#123456', points: [[0, 0], [1, 1]] },
+        ],
+      },
+    }],
+  }
+  const sketchText = extractPlainText(sketch, 'sketch')
+  assert.ok(sketchText.includes('画板文字'))
+  assert.ok(!sketchText.includes('ff0000') && !sketchText.includes('123456'), '颜色值不得入索引')
+  assert.ok(!sketchText.includes('points'), '几何数据不得入索引')
+
+  const htmlcard = { title: 'T', html: '<div>SOURCECODE</div>', summary: '摘要文字' }
+  const cardText = extractPlainText(htmlcard, 'htmlcard')
+  assert.ok(cardText.includes('摘要文字'))
+  assert.ok(!cardText.includes('SOURCECODE'), 'html 源码绝不入索引')
+
+  const cardspec = {
+    components: [
+      { type: 'text', props: { text: '卡片文案', src: 'assets/a.png', styleRef: 'x' } },
+      { type: 'table', props: { headers: ['列一'], rows: [['单元格']] } },
+    ],
+  }
+  const specText = extractPlainText(cardspec, 'cardspec')
+  assert.ok(specText.includes('卡片文案') && specText.includes('单元格'))
+  assert.ok(!specText.includes('assets/a.png'), '资源路径不得入索引')
+
+  const draw = { elements: [{ type: 'text', text: '白板文字' }, { type: 'arrow', label: { text: '箭头标签' } }] }
+  const drawText = extractPlainText(draw, 'excalidraw')
+  assert.ok(drawText.includes('白板文字') && drawText.includes('箭头标签'))
+
+  // 块标签：容器型文档也要能告诉用户「命中了哪一块」。
+  const spans = extractBlockSpans(sketch, 'sketch', 0)
+  assert.ok(spans.length >= 1 && spans[0].label.includes('画板'))
+  // 非容器类型不受影响。
+  assert.deepEqual(extractBlockSpans({ blocks: [] }, 'smart', 0), [])
+})
+
+check('P2-2 覆盖面与重排接入查询链路：四类容器可索引，重排只作用于候选池', () => {
+  for (const type of ['sketch', 'htmlcard', 'cardspec', 'excalidraw']) {
+    assert.ok(indexServiceSource.includes(`${type}:`), `${type} 必须登记扩展名`)
+  }
+  assert.ok(indexServiceSource.includes('RERANK_POOL_MULTIPLIER'))
+  assert.ok(indexServiceSource.includes('MAX_RERANK_POOL'))
+  assert.ok(indexServiceSource.includes('rerankScore(text, baseScore, terms, queryState.question)'))
+  assert.ok(indexServiceSource.includes('meta.rerankPool = candidates.length'))
+  // 重排必须是本地特征，绝不引模型 / 远程服务。
+  assert.ok(!indexServiceSource.includes('fetch('), '检索服务不得发起网络请求')
+  assert.ok(indexServiceSource.includes('CONTAINER_TEXT_KEYS'), '容器文案必须走更窄的白名单')
+})
+
+// ---------------------------------------------------------------------------
+// N) 老工作区工具集迁移：版本化补齐 + 失效 id 提示（真跑，非文本匹配）
+// ---------------------------------------------------------------------------
+const agentStoreModule = await import(
+  new URL('../electron/services/ai-agent-store.js', import.meta.url).href
+) as {
+  normalizeAgentConfig: (raw: unknown, report?: unknown) => {
+    agents: Array<{ id: string; toolIds: string[]; systemPrompt: string; toolIdsVersion?: number }>
+  }
+  migrateAgentConfig: (config: unknown) => {
+    config: { agents: Array<{ toolIds: string[]; systemPrompt: string; toolIdsVersion?: number }> }
+    report: {
+      added: string[]
+      renamed: Array<{ from: string; to: string }>
+      dropped: string[]
+      promptPatched: string[]
+    }
+    changed: boolean
+  }
+  dedupeMigrationReport: (report: {
+    added: string[]
+    renamed: Array<{ from: string; to: string }>
+    dropped: string[]
+    promptPatched: string[]
+  }) => {
+    added: string[]
+    renamed: Array<{ from: string; to: string }>
+    dropped: string[]
+    promptPatched: string[]
+  }
+}
+
+const legacyAgentConfig = {
+  version: 1,
+  orchestratorId: 'orchestrator.default',
+  allowedSubAgentIds: [],
+  agents: [
+    {
+      id: 'orchestrator.default',
+      name: '通用助手',
+      kind: 'orchestrator',
+      systemPrompt: '你是助手。\n{{tools}}\n',
+      toolIds: ['document.read', 'node.style', 'totally.bogus'],
+      promptVars: [],
+      model: {},
+    },
+  ],
+}
+
+check('老工作区迁移：补齐新工具、改名旧 id、丢弃失效 id、写入工具集版本', () => {
+  const report = { added: [] as string[], renamed: [] as Array<{ from: string; to: string }>, dropped: [] as string[], promptPatched: [] as string[] }
+  const normalized = agentStoreModule.normalizeAgentConfig(legacyAgentConfig, report)
+  const migrated = agentStoreModule.migrateAgentConfig(normalized)
+  const agent = migrated.config.agents[0]
+
+  for (const id of ['card.html', 'sketch.generate', 'plan.update']) {
+    assert.ok(agent.toolIds.includes(id), `必须补齐 ${id}`)
+    assert.ok(migrated.report.added.includes(id), `${id} 必须记入 added 报告`)
+  }
+  assert.ok(agent.toolIds.includes('node.template'), 'node.style 应改名为 node.template')
+  assert.ok(!agent.toolIds.includes('node.style'), '旧 id 不得残留')
+  assert.ok(!agent.toolIds.includes('totally.bogus'), '失效 id 不得残留')
+  assert.deepEqual(report.renamed, [{ from: 'node.style', to: 'node.template' }])
+  assert.deepEqual(report.dropped, ['totally.bogus'])
+
+  // systemPrompt 补写沙箱 / 计划规范，且不覆盖用户原有内容。
+  assert.ok(agent.systemPrompt.includes('card.html'))
+  assert.ok(agent.systemPrompt.includes('plan.update'))
+  assert.ok(agent.systemPrompt.includes('你是助手。'), '原有提示词不得被覆盖')
+  assert.ok(agent.systemPrompt.includes('{{tools}}'), '模板变量不得被吃掉')
+  assert.ok(
+    agent.systemPrompt.indexOf('card.html') < agent.systemPrompt.indexOf('{{tools}}'),
+    '规范应插在 {{tools}} 之前，保持工具清单收尾',
+  )
+  assert.equal(agent.toolIdsVersion, 1)
+  assert.ok(migrated.changed, '有改动时必须标记 changed 以便落盘')
+})
+
+check('迁移幂等：已到最新版本时不再补工具，也不重开用户手动关掉的旧工具', () => {
+  const normalized = agentStoreModule.normalizeAgentConfig({
+    version: 1,
+    orchestratorId: 'orchestrator.default',
+    allowedSubAgentIds: [],
+    agents: [
+      {
+        id: 'orchestrator.default',
+        name: '通用助手',
+        kind: 'orchestrator',
+        // 用户手动关掉了 sketch.generate / plan.update，提示词里已有 card.html 规范。
+        systemPrompt: '你是助手。\ncard.html 沙箱规范\n{{tools}}\n',
+        toolIds: ['document.read', 'card.html'],
+        toolIdsVersion: 1,
+        promptVars: [],
+        model: {},
+      },
+    ],
+  })
+  const migrated = agentStoreModule.migrateAgentConfig(normalized)
+  const agent = migrated.config.agents[0]
+  assert.deepEqual(migrated.report.added, [], '最新版本不得再补工具')
+  assert.deepEqual(migrated.report.promptPatched, [], '已有规范不得重复插入')
+  assert.ok(!agent.toolIds.includes('sketch.generate'), '不得重开用户手动关掉的工具')
+  assert.ok(!agent.toolIds.includes('plan.update'), '不得重开用户手动关掉的工具')
+  assert.equal(agent.toolIdsVersion, 1)
+})
+
+check('迁移报告跨 agent 聚合后去重：同一 id 只出现一次', () => {
+  // 报告跨 agent 聚合，两个 agent 各自命中同一条迁移时不能把同一 id 打印两遍。
+  const deduped = agentStoreModule.dedupeMigrationReport({
+    added: ['card.html', 'card.html', 'plan.update'],
+    renamed: [
+      { from: 'node.style', to: 'node.template' },
+      { from: 'node.style', to: 'node.template' },
+    ],
+    dropped: ['totally.bogus', 'totally.bogus'],
+    promptPatched: ['card.html', 'card.html'],
+  })
+  assert.deepEqual(deduped.added, ['card.html', 'plan.update'])
+  assert.deepEqual(deduped.renamed, [{ from: 'node.style', to: 'node.template' }])
+  assert.deepEqual(deduped.dropped, ['totally.bogus'])
+  assert.deepEqual(deduped.promptPatched, ['card.html'])
+})
+
+check('迁移实现契约：版本常量 / 别名表 / 读盘迁移落盘 / 保存推版本', () => {
+  assert.ok(agentStoreSource.includes('const TOOL_SET_VERSION = 1'))
+  assert.ok(agentStoreSource.includes('const TOOL_SET_ADDITIONS = Object.freeze('))
+  assert.ok(agentStoreSource.includes("'node.style': 'node.template'"))
+  assert.ok(agentStoreSource.includes('export function migrateAgentConfig'))
+  assert.ok(agentStoreSource.includes('migrateAgentConfig(config)'))
+  assert.ok(
+    agentStoreSource.includes('writeJsonAtomic(configPath(getWorkDir()), migrated.config)'),
+    '迁移结果必须写回磁盘，否则用户手动关掉的新工具会被每次启动重新打开',
+  )
+  assert.ok(agentStoreSource.includes('toolIdsVersion: TOOL_SET_VERSION'))
+  // 失效 id 必须进报告，不能再静默丢弃。
+  assert.ok(agentStoreSource.includes('report?.renamed.push'))
+  assert.ok(agentStoreSource.includes('report?.dropped.push'))
+})
+
+const agentSettingsSource = stripComments(await readText('../src/features/settings/AgentSettingsSection.tsx'))
+const agentDefinitionStoreSource = stripComments(
+  await readText('../src/features/ai-agent/model/agentDefinitionStore.ts'),
+)
+check('失效提示：设置页展示迁移报告并可关闭', () => {
+  for (const marker of [
+    'data-tm-agent-migration',
+    'data-tm-agent-migration-dismiss',
+    'data-tm-agent-migration-added',
+    'data-tm-agent-migration-prompt',
+    'data-tm-agent-migration-renamed',
+    'data-tm-agent-migration-dropped',
+  ]) {
+    assert.ok(agentSettingsSource.includes(marker), `设置页缺少 ${marker}`)
+  }
+  assert.ok(agentSettingsSource.includes('dismissMigration'))
+  assert.ok(agentDefinitionStoreSource.includes('dismissMigration'))
+  assert.ok(agentDefinitionStoreSource.includes('migration: result.migration ?? null'))
 })
 
 console.log(`\nAI_AGENT_CONTRACTS_PASSED (${checks} checks)`)

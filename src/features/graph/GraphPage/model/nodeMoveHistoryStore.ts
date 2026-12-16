@@ -11,11 +11,24 @@
  */
 import { create } from 'zustand'
 import type { MoveTopoNodesToRoomResult } from '../../../../core/storage'
+import type { NodeGroup } from '../../../../domain/graph/nodeGroups'
 
 export interface NodeMoveHistoryEntry extends MoveTopoNodesToRoomResult {
   /** 目标房间显示名，只用于按钮 tooltip */
   targetLabel: string
   at: number
+  /** 整组移动时随节点一起迁移的组 id（含后代子组）；普通节点移动为空。 */
+  groupIds?: string[]
+  /**
+   * 移动前冻结的组定义快照（id → 定义）。撤销时原样写回源房间，
+   * 保留移动前的 parentGroupId / 边框样式 / header 显隐 —— 只记 id 不记定义的话，
+   * 「移动子组」撤销后父指针已经被摘掉，组会变成顶层组。
+   */
+  groupSnapshots?: Record<string, NodeGroup>
+  /** 入口来源：只用于文案与日志。 */
+  origin?: 'nodes' | 'group'
+  /** 组移动时的组名（toast / tooltip 用）。 */
+  groupName?: string
 }
 
 interface NodeMoveHistoryState {
@@ -61,5 +74,8 @@ export function describeMoveEntry(entry: NodeMoveHistoryEntry | undefined, kind:
     return kind === 'undo' ? '暂无可撤销的节点移动' : '暂无可前进的节点移动'
   }
   const verb = kind === 'undo' ? '撤销' : '重做'
+  if (entry.origin === 'group') {
+    return `${verb}：移动组「${entry.groupName ?? '未命名组'}」到「${entry.targetLabel}」`
+  }
   return `${verb}：移动 ${entry.moved.length} 个节点到「${entry.targetLabel}」`
 }

@@ -15,22 +15,62 @@ import { useGraphStoreApi } from '../../../../stores/graphStore'
 import { useGraphContext } from '../../../../contexts/GraphContext'
 import {
   clampGroupFrameToMinimum,
+  clampGroupShiftDelta,
   collectGroupLineage,
+  groupFramePixels,
   isPointInsideGroup,
+  nodeCellRect,
+  planGroupHeaderMinRow,
+  planGroupHeaderPlacement,
   planMinimumGroupFrame,
   resolveDropTargetGroup,
   shiftGroupFrame,
   type GridSizeLike,
   type GroupCellRect,
+  type GroupHeaderPlacement,
+  type NodeGroup,
 } from '../../../../domain/graph/nodeGroups'
+import { NODE_TITLE_HEADER_HEIGHT } from '../nodes/KnowledgeCard/model/cardSizeLimits'
 import { toGroupNodes } from '../../../../domain/graph/nodeGroupMembers'
 import { setGroupDropTargets } from '../../../../domain/graph/groupDropTargetRuntime'
 import { resolveGroupPointerTarget } from './pointerTarget'
+import {
+  beginCanvasDragSession,
+  endCanvasDragSession,
+} from '../model/canvasDragSession'
 import type { GroupScopeController } from './useGroupScopeKey'
 import type { ResizeCorner } from './resize'
 
 /** 按下后移动超过这么多像素才算拖动，否则算点击。 */
 export const DRAG_THRESHOLD_PX = 4
+
+/**
+ * 组框 row 的下限：保证 header 永远画得进框外上方。
+ * 已经低于下限的历史组（成员贴世界原点）下限回落 0 —— 不强行往下推，只是不许继续往上。
+ */
+function resolveGroupRowFloor(baseRow: number, grid: GridSizeLike): number {
+  const minRow = planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)
+  return baseRow >= minRow ? minRow : 0
+}
+
+/**
+ * 【2026-12-16】会话开始时把 header 放置冻结下来（above / below 各算一次）。
+ * 判定仍走 `planGroupHeaderPlacement` 唯一真源；这里只是**在会话期间不再重算**，
+ * 让历史组被拖离顶部时 header 不会在拖拽途中从框外下方瞬移到框外上方。
+ */
+function freezeHeaderPlacements(
+  groupIds: readonly string[],
+  groups: Readonly<Record<string, NodeGroup>>,
+  grid: GridSizeLike,
+): Map<string, GroupHeaderPlacement> {
+  const frozen = new Map<string, GroupHeaderPlacement>()
+  for (const id of groupIds) {
+    const frame = groups[id]?.frame
+    if (!frame) continue
+    frozen.set(id, planGroupHeaderPlacement(groupFramePixels(frame, grid).y, NODE_TITLE_HEADER_HEIGHT))
+  }
+  return frozen
+}
 
 interface MoveSession {
   kind: 'move'
@@ -40,7 +80,18 @@ interface MoveSession {
   startFlow: { x: number; y: number }
   /** 手势开始时的组矩形：与写回层 beginGroupMove 的基线同源，用于拖入高亮推算。 */
   startGroupFrame: GroupCellRect
+  /** 手势开始时本组 + 全部后代组的矩形：位移钳制要保证它们都不越界。 */
+  startShiftFrames: GroupCellRect[]
+  /**
+   * 【2026-12-16】手势开始时本组 + 全部后代组的 header 放置（above / below）。
+   * 会话期间**冻结**：历史组（header 在框外下方）被往下拖到上方有空间的位置时，
+   * header 不会在拖拽途中从框外下方瞬移到框外上方（跳变 = 框高 + header 高）。
+   * 松手落盘后由渲染层按最终矩形重新判定，header 这时归位到上方。
+   */
+  startPlacements: Map<string, GroupHeaderPlacement>
   dragging: boolean
+  /** 入口来源：header 是显式入口（单击 = 选中组），point 仍走「组内单击 = 退出模态」。 */
+  via: 'point' | 'header'
 }
 
 interface ResizeSession {
@@ -52,6 +103,8 @@ interface ResizeSession {
   baseFrame: GroupCellRect
   /** 手势开始时算一次的最小框：逐帧钳制用它，避免 pointermove 里 O(N) 扫全图。 */
   minimumFrame: GroupCellRect | null
+  /** 拉框同样冻结 header 放置：往上 / 往下改上边时 header 不会在途中翻转。 */
+  startPlacements: Map<string, GroupHeaderPlacement>
 }
 
 export interface GroupMenuState {
@@ -70,6 +123,11 @@ export interface GroupGesture {
   menu: GroupMenuState | null
   setMenu: (menu: GroupMenuState | null) => void
   resizePreview: ResizePreview | null
+  /**
+   * 【2026-12-16】拖拽 / 拉框会话期间冻结的 header 放置；null = 无会话（按矩形现算）。
+   * 只在会话开始 / 结束时变一次，逐帧零开销。
+   */
+  headerPlacements: ReadonlyMap<string, GroupHeaderPlacement> | null
   startResize: (
     event: React.PointerEvent<HTMLElement>,
     groupId: string,
@@ -98,11 +156,31 @@ export function useGroupGesture(options: {
   }, [scopeHeld, selectedGroupId])
   const sessionRef = useRef<MoveSession | ResizeSession | null>(null)
   const resizePreviewRef = useRef<ResizePreview | null>(null)
+  /**
+   * 【2026-12-16 拖拽会话】组 move / resize 期间也要打开全局拖拽会话：
+   * 贴边自动滚（useCanvasDragAutoPan）与「拖拽期间包围盒不缩小」都认这一份真源。
+   * 用 ref 记账而不是靠 begin/end 配对：手势有太多提前 return 的分支，
+   * 配对错一次就会把跟随循环永久留在画布上。
+   */
+  const dragSessionOpenRef = useRef(false)
+  const openDragSession = useCallback(() => {
+    if (dragSessionOpenRef.current) return
+    dragSessionOpenRef.current = true
+    beginCanvasDragSession()
+  }, [])
+  const closeDragSession = useCallback(() => {
+    if (!dragSessionOpenRef.current) return
+    dragSessionOpenRef.current = false
+    endCanvasDragSession()
+  }, [])
   // 「选组 / 组内按下」这同一手势的 click 必须被吞掉，否则 xyflow 会选中下面的节点。
   const suppressClickRef = useRef<{ x: number; y: number } | null>(null)
   const [moving, setMoving] = useState(false)
   const [menu, setMenu] = useState<GroupMenuState | null>(null)
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
+  // 只在会话开始 / 结束时变一次：拖拽逐帧不触发任何重渲染。
+  const [headerPlacements, setHeaderPlacements] =
+    useState<ReadonlyMap<string, GroupHeaderPlacement> | null>(null)
 
   const finishMove = useCallback((session: MoveSession, cancelled: boolean) => {
     const actions = graphRef.current
@@ -110,8 +188,14 @@ export function useGroupGesture(options: {
       // 事务根本没启动（beginGroupMove 推迟到超过阈值之后），纯点击不产生历史。
       // 仍调一次 cancel 兜底：任何别的路径若把事务打开却没收口，这里也能恢复暂停的历史。
       actions.cancelGroupMove()
-      // 只点击没拖动 = 退出组模态；若空格仍按着，则还处于层级选择态，不退出。
-      if (!scopeRef.current.scopeHeld && !cancelled) dispatch({ kind: 'exit' })
+      if (cancelled) {
+        setMoving(false)
+        return
+      }
+      // header 是显式入口：点它 = 选中组（幂等，已选中则保持）；
+      // 组内落点仍沿用既有语义「单击 = 退出模态」（空格仍按着时不退出）。
+      if (session.via === 'header') dispatch({ kind: 'select', groupId: session.groupId })
+      else if (!scopeRef.current.scopeHeld) dispatch({ kind: 'exit' })
       setMoving(false)
       return
     }
@@ -124,6 +208,13 @@ export function useGroupGesture(options: {
     const onPointerDown = (event: PointerEvent) => {
       // 新按下先消费掉可能残留的 click 抑制（手势被外部打断时 click 不派发）。
       suppressClickRef.current = null
+      /**
+       * 【2026-12-16】上一次手势若因「窗口外松手」没收到 pointerup，会话可能还开着：
+       * 必须**连事务一起**收口。只关镜头会话是不够的 —— 写回层的拖组事务不收口，
+       * 之后每一次拖组都会被它拒绝（组再也拖不动，只能刷新页面）。
+       * cancelActiveSession 在没有会话时等价于原来的 closeDragSession。
+       */
+      cancelActiveSession()
       setGroupDropTargets([])
       if (event.button !== 0) return
       const snapshot = scopeRef.current
@@ -143,9 +234,12 @@ export function useGroupGesture(options: {
         dispatch({ kind: 'exit' })
         return
       }
+      // 组可能刚被解散（header 还挂在 DOM 上一帧）：没有组表条目就整条手势放行。
+      const hitGroup = storeApi.getState().groups[hit.groupId]
+      if (!hitGroup) return
       /**
        * 关键：xyflow 在 NodeWrapper.onClick 里选中节点，pointerdown 的 preventDefault
-       * 按规范不抑制 click。凡是我们要拦下的这同一手势（选组 / 组内按下），
+       * 按规范不抑制 click。凡是我们要拦下的这同一手势（选组 / 组内按下 / 按 header），
        * 都登记一次 click 抑制，否则节点会被顺手选中。
        */
       event.stopPropagation()
@@ -154,16 +248,36 @@ export function useGroupGesture(options: {
       setMenu(null)
       // scoped 态按落点可以切换层级（点子组区域选子组、点父组区域选父组），
       // 且「按住空格直接拖」当场就能移动刚选中的组，不需要二次点击。
-      if (hit.groupId !== snapshot.selectedGroupId) dispatch({ kind: 'select', groupId: hit.groupId })
+      // header 入口不立刻切层级：拖动只移动、单击才选中（由 finishMove 决定）。
+      if (hit.via === 'point' && hit.groupId !== snapshot.selectedGroupId) {
+        dispatch({ kind: 'select', groupId: hit.groupId })
+      }
       // 事务推迟到真正开始拖动时才开：单击不该暂停撤销历史，也不该占用会话。
+      // 位移钳制的参与框 = 本组 + 全部后代组的矩形 **+ 全部成员节点的格矩形**
+      // （与写回层拖组事务的 baseline 完全同源，预览与落点不会分叉）。
+      const startState = storeApi.getState()
+      const startGroups = startState.groups
+      const lineageIds = collectGroupLineage(startGroups, hit.groupId)
+      const lineageSet = new Set(lineageIds)
+      const startShiftFrames: GroupCellRect[] = lineageIds
+        .map((id) => startGroups[id]?.frame)
+        .filter((frame): frame is GroupCellRect => !!frame)
+      for (const node of toGroupNodes(startState.nodes)) {
+        if (node.groupId && lineageSet.has(node.groupId)) {
+          startShiftFrames.push(nodeCellRect(node, grid))
+        }
+      }
       sessionRef.current = {
         kind: 'move',
         groupId: hit.groupId,
         pointerId: event.pointerId,
         startClient: { x: event.clientX, y: event.clientY },
         startFlow: flowPoint,
-        startGroupFrame: (storeApi.getState().groups[hit.groupId] as { frame: GroupCellRect }).frame,
+        startGroupFrame: hitGroup.frame,
+        startShiftFrames,
+        startPlacements: freezeHeaderPlacements(lineageIds, startGroups, grid),
         dragging: false,
+        via: hit.via,
       }
     }
 
@@ -180,6 +294,16 @@ export function useGroupGesture(options: {
     const onPointerMove = (event: PointerEvent) => {
       const session = sessionRef.current
       if (!session || session.pointerId !== event.pointerId) return
+      /**
+       * 【2026-12-16】收不到 pointerup 的兜底：真实事件但一个按键都没按 ⇒ 手势早就结束了。
+       * 旧实现只让镜头会话 reset，组仍会跟着指针「幽灵移动」，事务也一直挂着
+       * （temporal.pause() 冻结撤销历史 + 后续组拖拽被 beginGroupMove 拒绝）。
+       * 合成事件（自动滚补发）isTrusted 为 false 且恒带 buttons:1，不会误触发。
+       */
+      if (event.isTrusted && event.buttons === 0) {
+        cancelActiveSession()
+        return
+      }
       const current = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
       const dCol = Math.round((current.x - session.startFlow.x) / grid.width)
       const dRow = Math.round((current.y - session.startFlow.y) / grid.height)
@@ -193,9 +317,11 @@ export function useGroupGesture(options: {
         let row = base.row
         let nextEndCol = endCol
         let nextEndRow = endRow
+        // 上边不得越过 header 的下限：否则 header 只能改画到框外下方，拉框途中会跳位。
+        const rowFloor = resolveGroupRowFloor(base.row, grid)
         if (session.corner === 'nw' || session.corner === 'sw') col = Math.max(0, Math.min(base.col + dCol, endCol - 1))
         else nextEndCol = Math.max(base.col + 1, endCol + dCol)
-        if (session.corner === 'nw' || session.corner === 'ne') row = Math.max(0, Math.min(base.row + dRow, endRow - 1))
+        if (session.corner === 'nw' || session.corner === 'ne') row = Math.max(rowFloor, Math.min(base.row + dRow, endRow - 1))
         else nextEndRow = Math.max(base.row + 1, endRow + dRow)
         // 预览与落盘用同一个最小框约束：继续缩小只会停住，松手不会弹回。
         const next = {
@@ -223,11 +349,23 @@ export function useGroupGesture(options: {
         }
         session.dragging = true
         setMoving(true)
+        // 会话开始即冻结 header 放置：拖拽途中不再随 frame.y 重新判定。
+        setHeaderPlacements(session.startPlacements)
+        // 真正开始拖组了才打开全局拖拽会话（单击不该让镜头跟随循环空转）。
+        openDragSession()
       }
       // 组在归属语义上就是一个节点：拖动中也给出「松手会编入哪个组」的高亮。
       // 与 endGroupMove 的落盘判定共用 resolveDropTargetGroup，口径完全一致。
+      // 预览用**钳制后**的位移：与写回层 applyGroupMove 的钳制同源，高亮与落点不会不一致。
       const currentGroups = storeApi.getState().groups
-      const shifted = shiftGroupFrame(session.startGroupFrame, dCol, dRow)
+      const clamped = clampGroupShiftDelta(
+        session.startShiftFrames,
+        dCol,
+        dRow,
+        planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid),
+        session.startGroupFrame,
+      )
+      const shifted = shiftGroupFrame(session.startGroupFrame, clamped.dCol, clamped.dRow)
       const target = shifted
         ? resolveDropTargetGroup(
           shifted, currentGroups,
@@ -235,14 +373,25 @@ export function useGroupGesture(options: {
         )
         : undefined
       setGroupDropTargets(target ? [target] : [])
-      graphRef.current.applyGroupMove(dCol, dRow)
+      /**
+       * 【2026-12-16 P5】写回层拒绝（脏 baseline 矩形 ⇒ shiftGroupFrame 返回 null）时
+       * **整条手势作废**：旧实现忽略返回值继续拖，松手仍会 endGroupMove() 提交一条
+       * 「什么都没变」的撤销记录，还白跑一次落盘。取消会回到拖动前的位置且不产生历史；
+       * 继续拖一个写不动的组也没有意义。
+       */
+      if (!graphRef.current.applyGroupMove(dCol, dRow)) {
+        cancelActiveSession()
+        return
+      }
     }
 
     const finishSession = (pointerId: number, cancelled: boolean) => {
       setGroupDropTargets([])
+      setHeaderPlacements(null)
       const session = sessionRef.current
       if (!session || session.pointerId !== pointerId) return
       sessionRef.current = null
+      closeDragSession()
       if (session.kind === 'resize') {
         const preview = resizePreviewRef.current
         resizePreviewRef.current = null
@@ -258,11 +407,16 @@ export function useGroupGesture(options: {
     /** 手势被外部打断（窗口失焦 / Esc / 切 tab）时统一收口，绝不把事务留在写回层。 */
     const cancelActiveSession = () => {
       setGroupDropTargets([])
+      setHeaderPlacements(null)
       const session = sessionRef.current
-      if (!session) return
+      if (!session) {
+        closeDragSession()
+        return
+      }
       // 还没越过阈值的「按下」根本没开事务，直接丢弃，不要顺带取消组选中。
       if (session.kind === 'move' && !session.dragging) {
         sessionRef.current = null
+        closeDragSession()
         return
       }
       finishSession(session.pointerId, true)
@@ -278,6 +432,19 @@ export function useGroupGesture(options: {
 
     /** 组选中后组内任意位置右键 = 组管理菜单（盖掉节点自己的右键菜单）。 */
     const onContextMenu = (event: MouseEvent) => {
+      const target = event.target as Element | null
+      // header 是显式入口：右键 header 直接开组菜单，**不需要先选中组**，
+      // 也不改变当前选中态（与既有「弹菜单不改变组选中状态」契约一致）。
+      const headerEl = target?.closest?.('[data-tm-group-header]')
+      if (headerEl && !target?.closest?.('[data-tm-group-header-control], input, textarea')) {
+        const headerGroupId = headerEl.getAttribute('data-tm-group-id')
+        if (headerGroupId && storeApi.getState().groups[headerGroupId]) {
+          event.preventDefault()
+          event.stopPropagation()
+          setMenu({ groupId: headerGroupId, x: event.clientX, y: event.clientY })
+          return
+        }
+      }
       const snapshot = scopeRef.current
       if (!snapshot.selectedGroupId) return
       const selected = storeApi.getState().groups[snapshot.selectedGroupId]
@@ -312,16 +479,18 @@ export function useGroupGesture(options: {
       // 只摘监听器：effect 可能因 grid 变化重建，在 cleanup 里取消事务会误伤手势。
       // 卸载兜底见下面的空依赖 effect。
     }
-  }, [dispatch, finishMove, grid, reactFlow, storeApi])
+  }, [dispatch, finishMove, grid, reactFlow, storeApi, openDragSession, closeDragSession])
 
   /** 只在组件真正卸载时收口：切 tab / 房间时不能把 temporal.pause() 留在写回层。 */
   useEffect(() => () => {
     setGroupDropTargets([])
+    setHeaderPlacements(null)
     const pending = sessionRef.current
     sessionRef.current = null
     resizePreviewRef.current = null
+    closeDragSession()
     if (pending?.kind === 'move' && pending.dragging) graphRef.current.cancelGroupMove()
-  }, [])
+  }, [closeDragSession])
 
   const startResize = useCallback((
     event: React.PointerEvent<HTMLElement>,
@@ -337,6 +506,7 @@ export function useGroupGesture(options: {
     setMenu(null)
     // 先记会话再捕获指针：setPointerCapture 抛错时手势仍然可用，不会静默失效。
     const store = storeApi.getState()
+    const frozen = freezeHeaderPlacements([groupId], store.groups, grid)
     sessionRef.current = {
       kind: 'resize',
       groupId,
@@ -345,8 +515,13 @@ export function useGroupGesture(options: {
       startFlow: reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
       baseFrame,
       minimumFrame: planMinimumGroupFrame(store.groups, toGroupNodes(store.nodes), grid, groupId),
+      startPlacements: frozen,
     }
-  }, [grid, reactFlow, storeApi])
+    // 拉框同样冻结 header 放置：改上边时 header 不会在途中在上下之间翻转。
+    setHeaderPlacements(frozen)
+    // 拉框同样算「正在拖」：贴边要自动滚，拖拽期间画布也不该缩小。
+    openDragSession()
+  }, [grid, reactFlow, storeApi, openDragSession])
 
-  return { moving, menu, setMenu, resizePreview, startResize }
+  return { moving, menu, setMenu, resizePreview, headerPlacements, startResize }
 }

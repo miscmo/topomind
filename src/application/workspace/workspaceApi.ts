@@ -13,6 +13,7 @@
 import type {
   AgentDocumentState,
   AgentDocumentWrite,
+  AgentDocumentWriteKind,
   AgentDocumentWriteOutcome,
   SnapshotDocument,
   SnapshotEdge,
@@ -23,11 +24,56 @@ import type { GraphDeltaState } from '../../features/ai-agent/patch/dryRunAgentP
 import { computeSnapshotDigest } from '../../features/ai-agent/patch/dryRunAgentPatch'
 import { readDocumentBlockIds, stableContentDigest } from '../../features/ai-agent/patch/documentWrite'
 import {
+  appendHtmlCardHistory,
+  normalizeHtmlCardDocumentContent,
+  type HtmlCardDocumentContent,
+} from '../../features/documents/HtmlCardDocument/htmlCardDocumentTypes'
+import {
   DEFAULT_CANVAS_GRID_SIZE,
   DEFAULT_CONTAINER_NODE_CELLS,
   gridCellsToDimensions,
   type CanvasGridSize,
 } from '../../domain/graph/canvasGrid'
+
+/**
+ * 「新建载荷文档」的 kind → 落盘文档类型映射。
+ *
+ * 只有出现在这张表里的 kind 会走 createTopoDocument + 补容器节点指针的路径；
+ * 其余 kind（smart / cardspec / sketch）都是对**已存在**文档的整篇覆盖，
+ * 预校验阶段要重读磁盘比对摘要。表里没有的 kind 一律按「已存在文档」处理。
+ */
+const CREATE_DOCUMENT_TYPE_BY_KIND: Partial<Record<AgentDocumentWriteKind, string>> = {
+  'cardspec-create': 'cardspec',
+  'sketch-create': 'sketch',
+  'htmlcard-create': 'htmlcard',
+}
+
+/**
+ * HTML 卡片写盘前压一份版本快照（最多 5 份，供回滚）。
+ *
+ * **刻意放在写盘侧而不是 `buildDocumentWrite`**：后者是纯函数，AI 写通道靠
+ * `stableContentDigest` 比对「预览内容」与「落盘内容」，而压历史需要「现在」这个
+ * 时间戳 —— 放进纯变换会让同一份 patch 两次预览产出不同载荷，提交时被误判为
+ * revision 不匹配。写盘侧改写**新内容**不影响并发校验，因为 `baseDigest` 比的是
+ * **磁盘旧内容**。
+ *
+ * 任何一步失败都退回「不压历史直接写」：快照是锦上添花，绝不能因为它让写入失败
+ * （未知 version 的旧档本来就不该被当成可回滚的基线）。
+ */
+function withHtmlCardHistory(
+  kind: AgentDocumentWriteKind,
+  rawPrevious: unknown,
+  next: unknown,
+  at: number,
+): unknown {
+  if (kind !== 'htmlcard') return next
+  try {
+    const previous = normalizeHtmlCardDocumentContent(rawPrevious, '')
+    return appendHtmlCardHistory(previous, next as HtmlCardDocumentContent, at)
+  } catch {
+    return next
+  }
+}
 
 export interface GraphNodeLike {
   id: string
@@ -373,8 +419,10 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
 
       // 阶段 1：全量预校验。任何一条不通过就整体零写入，避免「前半写成功、后半被拒绝」。
       const preflight: AgentDocumentWriteOutcome[] = []
+      // 预校验时已经读过磁盘：留给阶段 2 压版本快照，避免为同一份文档再读一次盘。
+      const previousByDocumentId = new Map<string, unknown>()
       for (const write of writes) {
-        if (write.kind !== 'cardspec-create') {
+        if (!CREATE_DOCUMENT_TYPE_BY_KIND[write.kind]) {
           try {
             const current = await storage.readTopoDocument(write.cardPath, write.documentId)
             if (stableContentDigest(current) !== write.baseDigest) {
@@ -385,6 +433,7 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
               })
               continue
             }
+            previousByDocumentId.set(write.documentId, current)
           } catch (error) {
             preflight.push({
               opId: write.opId, documentId: write.documentId, cardPath: write.cardPath,
@@ -410,10 +459,13 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
       const outcomes: AgentDocumentWriteOutcome[] = []
       for (const write of writes) {
         try {
-          if (write.kind === 'cardspec-create') {
+          const createType = CREATE_DOCUMENT_TYPE_BY_KIND[write.kind]
+          if (createType) {
             const created = await storage.createTopoDocument(write.cardPath, {
-              type: 'cardspec',
-              title: write.title || '知识卡片容器',
+              type: createType,
+              title: write.title || (
+                createType === 'sketch' ? '画板容器' : createType === 'htmlcard' ? 'HTML 卡片容器' : '知识卡片容器'
+              ),
             })
             const documentId = String(created?.id ?? '')
             if (!documentId) throw new Error('载荷文档未返回 id')
@@ -422,12 +474,20 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
             outcomes.push({ opId: write.opId, documentId, cardPath: write.cardPath, ok: true })
             continue
           }
-          await storage.writeTopoDocument(write.cardPath, write.documentId, write.content)
+          // HTML 卡片：写盘前把磁盘上的旧内容压进 metadata.history，供只读面板回滚。
+          // 广播给预览的必须是**实际落盘的那份**（含 history），否则预览与磁盘会漂移。
+          const content = withHtmlCardHistory(
+            write.kind,
+            previousByDocumentId.get(write.documentId),
+            write.content,
+            Date.now(),
+          )
+          await storage.writeTopoDocument(write.cardPath, write.documentId, content)
           if (write.title && storage.renameTopoDocument) {
             // 标题同步是锦上添花：失败不影响正文已落盘的事实。
             try { await storage.renameTopoDocument(write.cardPath, write.documentId, write.title) } catch { /* noop */ }
           }
-          deps.documentBridge?.onWritten(write.documentId, write.cardPath, write.content)
+          deps.documentBridge?.onWritten(write.documentId, write.cardPath, content)
           outcomes.push({
             opId: write.opId, documentId: write.documentId, cardPath: write.cardPath, ok: true,
           })
@@ -435,7 +495,13 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
           outcomes.push({
             opId: write.opId, documentId: write.documentId, cardPath: write.cardPath,
             ok: false,
-            code: write.kind === 'cardspec-create' ? 'cardspec_create_failed' : 'document_write_failed',
+            code: write.kind === 'cardspec-create'
+              ? 'cardspec_create_failed'
+              : write.kind === 'sketch-create'
+                ? 'sketch_create_failed'
+                : write.kind === 'htmlcard-create'
+                  ? 'htmlcard_create_failed'
+                  : 'document_write_failed',
             message: error instanceof Error ? error.message : String(error),
           })
         }

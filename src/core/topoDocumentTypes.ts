@@ -11,7 +11,7 @@
  * 旧 `.tflow.json` 只在主进程 electron/file-service.js 保留为「只索引不渲染」的 compat 类型，
  * 不进渲染层枚举，保证 tree.json 条目不被 normalize/reconcile 静默删除。
  */
-export const TOPO_DOCUMENT_TYPES = ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html'] as const
+export const TOPO_DOCUMENT_TYPES = ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html', 'sketch', 'htmlcard'] as const
 
 export type TopoDocumentType = typeof TOPO_DOCUMENT_TYPES[number]
 

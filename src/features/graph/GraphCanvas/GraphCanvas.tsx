@@ -6,6 +6,7 @@ import ContainerCard from './nodes/ContainerCard'
 // 容器注册表静态装配（副作用）：必须在任何节点渲染前完成注册。
 import './containers/registerContainers'
 import FloatingEdge from './edges/FloatingEdge'
+import EdgeArrowMarkerDefs from './edges/edgeArrowMarkers'
 import { CardSnappedConnectionLine } from './components/CardSnappedConnectionLine'
 import { NodeSearchBox } from './components/NodeSearchBox'
 import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRelationPicker'
@@ -18,6 +19,12 @@ import { useCellRegionShiftDraft } from '../../../stores/cellRegionShiftPreviewS
 import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
 import { useCellRangeSelectionGesture } from './model/useCellRangeSelectionGesture'
+import { useCanvasDragAutoPan } from './model/useCanvasDragAutoPan'
+import {
+  beginCanvasDragSession,
+  endCanvasDragSession,
+  useCanvasDragSessionActive,
+} from './model/canvasDragSession'
 import CellRangeSelectionOverlay from './components/CellRangeSelectionOverlay'
 import { bindCanvasZoomPercentHost } from './model/canvasZoomRuntime'
 import { useGraphUiStore } from '../../../stores/graphUiStore'
@@ -28,6 +35,8 @@ import {
 } from '../../../domain/graph/zoomModes'
 import {
   computeScrollContentBounds,
+  unionScrollContentBounds,
+  type ScrollContentBounds,
   type ScrollNodeRect,
 } from '../../../domain/graph/canvasPan'
 import { resolveCanvasRulerVisible } from '../../../domain/graph/canvasRuler'
@@ -75,6 +84,7 @@ export default memo(function GraphCanvas({
   onPaneContextMenu,
   onSelectionContextMenu,
   onCloseContextMenu,
+  onGroupMoveToRoom,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const { state, graph, actions } = useGraphCanvasModel({
@@ -123,13 +133,34 @@ export default memo(function GraphCanvas({
   const rulersVisible = useGraphUiStore((s) => resolveCanvasRulerVisible(s.roomCanvasRulers, roomPath || tabId))
   // 内容边界：左上角恒为世界原点 (0,0)，右 / 下按节点最大边界 + 留白动态扩展；
   // 节点坐标全局已钳制为非负，老房间负坐标在加载时带备份整体平移归位。
-  const contentBounds = useMemo(
+  const tightContentBounds = useMemo(
     () => computeScrollContentBounds(nodes as unknown as readonly ScrollNodeRect[], {
       fallbackWidth: grid.width * 4,
       fallbackHeight: grid.height * 3,
     }),
     [nodes, grid.width, grid.height],
   )
+  // 【2026-12-16 拖拽期间画布不缩小】拖节点 / 拖组时往回拖会让 tight 包围盒立刻
+  // 收缩 ⇒ spacer 变短 ⇒ 浏览器把 scrollLeft/Top 钳回新上界 ⇒ 屏幕内容整体跳一下。
+  // 会话期间用一份**只增不减**的 floor 把包围盒托住；松手后 floor 清空，
+  // 右下范围内确实没有节点了才自动收紧（用户要的手感）。
+  // 写 ref 放在 useMemo 里：union 幂等且单调，StrictMode 双渲染不会漂。
+  const dragSessionActive = useCanvasDragSessionActive()
+  const boundsFloorRef = useRef<ScrollContentBounds | null>(null)
+  const contentBounds = useMemo(() => {
+    if (!dragSessionActive) {
+      boundsFloorRef.current = null
+      return tightContentBounds
+    }
+    const next = unionScrollContentBounds(tightContentBounds, boundsFloorRef.current)
+    boundsFloorRef.current = next
+    return next
+  }, [tightContentBounds, dragSessionActive])
+
+  // 【2026-12-16 拖节点 / 拖组贴边自动滚】跟随循环只在拖拽会话期间常驻，
+  // 且只写 scrollLeft/Top（镜头唯一真源），滚动后下一帧补发合成 move 事件，
+  // 让 xyflow / 组手势按新 transform 重算 —— 节点与组始终跟手。
+  useCanvasDragAutoPan(containerRef)
 
   const {
     handleNodesChange,
@@ -260,6 +291,11 @@ export default memo(function GraphCanvas({
       <EdgeRelationPicker />
       <EdgeRelationQuickEditor />
 
+      {/* 【2026-12-15】连线箭头 marker 的共享 defs：按（颜色 / 尺寸 / 实心 / 不透明度）去重，
+          画布只声明寥寥几种，每条边只引用 url(#id)，不再各自带一份 <defs>。
+          必须在同一 document 内（这里与 ReactFlow 同根），且不能用 display:none。 */}
+      <EdgeArrowMarkerDefs edges={edges} />
+
       {/* 【只读】拖节点 / 拉连线在 React Flow 手势层就停掉，不让用户「拖了却不动」；
           选择仍保留（只读也要能点节点看右栏），写操作另由 useGraph 闸门硬拦。 */}
       {/* 【固定左上角】原生滚动条 + 尺寸恒等于视口的 sticky 层；
@@ -289,6 +325,13 @@ export default memo(function GraphCanvas({
 
         onNodeClick={graph.onNodeClick as (event: React.MouseEvent, node: Node) => void}
         onNodeContextMenu={handleNodeContextMenu}
+        // 【2026-12-16】拖拽会话开关：打开贴边自动滚 + 拖拽期间包围盒单调。
+        // xyflow 的 abort 路径（拖拽中删节点 / 多指 touch）不会回调 Stop，
+        // 泄漏由 useCanvasDragAutoPan 的 blur / Escape / buttons===0 安全网 reset。
+        onNodeDragStart={beginCanvasDragSession}
+        onNodeDragStop={endCanvasDragSession}
+        onSelectionDragStart={beginCanvasDragSession}
+        onSelectionDragStop={endCanvasDragSession}
         onEdgeClick={handleEdgeClick}
         onEdgeDoubleClick={handleEdgeDoubleClick}
         onPaneClick={handlePaneClickWithDeactivate}
@@ -350,7 +393,7 @@ export default memo(function GraphCanvas({
           <CellRegionShiftPreview grid={grid} draft={activeCellRegionShiftDraft} />
         )}
         {/* 编组框：框画落盘矩形、成员几何派生；整层不接指针事件，命中靠 window 捕获分发。 */}
-        <CanvasGroupFrames roomPath={roomPath} />
+        <CanvasGroupFrames roomPath={roomPath} onGroupMoveToRoom={onGroupMoveToRoom} />
         {/* 表格式选区：世界坐标矩形，边界恒贴格线，pointer-events:none 不挡任何交互。
             只在拖拽期间可见：松手即收，不再留一层「停在原地」的矩形盖在画布上。
             状态本身保留（Esc / Ctrl 追加 / 选区内右键多选菜单仍按它判定），

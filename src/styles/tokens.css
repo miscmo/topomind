@@ -175,6 +175,7 @@
   --space-2xl: 32px;
 
   /* ===== Border Radius ===== */
+  --radius-xs: 3px;
   --radius-sm: 4px;
   --radius-md: 7px;
   --radius-lg: 12px;
@@ -191,6 +192,17 @@
   --font-size-xl: 16px;
   --font-size-2xl: 18px;
   --font-size-3xl: 24px;
+  /* 存量非标尺字号的语义别名（2026-12-13 设计基线清零）。
+     这些值原本散落在 15 处 text-[Npx] 里，既不随主题走、也绕过了字号标尺。
+     收敛成命名 token 时**刻意保持原像素值不变**，避免视觉基线清零引入像素回归；
+     新代码仍应优先使用 xs..3xl 标尺，别名只用于承接存量。 */
+  --font-size-micro: 9px;
+  --font-size-body-lg: 15px;
+  --font-size-title-sm: 19px;
+  --font-size-avatar: 20px;
+  --font-size-heading: 22px;
+  --font-size-display: 26px;
+  --font-size-hero: 32px;
   /* 智能文档标题阶梯（em，相对各自正文基准字号）。
      唯一真源：节点只读镜像与右栏编辑器共用同一个 BlockNote DOM 结构、
      同一份 SmartDocumentEditor.css，因此两边都由 .bn-default-styles 的
@@ -218,6 +230,16 @@
   --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.05);
   --shadow-inset-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-focus-ring: 0 0 0 1px var(--color-accent), 0 0 0 3px var(--color-accent-soft);
+  /* 存量局部阴影的语义别名（2026-12-13 设计基线清零）。值逐字保持不变，
+     组件侧一律写 shadow-[var(--shadow-*)]，不再内联手写阴影尺寸/色值。 */
+  --shadow-status-bar: 0 -1px 2px rgba(15, 23, 42, 0.02);
+  --shadow-danger-edge: -10px 0 20px rgba(239, 68, 68, 0.15);
+  --shadow-panel-edge: -4px 0 24px rgba(0, 0, 0, 0.06);
+  --shadow-node-handle: 0 2px 4px var(--color-accent-soft);
+  --shadow-title-edit: inset 0 0 0 1px var(--color-border-light);
+  --shadow-title-edit-focus: inset 0 0 0 1px var(--color-border), 0 0 0 2px var(--color-accent-soft);
+  --shadow-row-active: inset 2px 0 0 var(--color-accent);
+  --shadow-paper-card: 0 1px 2px rgba(0, 0, 0, 0.03);
 
   /* ===== Z-Index ===== */
   --z-canvas: 0;
@@ -298,6 +320,51 @@
      内部弹出，也不该压过 PromptModal / ConfirmModal / Toast；数值与 --z-dialog
      相同只是因为二者都需要「压过标题栏 chrome」这一档。 */
   --z-editor-popover: 10000;
+  /* 存量局部层级的语义别名（2026-12-13 设计基线清零）。值逐字保持不变：
+     edge-toolbar 11 < canvas-overlay 100；panel 20 < panel-edge 22 < panel-badge 23；
+     edge-relation-picker 60 在右键菜单 50 之上、组边框 1001 之下；
+     editor-float 1400 在 picker 1300 之上；titlebar 3000 < titlebar-nav 3002。 */
+  --z-edge-toolbar: 11;
+  --z-panel-edge: 22;
+  --z-panel-badge: 23;
+  --z-edge-relation-picker: 60;
+  --z-editor-float: 1400;
+  --z-titlebar: 3000;
+  --z-titlebar-nav: 3002;
+
+  /* ===== 媒体/色板专用语义色（2026-12-13 设计基线清零）=====
+     这些不是主题色，是「叠在任意图片/视频上的固定对比色」与「色板描边」，
+     因此不能随主题色族变化；集中在此处，避免组件里各写一份字面值。 */
+  --color-media-backdrop: #000000;
+  --color-media-overlay-soft: rgba(0, 0, 0, 0.3);
+  --color-on-media: rgba(255, 255, 255, 0.7);
+  --color-preview-scrim: rgba(0, 0, 0, 0.88);
+  --color-preview-border: rgba(255, 255, 255, 0.22);
+  --color-preview-surface: rgba(20, 20, 20, 0.72);
+  --color-preview-surface-hover: rgba(45, 45, 45, 0.92);
+  --color-preview-inverse: #fff;
+  --color-preview-hint-border: rgba(255, 255, 255, 0.18);
+  --color-preview-hint-surface: rgba(20, 20, 20, 0.68);
+  --color-preview-hint-text: rgba(255, 255, 255, 0.88);
+  --color-paper-highlight: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  --color-preset-white: #ffffff;
+  --color-preset-red: #e74c3c;
+  --color-fallback-neutral: #666666;
+  --color-fallback-muted: #888888;
+
+  /* ===== 编辑器纸张主题（唯一色值真源）=====
+     2026-12-13 从 SmartDocumentEditor.css 的 :root / dark 块上移到这里：
+     设计契约规定 tokens.css 是唯一允许出现字面色值的文件，纸张色值不例外。 */
+  --paper-bg: #fdfcfa;
+  --paper-line: rgba(99, 115, 135, 0.16);
+  --paper-grid: rgba(99, 115, 135, 0.10);
+  --paper-dot: rgba(99, 115, 135, 0.30);
+  --paper-guide: rgba(99, 115, 135, 0.22);
+  --paper-margin: rgba(214, 69, 59, 0.55);
+  --paper-kraft-bg: #ecdfc4;
+  --paper-kraft-line: rgba(120, 90, 50, 0.04);
+  --paper-kraft-glow: rgba(255, 255, 255, 0.05);
+  --paper-kraft-shade: rgba(0, 0, 0, 0.04);
 }
 
 html[data-theme='dark'], html.dark {
@@ -373,6 +440,18 @@ html[data-theme='dark'], html.dark {
   --shadow-popover: 0 18px 44px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.32);
   --shadow-inset-highlight: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-focus-ring: 0 0 0 1px var(--color-accent), 0 0 0 3px var(--color-accent-soft);
+}
+
+/* 纸张主题的暗色变体：选择器与 SmartDocumentEditor.css 原有定义逐字一致
+   （html[data-theme='dark'], .dark），保证 .dark 局部作用域下的纸张纹理不变。 */
+html[data-theme='dark'], .dark {
+  --paper-bg: #21242c;
+  --paper-line: rgba(255, 255, 255, 0.07);
+  --paper-grid: rgba(255, 255, 255, 0.045);
+  --paper-dot: rgba(255, 255, 255, 0.12);
+  --paper-guide: rgba(255, 255, 255, 0.13);
+  --paper-margin: rgba(239, 108, 99, 0.45);
+  --paper-kraft-bg: #2f2a20;
 }
 
 /* ===== GitHub Light Theme (the only light theme at runtime) ===== */

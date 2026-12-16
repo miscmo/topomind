@@ -30,6 +30,8 @@ export const sessionBackend = {
 }
 
 /** 停止生成：走 pi 的 AgentSession.abort()，主进程会清掉在途工具请求。 */
-export async function cancelRun(taskId: string): Promise<void> {
-  await abortPiRun(taskId)
+export async function cancelRun(
+  taskId: string,
+): Promise<{ ok: boolean; restored?: { steering: string[]; followUp: string[] } }> {
+  return abortPiRun(taskId)
 }

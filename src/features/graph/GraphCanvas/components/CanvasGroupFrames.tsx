@@ -19,17 +19,26 @@ import {
   buildGroupMemberIndex,
   collectGroupLineage,
   groupFramePixels,
+  isGroupHeaderPinned,
   normalizeNodeGroupFrameStyle,
   resolveGroupParentId,
 } from '../../../../domain/graph/nodeGroups'
 import { toGroupNodes } from '../../../../domain/graph/nodeGroupMembers'
 import { useGroupScopeKey } from '../group/useGroupScopeKey'
 import { useGroupGesture } from '../group/useGroupGesture'
+import { useGroupHeaderState } from '../group/useGroupHeaderState'
 import GroupScopeTint from '../group/GroupScopeTint'
 import GroupFrameVisuals from '../group/GroupFrameVisuals'
 import GroupContextMenu from '../group/GroupContextMenu'
 
-export default memo(function CanvasGroupFrames({ roomPath }: { roomPath: string }) {
+export default memo(function CanvasGroupFrames({
+  roomPath,
+  onGroupMoveToRoom,
+}: {
+  roomPath: string
+  /** 组右键「移动到房间…」：整组（含后代子组与成员）跨房间移动；缺省则菜单不渲染该项。 */
+  onGroupMoveToRoom?: (groupId: string) => void
+}) {
   const groups = useGraphStore((state) => state.groups)
   const nodes = useGraphStore((state) => state.nodes)
   const graph = useGraphContext()
@@ -38,7 +47,11 @@ export default memo(function CanvasGroupFrames({ roomPath }: { roomPath: string 
   const controller = useGroupScopeKey(hasGroups)
   const { dispatch, selectedGroupId, scopeHeld } = controller
   const gesture = useGroupGesture({ grid, dispatch, scopeHeld, selectedGroupId })
-  const { menu, setMenu, resizePreview, moving, startResize } = gesture
+  const { menu, setMenu, resizePreview, moving, headerPlacements, startResize } = gesture
+  // header 的 hover 命中与徽章派生量（成员数 / 子组数）——零新增落盘字段。
+  const { hoveredGroupId, memberCounts, childGroupCounts } = useGroupHeaderState({
+    groups, nodes, grid, headerPlacements,
+  })
 
   // 层级光标反馈：只在 scoped 态开 / 关时写一次 DOM 属性，不在 pointermove 里做任何命中。
   useEffect(() => {
@@ -79,6 +92,7 @@ export default memo(function CanvasGroupFrames({ roomPath }: { roomPath: string 
       childCount: Math.max(0, collectGroupLineage(groups, menu.groupId).length - 1),
       parentName: parent ? groups[parent]?.name : undefined,
       frameStyle: normalizeNodeGroupFrameStyle(groups[menu.groupId].frameStyle),
+      headerPinned: isGroupHeaderPinned(groups[menu.groupId]),
     }
   }, [menu, groups, nodes])
 
@@ -95,6 +109,11 @@ export default memo(function CanvasGroupFrames({ roomPath }: { roomPath: string 
         overlayFrame={overlayFrame}
         moving={moving}
         resizePreview={resizePreview}
+        hoveredGroupId={hoveredGroupId}
+        memberCounts={memberCounts}
+        childGroupCounts={childGroupCounts}
+        headerPlacements={headerPlacements}
+        onRenameGroup={(groupId, name) => { void graph.renameGroup(groupId, name) }}
         onStartResize={startResize}
       />
       {menu && menuInfo && (
@@ -108,6 +127,8 @@ export default memo(function CanvasGroupFrames({ roomPath }: { roomPath: string 
             void graph.dissolveGroup(menu.groupId)
           }}
           onSelectParent={parentId ? () => dispatch({ kind: 'select', groupId: parentId }) : null}
+          onToggleHeader={() => { void graph.setGroupHeaderVisible(menu.groupId, !menuInfo.headerPinned) }}
+          onMoveToRoom={onGroupMoveToRoom ? () => onGroupMoveToRoom(menu.groupId) : null}
           onClose={() => setMenu(null)}
         />
       )}

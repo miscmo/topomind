@@ -34,6 +34,8 @@ import { ensureStableBlockIds, type BlockNoteBlock } from '@/features/documents/
 
 const MAX_DOCUMENT_TEXT = 8000
 const MAX_BLOCKS = 200
+/** HTML 卡片源码整篇回灌给模型的上限：卡片源码是「原地修改」的唯一输入，不能只给摘要。 */
+const MAX_HTMLCARD_SOURCE = 24000
 
 /** 白名单提取文档摘要：绝不把原始载体（可能含 base64 媒体）整包发给模型。 */
 function summarizeDocument(raw: unknown): Record<string, unknown> {
@@ -42,6 +44,26 @@ function summarizeDocument(raw: unknown): Record<string, unknown> {
   }
   if (!raw || typeof raw !== 'object') return { content: '', blockCount: 0, blocks: [] }
   const source = raw as Record<string, unknown>
+  // HTML 卡片载荷是整篇源码（html + summary），没有 blocks。旧口径只认 blocks，
+  // 于是 document.read 一律返回空正文 —— 模型读不到原文，「原地修改」只能瞎写或放弃。
+  if (source.schema === 'topomind.htmlcard-document' || typeof source.html === 'string') {
+    const html = typeof source.html === 'string' ? source.html : ''
+    const summary = typeof source.summary === 'string' ? source.summary.slice(0, 500) : ''
+    return {
+      cardKind: 'htmlcard',
+      title: typeof source.title === 'string' ? source.title.slice(0, 200) : undefined,
+      summary,
+      // 原文整篇给模型（截断时明确标注），它必须基于现有源码改写而不是重写。
+      html: html.slice(0, MAX_HTMLCARD_SOURCE),
+      htmlLength: html.length,
+      truncated: html.length > MAX_HTMLCARD_SOURCE,
+      // 卡片源码没有可视化编辑器：只读查看 + 整篇覆盖写入（card.html）。
+      readOnly: true,
+      content: summary,
+      blockCount: 0,
+      blocks: [],
+    }
+  }
   // 导入型文档的落盘物只是「引用 JSON」：没有 blocks 正文，载荷也不该进 AI 上下文。
   // 显式标记为只读，避免模型误判成空文档后发起写入（写盘侧还有主进程闸门兜底）。
   if (source.schema === 'topomind.imported-document') {
@@ -122,8 +144,10 @@ export function useAgentToolRuntime(): AgentToolBinding {
         getRoomGrid(tabStore.getState().getGraphSession(activeTabId).roomPath),
       )
     }
+    // activeTabId 参与 buildMeta 的房间格子读取：切 tab 后必须重建，否则 AI 写工具
+    // 落盘时会拿旧房间的 getRoomGrid 算默认节点尺寸。
     return { storage, buildMeta }
-  }, [store, storeApi])
+  }, [store, storeApi, activeTabId])
 
   const api = useWorkspaceApi({ tabId: activeTabId, ...saveDeps })
 
@@ -156,15 +180,23 @@ export function useAgentToolRuntime(): AgentToolBinding {
       const firstPath = selectedNodeIds.length > 0 ? paths?.[selectedNodeIds[0]] : undefined
       const session = tabStore.getState().getGraphSession(activeTabId)
       const nodesMap = (storeApi.getState() as unknown as {
-        nodesMap?: Map<string, { data?: { label?: unknown } }>
+        nodesMap?: Map<string, { data?: { label?: unknown; container?: { type?: unknown; documentId?: unknown } } }>
       }).nodesMap
       const nodeLabels = selectedNodeIds.map((id) => {
         const label = nodesMap?.get(id)?.data?.label
         return typeof label === 'string' && label.trim() ? label.trim().slice(0, 60) : id
       })
+      // 容器节点（HTML 卡片 / 画板 / 知识卡片）是 container-only：没有右栏文档，
+      // 不把 container.documentId 一并冻结进快照，模型就只能走 create 新建。
+      const containerDocs = selectedNodeIds.flatMap((id) => {
+        const container = nodesMap?.get(id)?.data?.container
+        const type = typeof container?.type === 'string' ? container.type : ''
+        const documentId = typeof container?.documentId === 'string' ? container.documentId : ''
+        return type && documentId ? [{ nodeId: id, containerType: type, documentId }] : []
+      })
       // 选中快照在此冻结一次：文档 / 块 / 引用来自 aiSelectionStore，
       // 节点 id + 标题来自当前 tab 的 graphStore，AI 不用靠标题猜目标。
-      const selection = buildSelectionSnapshot({ nodeIds: selectedNodeIds, nodeLabels })
+      const selection = buildSelectionSnapshot({ nodeIds: selectedNodeIds, nodeLabels, containerDocs })
       return {
         activeTabId,
         roomPath: session?.roomPath ?? api.snapshot().roomPath,

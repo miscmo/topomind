@@ -48,6 +48,14 @@ export const PERFORMANCE_METRICS = {
   graphMetaBuild: 'graph_meta_build',
   graphMetaFlush: 'graph_meta_flush',
   canvasQuery: 'canvas_query',
+  /** 画板预览单次重绘；durationMs 是本次重绘耗时，累计次数在 params.total。 */
+  sketchRedraw: 'sketch_redraw_total',
+  /** 画板预览活跃 canvas 数与 backing store 占用；gauge，durationMs 恒为 0。 */
+  sketchActiveCanvases: 'sketch_active_canvases',
+  /** HTML 卡片 iframe 挂载次数（含心跳重载）；counter，durationMs 恒为 0。 */
+  htmlcardMount: 'htmlcard_mount_total',
+  /** HTML 卡片当前存活 iframe 数与已淘汰次数；gauge，durationMs 恒为 0。 */
+  htmlcardActiveFrames: 'htmlcard_active_frames',
 } as const
 
 export type PerformanceMetricId = typeof PERFORMANCE_METRICS[keyof typeof PERFORMANCE_METRICS]
@@ -168,6 +176,32 @@ export const PERFORMANCE_METRIC_SPECS: readonly PerformanceMetricSpec[] = [
     id: PERFORMANCE_METRICS.canvasQuery, label: '画布查询与定位', shortLabel: '定位',
     category: 'canvas', thresholdMs: 300, sampleRate: 1, minIntervalMs: 100,
     description: '画布内搜索、点击结果定位到镜头稳定的耗时，动作看 params.operation',
+  },
+  {
+    id: PERFORMANCE_METRICS.sketchRedraw, label: '画板重绘', shortLabel: '画板',
+    category: 'canvas', thresholdMs: 16, sampleRate: 0.5, minIntervalMs: 200,
+    description: '画板预览单次重绘的同步耗时（backing store 分配 + 全量重画）；params.total 为本次会话累计重绘次数，params.cacheHit / params.degraded 标指令缓存命中与 DPR 降级',
+  },
+  {
+    id: PERFORMANCE_METRICS.sketchActiveCanvases, label: '画板活跃 canvas', shortLabel: '画板数',
+    // gauge：durationMs 恒为 0，这里的阈值只是满足「每项指标必须有正阈值」的门禁约束，
+    // 永远不会判慢；真实红线看 params.backingBytes（>128MB 即超出预算）。
+    category: 'canvas', thresholdMs: 1, sampleRate: 1, minIntervalMs: 500,
+    description: 'gauge：当前挂载的画板预览 canvas 数与 backing store 字节占用（params.activeCanvases / params.backingBytes）；durationMs 恒为 0，>128MB 视为超出内存红线',
+  },
+  {
+    id: PERFORMANCE_METRICS.htmlcardMount, label: 'HTML 卡片挂载', shortLabel: '卡片挂载',
+    // counter：挂载本身不是「耗时」，durationMs 恒为 0；阈值只是满足「每项指标必须有正阈值」
+    // 的门禁约束，永远不会判慢。真正要看的是 params.total（重挂风暴）与 params.reason。
+    category: 'canvas', thresholdMs: 1, sampleRate: 1, minIntervalMs: 0,
+    description: 'counter：沙箱 iframe 挂载次数（含内容版本变化与心跳重载）；params.total 为本次会话累计，params.reason 区分 mount / version / reload',
+  },
+  {
+    id: PERFORMANCE_METRICS.htmlcardActiveFrames, label: 'HTML 卡片活跃 iframe', shortLabel: '卡片数',
+    // gauge：durationMs 恒为 0。iframe 内存随节点数线性增长，是本方案唯一的性能风险，
+    // 因此这个指标必须全量上报（sampleRate 1），否则淘汰策略无从验证。
+    category: 'canvas', thresholdMs: 1, sampleRate: 1, minIntervalMs: 500,
+    description: 'gauge：当前存活的卡片 iframe 数与累计淘汰次数（params.activeFrames / params.evicted）；durationMs 恒为 0，挂载预算与淘汰按设计文档排在 P3',
   },
 ]
 

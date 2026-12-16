@@ -16,6 +16,7 @@ import {
 } from '../../../../domain/graph/groupDropTargetRuntime'
 import {
   groupFramePixels,
+  isGroupHeaderPinned,
   NODE_GROUP_FRAME_DOUBLE_GAP,
   NODE_GROUP_FRAME_INNER_WIDTH,
   NODE_GROUP_FRAME_OUTER_WIDTH,
@@ -23,10 +24,12 @@ import {
   normalizeNodeGroupFrameStyle,
   type GridSizeLike,
   type GroupCellRect,
+  type GroupHeaderPlacement,
   type GroupPixelRect,
   type NodeGroup,
 } from '../../../../domain/graph/nodeGroups'
 import { CORNERS, HANDLE_SIZE, cornerStyle, type ResizeCorner } from './resize'
+import GroupHeader from './GroupHeader'
 import type { ResizePreview } from './useGroupGesture'
 
 export default memo(function GroupFrameVisuals({
@@ -37,6 +40,11 @@ export default memo(function GroupFrameVisuals({
   overlayFrame,
   moving,
   resizePreview,
+  hoveredGroupId,
+  memberCounts,
+  childGroupCounts,
+  headerPlacements,
+  onRenameGroup,
   onStartResize,
 }: {
   groups: Readonly<Record<string, NodeGroup>>
@@ -47,6 +55,18 @@ export default memo(function GroupFrameVisuals({
   overlayFrame: GroupPixelRect | null
   moving: boolean
   resizePreview: ResizePreview | null
+  /** 指针当前落在哪个组内（宿主几何 hover，最内层）；null = 不在任何组内。 */
+  hoveredGroupId: string | null
+  /** groupId → 直接成员数（显式归属派生）。 */
+  memberCounts: ReadonlyMap<string, number>
+  /** groupId → 直接子组数（显式父子链派生）。 */
+  childGroupCounts: ReadonlyMap<string, number>
+  /**
+   * 【2026-12-16】拖拽 / 拉框会话期间冻结的 header 放置（手势层传，null = 按矩形现算）。
+   * 会话期间 header 不会在「框外下方 / 框外上方」之间瞬移。
+   */
+  headerPlacements?: ReadonlyMap<string, GroupHeaderPlacement> | null
+  onRenameGroup: (groupId: string, name: string) => void
   onStartResize: (
     event: React.PointerEvent<HTMLElement>,
     groupId: string,
@@ -89,6 +109,8 @@ export default memo(function GroupFrameVisuals({
           const outerWidth = frameStyle === 'solid'
             ? NODE_GROUP_FRAME_INNER_WIDTH
             : NODE_GROUP_FRAME_OUTER_WIDTH
+          // header 外线与组框外线共用同一个数（含 scoped / 拖入高亮的加粗），不各算各的。
+          const lineWidth = scopeActive || isDropTarget ? outerWidth + 1 : outerWidth
           return (
             <div key={group.id}>
               {/* 拖入提示：目标组整块泛起浅主题色 + 外线加粗，与松手落盘共用同一判定。
@@ -121,7 +143,7 @@ export default memo(function GroupFrameVisuals({
                   width: frame.width,
                   height: frame.height,
                   boxSizing: 'border-box',
-                  border: `${scopeActive || isDropTarget ? outerWidth + 1 : outerWidth}px solid ${stroke}`,
+                  border: `${lineWidth}px solid ${stroke}`,
                   borderRadius: NODE_GROUP_FRAME_RADIUS_PX,
                   // 描边要画在浅色蒙版之上：否则那 10% 的底色会把主题色边框稀释一层。
                   zIndex: 2,
@@ -159,12 +181,32 @@ export default memo(function GroupFrameVisuals({
                     background: 'var(--color-accent)',
                     pointerEvents: 'auto',
                     touchAction: 'none',
-                    zIndex: 2,
+                    // 高于 header（2）：nw / ne 手柄的上半格正好落在 header 带里，
+                    // 同层级会被后绘制的 header 盖住、把「拉框」变成「拖整组」。
+                    zIndex: 3,
                     ...cornerStyle(corner, frame),
                   }}
                   onPointerDownCapture={(event) => onStartResize(event, group.id, corner, preview ?? group.frame)}
                 />
               ))}
+              {/*
+                统一 header：组的「选中 / 拖动整组 / 改名」显式入口。
+                画在框外上方（不占 frame、不参与归属判定）。
+                缺省**常驻**（与节点 header 一致）；只有组表里显式 showHeader === false
+                才回到「指针进组 / 已选中 / 按住层级键才浮出」的临时态。
+              */}
+              <GroupHeader
+                group={group}
+                frame={frame}
+                visible={isGroupHeaderPinned(group) || isSelected || scopeActive || hoveredGroupId === group.id}
+                stroke={stroke}
+                lineWidth={lineWidth}
+                frameStyle={frameStyle}
+                memberCount={memberCounts.get(group.id) ?? 0}
+                childGroupCount={childGroupCounts.get(group.id) ?? 0}
+                placementOverride={headerPlacements?.get(group.id) ?? null}
+                onRename={onRenameGroup}
+              />
             </div>
           )
         })}

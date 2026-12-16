@@ -14,6 +14,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_PAN_CDP_PORT || 9262)
@@ -66,6 +68,10 @@ function setupWorkDir() {
     children: { 'pan-child-a': { name: '子房间节点', kind: 'knowledge', x: 0, y: 0 } },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具必须显式调用归档的离线迁移器把造好的目录导入 SQLite，
+  // 否则应用会停在「缺少 SQLite 知识库 topomind.db」（本门禁曾因此整体跑不起来）。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -305,7 +311,22 @@ async function main() {
   const browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null, protocolTimeout: 300000 })
   try {
     const page = await findRendererPage(browser)
-    check('进入工作空间并渲染夹具节点', await enterWorkspace(page))
+    // 夹具起不来时先拿到现场再断言：页面报错 / console.error / 可见文案三件套。
+    const pageErrors = []
+    page.on('pageerror', (e) => pageErrors.push(String(e?.message ?? e)))
+    page.on('console', (m) => {
+      if (m.type() === 'error') pageErrors.push(`console.error: ${m.text()}`)
+    })
+    const entered = await enterWorkspace(page)
+    if (!entered) {
+      const dump = await page.evaluate(() => ({
+        url: location.href,
+        text: (document.body?.innerText ?? '').slice(0, 600),
+        nodes: document.querySelectorAll('.react-flow__node').length,
+      })).catch(() => null)
+      console.log('DIAG enterWorkspace failed', JSON.stringify({ dump, pageErrors: pageErrors.slice(0, 12) }, null, 2))
+    }
+    check('进入工作空间并渲染夹具节点', entered)
     check('打开左栏「画布设置」页', await openCanvasSettings(page))
 
     // ---- 首载：负坐标老房间带备份整体平移归位（debounced 写盘后校验磁盘）----
@@ -1087,6 +1108,216 @@ async function main() {
       && !!document.querySelector('.react-flow__node[data-id="pan-node-a"]'), 10000)
     check('列标槽位里的面包屑仍可点：点根段回根房间且浮层消失',
       rootClicked && backToRoot, JSON.stringify({ rootClicked, backToRoot }))
+
+    // ---- 拖节点贴边自动滚 + 拖拽期间画布不缩小（2026-12-16）----
+    // 放在最末段：这一步会把夹具节点拖到很远的位置，不能污染前面任何几何断言。
+    const nodeRectOf = () => page.evaluate(() => {
+      const el = document.querySelector('.react-flow__node[data-id="pan-node-a"]')
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { left: Math.round(r.left), top: Math.round(r.top),
+        cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
+    })
+    const hostRectOf = () => page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (!host) return null
+      const r = host.getBoundingClientRect()
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    })
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')
+      if (host) { host.scrollLeft = 0; host.scrollTop = 0 }
+    })
+    await sleep(500)
+    const dragHostRect = await hostRectOf()
+    const dragStartNode = await nodeRectOf()
+    check('拖拽跟随夹具就绪：根房间节点可见且滚动归零',
+      !!dragHostRect && !!dragStartNode, JSON.stringify({ dragHostRect, dragStartNode }))
+
+    if (dragHostRect && dragStartNode) {
+      // A) 贴右边缘：指针停住不动，画布也必须持续向右滚，且节点在屏幕上跟手
+      await page.mouse.move(dragStartNode.cx, dragStartNode.cy)
+      await page.mouse.down()
+      await page.mouse.move(dragHostRect.right - 8, dragStartNode.cy, { steps: 14 })
+      await sleep(700)
+      const panMid1 = await readCanvasState(page)
+      const panNode1 = await nodeRectOf()
+      await sleep(900)
+      const panMid2 = await readCanvasState(page)
+      const panNode2 = await nodeRectOf()
+      check('拖节点贴右边缘：指针不动画布也持续自动向右滚',
+        panMid1.host.scrollLeft > 20 && panMid2.host.scrollLeft > panMid1.host.scrollLeft + 20,
+        JSON.stringify({ first: panMid1.host.scrollLeft, second: panMid2.host.scrollLeft }))
+      // 「跟手」的判据不是「屏幕坐标一字不差」：节点位置被 snapToGrid 量化到 30px 格，
+      // 镜头滚动时它只能在「理想跟手位 ± 半格」内跳。真正要防的是「节点不跟镜头走、
+      // 在屏幕上被镜头甩开」——那种情况下屏幕漂移会等于整段滚动距离。
+      const scrollDelta = panMid2.host.scrollLeft - panMid1.host.scrollLeft
+      const nodeDriftX = panNode1 && panNode2 ? Math.abs(panNode2.left - panNode1.left) : Infinity
+      const nodeDriftY = panNode1 && panNode2 ? Math.abs(panNode2.top - panNode1.top) : Infinity
+      check('自动滚期间节点在屏幕上跟手（漂移被格吸附限制，不随镜头滚走）',
+        !!panNode1 && !!panNode2
+        && nodeDriftX <= 40 && nodeDriftY <= 40
+        && nodeDriftX < scrollDelta / 4,
+        JSON.stringify({ node1: panNode1, node2: panNode2, nodeDriftX, nodeDriftY, scrollDelta }))
+      await page.mouse.up()
+      await sleep(600)
+      const panRest1 = await readCanvasState(page)
+      await sleep(600)
+      const panRest2 = await readCanvasState(page)
+      // 「只动镜头 / scroll 与 viewport 互逆」必须在**松手后**取样：自动滚期间每帧先写
+      // scroll、下一帧才补发事件，transform 要等 scroll 事件走完 syncFromScroll 才跟上，
+      // 拖拽途中取样会正好落在「已滚未同步」的那一帧上（实测差 ~10px，不是缺陷）。
+      check('自动滚只动镜头：倍率不变、scroll 与 viewport 严格互逆',
+        panRest1.zoomPercent === panMid1.zoomPercent
+        && !!panRest1.viewport
+        && Math.abs(panRest1.host.scrollLeft + panRest1.viewport.x) < 2
+        && Math.abs(panRest1.host.scrollTop + panRest1.viewport.y) < 2,
+        JSON.stringify({ zoom: [panMid1.zoomPercent, panRest1.zoomPercent],
+          scroll: [panRest1.host.scrollLeft, panRest1.host.scrollTop], viewport: panRest1.viewport }))
+      check('松手后跟随循环立刻停住（镜头不被带离松手位置）',
+        panRest1.host.scrollLeft === panRest2.host.scrollLeft
+        && panRest1.host.scrollTop === panRest2.host.scrollTop,
+        JSON.stringify({ a: [panRest1.host.scrollLeft, panRest1.host.scrollTop],
+          b: [panRest2.host.scrollLeft, panRest2.host.scrollTop] }))
+
+      // B) 往回拖到左边缘：左上还有可滚距离时必须往回滚，且拖拽期间画布不得缩小
+      const backGrab = await nodeRectOf()
+      const beforeBack = await readCanvasState(page)
+      if (backGrab) {
+        await page.mouse.move(backGrab.cx, backGrab.cy)
+        await page.mouse.down()
+        await page.mouse.move(dragHostRect.left + 8, backGrab.cy, { steps: 14 })
+        const widths = []
+        const lefts = []
+        for (let i = 0; i < 6; i += 1) {
+          await sleep(300)
+          const sample = await readCanvasState(page)
+          widths.push(sample.host.scrollWidth)
+          lefts.push(sample.host.scrollLeft)
+        }
+        check('往回拖到左边缘：左上还有可滚距离时自动往回滚',
+          lefts[0] < beforeBack.host.scrollLeft - 20 && lefts[lefts.length - 1] <= lefts[0],
+          JSON.stringify({ before: beforeBack.host.scrollLeft, samples: lefts }))
+        check('拖拽期间内容包围盒只增不减（画布不缩小）',
+          widths.every((w) => w >= widths[0]),
+          JSON.stringify({ widths }))
+        await page.mouse.up()
+        await sleep(800)
+        const afterBack = await readCanvasState(page)
+        check('松手之后包围盒才允许收紧（右下没有节点时自动缩小）',
+          afterBack.host.scrollWidth <= Math.max(...widths),
+          JSON.stringify({ during: widths, after: afterBack.host.scrollWidth }))
+      } else {
+        check('往回拖到左边缘：左上还有可滚距离时自动往回滚', false, '拖拽后节点不可见')
+        check('拖拽期间内容包围盒只增不减（画布不缩小）', false, '拖拽后节点不可见')
+        check('松手之后包围盒才允许收紧（右下没有节点时自动缩小）', false, '拖拽后节点不可见')
+      }
+
+      // C) 【2026-12-16】节点 resize 也是「拖」：必须与节点拖拽 / 组拉框同一套会话。
+      //    之前只有拖拽接了会话，于是「拉边框贴边不滚」「往回缩画布立刻缩小」在 resize 上原样存在。
+      //
+      //    先收起左栏：前面的段落把「画布设置」页展开了，面板是盖在画布之上的 absolute 层
+      //    （z-30）。scroll 归零后节点回到画布最左侧，右下角手柄正好落在面板底下 ——
+      //    2026-12-16 首跑就因此「resize 根本没启动」，不是会话没开。
+      await page.evaluate(() => {
+        if (document.querySelector('[data-tm-left-dock-panel="canvasSettings"]')) {
+          document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
+        }
+      })
+      await sleep(700)
+      await page.evaluate(() => {
+        const host = document.querySelector('[data-tm-canvas-scroll-host]')
+        if (host) { host.scrollLeft = 0; host.scrollTop = 0 }
+      })
+      await sleep(500)
+      const resizeTarget = await nodeRectOf()
+      const resizeHandle = resizeTarget
+        ? await (async () => {
+          // KnowledgeCard 的 NodeResizer 只在选中态挂载：先选中再找右下角手柄。
+          await page.mouse.click(resizeTarget.cx, resizeTarget.cy)
+          await sleep(600)
+          return page.evaluate(() => {
+            const node = document.querySelector('.react-flow__node[data-id="pan-node-a"]')
+            if (!node) return null
+            const nodeRect = node.getBoundingClientRect()
+            const controls = [...node.querySelectorAll('[class*="resize-control"]')]
+              .filter((el) => el.getBoundingClientRect().width > 0)
+            if (!controls.length) return null
+            // 优先按 xyflow 的方位类名取右下角；类名不可用时退回「离节点右下角最近」。
+            const byClass = controls.find((el) => {
+              const cls = String(el.className || '')
+              return /bottom/.test(cls) && /right/.test(cls)
+            })
+            const pick = byClass ?? controls.reduce((best, el) => {
+              const r = el.getBoundingClientRect()
+              const d = Math.hypot(r.left + r.width - (nodeRect.left + nodeRect.width),
+                r.top + r.height - (nodeRect.top + nodeRect.height))
+              return !best || d < best.d
+                ? { d, el }
+                : best
+            }, null)?.el ?? null
+            if (!pick) return null
+            const r = pick.getBoundingClientRect()
+            return {
+              cls: String(pick.className || ''),
+              cx: r.left + r.width / 2,
+              cy: r.top + r.height / 2,
+              nodeWidth: Math.round(nodeRect.width),
+              nodeHeight: Math.round(nodeRect.height),
+            }
+          })
+        })()
+        : null
+      check('节点 resize 手柄就绪（选中后挂载）', !!resizeHandle, JSON.stringify(resizeHandle))
+      if (resizeHandle) {
+        // 手柄必须**真的能点中**：任何盖在画布上的浮层（左栏面板 / 浮层控件 / 组框）
+        // 压住手柄时，xyflow 的 d3-drag 收不到 mousedown，resize 会静默失效。
+        const probe = { cx: resizeHandle.cx, cy: resizeHandle.cy }
+        const hit = await page.evaluate((p) => {
+          const el = document.elementFromPoint(p.cx, p.cy)
+          return el ? { tag: el.tagName, cls: String(el.className || '').slice(0, 120) } : null
+        }, probe)
+        check('resize 手柄真实可命中（未被面板 / 覆盖层遮挡）',
+          !!hit && /resize-control/.test(hit.cls), JSON.stringify(hit))
+        await page.mouse.move(resizeHandle.cx, resizeHandle.cy)
+        await sleep(250)
+        await page.mouse.down()
+        await sleep(120)
+        await page.mouse.move(dragHostRect.right - 8, resizeHandle.cy, { steps: 14 })
+        await sleep(800)
+        const rz1 = await readCanvasState(page)
+        const rzDiag = await page.evaluate(() => {
+          const node = document.querySelector('.react-flow__node[data-id="pan-node-a"]')
+          const r = node ? node.getBoundingClientRect() : null
+          return {
+            nodeWidth: r ? Math.round(r.width) : null,
+            nodeHeight: r ? Math.round(r.height) : null,
+            resizeLabel: !!document.querySelector('[data-tm-resize-label]'),
+            handles: document.querySelectorAll('[class*="resize-control"]').length,
+          }
+        })
+        await sleep(800)
+        const rz2 = await readCanvasState(page)
+        check('拉节点边框贴右边缘：指针不动画布也持续自动向右滚',
+          rz1.host.scrollLeft > 20 && rz2.host.scrollLeft > rz1.host.scrollLeft + 20,
+          JSON.stringify({ first: rz1.host.scrollLeft, second: rz2.host.scrollLeft,
+            scrollWidth: [rz1.host.scrollWidth, rz2.host.scrollWidth], diag: rzDiag }))
+        await page.mouse.up()
+        await sleep(700)
+        const rzRest1 = await readCanvasState(page)
+        await sleep(600)
+        const rzRest2 = await readCanvasState(page)
+        check('松手后 resize 跟随循环立刻停住（镜头不被带离松手位置）',
+          rzRest1.host.scrollLeft === rzRest2.host.scrollLeft
+          && rzRest1.host.scrollTop === rzRest2.host.scrollTop,
+          JSON.stringify({ a: [rzRest1.host.scrollLeft, rzRest1.host.scrollTop],
+            b: [rzRest2.host.scrollLeft, rzRest2.host.scrollTop] }))
+      } else {
+        check('resize 手柄真实可命中（未被面板 / 覆盖层遮挡）', false, '未找到 resize 手柄')
+        check('拉节点边框贴右边缘：指针不动画布也持续自动向右滚', false, '未找到 resize 手柄')
+        check('松手后 resize 跟随循环立刻停住（镜头不被带离松手位置）', false, '未找到 resize 手柄')
+      }
+    }
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

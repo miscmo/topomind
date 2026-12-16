@@ -11,12 +11,14 @@ import {
 import { EmptyState } from '../../../../shared/ui/EmptyState'
 
 interface NodeMoveToRoomDialogProps {
-  /** 要移动的节点 basename 列表（均为源房间的直接子节点） */
+  /** 要移动的节点 basename 列表（均为源房间的直接子节点）；整组移动时可能为空（空组） */
   nodeIds: string[]
   /** 源房间路径（相对 kbs） */
   sourceRoomPath: string
   /** KB 根房间路径（相对 kbs），用于面包屑导航起点 */
   kbPath: string
+  /** 整组移动时的对象说明（如「组「X」（3 个成员、1 个子组）」）；缺省按节点列表生成。 */
+  subjectLabel?: string
   onConfirm: (targetRoomPath: string) => void
   onClose: () => void
 }
@@ -45,6 +47,7 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
   nodeIds,
   sourceRoomPath,
   kbPath,
+  subjectLabel,
   onConfirm,
   onClose,
 }: NodeMoveToRoomDialogProps) {
@@ -161,11 +164,12 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
   const navDisabled = navPath === sourceRoomPath || movedPaths.some((mp) => navPath === mp || navPath.indexOf(mp + '/') === 0)
 
   const titlePreview = useMemo(() => {
+    if (subjectLabel) return subjectLabel
     if (!sourceInfo) return ''
     const labels = nodeIds.map((id) => sourceInfo.names[id] || id)
     const head = labels.slice(0, 3).join('、')
     return labels.length > 3 ? `${head} 等 ${labels.length} 个` : head
-  }, [sourceInfo, nodeIds])
+  }, [sourceInfo, nodeIds, subjectLabel])
 
   const searching = query.trim().length > 0
   const searchResults = useMemo<TargetRow[]>(() => {
@@ -229,7 +233,7 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
         aria-labelledby="node-move-to-room-title"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border-subtle)]">
-          <div id="node-move-to-room-title" className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">移动节点到房间</div>
+          <div id="node-move-to-room-title" className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">{subjectLabel ? '移动组到房间' : '移动节点到房间'}</div>
           <button type="button" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-muted)] text-[var(--color-text-muted)]" aria-label="关闭">
             <X className="w-4 h-4" />
           </button>
@@ -237,7 +241,7 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
 
         <div className="px-4 pt-3 pb-2 text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-muted)]">
           移动：<span className="text-[var(--color-text-primary)]">{titlePreview || '选中的节点'}</span>
-          {nodeIds.length > 1 && <span className="ml-1">（共 {nodeIds.length} 个）</span>}
+          {nodeIds.length > 1 && !subjectLabel && <span className="ml-1">（共 {nodeIds.length} 个）</span>}
         </div>
 
         {/* 搜索节点：全库节点清单本地过滤，直接定位目标房间 */}
@@ -370,6 +374,7 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
           {sourceInfo && (
             <div className="text-[length:var(--font-size-base)] text-[var(--color-text-muted)] mb-2">
               保留 {sourceInfo.kept} 条内部连线（相对布局不变），丢弃 {sourceInfo.dropped} 条边界连线；节点放入目标房间空白区域。
+              {subjectLabel ? '组定义（边框样式 / 标题栏显隐 / 子组层级）随成员一并迁移。' : ''}
             </div>
           )}
           <div className="flex justify-end gap-2">

@@ -31,6 +31,7 @@ import {
   type CellPoint,
   type CellRangeSelectionState,
 } from '../../../../domain/graph/cellRangeSelection'
+import { isAutoScrolling, planCanvasAutoScroll } from '../../../../domain/graph/canvasAutoScroll'
 import type { CellRegion } from '../../../../domain/graph/cellRegionShift'
 import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
 import type { KnowledgeNode } from '../../../../types'
@@ -180,23 +181,48 @@ export function useCellRangeSelectionGesture({
   }, [beginFromNative])
 
   // 拖动期间：rAF 合帧改 focus；松手 / 修饰键松开 / 指针取消收口。
+  //
+  // 【2026-12-16 镜头跟随】指针越出画布可视区时，每帧按 planCanvasAutoScroll 滚
+  // 原生滚动宿主（镜头唯一真源仍是 scrollLeft/Top，绝不直接写 transform），
+  // 并用**最后已知指针位置**重算焦点 —— 指针停在画布外不动，选区也会持续向外扩，
+  // 于是一次拖拽就能把视野外的节点一起选进来。指针在画布内时速度恒为 0，
+  // 既有选区手感一行不变。
   useEffect(() => {
     if (!selection?.dragging) return
+    const host = containerRef.current?.querySelector('[data-tm-canvas-scroll-host]') as HTMLElement | null
     let raf: number | null = null
+    let autoRaf = 0
     let lastX = 0
     let lastY = 0
+    let hasPointer = false
+    const extend = () => {
+      if (!hasPointer) return
+      applyCellRangeSelectionAction(tabId, {
+        kind: 'extend',
+        cell: pointToCell(lastX, lastY),
+      })
+    }
     const onMove = (event: PointerEvent) => {
       lastX = event.clientX
       lastY = event.clientY
+      hasPointer = true
       if (raf !== null) return
       raf = window.requestAnimationFrame(() => {
         raf = null
-        applyCellRangeSelectionAction(tabId, {
-          kind: 'extend',
-          cell: pointToCell(lastX, lastY),
-        })
+        extend()
       })
     }
+    // 跟随循环：整个拖拽期间常驻，越界才真正写 scroll（不越界时零副作用）。
+    const step = () => {
+      autoRaf = window.requestAnimationFrame(step)
+      if (!host || !hasPointer) return
+      const delta = planCanvasAutoScroll({ x: lastX, y: lastY }, host.getBoundingClientRect())
+      if (!isAutoScrolling(delta)) return
+      host.scrollLeft += delta.dx
+      host.scrollTop += delta.dy
+      extend()
+    }
+    autoRaf = window.requestAnimationFrame(step)
     const onEnd = () => {
       applyCellRangeSelectionAction(tabId, { kind: 'end' })
       suppressFollowUpClick()
@@ -214,8 +240,10 @@ export function useCellRangeSelectionGesture({
       window.removeEventListener('pointercancel', onEnd, true)
       window.removeEventListener('keyup', onKeyUp, true)
       if (raf !== null) window.cancelAnimationFrame(raf)
+      // 跟随循环必须跟着手势一起收：松手后还在滚会把镜头带离用户松手的位置。
+      if (autoRaf) window.cancelAnimationFrame(autoRaf)
     }
-  }, [selection?.dragging, tabId, pointToCell])
+  }, [selection?.dragging, tabId, pointToCell, containerRef])
 
   // Esc 放弃选区；Shift + 方向键扩展焦点（表格的键盘版，同一状态机）。
   useEffect(() => {

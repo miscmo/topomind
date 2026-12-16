@@ -43,6 +43,11 @@ import type { KnowledgeNode } from '../../../../types'
 import { rememberViewportJump } from './viewportReturnStore'
 import { publishCanvasZoom, resetCanvasZoom } from './canvasZoomRuntime'
 import { applyFixedViewport, applyCanvasRawZoom } from './canvasPanRuntime'
+import {
+  beginCanvasDragSession,
+  endCanvasDragSession,
+  getCanvasDragSessionSnapshot,
+} from './canvasDragSession'
 
 export interface UseGraphCanvasModelProps {
   tabId: string
@@ -54,6 +59,8 @@ export interface UseGraphCanvasModelProps {
    *  nodeIds 是 xyflow 内部认为的选中集合，用于单选时回落到完整节点菜单。 */
   onSelectionContextMenu?: (x: number, y: number, nodeIds: string[]) => void
   onCloseContextMenu?: () => void
+  /** 组右键「移动到房间…」：整组（含后代子组与成员）跨房间移动，由 GraphPage 打开对话框。 */
+  onGroupMoveToRoom?: (groupId: string) => void
 }
 
 export function useGraphCanvasModel({
@@ -176,11 +183,54 @@ export function useGraphCanvasModel({
     connectingTargetIdRef.current = null
   }, [connectingSourceId])
 
+  /**
+   * 【2026-12-16】节点 resize 也是「拖」：必须与节点拖拽 / 组拉框走同一套会话。
+   *
+   * 之前只有节点拖拽（onNodeDragStart/Stop）和组拉框接了会话，NodeResizer 没接 ——
+   * 于是「拉节点边框贴到窗口边缘画布不自动滚」「往回缩时画布立刻缩小」这两个手感问题
+   * 在 resize 路径上原样存在，同一只手两套表现。
+   *
+   * 为什么接在这里而不是各个节点组件的 onResizeStart/onResizeEnd：
+   *  - 这是**所有**节点类型（KnowledgeCard / ContainerCard / 以后的卡片）唯一的尺寸收口点，
+   *    不必每种卡片各接一遍、也不会漏；
+   *  - xyflow 自动测量派发的 dimensions **不带 resizing**，不会误开会话。
+   *
+   * 用 ref 记账而不是 begin/end 配对：resize 逐帧都会派发 resizing:true，
+   * 每次都 begin 会把 depth 叠到天上去；`resizing:false` 若因窗口外松手永远不来，
+   * 安全网（blur / Escape / buttons===0）会把 depth 归零，
+   * 此时 ref 仍为 true —— 所以 begin 前要额外核对快照确实还 active，否则 resize 会永久失去跟随。
+   */
+  const resizeSessionOpenRef = useRef(false)
+  const syncResizeDragSession = useCallback((changes: NodeChange[]) => {
+    let resizing: boolean | null = null
+    for (const change of changes) {
+      if (change.type !== 'dimensions') continue
+      if (change.resizing === true) resizing = true
+      else if (change.resizing === false) resizing = false
+    }
+    if (resizing === true) {
+      if (resizeSessionOpenRef.current && getCanvasDragSessionSnapshot().active) return
+      resizeSessionOpenRef.current = true
+      beginCanvasDragSession()
+    } else if (resizing === false && resizeSessionOpenRef.current) {
+      resizeSessionOpenRef.current = false
+      endCanvasDragSession()
+    }
+  }, [])
+
+  // 切 tab / 卸载时不能把 resize 会话留在全局（否则跟随循环与单调包围盒会常驻）。
+  useEffect(() => () => {
+    if (!resizeSessionOpenRef.current) return
+    resizeSessionOpenRef.current = false
+    endCanvasDragSession()
+  }, [])
+
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
+    syncResizeDragSession(changes)
     // 格子是画布唯一的坐标尺：手动交互的位置 / 尺寸在落盘前统一吸附到房间格点。
     // 存量数据不经这条链路，保持原样。
     graph.onNodesChange(applyCanvasGridSnap(changes, getRoomGrid(roomPath)))
-  }, [graph, roomPath])
+  }, [graph, roomPath, syncResizeDragSession])
 
   // 只有 React Flow 真正派发的画布点击（带事件对象）才触发右栏自动折叠；
   // 关系浮层关闭等程序化 onPaneClick 不带事件，不能把用户正在看的面板一起收掉。

@@ -142,10 +142,40 @@ export interface AgentDefinition {
   modelId?: string
   /** 只能引用 toolCatalog 中的 id，且不得包含 never 组。 */
   toolIds: string[]
+  /**
+   * 该 Agent 已见过的内置工具集版本；缺省视为 0（最老）。
+   *
+   * 主进程读盘时据此补齐「尚未见过的版本」新增的工具 —— 老工作区升级后
+   * 不会因为 agents.json 是旧快照而拿不到新工具（实测：11 月落盘的配置里
+   * 没有 card.html，AI 直接回答「我调用不了写 HTML 节点的工具」）。
+   * 迁移只补新增，绝不重开用户手动关掉的旧工具。
+   */
+  toolIdsVersion?: number
   enabled: boolean
   origin: 'template' | 'user'
   templateId?: string
   tags?: string[]
+}
+
+/**
+ * 主进程读盘时做工具集迁移的如实回报（只在 getConfig 返回值里，不落盘）。
+ *
+ * 旧实现把失效 id 静默丢弃，用户既拿不到新工具，也不知道自己配的东西已经失效。
+ */
+export interface AgentMigrationReport {
+  /** 本次自动补齐的工具 id。 */
+  added: string[]
+  /** 旧 id → 新 id 的改名映射（老配置里的 node.style 现在叫 node.template）。 */
+  renamed: Array<{ from: string; to: string }>
+  /** 已不在目录里、被丢弃的 id。 */
+  dropped: string[]
+  /** 一并补进 systemPrompt 的规范段落对应的工具 id。 */
+  promptPatched: string[]
+}
+
+/** getAiAgentConfig 的实际返回：配置本体 + 迁移回报。 */
+export interface AgentConfigResult extends AgentConfigFile {
+  migration?: AgentMigrationReport
 }
 
 export interface AgentConfigFile {

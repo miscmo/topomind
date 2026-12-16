@@ -13,6 +13,18 @@ import {
   type CardSpecContent,
 } from '../../documents/CardSpecDocument/cardSpecTypes'
 import {
+  SKETCH_DOCUMENT_VERSION,
+  normalizeSketchDocumentContent,
+  type SketchDocumentContent,
+} from '../../documents/SketchDocument/sketchDocumentTypes'
+import {
+  HTMLCARD_DOCUMENT_VERSION,
+  HTMLCARD_LIMITS,
+  normalizeHtmlCardDocumentContent,
+  type HtmlCardDocumentContent,
+} from '../../documents/HtmlCardDocument/htmlCardDocumentTypes'
+import { scanHtmlCardSource } from './htmlCardGuard'
+import {
   AGENT_PATCH_LIMITS,
   AGENT_PATCH_SCHEMA,
   AGENT_PATCH_VERSION,
@@ -181,6 +193,117 @@ function readCardSpec(raw: unknown, fallbackTitle: string, opIndex: number): Car
   return spec
 }
 
+/**
+ * 画板载荷校验：整篇过产品自己的 normalize 闸，再做两道「不许静默丢」检查。
+ *
+ * 与 readCardSpec 的差别来自 sketch 的 normalize 语义：非法元素是**丢弃**而不是抛错
+ * （脏数据不该让整份文档打不开）。但对 AI 写入来说，「模型画了 5 个图形、只落盘 3 个」
+ * 是必须暴露的错误 —— 预览里看不出来，用户确认后才发现画少了。所以这里：
+ *   1. 先给缺 id 的块 / 元素补**确定性** id（`ai-blk-0` / `ai-el-3`）。normalize 自己
+ *      绝不补 id（随机 id 会让同一份落盘内容每次读盘版本号都变 ⇒ 每次重绘），补 id
+ *      是 AI 写入层的责任，且必须确定性，否则重放同一 patch 会得到不同文档。
+ *   2. normalize 之后再数一遍：任何元素被丢弃都判 sketch_invalid 并说明原因，
+ *      绝不「尽力而为地少画几个」。
+ *   3. 拒绝空画板：AI 写的是整篇，空 elements 等价于 document.clear（破坏性 op 永不开放）。
+ */
+function readSketch(raw: unknown, fallbackTitle: string, opIndex: number): SketchDocumentContent {
+  if (!isPlainObject(raw)) fail('sketch_invalid', '画板载荷非对象', opIndex)
+  if (raw.version !== undefined && raw.version !== SKETCH_DOCUMENT_VERSION) {
+    fail('sketch_invalid', `画板版本不受支持: ${String(raw.version)}`, opIndex)
+  }
+  const withIds = assignSketchIds(raw)
+  let content: SketchDocumentContent
+  try {
+    content = normalizeSketchDocumentContent(withIds, fallbackTitle)
+  } catch {
+    return fail('sketch_invalid', '画板归一化失败', opIndex)
+  }
+  const block = content.blocks[0]
+  if (!block) fail('sketch_invalid', '画板载荷缺少带 id 的块', opIndex)
+  const expected = countRawElements(raw)
+  if (block.props.elements.length !== expected) {
+    fail('sketch_invalid',
+      `画板有 ${expected} 个元素、只有 ${block.props.elements.length} 个通过校验`
+      + '（id 重复 / 类型未知 / 折线点数不足 2 个会被丢弃），请修正后重试', opIndex)
+  }
+  if (block.props.elements.length === 0) {
+    fail('sketch_invalid', '画板不能为空：整篇写入空画板等同于清空，破坏性操作不开放', opIndex)
+  }
+  return content
+}
+
+/**
+ * HTML 卡片载荷校验：整篇源码 + 必填摘要。
+ *
+ * 与 readCardSpec / readSketch 的差别是**没有结构白名单**：卡片 = 跑在沙箱 iframe
+ * 里的函数，实现完全自由，宿主只提供契约。这里拦的是三类「写进去必然跑不起来 /
+ * 必然越界」的情况，全部硬失败（`htmlcard_invalid`），绝不静默改写模型产出：
+ *   1. `html` 非字符串或超过 64 000 字符 —— 超长会让 srcdoc 撑爆 postMessage；
+ *   2. `summary` 缺失 / 非字符串 / 超过 500 字 —— 摘要是搜索、导出、无障碍与
+ *      熔断降级的**唯一**来源（宿主拿不到跨源 iframe 的 DOM），缺了卡片就等于不可用；
+ *   3. 静态扫描命中越界写法 —— 不是安全边界（真边界在 sandbox + CSP），是早失败。
+ *
+ * 刻意**不**拒绝「看起来奇怪但合法」的写法：自由度是本方案的第一优先级。
+ */
+function readHtmlCard(raw: unknown, fallbackTitle: string, opIndex: number): HtmlCardDocumentContent {
+  if (!isPlainObject(raw)) fail('htmlcard_invalid', 'HTML 卡片载荷非对象', opIndex)
+  if (raw.version !== undefined && raw.version !== HTMLCARD_DOCUMENT_VERSION) {
+    fail('htmlcard_invalid', `HTML 卡片版本不受支持: ${String(raw.version)}`, opIndex)
+  }
+  const html = raw.html
+  if (typeof html !== 'string') fail('htmlcard_invalid', 'HTML 卡片的 html 必须是字符串', opIndex)
+  if (html.length > HTMLCARD_LIMITS.maxHtml) {
+    fail('htmlcard_invalid', `HTML 卡片源码超过 ${HTMLCARD_LIMITS.maxHtml} 字符上限`, opIndex)
+  }
+  // 空源码等同清空：document.clear 是永不开放的破坏性 op，这里同理拒绝。
+  if (!html.trim()) fail('htmlcard_invalid', 'HTML 卡片源码不能为空：整篇写入空卡片等同于清空', opIndex)
+
+  const summary = raw.summary
+  if (typeof summary !== 'string' || !summary.trim()) {
+    fail('htmlcard_invalid', 'HTML 卡片必须提供 summary 纯文本摘要（搜索 / 导出 / 降级占位唯一来源）', opIndex)
+  }
+  if (summary.length > HTMLCARD_LIMITS.maxSummary) {
+    fail('htmlcard_invalid', `HTML 卡片摘要超过 ${HTMLCARD_LIMITS.maxSummary} 字上限`, opIndex)
+  }
+
+  const hit = scanHtmlCardSource(html)
+  if (hit) fail('htmlcard_invalid', `HTML 卡片源码不可用：${hit.reason}`, opIndex)
+
+  try {
+    return normalizeHtmlCardDocumentContent({ version: HTMLCARD_DOCUMENT_VERSION, html, summary }, fallbackTitle)
+  } catch {
+    return fail('htmlcard_invalid', 'HTML 卡片归一化失败', opIndex)
+  }
+}
+
+function countRawElements(raw: Record<string, unknown>): number {  const blocks = Array.isArray(raw.blocks) ? raw.blocks : []
+  let count = 0
+  for (const block of blocks) {
+    if (!isPlainObject(block)) continue
+    const props = isPlainObject(block.props) ? block.props : {}
+    if (Array.isArray(props.elements)) count += props.elements.length
+  }
+  return count
+}
+
+/** 给缺 id 的块 / 元素补确定性 id；已给的原样保留（幂等）。不 mutate 入参。 */
+function assignSketchIds(raw: Record<string, unknown>): Record<string, unknown> {
+  const blocks = Array.isArray(raw.blocks) ? raw.blocks : []
+  const nextBlocks = blocks.map((block, blockIndex) => {
+    if (!isPlainObject(block)) return block
+    const props = isPlainObject(block.props) ? block.props : {}
+    const elements = Array.isArray(props.elements) ? props.elements : []
+    const nextElements = elements.map((element, elementIndex) => {
+      if (!isPlainObject(element)) return element
+      const id = typeof element.id === 'string' && element.id.trim() ? element.id : `ai-el-${elementIndex}`
+      return { ...element, id }
+    })
+    const id = typeof block.id === 'string' && block.id.trim() ? block.id : `ai-blk-${blockIndex}`
+    return { ...block, id, props: { ...props, elements: nextElements } }
+  })
+  return { ...raw, blocks: nextBlocks }
+}
+
 function readRevision(value: unknown): AgentPatch['baseRevision'] {
   if (value === undefined) return {}
   if (!isPlainObject(value)) fail('base_revision_invalid', 'baseRevision 非对象')
@@ -304,6 +427,40 @@ function normalizeOp(raw: unknown, index: number): AgentPatchOp {
         op,
         documentId: readId(raw.documentId, 'documentId', index),
         spec: readCardSpec(raw.spec, '', index),
+      }
+    case 'sketch.create': {
+      const title = readString(raw.title, AGENT_PATCH_LIMITS.maxTitleLength, 'title', index)
+      return {
+        op,
+        roomPath: readRoomPath(raw.roomPath, index),
+        title,
+        content: readSketch(raw.content, title, index),
+        ...(raw.nodeId !== undefined ? { nodeId: readId(raw.nodeId, 'nodeId', index) } : {}),
+      }
+    }
+    case 'sketch.update':
+      return {
+        op,
+        documentId: readId(raw.documentId, 'documentId', index),
+        content: readSketch(raw.content, '', index),
+      }
+    case 'htmlcard.create': {
+      const title = readString(raw.title, AGENT_PATCH_LIMITS.maxTitleLength, 'title', index)
+      return {
+        op,
+        roomPath: readRoomPath(raw.roomPath, index),
+        title,
+        content: readHtmlCard(raw.content, title, index),
+        ...(raw.nodeId !== undefined ? { nodeId: readId(raw.nodeId, 'nodeId', index) } : {}),
+      }
+    }
+    case 'htmlcard.update':
+      // 与 sketch.update 同口径：只认 documentId + content，不接受 roomPath / title，
+      // 标题一律以磁盘上的文档为准（AI 载荷里的标题常常是「未命名卡片」）。
+      return {
+        op,
+        documentId: readId(raw.documentId, 'documentId', index),
+        content: readHtmlCard(raw.content, '', index),
       }
     case 'canvas.layout': {
       const algorithm = raw.algorithm

@@ -12,15 +12,17 @@
  *
  * 明文 Key 只单向写入主进程，刷新拿到的永远只有每项的 hasKey 布尔值。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import { testAiConnection } from '@/core/ai-backend'
+import { probePiContextWindow } from '@/core/pi-backend'
 import type { AiModelProfile, AiModelProfileInput } from '@/core/ai-types'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import {
   AI_CHAT_FONT_SIZE_OPTIONS,
   DEFAULT_MAX_TOOL_ROUNDS,
   MAX_TOOL_ROUNDS_OPTIONS,
+  CACHE_WARMING_OPTIONS,
   useAgentPreferencesStore,
 } from '@/features/ai-agent/model/agentPreferencesStore'
 import {
@@ -28,6 +30,10 @@ import {
   toModelInput,
   useAiModelStore,
 } from '@/features/ai-agent/model/aiModelStore'
+import { MAX_MEMORY_ENTRIES, MAX_MEMORY_TEXT } from '@/features/ai-agent/model/agentMemory'
+import { useAgentMemoryStore } from '@/features/ai-agent/model/agentMemoryStore'
+import { buildEvalCases, feedbackStats, MAX_FEEDBACK_RECORDS } from '@/features/ai-agent/model/agentFeedback'
+import { useAgentFeedbackStore } from '@/features/ai-agent/model/agentFeedbackStore'
 
 const SECTION = 'mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
 const ROW = 'flex flex-col gap-1 border-b border-[var(--color-border-light)] py-3 last:border-b-0'
@@ -38,12 +44,45 @@ interface FormState {
   baseURL: string
   model: string
   apiKey: string
+  /** 用字符串存：留空 = 「自动」，由主进程按 网关 → 内置表 → 兜底 解析。 */
+  contextWindow: string
+  /** 用字符串存：单次回答的最大输出 token 数（max_tokens）。 */
+  maxTokens: string
 }
 
-const EMPTY_FORM: FormState = { name: '', baseURL: '', model: '', apiKey: '' }
+const EMPTY_FORM: FormState = { name: '', baseURL: '', model: '', apiKey: '', contextWindow: '', maxTokens: '' }
 
 function formFromProfile(profile: AiModelProfile): FormState {
-  return { name: profile.name, baseURL: profile.baseURL, model: profile.model, apiKey: '' }
+  return {
+    name: profile.name,
+    baseURL: profile.baseURL,
+    model: profile.model,
+    apiKey: '',
+    contextWindow: profile.contextWindow ? String(profile.contextWindow) : '',
+    maxTokens: String(profile.maxTokens),
+  }
+}
+
+/** 手填窗口：留空 / 非数字 / 非正数一律回落到 null（自动），绝不写 0 进配置。 */
+function parseContextWindow(raw: string): number | null {
+  const text = raw.trim()
+  if (!text) return null
+  const value = Number(text)
+  if (!Number.isFinite(value) || value <= 0) return null
+  return Math.round(value)
+}
+
+/**
+ * 最大输出（max_tokens）：夹到主进程 normalizeConnection 的同口径区间 [1, 32768]。
+ * 非数字 / 留空时**沿用原值**而不是写默认值 —— 否则用户清空输入框点保存，
+ * 会悄悄把他配好的预算改掉。
+ */
+function parseMaxTokens(raw: string, fallback: number): number {
+  const text = raw.trim()
+  if (!text) return fallback
+  const value = Number(text)
+  if (!Number.isFinite(value) || value <= 0) return fallback
+  return Math.round(Math.min(32768, Math.max(1, value)))
 }
 
 export default function AiSettingsSection() {
@@ -62,13 +101,61 @@ export default function AiSettingsSection() {
   const setFontSize = useAgentPreferencesStore((state) => state.setFontSize)
   const maxToolRounds = useAgentPreferencesStore((state) => state.maxToolRounds)
   const setMaxToolRounds = useAgentPreferencesStore((state) => state.setMaxToolRounds)
+  const cacheWarming = useAgentPreferencesStore((state) => state.cacheWarming)
+  const setCacheWarming = useAgentPreferencesStore((state) => state.setCacheWarming)
+  const deferHeavyTools = useAgentPreferencesStore((state) => state.deferHeavyTools)
+  const setDeferHeavyTools = useAgentPreferencesStore((state) => state.setDeferHeavyTools)
+  const delegateModelId = useAgentPreferencesStore((state) => state.delegateModelId)
+  const setDelegateModelId = useAgentPreferencesStore((state) => state.setDelegateModelId)
+  const memoryEnabled = useAgentPreferencesStore((state) => state.memoryEnabled)
+  const setMemoryEnabled = useAgentPreferencesStore((state) => state.setMemoryEnabled)
+  const memoryEntries = useAgentMemoryStore((state) => state.entries)
+  const memoryLoaded = useAgentMemoryStore((state) => state.loaded)
+  const ensureMemoryLoaded = useAgentMemoryStore((state) => state.ensureLoaded)
+  const addMemory = useAgentMemoryStore((state) => state.addEntry)
+  const removeMemory = useAgentMemoryStore((state) => state.removeEntry)
+  const clearMemory = useAgentMemoryStore((state) => state.clearEntries)
+  const [memoryDraft, setMemoryDraft] = useState('')
+  const feedbackRecords = useAgentFeedbackStore((state) => state.records)
+  const feedbackLoaded = useAgentFeedbackStore((state) => state.loaded)
+  const ensureFeedbackLoaded = useAgentFeedbackStore((state) => state.ensureLoaded)
+  const clearFeedback = useAgentFeedbackStore((state) => state.clear)
+  const feedbackSummary = useMemo(() => feedbackStats(feedbackRecords), [feedbackRecords])
 
   // 工作区切换会 resetForWorkspace()，loaded 变 false 时自动重拉新目录的配置。
   useEffect(() => { if (!loaded) void ensureLoaded() }, [loaded, ensureLoaded])
+  // 跨会话记忆按工作区隔离，换工作区后同样要重读。
+  useEffect(() => { if (!memoryLoaded) void ensureMemoryLoaded() }, [memoryLoaded, ensureMemoryLoaded])
+  useEffect(() => { if (!feedbackLoaded) void ensureFeedbackLoaded() }, [feedbackLoaded, ensureFeedbackLoaded])
 
   const report = (text: string, error = false) => {
     setMessage(text)
     setIsError(error)
+  }
+
+  /**
+   * P2-1：把差评样本导出成 JSONL 评测集（一行一个用例），供外部批量回放。
+   * 只导出问题 / 评分 / 工具轨迹 / 备注，**不含回答正文**。
+   */
+  const exportEvalCases = () => {
+    const jsonl = buildEvalCases(feedbackRecords)
+    if (!jsonl) {
+      report('还没有「需要改进」的评价可导出', true)
+      return
+    }
+    try {
+      const url = URL.createObjectURL(new Blob([jsonl], { type: 'application/x-ndjson' }))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'topomind-ai-eval.jsonl'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+      report(`已导出 ${jsonl.split('\n').length} 条评测用例`)
+    } catch {
+      report('导出失败：当前环境不支持文件下载', true)
+    }
   }
 
   const inputs: AiModelProfileInput[] = profiles.map(toModelInput)
@@ -77,6 +164,11 @@ export default function AiSettingsSection() {
   // 不做任何 effect 里同步 setState，避免 React 19 级联渲染。
   const current = selected ?? profiles.find((item) => item.id === defaultModelId) ?? profiles[0] ?? null
   const defaultProfile = profiles.find((item) => item.id === defaultModelId) ?? profiles[0] ?? null
+  // 存档里的子委托模型可能已被删除 / 换了工作区：下拉必须回落到「跟随绑定」，
+  // 否则会显示成一个不存在的空白选项（真正的兜底在 agentDelegation.resolveDelegateModelId）。
+  const delegateValue = delegateModelId && profiles.some((item) => item.id === delegateModelId)
+    ? delegateModelId
+    : ''
   const form: FormState = {
     ...(current ? formFromProfile(current) : EMPTY_FORM),
     ...(formOverride ?? {}),
@@ -98,6 +190,8 @@ export default function AiSettingsSection() {
         name: form.name.trim() || form.model.trim(),
         baseURL: form.baseURL.trim(),
         model: form.model.trim(),
+        contextWindow: parseContextWindow(form.contextWindow),
+        maxTokens: parseMaxTokens(form.maxTokens, item.maxTokens),
       }
       : item))
   }
@@ -130,6 +224,39 @@ export default function AiSettingsSection() {
       report(result.ok ? `连接成功 · ${result.model ?? ''}` : (result.message ?? '连接失败'), !result.ok)
     } catch {
       report('连接测试失败', true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * 自动探测上下文窗口：先保存（探测读的是已落盘的服务地址 / 模型名），
+   * 再向网关要窗口；探到就写回该模型配置，探不到则保持「自动」并说明原因。
+   * 探测本身只读，不写任何配置 —— 写入发生在用户点了这个按钮之后。
+   */
+  const probeWindow = async () => {
+    setBusy(true)
+    try {
+      const saved = await save()
+      if (!saved) return
+      const result = await probePiContextWindow(targetId)
+      if (!result.ok) {
+        report(result.message ?? '探测失败', true)
+        return
+      }
+      const probed = result.probed
+      if (!probed) {
+        report(`${result.message ?? '网关未返回上下文窗口'}（已尝试：${(result.tried ?? []).join('、')}）`, true)
+        return
+      }
+      const next = (merged() ?? baseList).map((item) => (
+        item.id === targetId ? { ...item, contextWindow: probed } : item
+      ))
+      const ok = await saveModels(next, resolvedDefaultId)
+      setFormOverride(null)
+      report(ok ? `已探测并保存上下文窗口：${probed} tokens` : '探测成功，但保存失败', !ok)
+    } catch {
+      report('探测上下文窗口失败', true)
     } finally {
       setBusy(false)
     }
@@ -311,6 +438,51 @@ export default function AiSettingsSection() {
           当前状态：{current?.hasKey ? '已配置' : '未配置'}
           {targetId === resolvedDefaultId ? ' · 默认模型使用共享 API Key' : ' · 留空则共用共享 API Key，也可填专属 Key'}
         </span>
+        <label className="tm-label" htmlFor="ai-context-window">上下文窗口（tokens）</label>
+        <div className="flex items-center gap-2">
+          <input
+            id="ai-context-window"
+            type="text"
+            inputMode="numeric"
+            spellCheck={false}
+            value={form.contextWindow}
+            onChange={(event) => setFormOverride((prev) => ({ ...(prev ?? {}), contextWindow: event.target.value }))}
+            placeholder="留空 = 自动（网关自报 → 内置表 → 默认值）"
+            className={tmUI(TM_UI.input, INPUT)}
+            data-tm-ai-context-window=""
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void probeWindow()}
+            className={tmUI(TM_UI.button, 'shrink-0 disabled:opacity-50')}
+            data-tm-ai-context-window-probe=""
+          >
+            自动探测
+          </button>
+        </div>
+        <span className="tm-hint">
+          模型的真实上下文窗口，决定对话面板里「上下文用量」的百分比，也决定 pi 何时自动压缩。
+          留空时按「网关 /models 自报 → 内置已知模型表 → 保守默认值」解析，用量条会标出窗口来源。
+          网关不返回窗口时，点「自动探测」会告诉你试过哪些接口。
+        </span>
+        <label className="tm-label" htmlFor="ai-max-tokens">最大输出（max_tokens）</label>
+        <input
+          id="ai-max-tokens"
+          type="text"
+          inputMode="numeric"
+          spellCheck={false}
+          value={form.maxTokens}
+          onChange={(event) => setFormOverride((prev) => ({ ...(prev ?? {}), maxTokens: event.target.value }))}
+          placeholder="2048"
+          className={tmUI(TM_UI.input, INPUT)}
+          data-tm-ai-max-tokens=""
+        />
+        <span className="tm-hint">
+          单次回答允许模型输出的最大 token 数（1 – 32768）。这与上下文窗口无关：回答在「明明窗口还很空」时突然中断，
+          多数是它被用完了 —— 开着深度思考时思考过程与正文共用这份预算，本项目会自动把预算翻倍。
+          回答被截断时对话面板会明确提示，并提供「继续生成」。
+        </span>
       </div>
 
       <div className={ROW}>
@@ -358,6 +530,224 @@ export default function AiSettingsSection() {
         <span className="tm-hint">
           一次提问允许模型连续调用只读工具的轮数。达到上限后不再硬截断：AI 会基于已取得的结果继续作答；
           需要更长链路可调高，50 轮为防无限循环的安全阀。写工具一旦出现仍会停下来等你预览确认。
+        </span>
+      </div>
+
+      <div className={ROW}>
+        <span className="tm-label">Prompt 缓存预热</span>
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Prompt 缓存预热"
+          data-tm-ai-cache-warming-group=""
+        >
+          {CACHE_WARMING_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={cacheWarming === option.value}
+              title={option.hint}
+              onClick={() => setCacheWarming(option.value)}
+              data-tm-ai-cache-warming={option.value}
+              className={cacheWarming === option.value ? TM_UI.buttonActive : TM_UI.button}
+            >
+              {option.label}
+            </button>
+          ))}
+          <span className="tm-hint">立即生效 · 下一次提问起按新档位保活缓存</span>
+        </div>
+        <span className="tm-hint">
+          系统提示词与工具声明每轮完全固定，命中 prompt 缓存能同时降低首字延迟与输入费用。
+          是否真的发送预热请求由 pi 按「预热成本 / 未命中代价 / 继续追问概率」自行判断，这里只透传档位。
+          「空闲时」会在你读完回答后继续保活缓存，适合边读边追问；长时间离开可切回「关」。
+        </span>
+      </div>
+
+      <div className={ROW}>
+        <span className="tm-label">按需加载重工具</span>
+        <div className="flex flex-wrap items-center gap-2" data-tm-ai-tool-search-group="">
+          <button
+            type="button"
+            aria-pressed={deferHeavyTools}
+            onClick={() => setDeferHeavyTools(true)}
+            className={deferHeavyTools ? TM_UI.buttonActive : TM_UI.button}
+            data-tm-ai-tool-search="on"
+          >
+            开启
+          </button>
+          <button
+            type="button"
+            aria-pressed={!deferHeavyTools}
+            onClick={() => setDeferHeavyTools(false)}
+            className={deferHeavyTools ? TM_UI.button : TM_UI.buttonActive}
+            data-tm-ai-tool-search="off"
+          >
+            关闭
+          </button>
+          <span className="tm-hint">立即生效 · 下一次提问起按新口径声明工具</span>
+        </div>
+        <span className="tm-hint">
+          画板、HTML 卡片、知识卡片这三个生成工具的声明占了全部工具声明的近四成，但并不是每轮都要用。
+          开启后它们不再随每次请求声明，模型需要时先用工具搜索（pi 官方 tool_search）按需加载，
+          能明显降低每轮输入 token；代价是这类任务会多一次「先搜索再调用」的往返。
+          关闭后恢复为全部工具直接声明。
+        </span>
+      </div>
+
+      <div className={ROW}>
+        <span className="tm-label">子委托模型</span>
+        <div className="flex flex-wrap items-center gap-2" data-tm-ai-delegate-model-group="">
+          <select
+            className={TM_UI.select}
+            aria-label="子委托模型"
+            value={delegateValue}
+            onChange={(event) => setDelegateModelId(event.target.value || null)}
+            data-tm-ai-delegate-model=""
+          >
+            <option value="">跟随子智能体自己的绑定</option>
+            {profiles.map((profile) => (
+              <option key={profile.id} value={profile.id} disabled={!profile.hasKey}>
+                {profile.name}（{profile.model}）{profile.hasKey ? '' : ' · 未配置密钥'}
+              </option>
+            ))}
+          </select>
+          <span className="tm-hint">立即生效 · 下一次委托起按新模型执行</span>
+        </div>
+        <span className="tm-hint">
+          主 Agent 把检索、归纳这类子任务派给子智能体时，强制使用这里指定的模型。
+          子任务通常不需要最强推理能力，换成更便宜更快的模型能明显降低整轮成本与等待时间，
+          委托卡片上会显示实际使用的模型。未配置密钥的模型不可选；指定的模型被删除后自动回落到子智能体自己的绑定。
+        </span>
+      </div>
+
+      <div className={ROW}>
+        <span className="tm-label">跨会话记忆</span>
+        <div className="flex flex-wrap items-center gap-2" data-tm-ai-memory-group="">
+          <button
+            type="button"
+            aria-pressed={memoryEnabled}
+            onClick={() => setMemoryEnabled(true)}
+            className={memoryEnabled ? TM_UI.buttonActive : TM_UI.button}
+            data-tm-ai-memory-toggle="on"
+          >
+            开启
+          </button>
+          <button
+            type="button"
+            aria-pressed={!memoryEnabled}
+            onClick={() => setMemoryEnabled(false)}
+            className={memoryEnabled ? TM_UI.button : TM_UI.buttonActive}
+            data-tm-ai-memory-toggle="off"
+          >
+            关闭
+          </button>
+          <span className="tm-hint">
+            {memoryEntries.length} / {MAX_MEMORY_ENTRIES} 条 · 立即生效
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={tmUI(TM_UI.input, 'min-w-0 flex-1')}
+            value={memoryDraft}
+            maxLength={MAX_MEMORY_TEXT}
+            placeholder="记一条长期事实，例如：本项目里的 TM 一律指 TopoMind"
+            onChange={(event) => setMemoryDraft(event.target.value)}
+            data-tm-ai-memory-input=""
+          />
+          <button
+            type="button"
+            className={TM_UI.button}
+            onClick={() => {
+              void (async () => {
+                const added = await addMemory(memoryDraft)
+                if (added) setMemoryDraft('')
+                else report('记忆内容为空、已存在，或已达条数上限', true)
+              })()
+            }}
+            data-tm-ai-memory-add=""
+          >
+            添加
+          </button>
+          <button
+            type="button"
+            disabled={memoryEntries.length === 0}
+            className={tmUI(TM_UI.button, 'disabled:opacity-50')}
+            onClick={() => { void clearMemory() }}
+            data-tm-ai-memory-clear=""
+          >
+            清空
+          </button>
+        </div>
+        {memoryEntries.length > 0 ? (
+          <ul className="mt-1 flex flex-col gap-1" data-tm-ai-memory-list="">
+            {memoryEntries.map((entry) => (
+              <li
+                key={entry.id}
+                className="flex items-start gap-2"
+                data-tm-ai-memory-item={entry.id}
+              >
+                <span className="tm-hint min-w-0 flex-1 break-words">{entry.text}</span>
+                <button
+                  type="button"
+                  title="删除这条记忆"
+                  aria-label="删除这条记忆"
+                  className={TM_UI.iconButton}
+                  onClick={() => { void removeMemory(entry.id) }}
+                  data-tm-ai-memory-remove={entry.id}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <span className="tm-hint">
+          这里的每一条都会随每次提问一起发给模型，跨会话有效（存在当前工作区的 .topomind/ai/memory.json 里）。
+          记忆只由你手动添加 —— AI 不会自动往里写，避免错误结论长期污染回答；
+          在回答气泡上点书签图标也能把那条回答记进来。关闭后提示词恢复为不带记忆的旧行为。
+        </span>
+      </div>
+
+      <div className={ROW}>
+        <span className="tm-label">回答反馈与评测集</span>
+        <div className="flex flex-wrap items-center gap-2" data-tm-ai-feedback-group="">
+          <span className="tm-hint" data-tm-ai-feedback-stats="">
+            共 {feedbackSummary.total} / {MAX_FEEDBACK_RECORDS} 条 · 有用 {feedbackSummary.up} · 待改进 {feedbackSummary.down}
+            {feedbackSummary.total > 0 ? ` · 好评率 ${Math.round(feedbackSummary.ratio * 100)}%` : ''}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={TM_UI.button}
+            onClick={exportEvalCases}
+            data-tm-ai-feedback-export=""
+          >
+            导出评测集
+          </button>
+          <button
+            type="button"
+            disabled={feedbackRecords.length === 0}
+            className={tmUI(TM_UI.button, 'disabled:opacity-50')}
+            onClick={() => { void clearFeedback() }}
+            data-tm-ai-feedback-clear=""
+          >
+            清空反馈
+          </button>
+        </div>
+        {Object.keys(feedbackSummary.byModel).length > 0 ? (
+          <ul className="mt-1 flex flex-col gap-1" data-tm-ai-feedback-by-model="">
+            {Object.entries(feedbackSummary.byModel).map(([modelId, bucket]) => (
+              <li key={modelId} className="tm-hint">
+                {modelId}：{bucket.total} 条 · 好评率 {bucket.total > 0 ? Math.round((bucket.up / bucket.total) * 100) : 0}%
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <span className="tm-hint">
+          在回答气泡上点 👍 / 👎 即可打分。只记录「当时的问题、评分、调用过的工具和你补充的备注」，
+          不保存回答正文；数据存在当前工作区的 .topomind/ai/feedback.json 里。
+          「导出评测集」会把所有「需要改进」的样本导出成 JSONL（一行一个用例），方便你批量回放、对比改动前后的效果。
         </span>
       </div>
 

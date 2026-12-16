@@ -2,10 +2,12 @@
  * P3 / D：简版 RAG 正文索引（主进程，纯 ESM，IO 全部可注入）。
  *
  * 设计依据：docs/design/native-ai-agent-design.md §9 / §8 / §4.1。
- * 只索引 `.tdoc.json`（BlockNote blocks）与 `.tmind.json`（脑图节点标签）的纯文本；
- * `.exdraw.json` / `.cardspec.json` / `.timg.json` / `.tflow.json` 沿用主需求文档
- * §2.3「不索引正文」约定。索引只写 `<workDir>/.topomind/ai-index/documents.json`，
- * **绝不改写任何业务文件**；业务文件的读一律走注入的 fs/path，便于门禁真跑。
+ * 索引 `.tdoc.json`（BlockNote blocks）与 `.tmind.json`（脑图节点标签）的纯文本；
+ * P2-2 起额外索引画板 / 卡片类文档里**人看得见的文字**（`.tsketch.json` 元素文本、
+ * `.thtmlcard.json` 的 summary、`.cardspec.json` 组件文案、`.exdraw.json` 元素文本），
+ * 源码与资源路径一律不进索引。`.timg.json` / `.tflow.json` 仍沿用「不索引正文」约定。
+ * 索引只写 `<workDir>/.topomind/ai-index/documents.json`，**绝不改写任何业务文件**；
+ * 业务文件的读一律走注入的 fs/path，便于门禁真跑。
  *
  * 硬约束：
  *  - 首次问答才建索引（query 时惰性 ensureIndex），应用启动不扫描；
@@ -13,7 +15,8 @@
  *    只重建变化的源文件，倒排表整体重算，删除的源文件自动裁掉；
  *  - 索引损坏 / 版本不符 / 结构异常一律全量重建自愈，任何失败都降级返回，
  *    绝不阻断本地功能（离线基线）；
- *  - 不引 embedding / 向量库 / rerank / native 模块 / 远程服务，纯 JS；
+ *  - 不引 embedding / 向量库 / 远程 rerank 服务 / native 模块，纯 JS；
+ *    P2-2 的「重排」是候选池上的**本地特征重排**（覆盖率 / 整句命中 / 位置），不打模型；
  *  - 中文 `Intl.Segmenter` 分词 + bigram 兜底，简化 BM25 + 标题加权 + 一跳图邻居加权；
  *  - 不记正文日志、不发起任何网络请求。
  */
@@ -39,11 +42,31 @@ const MAX_FRAGMENT_LENGTH = 600;
  * 只有 >= 1/4 的查询词真正命中索引时才认定检索成功，其余一律按未命中处理。
  */
 const MIN_QUERY_TERM_COVERAGE = 0.25;
+/** P2-2 轻量重排：候选池取 topK 的 3 倍（上限 30），重排后再截回 topK。 */
+export const RERANK_POOL_MULTIPLIER = 3;
+export const MAX_RERANK_POOL = 30;
+const RERANK_COVERAGE_WEIGHT = 0.6;
+const RERANK_EXACT_WEIGHT = 0.4;
+const RERANK_POSITION_WEIGHT = 0.3;
 const SKIP_DIRS = new Set(['.trash', '_graph', '_attach', 'node_modules', '.git', '.topomind', AI_INDEX_DIR]);
-const INDEXABLE_TYPES = new Set(['smart', 'mindmap']);
-const INDEXABLE_EXTENSIONS = { smart: '.tdoc.json', mindmap: '.tmind.json' };
+const INDEXABLE_TYPES = new Set(['smart', 'mindmap', 'sketch', 'htmlcard', 'cardspec', 'excalidraw']);
+const INDEXABLE_EXTENSIONS = {
+  smart: '.tdoc.json',
+  mindmap: '.tmind.json',
+  // P2-2：画板 / 卡片类文档此前「不索引正文」，导致 AI 画出来的内容检索不到。
+  // 这四类都只抽「人看得见的文字」，源码（html）/ 资源路径（src）绝不进索引。
+  sketch: '.tsketch.json',
+  htmlcard: '.thtmlcard.json',
+  cardspec: '.cardspec.json',
+  excalidraw: '.exdraw.json',
+};
 /** 正文抽取只走白名单键，避免把 id / type / 颜色 token / base64 当作文本内容。 */
 const TEXT_KEYS = new Set(['text', 'content', 'children', 'props', 'data', 'value', 'title', 'caption']);
+/**
+ * 容器型文档（画板 / 卡片）专用白名单：比 TEXT_KEYS 更窄，**刻意不含 src / html /
+ * styleRef / id / type** —— 索引里混进源码或资源路径只会制造噪声命中。
+ */
+const CONTAINER_TEXT_KEYS = new Set(['text', 'title', 'label', 'alt', 'value', 'summary', 'caption', 'headers', 'rows']);
 /** 中文单字词（的 / 了 / 在 …）与常见虚词会让「完全不存在的问题」也命中正文，必须剔除。 */
 const STOP_TERMS = new Set([
   '什么', '怎么', '怎样', '如何', '可以', '是否', '关于', '一下', '这个', '那个',
@@ -113,8 +136,106 @@ function visitText(node, depth) {
 
 export function extractPlainText(content, type) {
   if (!isPlainObject(content)) return '';
-  const raw = type === 'mindmap' ? visitText(content.root, 0) : visitText(content.blocks, 0);
+  const raw = textPieces(content, type).join('\n');
   return raw.slice(0, MAX_TEXT_LENGTH).trim();
+}
+
+/** 清洗单段文本：丢弃 data: / 空串 / 控制字符，并限长。 */
+function cleanText(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (!text || text.startsWith('data:')) return '';
+  return text.replace(/[\u0000-\u001f]/g, ' ').slice(0, 4000);
+}
+
+/** 容器组件 props 里的人可见文案；数组（表头 / 表格行）逐格展开。 */
+function pickContainerText(props) {
+  if (!isPlainObject(props)) return [];
+  const parts = [];
+  for (const [key, value] of Object.entries(props)) {
+    if (!CONTAINER_TEXT_KEYS.has(key)) continue;
+    if (typeof value === 'string') {
+      const text = cleanText(value);
+      if (text) parts.push(text);
+      continue;
+    }
+    if (!Array.isArray(value)) continue;
+    for (const row of value) {
+      if (typeof row === 'string') {
+        const text = cleanText(row);
+        if (text) parts.push(text);
+      } else if (Array.isArray(row)) {
+        for (const cell of row) {
+          const text = cleanText(cell);
+          if (text) parts.push(text);
+        }
+      }
+    }
+  }
+  return parts;
+}
+
+/** 画板：只有 text 元素的文字是内容，几何 / 颜色 / 路径点一律不进索引。 */
+function sketchPieces(content) {
+  const pieces = [];
+  for (const block of (Array.isArray(content.blocks) ? content.blocks : [])) {
+    if (!isPlainObject(block) || !isPlainObject(block.props)) continue;
+    for (const element of (Array.isArray(block.props.elements) ? block.props.elements : [])) {
+      if (!isPlainObject(element)) continue;
+      const text = cleanText(element.text);
+      if (text) pieces.push(text);
+    }
+  }
+  return pieces;
+}
+
+/** HTML 卡片：只索引 summary 摘要；html 源码绝不进索引（噪声 + 泄露面）。 */
+function htmlCardPieces(content) {
+  const summary = cleanText(content.summary);
+  return summary ? [summary] : [];
+}
+
+/** 知识卡片：逐组件取人可见文案（标题 / 正文 / 徽标 / 表格单元格）。 */
+function cardSpecPieces(content) {
+  const pieces = [];
+  for (const component of (Array.isArray(content.components) ? content.components : [])) {
+    if (!isPlainObject(component)) continue;
+    pieces.push(...pickContainerText(component.props));
+  }
+  return pieces;
+}
+
+/** Excalidraw：元素自带文本与箭头标签。 */
+function excalidrawPieces(content) {
+  const pieces = [];
+  for (const element of (Array.isArray(content.elements) ? content.elements : [])) {
+    if (!isPlainObject(element)) continue;
+    const text = cleanText(element.text);
+    if (text) pieces.push(text);
+    if (isPlainObject(element.label)) {
+      const label = cleanText(element.label.text);
+      if (label) pieces.push(label);
+    }
+  }
+  return pieces;
+}
+
+/**
+ * 按文档类型把内容拆成「人看得见的文字片段」，片段之间用换行连接。
+ * smart / mindmap 保持原有单段口径（块级 spans 仍由 extractBlockSpans 单独算）。
+ */
+function textPieces(content, type) {
+  if (!isPlainObject(content)) return [];
+  if (type === 'mindmap') {
+    const text = visitText(content.root, 0);
+    return text ? [text] : [];
+  }
+  if (type === 'sketch') return sketchPieces(content);
+  if (type === 'htmlcard') return htmlCardPieces(content);
+  if (type === 'cardspec') return cardSpecPieces(content);
+  if (type === 'excalidraw') return excalidrawPieces(content);
+  const text = visitText(content.blocks, 0);
+  return text ? [text] : [];
 }
 
 /** 块类型的中文可读名，供 [ref:i] 显示「命中了哪个块」。 */
@@ -131,6 +252,21 @@ const BLOCK_TYPE_LABELS = {
   file: '附件',
 };
 const MAX_BLOCK_LABEL_LENGTH = 24;
+
+/** 容器型文档的块标签前缀（纯展示用）。 */
+const CONTAINER_TYPE_LABELS = {
+  sketch: '画板',
+  htmlcard: '卡片摘要',
+  cardspec: '卡片',
+  excalidraw: '画布',
+};
+
+function containerLabelOf(type, text) {
+  const kind = CONTAINER_TYPE_LABELS[type] || '内容';
+  const firstLine = String(text).split('\n').find((line) => line.trim()) ?? '';
+  const excerpt = firstLine.replace(/\s+/g, ' ').trim().slice(0, MAX_BLOCK_LABEL_LENGTH);
+  return excerpt ? `${kind}「${excerpt}」` : kind;
+}
 
 function blockLabelOf(node, text, type) {
   const firstLine = String(text).split('\n').find((line) => line.trim()) ?? '';
@@ -149,15 +285,26 @@ function blockLabelOf(node, text, type) {
  */
 export function extractBlockSpans(content, type, prefixLength = 0) {
   if (!isPlainObject(content)) return [];
+  const limit = Math.max(0, Number(prefixLength) || 0) + MAX_TEXT_LENGTH;
+  const spans = [];
+  let cursor = Math.max(0, Number(prefixLength) || 0);
+  // P2-2：画板 / 卡片没有「块」概念，一个文字片段就是一块，标签直接按类型给。
+  if (type === 'sketch' || type === 'htmlcard' || type === 'cardspec' || type === 'excalidraw') {
+    for (const piece of textPieces(content, type)) {
+      if (!piece) continue;
+      if (cursor + piece.length > limit) break;
+      spans.push({ start: cursor, end: cursor + piece.length, label: containerLabelOf(type, piece) });
+      cursor += piece.length + 1;
+    }
+    return spans;
+  }
   const roots = type === 'mindmap'
     ? [content.root]
     : (Array.isArray(content.blocks) ? content.blocks : []);
-  const spans = [];
-  let cursor = Math.max(0, Number(prefixLength) || 0);
   for (const node of roots) {
     const piece = visitText(node, type === 'mindmap' ? 0 : 1);
     if (!piece) continue;
-    if (cursor + piece.length > prefixLength + MAX_TEXT_LENGTH) break;
+    if (cursor + piece.length > limit) break;
     spans.push({ start: cursor, end: cursor + piece.length, label: blockLabelOf(node, piece, type) });
     cursor += piece.length + 1;
   }
@@ -357,6 +504,41 @@ function buildSource(fs, entry) {
   };
 }
 
+/**
+ * P2-2 轻量重排打分（纯函数，无模型、无网络）。
+ *
+ * BM25 只看「词频 + 稀有度」，判断不了「这段是不是真的在讲这个问题」：
+ * 一个把查询词各出现一次但彼此无关的长片段，排名可能高于真正对题的短段落。
+ * 这里叠三个廉价特征做二次排序：
+ *  - coverage：查询词在片段里**按原样子串**出现的比例（比倒排命中更严）；
+ *  - exact：整句问题是否原样出现（短问题最强信号）；
+ *  - position：命中越靠前越可能是主题句。
+ *
+ * 权重刻意保守：重排只在 BM25 分数接近时改变名次，不会把低分候选顶到高分前面。
+ */
+export function rerankScore(chunkText, baseScore, terms, question) {
+  const text = String(chunkText ?? '').toLowerCase();
+  const base = Number(baseScore) || 0;
+  if (!text || base <= 0) return base;
+  const list = Array.isArray(terms) ? terms.filter((term) => typeof term === 'string' && term) : [];
+  let hits = 0;
+  let firstIndex = -1;
+  for (const term of list) {
+    const at = text.indexOf(term);
+    if (at < 0) continue;
+    hits += 1;
+    if (firstIndex < 0 || at < firstIndex) firstIndex = at;
+  }
+  if (hits === 0) return base;
+  const coverage = list.length > 0 ? hits / list.length : 0;
+  const compactQuestion = String(question ?? '').toLowerCase().replace(/\s+/g, '');
+  const compactText = text.replace(/\s+/g, '');
+  const exact = compactQuestion.length >= 4 && compactText.includes(compactQuestion) ? 1 : 0;
+  const position = 1 - Math.min(1, firstIndex / Math.max(1, text.length));
+  return base * (1 + RERANK_COVERAGE_WEIGHT * coverage + RERANK_EXACT_WEIGHT * exact)
+    + RERANK_POSITION_WEIGHT * position;
+}
+
 /** 从每个 source 的局部 term 表合成全局倒排 term → [sourceKey, chunkIndex, tf]。 */
 function buildPostings(sources) {
   const postings = {};
@@ -455,7 +637,7 @@ export function createAiIndexService({ getWorkDir, fs = nodeFs, path = nodePath,
     const meta = {
       created: false, rebuiltSources: 0, removedSources: 0,
       totalSources: 0, totalChunks: 0, scope: queryState.scope,
-      tookMs: 0, noHit: false,
+      tookMs: 0, noHit: false, rerankPool: 0,
     };
     if (!queryState.question) {
       return { ok: false, code: 'invalid_request', message: '问题不能为空', hits: [], meta: { ...meta, tookMs: now() - started } };
@@ -516,8 +698,21 @@ export function createAiIndexService({ getWorkDir, fs = nodeFs, path = nodePath,
     const coverage = terms.length > 0 ? matchedTerms.size / terms.length : 0;
     meta.termCoverage = Math.round(coverage * 1000) / 1000;
     // 覆盖率过低时直接判定未命中：不把「只撞上一个通用词」的无关片段交给模型。
-    const ranked = coverage < MIN_QUERY_TERM_COVERAGE ? [] : [...scores.entries()]
+    const poolSize = Math.min(MAX_RERANK_POOL, queryState.topK * RERANK_POOL_MULTIPLIER);
+    const candidates = coverage < MIN_QUERY_TERM_COVERAGE ? [] : [...scores.entries()]
       .filter(([, score]) => score > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, poolSize);
+    // P2-2：候选池上做一次轻量重排（覆盖率 / 整句命中 / 命中位置），再截回 topK。
+    meta.rerankPool = candidates.length;
+    const ranked = candidates
+      .map(([key, baseScore]) => {
+        const split = key.lastIndexOf('#');
+        const source = index.sources[key.slice(0, split)];
+        const chunk = source?.chunks?.[Number(key.slice(split + 1))];
+        const text = `${source?.title ?? ''}\n${chunk?.text ?? ''}`;
+        return [key, rerankScore(text, baseScore, terms, queryState.question)];
+      })
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, queryState.topK);
     // P5-r：块标签 / 节点名都是纯展示字段，按需读源文档，绝不写进倒排索引；

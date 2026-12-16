@@ -40,6 +40,41 @@ export interface PiAgentStatus {
   initialized: boolean
 }
 
+/** 运行中插话 / 排队的投递方式：steer = 当前轮工具跑完后立刻送达；followUp = 收尾后再问。 */
+export type PiSteerMode = 'steer' | 'followUp'
+
+export interface PiSteerPayload {
+  taskId: string
+  text: string
+  mode?: PiSteerMode
+  /** 可选图片附件（P1-2 多模态输入）。 */
+  images?: PiImageAttachment[]
+}
+
+export interface PiSteerResult {
+  ok: boolean
+  /** pi 返回的处置结果：queued = 已进队列；handled = 被扩展命令直接处理。 */
+  disposition?: 'handled' | 'queued'
+  mode?: PiSteerMode
+  pending?: number
+  code?: string
+  message?: string
+}
+
+export interface PiQueueClearResult {
+  ok: boolean
+  steering: string[]
+  followUp: string[]
+}
+
+/** 图片附件：data URL 形式，宿主转成 pi 的 ImageContent。 */
+export interface PiImageAttachment {
+  /** 形如 data:image/png;base64,... */
+  dataUrl: string
+  mimeType?: string
+  name?: string
+}
+
 export interface PiStartPayload {
   taskId: string
   /** 当前激活会话 id；主进程据此定位 pi JSONL 文件。 */
@@ -53,6 +88,93 @@ export interface PiStartPayload {
   toolDefinitions?: AiToolDefinition[]
   allowedToolIds?: string[]
   maxToolRounds?: number
+  /** 是否开启 pi 官方自动压缩（阈值触发）；缺省视为开启。 */
+  autoCompact?: boolean
+  /** pi 官方 prompt 缓存预热档位；缺省不改动 SDK 默认。 */
+  cacheWarming?: 'off' | 'streaming' | 'idle'
+  /** P1-2：随本轮外发的图片附件（data URL），主进程再校验一次后转成 pi 的 ImageContent。 */
+  images?: PiImageAttachment[]
+  /** P1-3：重工具延迟暴露（配合 pi 官方 tool_search 按需加载）。 */
+  deferHeavyTools?: boolean
+}
+
+/** 上下文占用的单个分类。 */
+export interface PiContextCategory {
+  id: 'system' | 'tools' | 'messages' | 'toolResults' | 'thinking'
+  label: string
+  tokens: number
+  /** 占上下文窗口的比例（0..1）。 */
+  ratio: number
+}
+
+/** 上下文窗口数值的来源；UI 必须展示，否则用户无法判断这个数字该不该信。 */
+export type PiContextWindowSource = 'configured' | 'gateway' | 'known' | 'fallback'
+
+/** pi 官方 getSessionStats() 的 token 汇总（覆盖整个会话，含已压缩掉的历史）。 */
+export interface PiSessionTokens {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  total: number
+}
+
+/** 用量与成本统计：会话累计 + 本轮增量。 */
+export interface PiSessionStats {
+  session: PiSessionTokens & {
+    cost: number
+    toolCalls: number
+    userMessages: number
+    assistantMessages: number
+  }
+  /** 本轮增量（收尾值 − 开跑基线）；只读检视时可能缺省。 */
+  run?: PiSessionTokens
+}
+
+/** 一次会话的上下文窗口占用快照。 */
+export interface PiContextUsage {
+  contextWindow: number
+  used: number
+  free: number
+  categories: PiContextCategory[]
+  /** 窗口来自：手动配置 / 网关自报 / 内置表 / 估算默认值。 */
+  contextWindowSource?: PiContextWindowSource
+  /** pi 官方用量与成本统计。 */
+  stats?: PiSessionStats
+}
+
+export interface PiContextInspectPayload {
+  sessionId: string
+  agentSnapshot?: AiChatAgentPayload
+  modelId?: string
+  toolDefinitions?: AiToolDefinition[]
+  allowedToolIds?: string[]
+}
+
+export interface PiContextInspectResult {
+  ok: boolean
+  usage?: PiContextUsage
+  autoCompactionEnabled?: boolean
+  isCompacting?: boolean
+  /** pi 缓存预热当前状态：inactive / scheduled / refreshing。 */
+  cacheWarming?: 'inactive' | 'scheduled' | 'refreshing'
+  code?: string
+  message?: string
+}
+
+export interface PiContextCompactPayload extends PiContextInspectPayload {
+  /** 可选的压缩侧重点，交给 pi 的 compact(customInstructions)。 */
+  instructions?: string
+}
+
+export interface PiContextCompactResult {
+  ok: boolean
+  summary?: string
+  tokensBefore?: number
+  tokensAfter?: number
+  usage?: PiContextUsage
+  code?: string
+  message?: string
 }
 
 export interface PiStartResult {
@@ -78,6 +200,27 @@ export interface PiAgentEvent {
   toolCallId?: string
   toolCount?: number
   turnIndex?: number
+  /** pi 官方队列事件：待发的插话 / 排队消息原文；被消费后列表变短。 */
+  steering?: string[]
+  followUp?: string[]
+  /** settled 时主进程顺带推的上下文占用快照。 */
+  usage?: PiContextUsage
+  /**
+   * settled：本轮输出被 max_tokens 截断（stopReason === 'length'）。
+   * 有正文时旧实现静默收尾，用户只看到「回答一半突然没了」；现在必须可见。
+   */
+  truncated?: boolean
+  /** settled：本轮实际输出 token 数（含深度思考的 reasoning token）。 */
+  outputTokens?: number
+  /** settled：本轮下发的输出预算（max_tokens）。 */
+  outputBudget?: number
+  /** settled：窗口 − 输入 − 4096 后的剩余输出余量；窗口未知时为 null。 */
+  outputHeadroom?: number | null
+  /** settled：余量已不足最小可用输出预算，说明是输入把窗口挤没了，该先压缩上下文。 */
+  outputStarved?: boolean
+  /** 压缩事件的摘要与前后 token 数。 */
+  tokensBefore?: number
+  tokensAfter?: number
 }
 
 export interface PiToolRequest {
@@ -130,12 +273,90 @@ export function startPiRun(payload: PiStartPayload): Promise<PiStartResult> {
   return invoke<PiStartResult>('pi:agent:start', payload)
 }
 
-export function abortPiRun(taskId: string): Promise<{ ok: boolean }> {
-  return invoke<{ ok: boolean }>('pi:agent:abort', taskId)
+export function abortPiRun(taskId: string): Promise<{ ok: boolean; restored?: PiQueueClearResult }> {
+  return invoke<{ ok: boolean; restored?: PiQueueClearResult }>('pi:agent:abort', taskId)
+}
+
+/** 运行中插话 / 排队：走 pi 官方 AgentSession.steer() / followUp()。 */
+export function steerPiRun(payload: PiSteerPayload): Promise<PiSteerResult> {
+  return invoke<PiSteerResult>('pi:agent:steer', payload)
+}
+
+/** 当前分支上的一个可回溯提问点。 */
+export interface PiForkPoint {
+  entryId: string
+  text: string
+}
+
+/** 提问点列表与回溯共用同一份会话装配口径（模型 / 工具 / systemPrompt）。 */
+export type PiForkPointsPayload = PiContextInspectPayload
+
+export interface PiForkPointsResult {
+  ok: boolean
+  points?: PiForkPoint[]
+  code?: string
+  message?: string
+}
+
+export interface PiForkPayload extends PiContextInspectPayload {
+  entryId: string
+  /** 是否让 pi 把被放弃的分支总结成摘要（默认不总结，保留原分支）。 */
+  summarize?: boolean
+}
+
+export interface PiForkResult {
+  ok: boolean
+  /** 目标提问的原文，由 pi 返回；渲染层回填输入框供改写。 */
+  editorText?: string
+  code?: string
+  message?: string
+}
+
+/** 列出当前分支上可回溯的提问点（只读）。 */
+export function listPiForkPoints(payload: PiForkPointsPayload): Promise<PiForkPointsResult> {
+  return invoke<PiForkPointsResult>('pi:session:fork:points', payload)
+}
+
+/** 回到某个提问点重新提问（pi 官方 navigateTree，不删历史）。 */
+export function forkPiSession(payload: PiForkPayload): Promise<PiForkResult> {
+  return invoke<PiForkResult>('pi:session:fork', payload)
+}
+
+/** 撤回全部待发消息，原文交还渲染层回填输入框。 */
+export function clearPiQueue(taskId: string): Promise<PiQueueClearResult> {
+  return invoke<PiQueueClearResult>('pi:agent:queue:clear', taskId)
 }
 
 export function runPiDelegate(payload: PiDelegatePayload): Promise<PiDelegateResult> {
   return invoke<PiDelegateResult>('pi:delegate:run', payload)
+}
+
+/** 只读检视当前会话的上下文窗口占用（不 prompt、不写盘）。 */
+export function inspectPiContext(payload: PiContextInspectPayload): Promise<PiContextInspectResult> {
+  return invoke<PiContextInspectResult>('pi:context:inspect', payload)
+}
+
+/** 手动压缩当前会话上下文；完全走 pi 官方的 AgentSession.compact()。 */
+export function compactPiContext(payload: PiContextCompactPayload): Promise<PiContextCompactResult> {
+  return invoke<PiContextCompactResult>('pi:context:compact', payload)
+}
+
+/** 探测模型真实上下文窗口的结果；只读，不写任何配置。 */
+export interface PiWindowProbeResult {
+  ok: boolean
+  /** 网关自报的窗口；网关不自报时为 null。 */
+  probed?: number | null
+  /** 按「手填 > 网关 > 内置表 > 兜底」解析出的最终窗口。 */
+  contextWindow?: number
+  source?: PiContextWindowSource
+  /** 实际尝试过的接口，便于用户判断为什么没探到。 */
+  tried?: string[]
+  message?: string
+}
+
+/** 向网关探测模型真实上下文窗口（GET /models，Ollama 再试 POST /api/show）。 */
+export function probePiContextWindow(modelId?: string): Promise<PiWindowProbeResult> {
+  return invoke<PiWindowProbeResult>('pi:model:probe-window', modelId)
 }
 
 export function respondPiTool(payload: PiToolResponse): Promise<{ ok: boolean }> {

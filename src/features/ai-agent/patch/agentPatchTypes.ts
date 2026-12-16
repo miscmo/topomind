@@ -10,6 +10,8 @@
  */
 
 import type { CardSpecContent } from '../../documents/CardSpecDocument/cardSpecTypes'
+import type { SketchDocumentContent } from '../../documents/SketchDocument/sketchDocumentTypes'
+import type { HtmlCardDocumentContent } from '../../documents/HtmlCardDocument/htmlCardDocumentTypes'
 
 export const AGENT_PATCH_SCHEMA = 'topomind.agent-patch'
 export const AGENT_PATCH_VERSION = 1
@@ -30,7 +32,7 @@ export const AGENT_PATCH_LIMITS = {
   maxTags: 12,
 } as const
 
-/** 12 类开放 op。破坏性 op 不在此表，且命中 FORBIDDEN_AGENT_PATCH_OPS 直接拒绝。 */
+/** 开放 op 全集。破坏性 op 不在此表，且命中 FORBIDDEN_AGENT_PATCH_OPS 直接拒绝。 */
 export const AGENT_PATCH_OPS = [
   'document.insert_blocks',
   'document.replace_blocks',
@@ -43,6 +45,14 @@ export const AGENT_PATCH_OPS = [
   'edge.delete',
   'cardspec.create',
   'cardspec.update',
+  // 【2026-12-15】画板容器：与 cardspec 同构的「整篇写入」，不做增量 op。
+  'sketch.create',
+  'sketch.update',
+  // 【htmlcard】HTML 卡片容器：同样是整篇写入，但载荷是**源码**而不是结构化数据。
+  // 与 sketch 的差别在于它没有任何元素白名单 —— 自由度由沙箱 iframe 换来的，
+  // 因此 normalize 侧的闸门是「早失败扫描」而不是「结构校验」。
+  'htmlcard.create',
+  'htmlcard.update',
   'canvas.layout',
 ] as const
 export type AgentPatchOpName = typeof AGENT_PATCH_OPS[number]
@@ -110,6 +120,20 @@ export type AgentPatchOp =
   | { op: 'edge.delete'; edgeId: string }
   | { op: 'cardspec.create'; roomPath: string; title: string; spec: CardSpecContent; nodeId?: string }
   | { op: 'cardspec.update'; documentId: string; spec: CardSpecContent }
+  /**
+   * 画板载荷是**整篇** topomind.sketch-document，不是增量：
+   * 元素几何是连续的（一条 path 的 points），增量 op 既难让模型稳定产出，
+   * 也无法在预览里给出可信的 before/after。整篇写 + rev 内容哈希 ⇒ 必然重绘。
+   */
+  | { op: 'sketch.create'; roomPath: string; title: string; content: SketchDocumentContent; nodeId?: string }
+  | { op: 'sketch.update'; documentId: string; content: SketchDocumentContent }
+  /**
+   * HTML 卡片载荷同样是**整篇**源码（HTML + CSS + JS 一体），不做增量：
+   * 增量 diff 对一段自由源码既无法给出可信的 before/after 预览，也无法保证
+   * 「预览所见 = 提交所做」。整篇覆盖 + `metadata.history` 快照 ⇒ AI 写坏了可回滚。
+   */
+  | { op: 'htmlcard.create'; roomPath: string; title: string; content: HtmlCardDocumentContent; nodeId?: string }
+  | { op: 'htmlcard.update'; documentId: string; content: HtmlCardDocumentContent }
   | { op: 'canvas.layout'; roomPath: string; algorithm: 'grid' | 'tree'; nodeIds?: string[] }
 
 export interface AgentPatchRevision {
@@ -142,7 +166,14 @@ export interface AgentDocumentState {
   content: unknown
 }
 
-export type AgentDocumentWriteKind = 'smart' | 'cardspec' | 'cardspec-create'
+export type AgentDocumentWriteKind =
+  | 'smart'
+  | 'cardspec'
+  | 'cardspec-create'
+  | 'sketch'
+  | 'sketch-create'
+  | 'htmlcard'
+  | 'htmlcard-create'
 
 /** 一条可提交的文档写入指令：content 是完整规范化载荷，不是增量 diff。 */
 export interface AgentDocumentWrite {
@@ -178,6 +209,9 @@ export type AgentPatchErrorCode =
   | 'text_too_long'
   | 'color_invalid'
   | 'cardspec_invalid'
+  | 'sketch_invalid'
+  /** HTML 卡片源码未过闸（超长 / 缺摘要 / 命中越界写法）。 */
+  | 'htmlcard_invalid'
   | 'blocks_limit'
   | 'base_revision_invalid'
   | 'target_not_found'
@@ -188,6 +222,8 @@ export type AgentPatchErrorCode =
   | 'document_target_invalid'
   | 'document_write_failed'
   | 'cardspec_create_failed'
+  | 'sketch_create_failed'
+  | 'htmlcard_create_failed'
   | 'room_revision_mismatch'
   | 'snapshot_stale'
   | 'no_selected_ops'
@@ -298,6 +334,10 @@ export const DOCUMENT_PATCH_OPS = [
   'document.update_meta',
   'cardspec.create',
   'cardspec.update',
+  'sketch.create',
+  'sketch.update',
+  'htmlcard.create',
+  'htmlcard.update',
 ] as const
 export type DocumentPatchOpName = typeof DOCUMENT_PATCH_OPS[number]
 

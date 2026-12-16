@@ -21,6 +21,8 @@ import { isActiveCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
 import { resolveRoomChildRef } from '../../../../domain/graph/path-utils'
 import { EXCALIDRAW_CONTAINER_TYPE } from '../../../documents/ExcalidrawDocument/excalidrawDocumentTypes'
 import { CARDSPEC_CONTAINER_TYPE } from '../../../documents/CardSpecDocument/cardSpecTypes'
+import { SKETCH_CONTAINER_TYPE } from '../../../documents/SketchDocument/sketchDocumentTypes'
+import { HTMLCARD_CONTAINER_TYPE } from '../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
 import {
   IMAGE_CONTAINER_TYPE,
   createEmptyImageDocumentContent,
@@ -35,11 +37,16 @@ import {
 } from '../../../../domain/graph/canvasGrid'
 
 /** 容器创建参数：新增一种容器只加一个变体，创建链路不变。 */
-type ContainerVariant = 'excalidraw' | 'cardspec' | 'image'
-const CONTAINER_VARIANTS: Record<ContainerVariant, { name: string; documentType: 'excalidraw' | 'cardspec' | 'image'; containerType: string }> = {
+type ContainerVariant = 'excalidraw' | 'cardspec' | 'image' | 'sketch' | 'htmlcard'
+const CONTAINER_VARIANTS: Record<ContainerVariant, { name: string; documentType: 'excalidraw' | 'cardspec' | 'image' | 'sketch' | 'htmlcard'; containerType: string }> = {
   excalidraw: { name: '流程图容器', documentType: 'excalidraw', containerType: EXCALIDRAW_CONTAINER_TYPE },
   cardspec: { name: '知识卡片容器', documentType: 'cardspec', containerType: CARDSPEC_CONTAINER_TYPE },
   image: { name: '图片容器', documentType: 'image', containerType: IMAGE_CONTAINER_TYPE },
+  sketch: { name: '画板容器', documentType: 'sketch', containerType: SKETCH_CONTAINER_TYPE },
+  // HTML 卡片新建出来必然是空白占位：源码只能由模型整篇写入，用户不能手改。
+  // 菜单入口仍然要给 —— 否则用户只能靠 AI 建节点，而「建一个空壳再让 AI 填」
+  // 正是这个载体唯一的人机协作方式（与其它容器「建了就能自己画」不同）。
+  htmlcard: { name: 'HTML 卡片容器', documentType: 'htmlcard', containerType: HTMLCARD_CONTAINER_TYPE },
 }
 
 export interface UseNodeActionsOptions {
@@ -167,6 +174,14 @@ export function useNodeActions(options: UseNodeActionsOptions) {
     await createContainerChild(position, 'image')
   }, [createContainerChild])
 
+  const handleNewSketchContainerChild = useCallback(async (position?: { x: number; y: number }) => {
+    await createContainerChild(position, 'sketch')
+  }, [createContainerChild])
+
+  const handleNewHtmlCardContainerChild = useCallback(async (position?: { x: number; y: number }) => {
+    await createContainerChild(position, 'htmlcard')
+  }, [createContainerChild])
+
   const confirmAndDeleteNode = useCallback(async (nodeId: string) => {
     const node = findNodeById(nodeId)
     if (!node) return false
@@ -233,6 +248,8 @@ export function useNodeActions(options: UseNodeActionsOptions) {
     handleNewContainerChild,
     handleNewCardSpecContainerChild,
     handleNewImageContainerChild,
+    handleNewSketchContainerChild,
+    handleNewHtmlCardContainerChild,
     handleEnterNode,
     handleDelete,
     handleDeleteSelection,

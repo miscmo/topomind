@@ -9,7 +9,7 @@
  *  - 外发内容只有 id、标题、短片段；从不包含磁盘路径、workDir 或文档全文。
  */
 import type { PromptVarValues } from '../config/renderPrompt'
-import type { SelectionContextSnapshot, SelectionTargetRef } from '../tools/toolTypes'
+import type { SelectionContainerDoc, SelectionContextSnapshot, SelectionTargetRef } from '../tools/toolTypes'
 import { useAiSelectionStore } from './aiSelectionStore'
 
 const MAX_NODE_IDS = 40
@@ -21,6 +21,7 @@ export const EMPTY_SELECTION_SNAPSHOT: SelectionContextSnapshot = {
   documentNodeId: null,
   nodeIds: [],
   nodeLabels: [],
+  containerDocs: [],
   blockIds: [],
   blockExcerpt: '',
   pinned: [],
@@ -29,6 +30,8 @@ export const EMPTY_SELECTION_SNAPSHOT: SelectionContextSnapshot = {
 export interface SelectionSnapshotInput {
   nodeIds: readonly string[]
   nodeLabels: readonly string[]
+  /** 选中节点里的容器节点及其绑定文档 id（由调用方从图数据读出）。 */
+  containerDocs?: readonly SelectionContainerDoc[]
 }
 
 /** 冻结一次发问的选中目标。 */
@@ -41,6 +44,7 @@ export function buildSelectionSnapshot(input: SelectionSnapshotInput): Selection
     documentNodeId: state.documentNodeId,
     nodeIds: [...nodeIds],
     nodeLabels: input.nodeLabels.slice(0, nodeIds.length).map((label) => label.slice(0, MAX_NODE_LABEL)),
+    containerDocs: (input.containerDocs ?? []).slice(0, MAX_NODE_IDS).map((item) => ({ ...item })),
     blockIds: [...state.blockIds],
     blockExcerpt: state.blockExcerpt,
     pinned: [...state.pinned],
@@ -48,7 +52,13 @@ export function buildSelectionSnapshot(input: SelectionSnapshotInput): Selection
 }
 
 function hasTargets(snapshot: SelectionContextSnapshot): boolean {
-  return Boolean(snapshot.documentId || snapshot.nodeIds.length || snapshot.blockIds.length || snapshot.pinned.length)
+  return Boolean(
+    snapshot.documentId
+    || snapshot.nodeIds.length
+    || snapshot.containerDocs?.length
+    || snapshot.blockIds.length
+    || snapshot.pinned.length,
+  )
 }
 
 function describePinned(target: SelectionTargetRef): string {
@@ -76,6 +86,13 @@ export function buildSelectionEnvelope(snapshot: SelectionContextSnapshot): stri
       return label ? `${id}（${label}）` : id
     })
     lines.push(`选中节点 nodeIds=${labels.join(', ')}`)
+  }
+  if (snapshot.containerDocs?.length) {
+    // 容器节点（HTML 卡片等）是 container-only，没有右栏文档；不给出 docId，
+    // 写工具就只会走 create 新建，原地修改必然落空。
+    lines.push(`选中容器节点（原地修改请用这里的 docId）：${snapshot.containerDocs
+      .map((item) => `nodeId=${item.nodeId}（${item.containerType}，docId=${item.documentId}）`)
+      .join('；')}`)
   }
   if (snapshot.blockIds.length) lines.push(`选中内容块 blockIds=${snapshot.blockIds.join(', ')}`)
   if (snapshot.pinned.length) lines.push(`附加引用：${snapshot.pinned.map(describePinned).join('；')}`)

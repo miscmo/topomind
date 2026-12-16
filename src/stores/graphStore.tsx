@@ -4,7 +4,7 @@ import { createContext, useContext, useRef, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type { KnowledgeEdge, KnowledgeNode } from '../types'
 import { createNodeIndexCache } from '../domain/graph/incrementalNodes'
-import { DEFAULT_NODE_GROUP_FRAME_STYLE, type NodeGroup } from '../domain/graph/nodeGroups'
+import { DEFAULT_NODE_GROUP_FRAME_STYLE, isGroupHeaderPinned, type NodeGroup } from '../domain/graph/nodeGroups'
 
 /**
  * 全图共享的 id→index 缓存（按 nodes 数组引用，不跨状态持久化）。
@@ -226,6 +226,8 @@ function areGroupsEqual(
       // 父子归属也是落盘真源：拖组编入 / 解除只改这一个字段，漏比会让
       // 「组没位移但归属变了」的改写落盘却完全没有撤销记录。
       && (ga.parentGroupId ?? undefined) === (gb.parentGroupId ?? undefined)
+      // header 显隐同样是用户动作：漏比会让「隐藏标题栏」被判成无变化、根本不进历史。
+      && isGroupHeaderPinned(ga) === isGroupHeaderPinned(gb)
   })
 }
 

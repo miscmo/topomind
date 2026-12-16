@@ -69,6 +69,10 @@ const {
   planGroupFrameFromNodeRects,
   shiftGroupFrame,
   tightenGroupFramesToMembers,
+  isGroupHeaderPinned,
+  planGroupHeaderMinRow,
+  planGroupHeaderPlacement,
+  clampGroupShiftDelta,
 } = await loadBundled('../src/domain/graph/nodeGroups.ts')
 
 const GRID = { width: 30, height: 24 }
@@ -102,6 +106,21 @@ assert.equal(dirty['grp-c'], undefined, '矩形脏的组整条丢弃（画不出
 assert.equal(dirty['grp-d'], undefined, '没有 frame 的组整条丢弃')
 assert.equal(dirty['   '], undefined, '空白 key 整条丢弃')
 assert.deepEqual(normalizeNodeGroups(dirty), dirty, '归一化幂等')
+
+// header 显隐：只有显式 false 落盘，true / 脏值一律回落缺省（= 常驻）。
+const headerToggle = normalizeNodeGroups({
+  'grp-a': { name: '隐藏', frame: { col: 0, row: 0, columns: 2, rows: 2 }, showHeader: false },
+  'grp-b': { name: '常驻', frame: { col: 0, row: 0, columns: 2, rows: 2 }, showHeader: true },
+  'grp-c': { name: '脏值', frame: { col: 0, row: 0, columns: 2, rows: 2 }, showHeader: 'no' },
+  'grp-d': { name: '缺省', frame: { col: 0, row: 0, columns: 2, rows: 2 } },
+})
+assert.equal(headerToggle['grp-a'].showHeader, false, '显式 false 必须落盘')
+assert.ok(!('showHeader' in headerToggle['grp-b']), '显式 true 不得落盘（与缺省等价）')
+assert.ok(!('showHeader' in headerToggle['grp-c']), '脏值不得落盘')
+assert.ok(!('showHeader' in headerToggle['grp-d']), '缺省不得凭空多出字段')
+assert.equal(isGroupHeaderPinned(headerToggle['grp-a']), false, '显式 false = 隐藏（浮出态）')
+assert.equal(isGroupHeaderPinned(headerToggle['grp-b']), true, '显式 true = 常驻')
+assert.equal(isGroupHeaderPinned(headerToggle['grp-d']), true, '缺省 = 常驻')
 
 assert.equal(normalizeNodeGroupFrameStyle('double'), 'double', '已实现样式保留')
 assert.equal(normalizeNodeGroupFrameStyle('  double '), 'double', '样式去空白')
@@ -442,6 +461,20 @@ assert.equal(
   true,
   '只改 parentGroupId 也必须进 undo 历史',
 )
+assert.equal(
+  commitGraphHistorySnapshot(fakeStore({
+    'grp-1': { ...baseGroup['grp-1'], showHeader: false },
+  }), past),
+  true,
+  '只改 showHeader（隐藏标题栏）也必须进 undo 历史',
+)
+assert.equal(
+  commitGraphHistorySnapshot(fakeStore({
+    'grp-1': { ...baseGroup['grp-1'], showHeader: true },
+  }), past),
+  false,
+  '显式 showHeader: true 与缺省等价，不得产生空历史（归一化本来就不写这个值）',
+)
 
 // ─────────── 5b. 拖组事务真跑（取消零历史 / 松手一条历史） ───────────
 // graphStore 与 groupOperations 必须在同一次 bundle 里共享实例，否则
@@ -645,8 +678,8 @@ assert.ok(framesSrc.includes('NODE_GROUP_FRAME_RADIUS_PX')
   && !/borderRadius:\s*(?:[1-9]|['"])/.test(framesSrc)
   && framesSrc.includes('zIndex: 2'),
   '外线 / 内线 / 蒙版 / 拖入高亮 / 淡色面 / 角手柄必须统一走领域直角常量（不得留任何圆角字面量），且边框线画在蒙版之上保持主题色清晰')
-assert.equal((framesSrc.match(/borderRadius: NODE_GROUP_FRAME_RADIUS_PX/g) ?? []).length, 6,
-  '六处组覆盖层圆角必须全部消费同一直角真源（外线、内线、蒙版、拖入高亮、角手柄、淡色面）')
+assert.equal((framesSrc.match(/borderRadius: NODE_GROUP_FRAME_RADIUS_PX/g) ?? []).length, 9,
+  '九处组覆盖层圆角必须全部消费同一直角真源（外线、内线、蒙版、拖入高亮、角手柄、淡色面、header 外线、header 内线）')
 assert.ok(framesSrc.includes("cursor: moving ? 'grabbing' : 'grab'") && framesSrc.includes('setMoving(true)'),
   '选中后光标恒 grab，真正拖动时切 grabbing')
 assert.ok(framesSrc.includes('zIndex: 1') && framesSrc.includes('zIndex: 2'),
@@ -758,8 +791,17 @@ assert.ok(groupModules.length >= 6,
   '组层必须按职责拆成单一职责模块（状态机 / 落点分发 / 键盘 / 手势 / 渲染 / 菜单），不得塞回巨型组件')
 assert.ok(orchestratorSrc.split('\n').length < 140,
   '编排组件必须保持薄：只做组装，不重新长成 700 行的上帝组件')
-assert.ok(framesSrc.includes('}, [dispatch, finishMove, grid, reactFlow, storeApi])'),
+// 手势主监听：单独读 useGroupGesture.ts（framesSrc 是整个 group/ 目录的拼接，
+// 别的模块有各自的依赖数组，不能拿来判断「主监听是否稳定」）。
+const groupGestureMainSrc = await readSrc('src/features/graph/GraphCanvas/group/useGroupGesture.ts')
+assert.ok(groupGestureMainSrc.includes('}, [dispatch, finishMove, grid, reactFlow, storeApi, openDragSession, closeDragSession])'),
   '手势主监听的依赖必须稳定：选组 / 切层级 / 拖组逐帧改组表都不该重建监听器')
+assert.ok(/const openDragSession = useCallback\(\(\) => \{[\s\S]*?\}, \[\]\)/.test(groupGestureMainSrc)
+  && /const closeDragSession = useCallback\(\(\) => \{[\s\S]*?\}, \[\]\)/.test(groupGestureMainSrc),
+  '拖拽会话开关必须是 useCallback([]) 的稳定引用：否则会把组手势主监听拖进重建循环')
+assert.ok(groupGestureMainSrc.includes('beginCanvasDragSession()') && groupGestureMainSrc.includes('endCanvasDragSession()')
+  && groupGestureMainSrc.includes('openDragSession()') && groupGestureMainSrc.includes('closeDragSession()'),
+  '组 move / resize 必须开关全局拖拽会话（贴边自动滚 + 拖拽期间包围盒不缩小）')
 assert.ok(framesSrc.includes('scopeRef.current = { scopeHeld, selectedGroupId }'),
   '最新层级通过 ref 在 effect 里同步，监听不依赖层级状态')
 assert.ok(!framesSrc.includes('onHoverMove') && !framesSrc.includes('document.elementsFromPoint'),
@@ -787,4 +829,358 @@ assert.ok(!framesSrc.includes('collectNodeIdsInsideGroup')
   && !nodeChangeSrc.includes('resolveNodeGroupId'),
   '旧几何派生成员链路必须彻底下线，不留死代码')
 
-console.log('NODE_GROUPS_VERIFIED  矩形与归属双真源 / 显式单父 / 显式父子链与环检测 / 三种写入动作 / 拖出解除 / 最小框钳制 / 组不进 children / 组表进 undo / 六处白名单 / 落点→组选择层级 / 三级状态机真跑 / Space 让出 xyflow 平移 / 拖入高亮与落盘同源 / 浅主题色蒙版 / click 穿透根治 / 模块拆分与性能契约 / 拖组事务真跑（取消零历史·松手一条·零位移可撤销）')
+// ─────────────────── 8. 组 header：统一两段式（视觉 / 交互补齐，模型零改动） ───────────────────
+
+const [headerSrc, pointerTargetSrc, gestureSrc, headerStateSrc, hoverTrackerSrc] = await Promise.all([
+  readSrc('src/features/graph/GraphCanvas/group/GroupHeader.tsx'),
+  readSrc('src/features/graph/GraphCanvas/group/pointerTarget.ts'),
+  readSrc('src/features/graph/GraphCanvas/group/useGroupGesture.ts'),
+  readSrc('src/features/graph/GraphCanvas/group/useGroupHeaderState.ts'),
+  readSrc('src/features/graph/GraphCanvas/group/groupHoverTracker.ts'),
+])
+// 反向断言必须剥注释：注释里出现被禁的字面量不算违规。
+const stripComments = (source: string) => source
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\/\/.*$/gm, '')
+const headerCode = stripComments(headerSrc)
+const framesCode = stripComments(framesSrc)
+
+assert.ok(headerSrc.includes("from '../nodes/shared/nodeHeader'") && headerSrc.includes('<NodeHeader'),
+  '组 header 必须复用统一 NodeHeader：视觉与节点一致，不另起一套标题条')
+assert.ok(/GROUP_HEADER_HEIGHT = NODE_TITLE_HEADER_HEIGHT/.test(headerSrc),
+  '组 header 高度必须与节点 header 同源（不另立常量）')
+assert.ok(headerSrc.includes('frame.y - GROUP_HEADER_HEIGHT') && headerSrc.includes('width: frame.width'),
+  '组 header 必须画在框外上方且宽度等于框宽：不进 frame、不参与归属判定')
+assert.ok(headerSrc.includes('borderRadius: NODE_GROUP_FRAME_RADIUS_PX'),
+  '组 header 的圆角必须走领域直角常量（零留白下与边框轮廓重合）')
+
+// ── 8a. header 边框必须与组框是同一套（一眼看出 header 是组的一部分）──
+assert.ok(framesSrc.includes('stroke={stroke}') && framesSrc.includes('lineWidth={lineWidth}')
+  && framesSrc.includes('frameStyle={frameStyle}'),
+  'header 的描边色 / 线宽 / 样式必须由编排层按组框同一份判定传入，header 自己不做状态判断')
+assert.ok(headerSrc.includes('borderTop: `${lineWidth}px solid ${stroke}`')
+  && headerSrc.includes('borderLeft: `${lineWidth}px solid ${stroke}`')
+  && headerSrc.includes('borderRight: `${lineWidth}px solid ${stroke}`'),
+  'header 外线必须与组框外线同色同宽（三边：上 / 左 / 右）')
+assert.ok(headerSrc.includes("borderBottom: 'none'"),
+  'header 底边不得自己画线：组框外线的顶边就是「header | 组内容」的分界线，必须与组框完全同款')
+assert.ok(headerSrc.includes('NODE_GROUP_FRAME_INNER_WIDTH') && headerSrc.includes('NODE_GROUP_FRAME_DOUBLE_GAP')
+  && headerSrc.includes('bottom: -NODE_GROUP_FRAME_DOUBLE_GAP'),
+  '双线样式下 header 内线必须与组框内线同宽同 gap，并向下溢出一个 gap 与组框内线的顶边相接')
+assert.ok(headerSrc.includes("frameStyle === 'double' && ("),
+  'header 内线只在 double 样式下画：切到 solid 后 header 必须与组框一起变成单线')
+assert.ok(!/border[A-Za-z]*:\s*[`'"][^`'"]*--color-/.test(headerCode),
+  'header 的任何 border 声明都不得自带颜色 token：描边色只能来自组框传入的 stroke（徽章底色不算）')
+assert.ok(!/border[A-Za-z]*:\s*['"`]\d/.test(headerCode) && !headerCode.includes('1px solid'),
+  'header 不得写死边框宽度：线宽只能来自组框传入的 lineWidth')
+assert.ok(!/border(?:Top|Left|Right|Bottom)?:\s*['"]?(?:#|rgba?\()/.test(headerCode),
+  'header 描边不得写死色值：必须跟随组框 stroke（主题 / 选中 / 拖入高亮一起变）')
+assert.ok(headerCode.includes('data-tm-group-header-frame') && headerCode.includes('data-tm-group-header-frame-inner'),
+  'header 的外线 / 内线必须是独立描边层（可被门禁单独断言几何与颜色）')
+assert.ok(framesSrc.includes('visible={isGroupHeaderPinned(group) || isSelected || scopeActive || hoveredGroupId === group.id}'),
+  '组 header 缺省常驻；只有组表显式 showHeader === false 才回到「指针进组 / 已选中 / 按住层级键才浮出」')
+assert.ok(headerSrc.includes("visibility: visible ? 'visible' : 'hidden'")
+  && headerSrc.includes("pointerEvents: visible ? 'auto' : 'none'"),
+  '隐藏态必须 visibility:hidden + pointer-events:none：NodeHeader 内部带 pointer-events-auto 段，父级 none 挡不住')
+assert.ok(headerSrc.includes('data-tm-group-header-control'),
+  'header 内控件（成员 / 子组徽章）必须打标，落点分发才能把它们放行给控件自己')
+assert.ok(headerSrc.includes('onRename(group.id, next)') && !/graph\.(applyNodeTemplate|setGroups|updateGroup)/.test(headerCode),
+  'header 只能通过既有 renameGroup 写组名，不得新增任何写回通道')
+
+// 落点分发：角手柄 > header > 控件 > 层级几何。
+const handleGuardAt = pointerTargetSrc.indexOf("closest?.('[data-tm-group-resize-handle]')")
+const headerBranchAt = pointerTargetSrc.indexOf("closest?.('[data-tm-group-header]')")
+const controlGuardAt = pointerTargetSrc.indexOf('if (isOverControl(target)) return PASSTHROUGH')
+assert.ok(handleGuardAt > 0 && handleGuardAt < headerBranchAt && headerBranchAt < controlGuardAt,
+  '角手柄必须先于 header 判定：nw / ne 手柄的上半格落在 header 带里，否则「拉框」会变成「拖整组」')
+const headerBranch = pointerTargetSrc.slice(headerBranchAt, controlGuardAt)
+assert.ok(headerBranch.includes("'[data-tm-group-header-control], input, textarea'")
+  && headerBranch.includes("getAttribute('data-tm-group-header-editing')"),
+  'header 分支必须放行徽章与编辑态输入框，否则 window 捕获阶段的 preventDefault 会让输入框拿不到焦点')
+assert.ok(headerBranch.includes('isOverHandle(context.clientX, context.clientY)'),
+  'header 浮出时会盖住上方邻居的连线手柄：看得见的手柄仍必须按几何优先放行')
+
+// 手势层：header = 显式入口（单击选中、拖动移动），组内落点语义不变。
+assert.ok(gestureSrc.includes('via: hit.via') && gestureSrc.includes("via: 'point' | 'header'"),
+  '移动会话必须记录入口来源：header 与组内落点的收尾语义不同')
+assert.ok(gestureSrc.includes("if (session.via === 'header') dispatch({ kind: 'select', groupId: session.groupId })")
+  && gestureSrc.includes("else if (!scopeRef.current.scopeHeld) dispatch({ kind: 'exit' })"),
+  '点 header = 选中组；点组内落点仍沿用「单击退出模态」')
+assert.ok(gestureSrc.includes("if (hit.via === 'point' && hit.groupId !== snapshot.selectedGroupId)"),
+  'header 入口不得当场切层级：拖动只移动、单击才选中（由 finishMove 决定）')
+assert.ok(gestureSrc.indexOf('suppressClickRef.current = { x: event.clientX, y: event.clientY }')
+  < gestureSrc.indexOf('via: hit.via'),
+  '按 header 的这一下同样必须登记 click 抑制，否则节点会被顺手选中')
+assert.ok(gestureSrc.includes("closest?.('[data-tm-group-header]')")
+  && gestureSrc.includes('setMenu({ groupId: headerGroupId'),
+  '右键 header 必须直接开组管理菜单（不需要先选中组、不改变选中态）')
+
+// hover：单例 + rAF 节流，命中口径复用唯一几何真源。
+assert.ok(headerStateSrc.includes('resolveGroupAtPoint') && headerStateSrc.includes('GROUP_HEADER_HEIGHT'),
+  'header hover 命中必须复用 resolveGroupAtPoint 唯一几何真源（落点下移一个 header 高度 = 命中面上扩）')
+assert.ok(!stripComments(hoverTrackerSrc).includes('resolveGroupAtPoint'),
+  '几何命中口径不得在 hover tracker 里出现第二份')
+assert.ok(hoverTrackerSrc.includes('requestAnimationFrame') && hoverTrackerSrc.includes("addEventListener('pointermove'"),
+  'hover 监听必须单例 + rAF 节流：N 个组不各挂一套监听，pointermove 不逐帧 setState')
+const subscribeAt = headerStateSrc.indexOf('subscribeGroupHover(')
+const subscribeDepsAt = headerStateSrc.indexOf('), [])', subscribeAt)
+assert.ok(headerStateSrc.includes('latestRef') && subscribeAt > 0 && subscribeDepsAt > subscribeAt
+  && !headerStateSrc.slice(subscribeAt, subscribeDepsAt).includes('[groups'),
+  'hover 订阅不得依赖组表：拖组逐帧改组表会重装监听器并丢掉 hover 状态（最新组表只走 ref）')
+
+// ── 8b. 组 header 显隐：常驻为缺省，显式 false 才隐藏（与节点「隐藏标题栏」同语义）──
+
+assert.ok(/showHeader\?: boolean/.test(nodeGroupsSrc),
+  '组表必须声明 showHeader：header 显隐是用户可配置项（与节点 data.nodeStyle.showNodeTitle 同语义）')
+assert.ok(nodeGroupsSrc.includes('export function isGroupHeaderPinned')
+  && nodeGroupsSrc.includes('return group.showHeader !== false'),
+  '显隐口径必须收敛成一个纯函数：缺省 / true = 常驻，只有显式 false 才隐藏')
+assert.ok(nodeGroupsSrc.includes('...(record.showHeader === false ? { showHeader: false } : {})'),
+  '归一化只在显式 false 时落盘 showHeader：缺省不写字段，重新常驻时也不留 showHeader: true 噪声')
+assert.ok(!nodeGroupsSrc.includes('showHeader: true'),
+  '不得把「常驻」也写成落盘值：否则老档迁移会凭空多出字段、撤销比较也会被噪声污染')
+assert.ok(storeSrc.includes('isGroupHeaderPinned(ga) === isGroupHeaderPinned(gb)'),
+  '组表 undo 比较必须覆盖 header 显隐：漏比会让「隐藏标题栏」被判成无变化、根本不进历史')
+assert.ok(groupOpsSrc.includes('const setGroupHeaderVisible = async')
+  && groupOpsSrc.includes("'header-visible'")
+  && groupOpsSrc.includes('await commitOwnership({ ...store.groups, [groupId]: next }'),
+  '显隐必须走既有 commitOwnership 事务（进 undo + 落盘），不得另开写回通道')
+assert.ok(groupOpsSrc.includes('if (nextPinned) delete next.showHeader'),
+  '重新常驻必须删掉字段回到缺省，而不是写 showHeader: true')
+assert.ok(framesSrc.includes('data-tm-group-menu-header') && framesSrc.includes("info.headerPinned ? '隐藏标题栏' : '显示标题栏'"),
+  '组右键菜单必须提供「隐藏 / 显示标题栏」入口（与节点右键菜单同一措辞）')
+assert.ok(framesSrc.includes('onToggleHeader={() => { void graph.setGroupHeaderVisible(menu.groupId, !menuInfo.headerPinned) }}'),
+  '菜单开关必须接到唯一写回动作 setGroupHeaderVisible')
+
+// 反向：方案 A 的边界——组仍不是 xyflow 节点，模型零改动。
+assert.ok(!framesCode.includes('extent:') && !framesCode.includes('parentId:'),
+  '组仍不是 xyflow 节点：不得引入 extent / parentId 嵌套（那会推翻归属真源与三级选择状态机）')
+assert.ok(!framesCode.includes('elementsFromPoint'),
+  'hover 判定不得做 DOM 命中（跨源 iframe / 隐藏态都会死锁，且逐帧开销不可接受）')
+assert.ok(!nodeGroupsSrc.includes('showGroupHeader') && !nodeGroupsSrc.includes('headerVisible'),
+  'header 显隐只允许 showHeader 这一个字段：不得出现第二个同义字段')
+assert.ok(!framesCode.includes('nodeStyle') && !headerCode.includes('nodeStyle'),
+  '组的 header 显隐不得借用节点级 nodeStyle 通道：组不是节点，没有 data.nodeStyle')
+assert.ok(!/shadow-/.test(headerCode),
+  '组 header 不得新增阴影类：浮层样式走既有 token，不给设计系统加新债')
+assert.ok(!headerCode.includes('useKnowledgeCardModel') && !headerCode.includes('useNodeHeaderEmoji'),
+  '组表没有表情 / 文档字段：header 不得假装自己有节点外观模型')
+assert.ok(!headerCode.includes('renderEmoji') && !headerCode.includes('<Link2'),
+  '组 header 只渲染标题 + 派生徽章：不得引入节点专属装饰')
+
+// ── 【2026-12-16】整组移动到房间 ────────────────────────────────────────────
+// 组定义（rooms.groups_json）与节点归属（nodes.group_id）是两份落盘真源：
+// 移动成员节点只改 room_id，group_id 原样保留 —— 组定义不同步迁移，目标房间就会
+// 出现「节点归属指向不存在的组」。这条链路任何一环断了都表现为「移过去了但组没了」。
+const [
+  moveHookSrc, moveHistorySrc, dbDocumentsSrc, canvasModelSrc, graphPageSrc,
+  moveDialogSrc, dbBackendSrc,
+] = await Promise.all([
+  readSrc('src/features/graph/GraphPage/model/useNodeMoveToRoom.ts'),
+  readSrc('src/features/graph/GraphPage/model/nodeMoveHistoryStore.ts'),
+  readSrc('electron/db/documents.js'),
+  readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
+  readSrc('src/features/graph/GraphPage/GraphPage.tsx'),
+  readSrc('src/features/graph/GraphPage/components/NodeMoveToRoomDialog.tsx'),
+  readSrc('src/core/db-backend.ts'),
+])
+const dbDocumentsCode = stripComments(dbDocumentsSrc)
+
+assert.ok(framesSrc.includes('data-tm-group-menu-move-room'),
+  '组右键菜单必须提供「移动到房间…」入口')
+assert.ok(framesSrc.includes('onMoveToRoom') && framesSrc.includes('onClose(); onMoveToRoom()'),
+  '菜单项必须由编排层注入回调、先收菜单再开对话框，不得在菜单里直连 storage')
+assert.ok(orchestratorSrc.includes('onGroupMoveToRoom')
+  && orchestratorSrc.includes('onMoveToRoom={onGroupMoveToRoom'),
+  '编排层必须把 onGroupMoveToRoom 透传给组菜单（缺省不传则菜单不渲染该项）')
+assert.ok(canvasSrc.includes('<CanvasGroupFrames roomPath={roomPath} onGroupMoveToRoom={onGroupMoveToRoom} />'),
+  '画布必须把组移动回调传给编组覆盖层')
+assert.ok(/onGroupMoveToRoom\?: \(groupId: string\) => void/.test(canvasModelSrc),
+  '画布 props 必须声明 onGroupMoveToRoom')
+assert.ok(pageActionsSrc.includes('onGroupMoveToRoom: openGroupMoveToRoom'),
+  'GraphPage 必须把 openGroupMoveToRoom 放进引用恒定的 canvasProps（否则 memo(GraphCanvas) 形同虚设）')
+
+assert.ok(moveHookSrc.includes('const openGroupMoveToRoom = useCallback')
+  && moveHookSrc.includes('collectMoveTargets(state.groups, toGroupNodes(state.nodes), groupId)'),
+  '整组移动的搬运对象必须由**显式归属**递归展开（与拖整组同一真源），不得用矩形几何现算')
+assert.ok(moveHookSrc.includes('groupSnapshots[id] = { ...definition, frame: { ...definition.frame } }'),
+  '打开对话框时必须冻结组定义快照：撤销要靠它恢复被摘掉的 parentGroupId')
+assert.ok(moveHookSrc.includes('groupIds: groupIds.length ? groupIds : undefined'),
+  '移动时必须把 groupIds 传给后端（组定义与节点归属必须同一个事务迁移）')
+assert.ok(moveHookSrc.includes('groupSnapshots: entry.groupSnapshots'),
+  '撤销必须带上组定义快照，否则「移动子组」撤销后父指针回不来')
+assert.ok(moveHistorySrc.includes('groupSnapshots?: Record<string, NodeGroup>'),
+  '移动历史条目必须保存组定义快照')
+assert.ok(moveHookSrc.includes('nodeIds.length === 0 && groupIds.length === 0'),
+  '空组（没有成员节点）也要能移动：判定条件不能只看 nodeIds')
+
+assert.ok(dbDocumentsSrc.includes('const groupIds = (Array.isArray(options?.groupIds)')
+  && dbDocumentsSrc.includes('movedGroups'),
+  '后端必须支持 options.groupIds 并返回 movedGroups')
+assert.ok(dbDocumentsSrc.includes('!movingIds.has(parentId) && !targetGroups[parentId]'),
+  '迁入的组若父组既不在迁移集合里、也不在目标房间里，悬空 parentGroupId 必须摘掉')
+assert.ok(dbDocumentsSrc.includes("ON CONFLICT(room_key) DO UPDATE SET groups_json = excluded.groups_json"),
+  '目标房间可能尚未物化（轻量节点），写组定义必须能 INSERT 而不是只 UPDATE')
+assert.ok(!dbDocumentsCode.includes('OR 1)'),
+  '源房间连线删除不得再用恒真条件：旧实现 `... OR 1)` 会把与移动无关的边整片删掉')
+assert.ok(dbDocumentsCode.includes('if (!sourceIn && !targetIn) continue'),
+  '两端都与被移动集合无关的边必须原地保留')
+assert.ok(dbBackendSrc.includes('groupIds?: string[]')
+  && dbBackendSrc.includes('groupSnapshots?: Record<string, unknown>'),
+  'DBNodeMoveOptions 必须声明 groupIds / groupSnapshots')
+
+assert.ok(moveDialogSrc.includes('subjectLabel?: string')
+  && graphPageSrc.includes('subjectLabel={moveDialogProps.subjectLabel}'),
+  '对话框必须能按「组」措辞：空组没有成员节点，标题不能空着')
+
+// ── 【2026-12-16】嵌套子组必须跟着父组一起走 ────────────────────────────────
+// 搬运对象是「显式归属递归展开」的产物：父组 + 全部后代组 + 它们的全部成员。
+// 只搬一层会出现「父组过去了、子组留在原地、成员归属指向不存在的组」。
+const nestedGroups = {
+  'nest-parent': { id: 'nest-parent', name: '父组', frame: { col: 0, row: 0, columns: 8, rows: 8 } },
+  'nest-child': {
+    id: 'nest-child', name: '子组', frame: { col: 4, row: 4, columns: 2, rows: 2 },
+    parentGroupId: 'nest-parent',
+  },
+  'nest-grand': {
+    id: 'nest-grand', name: '孙组', frame: { col: 5, row: 5, columns: 1, rows: 1 },
+    parentGroupId: 'nest-child',
+  },
+}
+const nestedNodes = [
+  { id: 'p1', groupId: 'nest-parent' },
+  { id: 'c1', groupId: 'nest-child' },
+  { id: 'g1', groupId: 'nest-grand' },
+  { id: 'o1' },
+]
+const nestedTargets = collectMoveTargets(nestedGroups, nestedNodes, 'nest-parent')
+assert.deepEqual([...nestedTargets.groupIds].sort(), ['nest-child', 'nest-grand', 'nest-parent'],
+  '移动父组必须带上全部后代子组（孙组也在内），不是只搬一层')
+assert.deepEqual([...nestedTargets.nodeIds].sort(), ['c1', 'g1', 'p1'],
+  '后代组成员必须一起走；组外节点（无显式归属）一个都不能带')
+const nestedChildOnly = collectMoveTargets(nestedGroups, nestedNodes, 'nest-child')
+assert.deepEqual([...nestedChildOnly.groupIds].sort(), ['nest-child', 'nest-grand'],
+  '移动子组只带它自己的后代，父组留在源房间')
+
+const nodeGroupsNestedSrc = await readSrc('src/domain/graph/nodeGroups.ts')
+assert.ok(/const groupIds = collectGroupLineage\(groups, groupId\)/.test(nodeGroupsNestedSrc),
+  'collectMoveTargets 必须用 collectGroupLineage（后代 BFS）展开组，不能只取直接子组')
+assert.ok(dbDocumentsSrc.includes('const next = { ...definition, id: groupId }')
+  && dbDocumentsSrc.includes('targetGroups[groupId] = next'),
+  '后端必须逐个写入迁入的组定义：父组与子组一起移动时层级指针要原样保留')
+
+// ── 【2026-12-16】组 header 永不覆盖本组内容（above / below 两种放置 + 位移钳制）──
+// 用户报的缺陷：把 header 拖到第 2 行再往上拖，header 跳进框内盖住本组内容第一行，
+// 且越界后整条手势被拒绝（连左右都拖不动）。两条根因分别由「放置」与「钳制」根治。
+
+// 1) header 高度 → 组框 row 下限（领域层零 UI 依赖，高度由调用方注入）。
+assert.equal(planGroupHeaderMinRow(28, GRID), 2, '缺省格 24px 高、header 28px ⇒ 至少 2 行')
+assert.equal(planGroupHeaderMinRow(28, { width: 30, height: 28 }), 1, 'header 恰好一格高 ⇒ 1 行')
+assert.equal(planGroupHeaderMinRow(28, { width: 30, height: 40 }), 1, '格子比 header 高 ⇒ 1 行')
+assert.equal(planGroupHeaderMinRow(0, GRID), 0, 'header 高度为 0 ⇒ 不设下限')
+assert.equal(planGroupHeaderMinRow(28, { width: 30, height: 0 }), 0, '脏格子尺寸 ⇒ 不设下限（不产生 Infinity）')
+assert.equal(planGroupHeaderMinRow(Number.NaN, GRID), 0, '脏 header 高度 ⇒ 不设下限')
+
+// 2) 位移钳制：逐轴停住，另一轴照常跟手；尺寸一个都不改。
+const shiftFrames = [{ col: 3, row: 4, columns: 16, rows: 6 }]
+assert.deepEqual(clampGroupShiftDelta(shiftFrames, -10, 0), { dCol: -3, dRow: 0 },
+  '向左越界只钳 col：组停在左边界，上下照常跟手（旧的「整条拒绝」会连上下都拖不动）')
+assert.deepEqual(clampGroupShiftDelta(shiftFrames, 0, -10, 2, shiftFrames[0]), { dCol: 0, dRow: -2 },
+  '被拖的组不得低于 header 下限：row 4 → 最低 row 2')
+assert.deepEqual(clampGroupShiftDelta(shiftFrames, 0, 0, 2, shiftFrames[0]), { dCol: 0, dRow: 0 },
+  '零位移必须原样返回：钳制只收不放，绝不能把组强行往下推')
+assert.deepEqual(clampGroupShiftDelta([{ col: 0, row: 0, columns: 2, rows: 2 }], 0, -5, 2, { col: 0, row: 0, columns: 2, rows: 2 }),
+  { dCol: 0, dRow: 0 },
+  '已经低于下限的历史组（成员贴世界原点）不得被强行下推，只是不许继续往上')
+assert.deepEqual(clampGroupShiftDelta([
+  { col: 5, row: 6, columns: 2, rows: 2 },
+  { col: 2, row: 3, columns: 2, rows: 2 },
+], 0, -10, 2, { col: 5, row: 6, columns: 2, rows: 2 }), { dCol: 0, dRow: -3 },
+  '后代子组也不得越过世界原点：钳到最靠上的那个后代')
+assert.deepEqual(clampGroupShiftDelta(shiftFrames, 2.4, -1.6), { dCol: 2, dRow: -2 },
+  '小数位移先取整再钳制（格数必须是整数）')
+assert.deepEqual(clampGroupShiftDelta(shiftFrames, Number.NaN, Number.NaN), { dCol: 0, dRow: 0 },
+  '脏位移按 0 处理，不产生 NaN 坐标')
+assert.deepEqual(clampGroupShiftDelta([], 3, 4), { dCol: 3, dRow: 4 }, '空框集合不钳制')
+assert.deepEqual(shiftGroupFrame({ col: 1, row: 2, columns: 3, rows: 4 }, -1, -2),
+  { col: 0, row: 0, columns: 3, rows: 4 }, '钳制后的位移喂给 shiftGroupFrame 不得再返回 null')
+
+// 3) 静态接线：放置在渲染层，钳制在手势层 + 写回层（写回层是权威）。
+const groupHeaderSrc = await readSrc('src/features/graph/GraphCanvas/group/GroupHeader.tsx')
+const groupGestureSrc = await readSrc('src/features/graph/GraphCanvas/group/useGroupGesture.ts')
+const groupOpsSrc2 = await readSrc('src/hooks/useGraph/groupOperations.ts')
+const groupHeaderStateSrc2 = await readSrc('src/features/graph/GraphCanvas/group/useGroupHeaderState.ts')
+assert.ok(groupHeaderSrc.includes('planGroupHeaderPlacement(frame.y, GROUP_HEADER_HEIGHT)')
+  && groupHeaderSrc.includes('frame.y + frame.height'),
+  'header 上方放不下时必须改画到框外下方，绝不退回框内（那会盖住本组内容第一行）；放置判定走唯一真源 planGroupHeaderPlacement')
+assert.ok(groupHeaderSrc.includes('data-tm-group-header-placement={placement}'),
+  'placement 必须打到 DOM 上：门禁与调试都要能断言 header 到底画在哪一侧')
+assert.ok(!/headerTop\s*=\s*frame\.y\s*$/.test(stripComments(groupHeaderSrc)),
+  '贴顶回退到框内的旧分支必须彻底删除，不留第二份 headerTop 口径')
+assert.ok(groupGestureSrc.includes('planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)')
+  && groupGestureSrc.includes('clampGroupShiftDelta('),
+  '手势层必须用 header 下限 + 位移钳制：预览与落点高亮不能与写回层分叉')
+assert.ok(groupGestureSrc.includes('resolveGroupRowFloor(base.row, grid)'),
+  '拉框上边也不得越过 header 下限（否则拉框途中 header 会跳位）')
+assert.ok(groupOpsSrc2.includes('planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)')
+  && groupOpsSrc2.includes('clampGroupShiftDelta('),
+  '写回层必须是钳制的权威：手势层漏钳也由它兜住')
+assert.ok(groupOpsSrc2.includes('const rowFloor = group.frame.row >= minRow ? minRow : 0'),
+  '改组矩形同样要守住 header 下限（且历史组不强行下推）')
+assert.ok(!groupOpsSrc2.includes('Math.round(dCol) * grid.width'),
+  '节点位移必须用钳制后的格数：旧口径会让节点与组框错位')
+assert.ok(groupHeaderStateSrc2.includes('flow.y - GROUP_HEADER_HEIGHT')
+  && groupHeaderStateSrc2.includes('planGroupHeaderPlacement(groupFramePixels(frame, latest.grid).y, GROUP_HEADER_HEIGHT)'),
+  'hover 命中面必须覆盖框外下方的 header，但**只对真正下方放置的组**生效（否则指针在任意组下沿外 28px 内都会把隐藏态 header 凭空浮出来）；判定与渲染层共用同一真源')
+
+// 4) 【2026-12-16】成员节点也必须纳入位移钳制：归属是显式真源、与矩形互不派生，
+//    「成员一定在框内」不是硬不变量（AI 写 groupId / 老档脏数据 / 跨房间迁移中间态都能打破它）。
+assert.deepEqual(clampGroupShiftDelta([
+  { col: 5, row: 6, columns: 2, rows: 2 },
+  { col: 1, row: 1, columns: 1, rows: 1 },
+], 0, -10, 2, { col: 5, row: 6, columns: 2, rows: 2 }), { dCol: 0, dRow: -1 },
+  '成员节点比组框更靠左上时，节点才是真正的边界：只钳组框会把节点推到负坐标')
+assert.ok(groupOpsSrc2.includes('baselineNodeCells') && groupOpsSrc2.includes('...session.baselineNodeCells'),
+  '写回层必须把成员节点格矩形并入钳制参与框')
+assert.ok(groupOpsSrc2.includes('baselineNodeCells.push(nodeCellRect({'),
+  '成员节点格矩形必须在 beginGroupMove 冻结（与组框 baseline 同源）')
+assert.ok(groupGestureSrc.includes('startShiftFrames') && groupGestureSrc.includes('nodeCellRect(node, grid)'),
+  '手势层的预览钳制必须与写回层同源（组框 + 后代组 + 成员节点），否则高亮与落点会分叉')
+assert.ok(groupOpsSrc2.includes('const baselineNodeCells: GroupCellRect[] = []'),
+  '会话结构必须显式声明成员节点格矩形，不靠临时变量')
+
+// 5) 【2026-12-16 P4】header 放置必须在拖拽 / 拉框会话期间冻结：历史组（header 在框外下方）
+//    被往下拖到上方有空间的位置时，header 不会在拖拽途中从框外下方瞬移到框外上方
+//    （跳变 = 框高 + header 高，用户看到的是「拖着拖着内容第一行突然消失」）。
+assert.equal(planGroupHeaderPlacement(48, 28), 'above', '组框上方有画布空间 ⇒ header 画在框外上方')
+assert.equal(planGroupHeaderPlacement(28, 28), 'above', '恰好一个 header 高度也算放得下（边界含等号，与旧口径一致）')
+assert.equal(planGroupHeaderPlacement(24, 28), 'below', '缺省格 row 1 ⇒ 上方放不下 ⇒ 画在框外下方')
+assert.equal(planGroupHeaderPlacement(0, 28), 'below', '组框贴世界原点 ⇒ 画在框外下方')
+assert.equal(planGroupHeaderPlacement(Number.NaN, 28), 'below', '脏 frame.y 一律 below（与旧真值表一致）')
+assert.equal(planGroupHeaderPlacement(48, Number.NaN), 'below', '脏 header 高度一律 below（与旧真值表一致）')
+assert.ok(groupHeaderSrc.includes('placementOverride')
+  && groupHeaderSrc.includes('placementOverride ??'),
+  '渲染层必须优先用会话冻结的放置，缺省才按当前矩形现算')
+assert.ok(groupGestureSrc.includes('freezeHeaderPlacements(')
+  && groupGestureSrc.includes('planGroupHeaderPlacement(groupFramePixels(frame, grid).y, NODE_TITLE_HEADER_HEIGHT)'),
+  '冻结值必须由唯一真源在会话开始时算一次，不另写第二份判定')
+assert.ok(groupGestureSrc.includes('startPlacements: freezeHeaderPlacements(lineageIds, startGroups, grid)'),
+  '拖组必须在会话开始时冻结本组 + 全部后代组的放置（后代组同样会随父组移动）')
+assert.ok(groupGestureSrc.includes('setHeaderPlacements(session.startPlacements)'),
+  '真正开始拖动（越过阈值）时才把冻结值交给渲染层：单击不该产生任何额外渲染')
+assert.ok(groupGestureSrc.includes('startPlacements: frozen') && groupGestureSrc.includes('setHeaderPlacements(frozen)'),
+  '拉框同样要冻结：往上 / 往下改上边时 header 不会在途中翻转')
+assert.ok(groupGestureSrc.split('setHeaderPlacements(null)').length - 1 >= 3,
+  '会话收口必须清空冻结（finishSession / cancelActiveSession / 卸载兜底三处），否则松手后 header 永远停在旧放置')
+assert.ok(groupHeaderStateSrc2.includes('latest.headerPlacements?.get(below)'),
+  'hover 命中面必须尊重同一份冻结：否则会话期间 header 画在下方、hover 却按上方探')
+
+// 6) 【2026-12-16 P5】写回层拒绝（脏 baseline 矩形 ⇒ shiftGroupFrame 返回 null）时整条手势作废：
+//    旧实现忽略返回值继续拖，松手仍 endGroupMove() 提交一条「什么都没变」的撤销记录。
+assert.ok(groupGestureSrc.includes('if (!graphRef.current.applyGroupMove(dCol, dRow)) {')
+  && groupGestureSrc.includes('cancelActiveSession()'),
+  'applyGroupMove 返回 false 时必须整条手势作废（cancelGroupMove 回到起点、不产生历史），不得继续拖到松手提交空历史')
+assert.ok(!/graphRef\.current\.applyGroupMove\(dCol, dRow\)\s*\n\s*\}/.test(stripComments(groupGestureSrc)),
+  'applyGroupMove 的返回值不得被丢弃')
+
+console.log('NODE_GROUPS_VERIFIED  矩形与归属双真源 / 显式单父 / 显式父子链与环检测 / 三种写入动作 / 拖出解除 / 最小框钳制 / 组不进 children / 组表进 undo / 六处白名单 / 落点→组选择层级 / 三级状态机真跑 / Space 让出 xyflow 平移 / 拖入高亮与落盘同源 / 浅主题色蒙版 / click 穿透根治 / 组 header 统一两段式（复用 NodeHeader·缺省常驻·showHeader 可隐藏·角手柄优先·几何 hover 单例）/ 模块拆分与性能契约 / 拖组事务真跑（取消零历史·松手一条·零位移可撤销）/ 整组移动到房间（显式归属展开·组定义同事务迁移·悬空父指针摘掉·撤销恢复）/ 嵌套子组随父组一起移动（后代 BFS 真跑·层级指针保留）/ header 永不覆盖本组内容（above·below 两种放置 + 逐轴位移钳制 + header 行下限）/ header 放置会话期冻结（拖拽途中不翻转）+ 写回拒绝即整条手势作废（不提交空历史）')

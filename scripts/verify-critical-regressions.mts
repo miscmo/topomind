@@ -168,8 +168,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 改为守住「旧数据零丢失 + 容器载荷零暴露」这两条新的回归红线。
   // 【2026-12-08】html 已作为正式落盘类型接入（TOPO_DOCUMENT_TYPES 现为 6 项），
   // 这条断言曾停留在 5 项白名单，使 verify:critical 长期在入口处失败、后半段断言全跑不到。
-  assert.deepEqual([...TOPO_DOCUMENT_TYPES], ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html'],
-    '【P1】落盘类型全集必须包含 excalidraw / cardspec / image，移除 flowchart')
+  // 【2026-12-15】sketch 画板接入（TOPO_DOCUMENT_TYPES 现为 7 项）。这条断言是**精确相等**，
+  // 新增任何落盘类型都必须同步这里，否则 verify:critical 会在入口处直接失败。
+  // 【htmlcard】HTML 卡片接入（现为 8 项）。同上，必须同步。
+  assert.deepEqual([...TOPO_DOCUMENT_TYPES], ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html', 'sketch', 'htmlcard'],
+    '【P1】落盘类型全集必须包含 excalidraw / cardspec / image / sketch / htmlcard，移除 flowchart')
   assert.deepEqual([...TOPO_PANEL_DOCUMENT_TYPES], ['smart', 'mindmap'],
     '【P1】右栏 surface 只能有智能文档与思维导图')
 
@@ -193,6 +196,13 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(isTopoDocumentType('flowchart'), false, '【P1】旧 flowchart 不得再进渲染层枚举')
   assert.equal(isPanelDocumentType('excalidraw'), false, '【P1】容器载荷不得出现在右栏新建菜单/文档树')
   assert.equal(isPanelDocumentType('cardspec'), false, '【P1】知识卡片载荷不得出现在右栏新建菜单/文档树')
+  // 【2026-12-15】sketch 同为 container-only：能落盘、能被容器节点引用，但绝不能进右栏 surface。
+  assert.equal(isTopoDocumentType('sketch'), true, '【sketch】画板载荷必须能通过落盘类型校验')
+  assert.equal(isPanelDocumentType('sketch'), false, '【sketch】画板载荷不得出现在右栏新建菜单/文档树')
+  // 【htmlcard】HTML 卡片同为 container-only：能落盘、能被容器节点引用，但绝不能进右栏 surface
+  // （它没有可视化编辑器，进右栏只会得到一个改不了的空文档）。
+  assert.equal(isTopoDocumentType('htmlcard'), true, '【htmlcard】HTML 卡片载荷必须能通过落盘类型校验')
+  assert.equal(isPanelDocumentType('htmlcard'), false, '【htmlcard】HTML 卡片载荷不得出现在右栏新建菜单/文档树')
   assert.ok(typeRegistrySource.includes("surface: 'panel' | 'container-only'")
     && typeRegistrySource.includes("surface: 'container-only'")
     && typeRegistrySource.includes('export function getPanelDocumentTypes()')
@@ -228,10 +238,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(docIdSource.includes("excalidraw: '.exdraw.json'")
     && docIdSource.includes("cardspec: '.cardspec.json'")
     && docIdSource.includes("image: '.timg.json'")
+    && docIdSource.includes("sketch: '.tsketch.json'")
     && docIdSource.includes("flowchart: '.tflow.json'")
-    && docIdSource.includes('(tdoc|tmind|exdraw|cardspec|timg|tflow)')
+    && docIdSource.includes('(tdoc|tmind|exdraw|cardspec|timg|tsketch|tflow)')
     && docIdSource.includes('.json$/i.test(entry.name)'),
-  '【P1】全库扫描正则必须认 .exdraw.json / .cardspec.json / .timg.json 且继续认 .tflow.json，否则旧条目会丢')
+  '【P1】全库扫描正则必须认 .exdraw.json / .cardspec.json / .timg.json / .tsketch.json 且继续认 .tflow.json，否则旧条目会丢')
 
   assert.ok(hostSource.includes('getPanelDocumentTypes()')
     && hostSource.includes('!adapter')
@@ -452,14 +463,18 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   '【P4-v1.4】节点必须退化为只读预览：零编辑器实例、零 saver、零缩放编辑门槛')
   assert.ok(cardSrc.includes('isCanvasReadOnly') === false,
     '【P4】容器内容编辑不得绑画布只读闸门（大房间 LOD hidden>0 会永远只读）')
-  // ---- 2026-11-23：容器节点默认不展示标题栏，整块区域只放内容预览 ----
-  assert.ok(!cardSrc.includes('h-7 shrink-0')
-    && !cardSrc.includes('全屏编辑中')
-    && cardSrc.includes('className="relative h-full w-full"')
+  // ---- 2026-12-16：容器节点接入统一 header + body（取代 11-23 的「不渲染标题栏」）----
+  // 所有节点统一两段式：header 负责移动 / 标题 / 表情 / 徽章，body 一律 nodrag。
+  // 容器与普通节点唯一的区别是 header 可以隐藏（隐藏后 hover / 选中时浮出）。
+  assert.ok(cardSrc.includes('headerPinned && headerNode')
+    && cardSrc.includes('data-tm-node-body={id}')
+    && cardSrc.includes('nodrag nowheel')
+    && cardSrc.includes('data.nodeStyle?.showNodeTitle !== false')
     && cardSrc.includes('${title} · 双击进入全屏编辑')
     && cardSrc.includes('aria-label={title}')
-    && cardSrc.includes('data-tm-container-active={isEditingThis'),
-  '【容器外观】默认不渲染占位 header：节点只展示预览，节点名走 title / aria-label，编辑态仍由 data 属性暴露')
+    && cardSrc.includes('data-tm-container-active={isEditingThis')
+    && !cardSrc.includes('全屏编辑中'),
+  '【容器外观】容器节点必须与普通节点统一成 header + body：header 可隐藏、body 一律 nodrag，节点名仍走 title / aria-label，编辑态仍由 data 属性暴露')
   // 负向断言必须剥掉注释：文件头注释里就写着「不再 portal 到 document.body」，
   // 直接对原文 includes 会把说明文字当成真实代码误报。
   const hostCode = hostSrc
@@ -2170,6 +2185,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const prodCsp = viteConfigSource.match(/const PROD_CSP = "([^"]+)"/)?.[1] ?? ''
   assert.ok(devCsp.includes("'wasm-unsafe-eval'"), 'DEV CSP 必须放行 wasm 编译')
   assert.ok(prodCsp.includes("'wasm-unsafe-eval'"), 'PROD CSP 必须放行 wasm 编译，否则 Oniguruma 高亮会被 CSP 拦截')
+  // 缺 media-src 时媒体请求回落到 default-src 'self'，local-file: 与 COS 签名 URL 全被拒，
+  // CardSpec 的 audio / video 组件会 100% 加载失败（图片能显示只因 img-src 单独开了口子）。
+  for (const [name, csp] of [['DEV', devCsp], ['PROD', prodCsp]] as const) {
+    assert.ok(csp.includes("media-src 'self' local-file:"), `${name} CSP 必须放行 media-src local-file:，否则本地驱动 / 缓存副本的音视频加载失败`)
+    assert.ok(/media-src[^;]*https:\/\/\*\.myqcloud\.com/.test(csp), `${name} CSP 的 media-src 必须放行 COS 签名 URL（音视频走 streaming 直出）`)
+  }
 
   const { build } = await import('esbuild')
   const { fileURLToPath } = await import('node:url')
@@ -4493,14 +4514,20 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(cardSource.includes('data-tm-node-layout'), '卡片根节点必须暴露排布方向供 GUI 断言')
   assert.ok(cardSource.includes('titleLayout'), '渲染必须消费 titleLayout')
   // 横版 header 外壳仍保持原有 class；内部改成横竖共用的「spacer + 三段」布局。
-  assert.ok(cardSource.includes('relative flex w-full items-center justify-center shrink-0 min-h-0'),
+  // 【2026-12-16 统一 header】标题栏 DOM / 布局策略已抽到共享组件
+  // nodes/shared/nodeHeader.tsx，普通节点与容器节点共用同一份；下面这组断言改为对
+  // 共享 header 源码求值（负向断言同时覆盖两个文件，防止把实现搬回卡片里）。
+  const headerSource = await readFile(
+    new URL('../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx', import.meta.url), 'utf-8')
+  const headerAndCard = `${headerSource}\n${cardSource}`
+  assert.ok(headerSource.includes('relative flex w-full items-center justify-center shrink-0 min-h-0'),
     '横版标题栏外壳 class 不得改动')
-  assert.ok(!cardSource.includes('absolute right-[6px] top-1/2'),
+  assert.ok(!headerAndCard.includes('absolute right-[6px] top-1/2'),
     '右槽位不得再绝对定位：否则宽松态无法整体居中')
   // 只翻主轴：文字仍水平书写自动折行，不竖排、不截断、不隐藏装饰。
-  assert.ok(!cardSource.includes('writing-mode'), '标题不得改成竖排文字')
-  assert.ok(cardSource.includes('whitespace-pre-wrap'), '标题必须保持水平书写自动折行')
-  assert.ok(!cardSource.includes('line-clamp'), '标题不得截断为单行')
+  assert.ok(!headerAndCard.includes('writing-mode'), '标题不得改成竖排文字')
+  assert.ok(headerSource.includes('whitespace-pre-wrap'), '标题必须保持水平书写自动折行')
+  assert.ok(!headerAndCard.includes('line-clamp'), '标题不得截断为单行')
 
   // --- 「宽松居中 / 紧张靠边」策略（2026-12-08 第二轮）---
   // 两侧装饰段 flex:1 1 0 等分余量、段内装饰朝标题靠拢（宽松态）；紧张时它们
@@ -4508,46 +4535,46 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 【2026-12-10 标题文字对齐】两段 flex 改由 titleAlign 派生，JSX 里不再有硬编码的
   // `style={{ flex: '1 1 0' }}` 字面量；但「默认 / 竖向两侧等分、标题段唯一可收缩」
   // 的几何契约不能破：左对齐只收左段、右对齐只收右段。
-  assert.ok(cardSource.includes("const leadingFlex = isVerticalTitle || titleAlign !== 'left' ? '1 1 0' : '0 0 auto'")
-    && cardSource.includes("const trailingFlex = isVerticalTitle || titleAlign !== 'right' ? '1 1 0' : '0 0 auto'"),
+  assert.ok(headerSource.includes("const leadingFlex = isVerticalTitle || titleAlign !== 'left' ? '1 1 0' : '0 0 auto'")
+    && headerSource.includes("const trailingFlex = isVerticalTitle || titleAlign !== 'right' ? '1 1 0' : '0 0 auto'"),
     '默认 / 竖向两侧仍各一份等分弹性空间，左对齐只收左段、右对齐只收右段')
-  assert.ok(cardSource.includes('style={{ flex: leadingFlex }}')
-    && cardSource.includes('style={{ flex: trailingFlex }}'),
+  assert.ok(headerSource.includes('style={{ flex: leadingFlex }}')
+    && headerSource.includes('style={{ flex: trailingFlex }}'),
     '两侧装饰段必须消费派生出来的伸缩权重')
   assert.ok(cardSource.includes('resolveNodeTitleAlign(nodeStyle.headerTextAlign')
-    && cardSource.includes('data-tm-node-title-align'),
+    && headerSource.includes('data-tm-node-title-align'),
     '对齐必须走真源（竖向恒居中），且结果暴露稳定语义选择器')
-  assert.ok(cardSource.includes("flex: '0 1 auto'"), '标题段必须是唯一可收缩项、不抢占余量')
-  assert.ok(cardSource.includes('justify-end') && cardSource.includes('justify-start'),
+  assert.ok(headerSource.includes("flex: '0 1 auto'"), '标题段必须是唯一可收缩项、不抢占余量')
+  assert.ok(headerSource.includes('justify-end') && headerSource.includes('justify-start'),
     '宽松态装饰必须朝标题靠拢，而不是各自贴边')
-  assert.ok(cardSource.includes("justifyContent: 'flex-start'"),
+  assert.ok(headerSource.includes("justifyContent: 'flex-start'"),
     '居中只能由两侧等分段承担，不能用 justify-content:center（溢出会首尾同裁）')
-  assert.ok(cardSource.includes('data-tm-node-title-group'), '三段内容必须有统一宿主供 GUI 量测')
-  assert.ok(cardSource.includes('data-tm-node-title-label'), '标题段必须有稳定契约')
-  assert.ok(cardSource.includes('segmentAxis'), '三段内部主轴必须跟随横竖方向')
-  assert.ok(cardSource.includes('data-tm-node-title-emojis'), '多表情容器必须有稳定契约')
-  assert.ok(!cardSource.includes('data-tm-node-title-spacer'), '不得回灌空 spacer 占位元素')
-  assert.ok(!cardSource.includes('ResizeObserver') && !cardSource.includes('calculateKnowledgeCardAutoSize'),
+  assert.ok(headerSource.includes('data-tm-node-title-group'), '三段内容必须有统一宿主供 GUI 量测')
+  assert.ok(headerSource.includes('data-tm-node-title-label'), '标题段必须有稳定契约')
+  assert.ok(headerSource.includes('segmentAxis'), '三段内部主轴必须跟随横竖方向')
+  assert.ok(headerSource.includes('data-tm-node-title-emojis'), '多表情容器必须有稳定契约')
+  assert.ok(!headerAndCard.includes('data-tm-node-title-spacer'), '不得回灌空 spacer 占位元素')
+  assert.ok(!headerAndCard.includes('ResizeObserver') && !headerAndCard.includes('calculateKnowledgeCardAutoSize'),
     '布局策略不得回灌 JS 尺寸测量')
-  assert.ok(!cardSource.includes('trailingWidth'),
+  assert.ok(!headerAndCard.includes('trailingWidth'),
     '渲染侧不得再按绝对槽位预留宽度（装饰已进流内，宽度由 flex 自然决定）')
 
   // --- 「标题栏零多余留白」防回灌（2026-12-08 第三轮）---
   // 曾在三段宿主上写 gap:3px（两个间隙偷走 6px）+ 保留 8px×2 padding，
   // 结果原本单行放得下的标题被迫折行。标题可用宽度必须 = 节点宽 - 2×2px
   // - 装饰真实宽度，不得再有段间 gap / 预留位 / 额外内边距。
-  assert.ok(cardSource.includes('gap: 0'), '三段宿主必须显式声明零段间 gap')
-  assert.ok(!cardSource.includes("gap: '3px'") && !cardSource.includes("gap: '2px'"),
+  assert.ok(headerSource.includes('gap: 0'), '三段宿主必须显式声明零段间 gap')
+  assert.ok(!headerAndCard.includes("gap: '3px'") && !headerAndCard.includes("gap: '2px'"),
     '标题栏宿主不得再有任何段间 gap（每 1px 都直接扣掉标题宽度）')
   assert.ok(decorationsSource.includes('const TITLE_HORIZONTAL_PADDING = 2'),
     '标题栏水平内边距唯一真源必须保持 2px（仅防贴描边）')
-  const titlePaddings = cardSource.match(/padding(?:Left|Right|Top|Bottom):/g) || []
+  const titlePaddings = headerSource.match(/padding(?:Left|Right|Top|Bottom):/g) || []
   assert.equal(titlePaddings.length, 2,
     '标题栏只允许左右各一处由 decorations.horizontalPadding 决定的内边距，不得再多写')
-  assert.ok((cardSource.match(/paddingLeft: `\$\{horizontalPadding\}px`/g) || []).length === 1
-    && (cardSource.match(/paddingRight: `\$\{horizontalPadding\}px`/g) || []).length === 1,
+  assert.ok((headerSource.match(/paddingLeft: `\$\{horizontalPadding\}px`/g) || []).length === 1
+    && (headerSource.match(/paddingRight: `\$\{horizontalPadding\}px`/g) || []).length === 1,
   '渲染侧不得写死任何内边距数值，只能消费 decorations.horizontalPadding')
-  assert.ok(!cardSource.includes('paddingTop') && !cardSource.includes('paddingBottom'),
+  assert.ok(!headerAndCard.includes('paddingTop') && !headerAndCard.includes('paddingBottom'),
     '标题栏不得新增垂直内边距（竖版高度同样要全部交给内容）')
 }
 
@@ -4682,7 +4709,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【P0】远景按镜头卸载细节的分档已下线，resizer / 手柄恒挂载')
   assert.equal(semanticCardSource.includes('isMinimalDetail ? null'), false,
     '【P0】标题不得整块卸载成纯色块')
-  assert.ok(semanticCardSource.includes('tm-card-detail') && semanticCssSource.includes('.tm-card-detail'),
+  // 【2026-12-16 统一 header】装饰类名随标题栏一起搬进共享 header 组件。
+  const semanticHeaderSource = await readFile(
+    new URL('../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx', import.meta.url), 'utf-8')
+  assert.ok((semanticCardSource.includes('tm-card-detail') || semanticHeaderSource.includes('tm-card-detail'))
+    && semanticCssSource.includes('.tm-card-detail'),
     '【P0】装饰仍由连续 alpha 变量驱动，而不是硬切条件渲染')
   assert.ok(semanticCssSource.includes('opacity: var(--tm-detail-alpha, 1)'),
     '【P0】CSS 必须消费细节显现度变量')
@@ -6292,6 +6323,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     detailDocs: '../src/features/right-panel/model/useDetailDocuments.ts',
     search: '../src/features/documents/unifiedTree/useUnifiedTreeSearch.ts',
     relations: '../src/features/right-panel/model/useDocumentRelations.ts',
+    htmlcardPreview: '../src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx',
   } as const
   const entries38 = Object.entries(files38) as Array<[keyof typeof files38, string]>
   const sources38 = Object.fromEntries(
@@ -6359,6 +6391,17 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(new Set(instrumentation38.map(([, n]) => n)).size, 11,
     '【P0】11 条业务链路埋点不得重复占坑')
 
+  // 3b) HTML 卡片沙箱埋点：iframe 内存随节点数线性增长，是本方案唯一的性能风险，
+  //     两个指标必须真的从预览组件里上报（不是只登记在契约里没人用）。
+  for (const needle of [
+    'PERFORMANCE_METRICS.htmlcardMount', 'PERFORMANCE_METRICS.htmlcardActiveFrames',
+    'recordPerformance', 'activeFrames', 'evicted', 'reason',
+  ]) {
+    assert.ok(has38('htmlcardPreview', needle), `【P0】HTML 卡片预览必须接入 ${needle}`)
+  }
+  assert.ok(!/recordPerformance\(\s*['"`]/.test(sources38.htmlcardPreview),
+    '【P0】卡片埋点必须走 PERFORMANCE_METRICS 常量，不得用裸字符串指标 id')
+
   // 4) 页面分层与渲染契约：拆分为数据 / 工具条 / 概览 / 表格 / 图表 / 明细。
   const viewContracts38: Array<[keyof typeof files38, string]> = [
     ['hook', 'filterPerformanceSamples'],
@@ -6425,9 +6468,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     isSlowSample: (sample: unknown) => boolean
   }
 
-  assert.equal(contract38.PERFORMANCE_METRIC_IDS.length, 20, '【P0】注册表应有 20 项指标（远景 LOD 指标已删）')
-  assert.equal(new Set(contract38.PERFORMANCE_METRIC_IDS).size, 20, '【P0】指标 id 不得重复')
-  assert.equal(contract38.PERFORMANCE_METRIC_SPECS.length, 20, '【P0】每项指标都要有完整定义')
+  assert.equal(contract38.PERFORMANCE_METRIC_IDS.length, 24, '【P0】注册表应有 24 项指标（远景 LOD 指标已删；sketch 画板 2 项 + htmlcard 卡片 2 项）')
+  assert.equal(new Set(contract38.PERFORMANCE_METRIC_IDS).size, 24, '【P0】指标 id 不得重复')
+  assert.equal(contract38.PERFORMANCE_METRIC_SPECS.length, 24, '【P0】每项指标都要有完整定义')
   for (const spec of contract38.PERFORMANCE_METRIC_SPECS) {
     assert.ok(contract38.PERFORMANCE_CATEGORIES[spec.category], `【P0】${spec.id} 的分类必须存在`)
     assert.ok(spec.thresholdMs > 0, `【P0】${spec.id} 必须有正阈值`)
@@ -6436,7 +6479,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   }
   assert.equal(contract38.resolvePerformanceMetricSpec('not_a_metric'), null, '【P0】未知指标必须被拒绝')
   assert.equal(contract38.resolvePerformanceMetricSpec('room_load')?.id, 'room_load')
-  assert.equal(metrics38.PERFORMANCE_METRIC_DEFINITION_LIST.length, 20,
+  assert.equal(metrics38.PERFORMANCE_METRIC_DEFINITION_LIST.length, 24,
     '【P0】展示定义必须与注册表一一对应')
   assert.ok(metrics38.PERFORMANCE_METRIC_DEFINITION_LIST.every((d) => d.color.startsWith('var(--')),
     '【P0】指标颜色必须是 tokens.css 变量，不能漂移成 hex')
@@ -6503,7 +6546,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(overview38.slowCount, 4)
   assert.equal(overview38.activeMetricCount, 5)
   assert.equal(overview38.sessionCount, 1)
-  assert.equal(overview38.coveredMetricCount, 20)
+  assert.equal(overview38.coveredMetricCount, 24)
   assert.equal(stats38.computeCategoryStatistics(samples38).reduce((sum, item) => sum + item.count, 0), 9,
     '【P0】分类统计不得漏样本或重复计数')
 
@@ -6654,7 +6697,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     formatSampleContext: (sample: unknown) => string
   }
 
-  assert.equal(contract39.PERFORMANCE_METRIC_IDS.length, 20, '【P0】画布指标必须进注册表')
+  assert.equal(contract39.PERFORMANCE_METRIC_IDS.length, 24, '【P0】画布指标必须进注册表')
   assert.equal(contract39.canvasOperationThreshold('delete_batch'), 400)
   assert.equal(contract39.canvasOperationThreshold('meta_build'), 100)
   assert.equal(contract39.canvasOperationThreshold('no_such_operation'), null)
@@ -7489,9 +7532,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && src49.card.includes("rightPanel.setRightPanelTab('detail')")
     && src49.card.includes('requestLinkedView'),
   '【右栏】关联文档图标点击必须展开右栏并切到关联视图，复用统一自动显隐通道')
-  assert.ok(src49.card.includes('data-tm-doc-icon={id}')
-    && src49.card.includes('setDetailViewForNode(id, \'own\')')
-    && src49.card.includes('title="包含详情 · 点击在右栏查看本节点文档"'),
+  // 【2026-12-16 统一 header】文档图标随标题栏搬进共享 header 组件。
+  const headerSource49 = await readFile(
+    new URL('../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx', import.meta.url), 'utf-8')
+  assert.ok(headerSource49.includes('data-tm-doc-icon={nodeId}')
+    && headerSource49.includes("title={documentIconTitle ?? '包含详情 · 点击在右栏查看本节点文档'}")
+    && src49.card.includes("setDetailViewForNode(id, 'own')"),
   '【右栏】本节点文档图标必须可点击，且点击后切回本节点文档视图')
   // 【2026-11-23】展开/折叠记忆必须每个知识库独立维护，且无选中文档时不渲染空白右栏。
   assert.ok(src49.store.includes('statesByKb') && src49.store.includes('activeKbPath')
@@ -7676,10 +7722,15 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && !events51.includes('rightPanelVisibilityTimerRef'),
   '【节点点击】事件层不得残留右栏状态与待执行 timer')
 
-  const docIconAt51 = card51.indexOf('data-tm-doc-icon={id}')
+  // 【2026-12-16 统一 header】文档图标 / 链环按钮随标题栏搬进共享 header 组件，
+  // 卡片只提供 openOwnDocument / requestLinkedView 回调。
+  const header51 = await readFile(new URL(
+    '../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx', import.meta.url,
+  ), 'utf8')
+  const docIconAt51 = header51.indexOf('data-tm-doc-icon={nodeId}')
   assert.ok(docIconAt51 > 0, '【文档图标】必须有可定位的 data-tm-doc-icon 标记')
-  const docButton51 = card51.slice(
-    card51.lastIndexOf('{hasDetail && (', docIconAt51),
+  const docButton51 = header51.slice(
+    header51.lastIndexOf('{hasDetail && (', docIconAt51),
     docIconAt51 + 1400,
   )
   assert.ok(docButton51.includes('<button')
@@ -7687,8 +7738,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && docButton51.includes('onPointerDown={(event) => event.stopPropagation()}')
     && docButton51.includes('onDoubleClick={(event) => event.stopPropagation()}'),
   '【文档图标】必须是独立按钮且不把点击冒泡成选中/重命名')
-  assert.ok(docButton51.includes('title="包含详情 · 点击在右栏查看本节点文档"')
-    && docButton51.includes('openOwnDocument()')
+  assert.ok(docButton51.includes("title={documentIconTitle ?? '包含详情 · 点击在右栏查看本节点文档'}")
+    && docButton51.includes('onOpenDocument?.()')
     && card51.includes('const openOwnDocument = useCallback(() => {')
     && card51.includes('selectGraphNode(id)')
     && card51.includes('rightPanel.applyRightPanelAutoVisibility(true)')
@@ -7698,14 +7749,14 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(docButton51.includes('onPointerDownCapture={(event) => {')
     && docButton51.includes('event.button !== 0 || !event.isPrimary')
     && docButton51.includes('onMouseDown={(event) => event.stopPropagation()}')
-    && docButton51.includes('if (event.detail === 0) openOwnDocument()'),
+    && docButton51.includes('if (event.detail === 0) onOpenDocument?.()'),
   '【文档图标】真实鼠标必须在 pointerdown 即展开，click 只兜底键盘/程序化触发')
   assert.ok(baseCss51.includes('.tm-card-doc-icon {')
     && baseCss51.includes('.tm-card-doc-icon::before {')
     && baseCss51.includes('inset: -5px'),
   '【文档图标】必须用伪元素放大命中区，且不改 flex 宽度')
   assert.ok(card51.includes('requestLinkedView')
-    && card51.includes('title={`${linkedDocumentCount} 篇关联文档 · 点击在右栏查看`}'),
+    && header51.includes('title={`${linkedDocumentCount} 篇关联文档 · 点击在右栏查看`}'),
   '【关联图标】链环按钮原有的展开关联视图语义不得回退')
 }
 
@@ -8279,7 +8330,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(meta62.popular.length >= 20 && Object.keys(meta62.assetMap).length > 3000,
     '【表情选择器】国内高频置顶与统一字形映射必须齐备')
 
-  assert.ok(card62.includes('EmojiPickerPanel') && card62.includes('EmojiGlyph')
+  // 【2026-12-16 统一 header】卡片上的表情入口随标题栏搬进共享 header 组件。
+  const header62 = await readFile(new URL(
+    '../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx', import.meta.url,
+  ), 'utf-8')
+  assert.ok(header62.includes('EmojiPickerPanel') && header62.includes('EmojiGlyph')
     && docPicker62.includes('EmojiPickerPanel')
     && docNode62.includes('EmojiGlyph') && breadcrumb62.includes('EmojiGlyph'),
     '【表情选择器】四个触发入口与三处显示位必须共用同一门面与字形组件')
@@ -8725,6 +8780,69 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   }
   assert.equal(assetPath.cardAssetCategory('a.mp3'), 'audio', '【P5】音频扩展名必须命中规则')
   assert.equal(assetPath.cardAssetCategory('a.exe'), null, '【P5】未知扩展名必须拒绝导入')
+}
+
+// ===== 音视频架构扩展点：媒体能力只能在既定边界内扩展，漏改一处即失败 =====
+// 口径：这里只锁「扩展点在哪、必须同步哪几处」，不锁任何具体播放行为——
+// 播放策略（自动播放 / 离屏暂停 / 流式地址 / 转码……）属于实现，等真正要做时再定。
+{
+  const assetPath = await import(new URL('../electron/services/card-asset-path.js', import.meta.url).href)
+  const cardTypes = await import(
+    new URL('../src/features/documents/CardSpecDocument/cardSpecTypes.ts', import.meta.url).href
+  )
+  const typesSource = await readFile(
+    new URL('../src/features/documents/CardSpecDocument/cardSpecTypes.ts', import.meta.url), 'utf-8')
+  const viewSource = await readFile(
+    new URL('../src/features/graph/GraphCanvas/containers/cardspec/CardComponentView.tsx', import.meta.url), 'utf-8')
+
+  // 1) 双份真源不许漂移。渲染层按扩展名判 invalid-src（降级占位），主进程按扩展名决定
+  //    能否导入与大小上限。只改一边会表现为「能导入但渲染层判非法」或反之，
+  //    两边都只显示「资源缺失」，无从排查。
+  const rendererExtensions = {
+    image: cardTypes.CARD_IMAGE_EXTENSIONS as readonly string[],
+    audio: cardTypes.CARD_AUDIO_EXTENSIONS as readonly string[],
+    video: cardTypes.CARD_VIDEO_EXTENSIONS as readonly string[],
+  }
+  for (const category of ['image', 'audio', 'video'] as const) {
+    const main = [...assetPath.CARD_ASSET_RULES[category].exts].map((e: string) => e.toLowerCase()).sort()
+    const renderer = [...rendererExtensions[category]].map((e) => e.toLowerCase()).sort()
+    assert.deepEqual(renderer, main,
+      `【媒体扩展点】渲染层 CARD_${category.toUpperCase()}_EXTENSIONS 必须与主进程 `
+      + `CARD_ASSET_RULES.${category}.exts 完全一致（新增格式必须同时改两处）`)
+  }
+
+  // 2) 媒体组件类型必须五处同步登记。漏掉 normalizeProps 的 case，新增字段会被静默丢弃
+  //    （已知类型是白名单重建，未知字段不进 props），且不会报错——这类缺失最难发现。
+  for (const type of ['audio', 'video'] as const) {
+    assert.ok((cardTypes.KNOWN_CARD_COMPONENT_TYPES as readonly string[]).includes(type),
+      `【媒体扩展点】${type} 必须登记在 KNOWN_CARD_COMPONENT_TYPES`)
+    assert.ok(new RegExp(`case '${type}':`).test(typesSource),
+      `【媒体扩展点】normalizeProps 必须为 ${type} 建 props 白名单（未登记字段会被静默丢弃）`)
+    assert.ok(new RegExp(`type === '${type}'`).test(typesSource),
+      `【媒体扩展点】srcExtensionsFor 必须为 ${type} 绑定扩展名规则`)
+    assert.ok(new RegExp(`case '${type}':`).test(viewSource),
+      `【媒体扩展点】CardComponentView 必须为 ${type} 提供渲染分支`)
+    assert.ok(Object.prototype.hasOwnProperty.call(assetPath.CARD_ASSET_RULES, type),
+      `【媒体扩展点】主进程 CARD_ASSET_RULES 必须有 ${type} 分类（决定导入过滤器与大小上限）`)
+  }
+
+  // 3) 媒体组件树不得引入脚本注入面：富媒体能力越强，越不能靠 innerHTML 渲染。
+  assert.ok(!viewSource.includes('dangerouslySetInnerHTML'),
+    '【媒体扩展点】卡片组件树不得引入 HTML 注入面')
+
+  // 4) 导入对话框过滤器必须派生自 CARD_ASSET_RULES，不得在 main.js 里留第四份真源。
+  //    硬编码的漏改不会报错：门禁 1↔2 仍然一致，但用户在文件对话框里根本选不到新格式。
+  const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  assert.ok(mainSource.includes("from './services/card-asset-path.js'"),
+    '【媒体扩展点】main.js 必须 import CARD_ASSET_RULES，不得自带第四份扩展名真源')
+  for (const ext of ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'mp4', 'webm', 'mov']) {
+    assert.ok(!mainSource.includes(`'${ext}'`),
+      `【媒体扩展点】main.js 不得硬编码媒体扩展名 '${ext}'（过滤器须派生自 CARD_ASSET_RULES）`)
+  }
+  for (const category of ['image', 'audio', 'video']) {
+    assert.ok(mainSource.includes(`CARD_ASSET_RULES.${category}.exts`),
+      `【媒体扩展点】导入对话框的 ${category} 过滤器必须派生自 CARD_ASSET_RULES.${category}.exts`)
+  }
 }
 
 // ===== 第 60 组：2026-11-23 真实日志排查（埋点口径 / 日志体积 / 长任务归因） =====
@@ -9239,9 +9357,19 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   // 1) 图片专用 IPC：白名单 / handler / backend / storage 四层齐全，且只放行图片扩展名。
   const channel70 = 'db:importImageAsset'
   assert.ok(preload70.includes(`'${channel70}'`), '【图片容器】选图通道必须在 preload 白名单里')
-  assert.ok(main70.includes(`ipcMain.handle('${channel70}'`) && main70.includes("title: '选择图片'")
-    && main70.includes("extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']"),
-  '【图片容器】主进程必须弹图片专用对话框，不能复用含音视频的通用过滤器')
+  // 过滤器已改为派生自 CARD_ASSET_RULES（唯一真源），这里按 handler 作用域断言
+  // 「只含图片、不含音视频」，比原先比对硬编码字面量更贴意图、也更难被绕过。
+  const imageHandlerStart70 = main70.indexOf(`ipcMain.handle('${channel70}'`)
+  const imageHandlerEnd70 = main70.indexOf('ipcMain.handle(', imageHandlerStart70 + 1)
+  const imageHandler70 = main70.slice(
+    imageHandlerStart70,
+    imageHandlerEnd70 === -1 ? imageHandlerStart70 + 800 : imageHandlerEnd70,
+  )
+  assert.ok(imageHandlerStart70 >= 0 && main70.includes("title: '选择图片'")
+    && imageHandler70.includes('CARD_ASSET_RULES.image.exts')
+    && !imageHandler70.includes('CARD_ASSET_RULES.audio.exts')
+    && !imageHandler70.includes('CARD_ASSET_RULES.video.exts'),
+  '【图片容器】主进程必须弹图片专用对话框（过滤器派生自 CARD_ASSET_RULES.image.exts，不得含音视频）')
   assert.ok(main70.includes('dbService.importImageAsset('), '【图片容器】主进程必须走图片专用导入校验')
   assert.ok(attachments70.includes('storage.getAccessUrl(') && !main70.includes('buildLocalFileUrl(absolute)'),
   '【图片容器】资源 URL 必须由统一存储门面生成（回源缓存的 local-file:// 或签名 URL），CSP 不放行 file://')
@@ -9268,7 +9396,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && fs70.includes('image: true') && fs70.includes("if (type === 'image')")
     && fs70.includes('TOPO_DOCUMENT_SCHEMAS.image'),
   '【图片容器】主进程扩展名 / schema / creatable / 初始空载荷必须齐备')
-  assert.ok(docId70.includes("image: '.timg.json'") && docId70.includes('cardspec|timg|tflow'),
+  assert.ok(docId70.includes("image: '.timg.json'") && docId70.includes('cardspec|timg|tsketch|tflow'),
     '【图片容器】全库文档扫描必须认 .timg.json，否则 tree.json 条目会被静默删除')
 
   // 3) 领域纯函数真跑：脏 src 一律回落空态，未知 version 抛错不回写。
@@ -9571,7 +9699,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && actions73.includes("rightPanel.setRightPanelTab('detail')")
     && actions73.includes("setDetailViewForNode(nodeId, 'own')"),
   '【打开节点文档】handler 必须选中右键节点、展开右栏并切回本节点文档视图')
-  assert.ok(card73.includes('{hasDetail && (') && host73.includes('当前节点还没有文档'),
+  const header73 = await readFile(new URL(
+    '../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx', import.meta.url), 'utf-8')
+  assert.ok(header73.includes('{hasDetail && (') && host73.includes('当前节点还没有文档'),
     '【打开节点文档】原因链：卡片图标挑 hasDetail，右栏空状态才提供新建文档入口')
 }
 
@@ -9927,9 +10057,11 @@ const hoverContractContainer = await readFile(
 assert.ok(!hoverContractCard.includes('onPointerEnter') && !hoverContractCard.includes('onPointerLeave')
   && !hoverContractCard.includes('setHoverElevated') && !hoverContractCard.includes('HOVER_FEEDBACK_Z_INDEX'),
   '【hover 零反馈】KnowledgeCard 不得再绑定 hover 进出事件或手动抬层')
-assert.ok(!hoverContractContainer.includes('onPointerEnter') && !hoverContractContainer.includes('onPointerLeave')
-  && !hoverContractContainer.includes('setHovered'),
-  '【hover 零反馈】ContainerCard 不得再维护 hovered 状态')
+assert.ok(!hoverContractContainer.includes('onPointerEnter') && !hoverContractContainer.includes('onPointerLeave'),
+  '【hover 零反馈】ContainerCard 不得再绑 hover 进出事件（跨源 iframe 会吞掉 leave，JS 态会卡死）')
+assert.ok(hoverContractContainer.includes('subscribeNodeHover(')
+  && hoverContractContainer.includes('setHovered'),
+  '【容器控制层】控制层显隐必须走宿主几何 hover（指针进 iframe 后父文档 :hover 不成立）')
 assert.ok(!hoverContractModel.includes('isHovered') && !hoverContractModel.includes('visuallyHovered'),
   '【hover 零反馈】卡片模型不得残留 hover 状态')
 assert.ok(hoverContractModel.includes(
@@ -9944,8 +10076,18 @@ assert.ok(hoverContractCard.includes('isVisible={showSelectionControls && !canva
 assert.ok(!hoverContractCard.includes('shadow-[0_0_0_1px_var(--color-accent)]')
   && !hoverContractCard.includes('shadow-[0_0_0_1px_var(--color-success)]'),
   '【描边唯一】选中 / 连线目标态不得再叠外扩环')
-assert.ok(hoverContractContainer.includes('!canvasReadOnly && !isEditingThis && !!selected'),
-  '【点击才出现】容器卡片四角控件同样只随选中态')
+// 【2026-12-16 决策变更】容器卡片的节点级控件改为 hover 出现，不再要求先选中：
+// HTML 卡片的内容区是跨源 iframe，宿主手势一旦落进去就收不到 pointerup，节点级操作
+// 必须有一条宿主可命中的通道（四边拖拽移动 / 四角 resize）。KnowledgeCard 不在本次
+// 范围内，仍保持「点击才出现」。
+// 【2026-12-16 GUI 实测修正】命中必须恒开 + 显隐走宿主几何 hover：指针停在跨源 iframe
+// 上时父文档祖先链的 `:hover` 全为 false，纯 CSS `group-hover` 会让环带死锁。
+assert.ok(hoverContractContainer.includes('const showResizeHandles = !canvasReadOnly && !isEditingThis')
+  && hoverContractContainer.includes('subscribeNodeHover(')
+  && hoverContractContainer.includes('pointer-events-auto absolute inset-x-0 top-0 h-1.5 cursor-move'),
+  '【容器控制层】容器卡片的 resize / 移动手柄改为 hover 出现（不再要求先选中），且环带命中恒开')
+assert.ok(hoverContractContainer.includes('data-tm-node-control-frame="true"'),
+  '【容器控制层】外框控制层必须存在，且画在节点矩形外侧（不占内容区）')
 
 // ===== 末组续：连线手柄开关必须「彻底」关闭 =====
 // 旧实现只给 Handle 加 opacity-0 / pointer-events-none，但 xyflow 的
@@ -9969,5 +10111,1011 @@ assert.ok(hoverContractContainer.includes('isConnectable={handleConnectable}')
   && hoverContractContainer.includes('isConnectableStart={handleConnectable}')
   && hoverContractContainer.includes('isConnectableEnd={handleConnectable}'),
   '【彻底关闭连线手柄】容器卡片的隐形 source handle 同步遵守同一契约')
+
+// ===== sketch 容器节点：领域契约 + 画布态 / 编辑态纪律 + P5 重绘调度 =====
+// 依据 docs/design/sketch-canvas-card-design.md §7.2 七条 + §5.4 调度 + §5.5 内存红线。
+// 领域层与调度层都是纯 TS（无 React / 无 DOM 依赖），因此这里全部**真跑**，不是文本匹配。
+const sketchTypes = await import('../src/features/documents/SketchDocument/sketchDocumentTypes.ts')
+const sketchRenderer = await import('../src/features/graph/GraphCanvas/containers/sketch/sketchRenderer.ts')
+const sketchQueue = await import('../src/features/graph/GraphCanvas/containers/sketch/sketchRenderQueue.ts')
+
+const sketchTypesSource = await readFile(
+  new URL('../src/features/documents/SketchDocument/sketchDocumentTypes.ts', import.meta.url), 'utf-8')
+const sketchRendererSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/sketch/sketchRenderer.ts', import.meta.url), 'utf-8')
+const sketchQueueSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/sketch/sketchRenderQueue.ts', import.meta.url), 'utf-8')
+const sketchPreviewSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/sketch/SketchCanvasPreview.tsx', import.meta.url), 'utf-8')
+const sketchEditorSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/sketch/SketchContainerEditor.tsx', import.meta.url), 'utf-8')
+const sketchRegisterSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/registerContainers.tsx', import.meta.url), 'utf-8')
+const sketchToolSchemaSource = await readFile(
+  new URL('../src/features/ai-agent/tools/toolSchemas.ts', import.meta.url), 'utf-8')
+const sketchPatchTypesSource = await readFile(
+  new URL('../src/features/ai-agent/patch/agentPatchTypes.ts', import.meta.url), 'utf-8')
+const sketchWorkspaceApiSource = await readFile(
+  new URL('../src/application/workspace/useWorkspaceApi.ts', import.meta.url), 'utf-8')
+
+// 反向断言（不得出现某标识符）必须先剥注释：文件头注释里本来就会解释「为什么不订阅全局 revision」，
+// 直接对全文 includes 会把说明文字当成违规。
+const stripSketchComments = (source: string) => source
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const sketchTypesCode = stripSketchComments(sketchTypesSource)
+const sketchQueueCode = stripSketchComments(sketchQueueSource)
+const sketchPreviewCode = stripSketchComments(sketchPreviewSource)
+const sketchEditorCode = stripSketchComments(sketchEditorSource)
+const sketchRegisterCode = stripSketchComments(sketchRegisterSource)
+const sketchWorkspaceApiCode = stripSketchComments(sketchWorkspaceApiSource)
+// ---- 门禁 1：领域层与调度层必须是可被 esbuild / Node 真跑的纯函数模块 ----
+assert.ok(!/from\s+['"]react/.test(sketchTypesCode) && !sketchTypesCode.includes('core/storage')
+  && !sketchTypesCode.includes('getContext('),
+  '【sketch 纯函数】sketchDocumentTypes 不得 import React / storage / 触碰 canvas')
+assert.ok(!/from\s+['"]react/.test(sketchQueueCode) && !sketchQueueCode.includes('document.')
+  && !sketchQueueCode.includes('window.'),
+  '【sketch 纯函数】sketchRenderQueue 不得 import React 或直接读写 DOM（否则门禁无法真跑）')
+
+// ---- 门禁 2：全屏编辑器必须 lazy，主 chunk 不含编辑器实现 ----
+assert.ok(sketchRegisterSource.includes("lazy(() => import('./sketch/SketchContainerEditor')"),
+  '【sketch lazy】SketchContainerEditor 必须 React.lazy 动态导入')
+assert.ok(!sketchRegisterCode.includes("from './sketch/SketchContainerEditor'"),
+  '【sketch lazy】不得静态 import 编辑器')
+
+// ---- 门禁 3：预览必须按 docId 定向订阅，不得吃全局 revision 扇出 ----
+assert.ok(sketchPreviewSource.includes('useDocumentExternalRevision(documentId)'),
+  '【sketch 定向订阅】预览必须按 documentId 订阅外部写')
+assert.ok(!sketchPreviewCode.includes('activeContainerStore'),
+  '【sketch 定向订阅】预览不得订阅全局 activeContainerStore（任何容器落盘都会唤醒所有 sketch 节点）')
+
+// ---- 门禁 4：视口不入盘 —— 版本号只看几何，不看 title / metadata ----
+const sketchBaseContent = sketchTypes.normalizeSketchDocumentContent({
+  schema: 'topomind.sketch-document', version: 1, title: 'A',
+  blocks: [{
+    id: 'b1', type: 'sketch',
+    props: { width: 960, height: 600, elements: [{ id: 'e1', type: 'rect', x: 0, y: 0, w: 10, h: 10 }] },
+  }],
+}, 'A')
+const sketchBaseVersion = sketchTypes.sketchSceneVersion(sketchBaseContent)
+assert.equal(
+  sketchTypes.sketchSceneVersion({ ...sketchBaseContent, title: 'B', metadata: { updatedAt: 999 } }),
+  sketchBaseVersion,
+  '【sketch 视口不入盘】title / metadata 变化不得改变场景版本号（否则每次 autosave 都重绘）')
+const sketchMovedContent = sketchTypes.normalizeSketchDocumentContent({
+  schema: 'topomind.sketch-document', version: 1, title: 'A',
+  blocks: [{
+    id: 'b1', type: 'sketch',
+    props: {
+      width: 960, height: 600,
+      elements: [{ id: 'e1', type: 'rect', x: 5, y: 0, w: 10, h: 10 }],
+    },
+  }],
+}, 'A')
+assert.notEqual(sketchTypes.sketchSceneVersion(sketchMovedContent), sketchBaseVersion,
+  '【sketch 内容寻址】元素几何变化必须改变场景版本号')
+const sketchElement0 = sketchBaseContent.blocks[0].props.elements[0]
+assert.equal(sketchTypes.computeElementRev(sketchElement0),
+  sketchTypes.computeElementRev({ ...sketchElement0 }),
+  '【sketch 内容寻址】rev 必须由内容决定而非计数器')
+assert.notEqual(sketchTypes.computeElementRev(sketchElement0),
+  sketchTypes.computeElementRev({ ...sketchElement0, x: sketchElement0.x + 1 }),
+  '【sketch 内容寻址】同 id 改几何必须改变 rev（否则 AI 写盘后永不重绘）')
+assert.equal(sketchTypes.normalizeSketchDocumentContent({
+  schema: 'topomind.sketch-document', version: 1, title: 'A',
+  blocks: [{ type: 'sketch', props: { elements: [{ type: 'rect', x: 0, y: 0, w: 1, h: 1 }] } }],
+}, 'A').blocks.length, 0,
+  '【sketch 缺 id】缺 id 的块必须丢弃，绝不随机补 id（随机 id 会让版本号每次抖动）')
+assert.ok(!/viewport|setZoom|panOn/i.test(sketchEditorCode),
+  '【sketch 视口不入盘】v1 编辑器恒等比铺满，不得出现任何视口 / 平移 / 缩放状态')
+assert.ok(sketchEditorSource.includes('拖拽移动：只改本地 doc，**不 onChange**'),
+  '【sketch onChange 纪律】拖拽帧必须只改本地 state')
+
+// ---- 门禁 5：类型口径一致；容器载荷不进右栏 ----
+assert.equal(sketchTypes.SKETCH_CONTAINER_TYPE, 'sketch')
+assert.equal(isTopoDocumentType('sketch'), true, '【sketch 类型】必须是可落盘文档类型')
+assert.equal(isPanelDocumentType('sketch'), false, '【sketch 类型】容器载荷不得进右栏新建菜单')
+
+// ---- 门禁 6：AI 通道 ----
+assert.ok(sketchPatchTypesSource.includes("'sketch'") && sketchPatchTypesSource.includes("'sketch-create'"),
+  '【sketch AI】AgentDocumentWriteKind 必须含 sketch / sketch-create')
+assert.ok(!sketchWorkspaceApiCode.includes("as 'cardspec'"),
+  '【sketch AI】useWorkspaceApi 不得残留 as \'cardspec\' 类型谎报')
+
+// ---- 门禁 7：元素类型白名单三处同步 ----
+assert.deepEqual([...sketchTypes.SKETCH_ELEMENT_TYPES],
+  ['rect', 'ellipse', 'line', 'arrow', 'text', 'path'],
+  '【sketch 白名单】元素类型必须恰好这 6 种')
+for (const elementType of sketchTypes.SKETCH_ELEMENT_TYPES) {
+  assert.ok(sketchRendererSource.includes(`case '${elementType}'`),
+    `【sketch 白名单】渲染器缺少 ${elementType} 分支（漏一处 = 元素被静默丢弃）`)
+}
+assert.ok(sketchToolSchemaSource.includes('enum: [...SKETCH_ELEMENT_TYPES]'),
+  '【sketch 白名单】AI schema 的 type enum 必须派生自 SKETCH_ELEMENT_TYPES，不得手抄')
+
+// ---- 门禁 8：P5 重绘调度真跑 ----
+assert.equal(sketchQueue.SKETCH_RENDER_MAX_CONCURRENCY, 2,
+  '【sketch 调度】并发闸门必须是 2（canvas 重绘同步阻塞主线程，比 SVG 的 3 更保守）')
+assert.equal(sketchQueue.SKETCH_RENDER_CACHE_LIMIT, 128, '【sketch 调度】指令缓存容量必须是 128')
+assert.equal(sketchQueue.SKETCH_BACKING_STORE_BUDGET_BYTES, 128 * 1024 * 1024,
+  '【sketch 调度】backing store 红线必须是 128MB')
+
+const sketchTick = () => new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
+sketchQueue.clearSketchRenderQueue()
+const sketchDrawn: string[] = []
+for (const key of ['a', 'b', 'c', 'd', 'e']) {
+  sketchQueue.scheduleSketchRender(key, () => { sketchDrawn.push(key) })
+}
+assert.equal(sketchQueue.sketchRenderQueueSize(), 5)
+await sketchTick()
+assert.deepEqual(sketchDrawn, ['a', 'b'], '【sketch 调度】首帧最多重绘 2 个节点')
+assert.equal(sketchQueue.sketchRenderQueueSize(), 3)
+await sketchTick()
+assert.deepEqual(sketchDrawn, ['a', 'b', 'c', 'd'], '【sketch 调度】第二批再画 2 个')
+await sketchTick()
+assert.deepEqual(sketchDrawn, ['a', 'b', 'c', 'd', 'e'], '【sketch 调度】队列必须排空')
+
+sketchQueue.clearSketchRenderQueue()
+const sketchCoalesced: string[] = []
+sketchQueue.scheduleSketchRender('k', () => { sketchCoalesced.push('first') })
+sketchQueue.scheduleSketchRender('k', () => { sketchCoalesced.push('second') })
+assert.equal(sketchQueue.sketchRenderQueueSize(), 1, '【sketch 调度】同 key 必须合并成一次')
+await sketchTick()
+assert.deepEqual(sketchCoalesced, ['second'], '【sketch 调度】合并后只执行最后一次的绘制闭包')
+
+sketchQueue.clearSketchRenderQueue()
+const sketchCancelled: string[] = []
+const sketchCancel = sketchQueue.scheduleSketchRender('x', () => { sketchCancelled.push('x') })
+sketchCancel()
+await sketchTick()
+assert.deepEqual(sketchCancelled, [], '【sketch 调度】取消后不得执行（否则会画到已卸载的 canvas 上）')
+
+sketchQueue.clearSketchRenderQueue()
+const sketchFailureBefore = sketchQueue.sketchRenderFailureCount()
+const sketchSurvived: string[] = []
+sketchQueue.scheduleSketchRender('bad', () => { throw new Error('boom') })
+sketchQueue.scheduleSketchRender('good', () => { sketchSurvived.push('good') })
+await sketchTick()
+assert.deepEqual(sketchSurvived, ['good'], '【sketch 调度】单个节点重绘失败不得拖垮同批其它节点')
+assert.equal(sketchQueue.sketchRenderFailureCount(), sketchFailureBefore + 1,
+  '【sketch 调度】失败必须计数，不得静默吞掉')
+sketchQueue.clearSketchRenderQueue()
+
+// ---- 门禁 9：指令缓存是 LRU 且有界 ----
+sketchQueue.clearSketchRenderCache()
+const sketchPlan = (key: string) => ({
+  key, version: 1, width: 1, height: 1, background: '#ffffff', gridSize: 0, commands: [],
+}) as never
+for (let i = 0; i < 130; i += 1) sketchQueue.putCachedSketchPlan(`k${i}`, sketchPlan(`k${i}`))
+assert.equal(sketchQueue.sketchRenderCacheSize(), 128, '【sketch 缓存】超出容量必须淘汰')
+assert.equal(sketchQueue.getCachedSketchPlan('k0'), undefined, '【sketch 缓存】最早写入的必须先被淘汰')
+assert.ok(sketchQueue.getCachedSketchPlan('k129'), '【sketch 缓存】最近写入的必须还在')
+sketchQueue.putCachedSketchPlan('k200', sketchPlan('k200'))
+assert.equal(sketchQueue.sketchRenderCacheSize(), 128, '【sketch 缓存】再写入仍不得突破容量')
+sketchQueue.clearSketchRenderCache()
+
+// ---- 门禁 10：backing store 预算 ----
+sketchQueue.clearSketchBackingStore()
+const sketchFull = sketchQueue.acquireSketchBackingStore('a', 1600, 1200, 2)
+assert.equal(sketchFull.dpr, 2)
+assert.equal(sketchFull.degraded, false, '【sketch 内存】预算充足时必须按满 DPR 分配')
+assert.equal(sketchFull.bytes, 3200 * 2400 * 4, '【sketch 内存】backing store = 宽 × 高 × 4 × dpr²')
+for (const id of ['b', 'c', 'd']) {
+  assert.equal(sketchQueue.acquireSketchBackingStore(id, 1600, 1200, 2).degraded, false)
+}
+const sketchDegraded = sketchQueue.acquireSketchBackingStore('e', 1600, 1200, 2)
+assert.equal(sketchDegraded.degraded, true, '【sketch 内存】超红线必须降级')
+assert.ok(sketchDegraded.dpr < 2, '【sketch 内存】降级必须是降 DPR，而不是让节点空白')
+assert.ok(sketchQueue.sketchBackingStoreBytes() <= sketchQueue.SKETCH_BACKING_STORE_BUDGET_BYTES,
+  '【sketch 内存】降级后总量必须回到红线以内')
+const sketchBytesBefore = sketchQueue.sketchBackingStoreBytes()
+sketchQueue.acquireSketchBackingStore('b', 1600, 1200, 2)
+assert.equal(sketchQueue.sketchBackingStoreBytes(), sketchBytesBefore,
+  '【sketch 内存】同一 id 重新申请（resize）不得重复计费')
+sketchQueue.releaseSketchBackingStore('a')
+assert.equal(sketchQueue.acquireSketchBackingStore('e', 1600, 1200, 2).degraded, false,
+  '【sketch 内存】释放额度后应恢复满 DPR')
+sketchQueue.clearSketchBackingStore()
+
+// ---- 门禁 11：预览与编辑态共用同一份几何（绘制调用序列必须逐字一致） ----
+const sketchAllTypesBlock = {
+  id: 'b1', type: 'sketch',
+  props: {
+    width: 400, height: 300, background: '#ffffff', gridSize: 20,
+    elements: [
+      { id: 'r', type: 'rect', x: 10, y: 10, w: 80, h: 40, rev: 1, stroke: '#1f2937', strokeWidth: 2, fill: 'transparent', opacity: 1 },
+      { id: 'e', type: 'ellipse', x: 100, y: 10, w: 60, h: 60, rev: 1, stroke: '#1f2937', strokeWidth: 2, fill: '#2563eb', opacity: 0.5 },
+      { id: 'l', type: 'line', x: 10, y: 100, w: 0, h: 0, rev: 1, stroke: '#1f2937', strokeWidth: 2, fill: 'transparent', opacity: 1, points: [[0, 0], [50, 20]] },
+      { id: 'a', type: 'arrow', x: 10, y: 140, w: 0, h: 0, rev: 1, stroke: '#1f2937', strokeWidth: 2, fill: 'transparent', opacity: 1, points: [[0, 0], [50, 0]] },
+      { id: 'p', type: 'path', x: 10, y: 180, w: 0, h: 0, rev: 1, stroke: '#1f2937', strokeWidth: 2, fill: 'transparent', opacity: 1, points: [[0, 0], [10, 10], [20, 0], [30, 10]] },
+      { id: 't', type: 'text', x: 10, y: 240, w: 100, h: 30, rev: 1, stroke: '#1f2937', strokeWidth: 2, fill: 'transparent', opacity: 1, text: '开始', fontSize: 20 },
+    ],
+  },
+} as never
+function makeSketchRecordingContext(): { ctx: never; calls: string[] } {
+  const calls: string[] = []
+  const ctx = {
+    globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '', font: '',
+    textBaseline: '', lineCap: '', lineJoin: '',
+    save: () => calls.push('save'),
+    restore: () => calls.push('restore'),
+    beginPath: () => calls.push('beginPath'),
+    moveTo: (x: number, y: number) => calls.push(`moveTo:${x},${y}`),
+    lineTo: (x: number, y: number) => calls.push(`lineTo:${x},${y}`),
+    quadraticCurveTo: (...args: number[]) => calls.push(`quad:${args.join(',')}`),
+    rect: (...args: number[]) => calls.push(`rect:${args.join(',')}`),
+    ellipse: (...args: number[]) => calls.push(`ellipse:${args.join(',')}`),
+    fill: () => calls.push('fill'),
+    stroke: () => calls.push('stroke'),
+    fillRect: (...args: number[]) => calls.push(`fillRect:${args.join(',')}`),
+    clearRect: () => calls.push('clearRect'),
+    fillText: (text: string, x: number, y: number) => calls.push(`fillText:${text},${x},${y}`),
+    setTransform: () => calls.push('setTransform'),
+  }
+  return { ctx: ctx as never, calls }
+}
+const sketchBlockCalls = makeSketchRecordingContext()
+sketchRenderer.drawSketchBlock(sketchBlockCalls.ctx, sketchAllTypesBlock)
+const sketchPlanCalls = makeSketchRecordingContext()
+const sketchBuiltPlan = sketchRenderer.buildSketchRenderPlan(sketchAllTypesBlock, 'doc:b1:1', 1)
+// Node 里没有 Path2D ⇒ 计划全部走回退分支；浏览器里走 Path2D 分支，两条路几何同源。
+assert.ok(sketchBuiltPlan.commands.every((command) => command.path === null),
+  '【sketch 计划】无 Path2D 环境必须回退到即时构造，而不是抛 ReferenceError')
+sketchRenderer.drawSketchPlan(sketchPlanCalls.ctx, sketchBuiltPlan)
+assert.deepEqual(sketchPlanCalls.calls, sketchBlockCalls.calls,
+  '【sketch 计划】回放渲染计划与直接画块必须产生完全相同的绘制调用序列（预览 / 编辑态不得分叉）')
+assert.ok(sketchBlockCalls.calls.some((call) => call.startsWith('fillText:开始')),
+  '【sketch 计划】文本元素必须走到 fillText')
+// 只有 rect / ellipse 能填色：本块里只有 ellipse 有 fill，开放路径一律不得 fill。
+assert.equal(sketchBlockCalls.calls.filter((call) => call === 'fill').length, 1,
+  '【sketch 几何】只有 rect / ellipse 能填色，开放路径不得被当成多边形涂满')
+
+// ---- 门禁 12：观测指标必须真的登记并上报 ----
+const perfContract = await import('../src/shared/observability/performanceContract.ts')
+assert.equal(perfContract.PERFORMANCE_METRICS.sketchRedraw, 'sketch_redraw_total')
+assert.equal(perfContract.PERFORMANCE_METRICS.sketchActiveCanvases, 'sketch_active_canvases')
+for (const metricId of [perfContract.PERFORMANCE_METRICS.sketchRedraw, perfContract.PERFORMANCE_METRICS.sketchActiveCanvases]) {
+  assert.ok(perfContract.PERFORMANCE_METRIC_SPECS.some((spec) => spec.id === metricId),
+    `【sketch 指标】${metricId} 必须有 spec（否则事件目录自检失败、监控页拿不到定义）`)
+}
+assert.ok(sketchPreviewSource.includes('PERFORMANCE_METRICS.sketchRedraw')
+  && sketchPreviewSource.includes('PERFORMANCE_METRICS.sketchActiveCanvases'),
+  '【sketch 指标】预览必须真的上报这两个指标，否则登记了也永远没有样本')
+assert.ok(/acquireSketchBackingStore\(\s*documentId,\s*cssSize\.width,\s*cssSize\.height,\s*window\.devicePixelRatio \|\| 1,?\s*\)/.test(sketchPreviewCode),
+  '【sketch 缩放不重绘】backing store 必须是 CSS 尺寸 × DPR，不得乘画布 scale')
+assert.ok(sketchPreviewSource.includes('canvas.width = 0') && sketchPreviewSource.includes('releaseSketchBackingStore(documentId)'),
+  '【sketch 内存】卸载必须显式归还 backing store（靠 GC 回收位图不可靠）')
+
+// ===== htmlcard 容器节点：沙箱边界 + 契约收窄 + 交互态蒙版 =====
+// 依据 docs/design/html-card-sandbox-design.md §6 契约 / §10 安全 / §14 P1 验收。
+// 领域层（载荷类型 + 契约 + runtime 模板）都是纯 TS，因此这一段**真跑**；
+// React 预览组件只能做源码断言，因此凡是「不得出现某标识符」的反向断言一律先剥注释
+// —— 文件头注释本来就会解释「为什么不能给 allow-same-origin」，直接对全文 includes
+// 会把说明文字当成违规。
+const htmlCardTypes = await import('../src/features/documents/HtmlCardDocument/htmlCardDocumentTypes.ts')
+const htmlCardContract = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardContract.ts')
+const htmlCardRuntime = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRuntime.ts')
+
+const htmlCardTypesSource = await readFile(
+  new URL('../src/features/documents/HtmlCardDocument/htmlCardDocumentTypes.ts', import.meta.url), 'utf-8')
+const htmlCardContractSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardContract.ts', import.meta.url), 'utf-8')
+const htmlCardRuntimeSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRuntime.ts', import.meta.url), 'utf-8')
+const htmlCardPreviewSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx', import.meta.url), 'utf-8')
+const htmlCardContainerTypeSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlCardContainerType.ts', import.meta.url), 'utf-8')
+const htmlCardRegisterSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/registerContainers.tsx', import.meta.url), 'utf-8')
+const htmlCardRendererSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/containerRenderers.tsx', import.meta.url), 'utf-8')
+const htmlCardContainerCardSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx', import.meta.url), 'utf-8')
+const htmlCardElectronSource = await readFile(
+  new URL('../electron/db/documents.js', import.meta.url), 'utf-8')
+const htmlCardTypeRegistrySource = await readFile(
+  new URL('../src/features/documents/services/documentTypeRegistry.ts', import.meta.url), 'utf-8')
+const htmlCardSchemaSource = await readFile(
+  new URL('../electron/db/schema.js', import.meta.url), 'utf-8')
+// P3：源码面板 / 挂载预算 / 房间文档数缓存 / 写盘侧版本快照
+const htmlCardSourcePanelSource = await readFile(
+  new URL('../src/features/documents/HtmlCardDocument/HtmlCardSourcePanel.tsx', import.meta.url), 'utf-8')
+const htmlCardFrameBudgetSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardFrameBudget.ts', import.meta.url), 'utf-8')
+const htmlCardRoomDocCountSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRoomDocCount.ts', import.meta.url), 'utf-8')
+const htmlCardWorkspaceApiSource = await readFile(
+  new URL('../src/application/workspace/workspaceApi.ts', import.meta.url), 'utf-8')
+const htmlCardContextMenuSource = await readFile(
+  new URL('../src/features/graph/GraphPage/components/GraphPageContextMenu.tsx', import.meta.url), 'utf-8')
+const htmlCardAppSource = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf-8')
+
+const stripHtmlCardComments = (source: string) => source
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const htmlCardTypesCode = stripHtmlCardComments(htmlCardTypesSource)
+const htmlCardContractCode = stripHtmlCardComments(htmlCardContractSource)
+const htmlCardRuntimeCode = stripHtmlCardComments(htmlCardRuntimeSource)
+const htmlCardPreviewCode = stripHtmlCardComments(htmlCardPreviewSource)
+const htmlCardRegisterCode = stripHtmlCardComments(htmlCardRegisterSource)
+const htmlCardSourcePanelCode = stripHtmlCardComments(htmlCardSourcePanelSource)
+const htmlCardFrameBudgetCode = stripHtmlCardComments(htmlCardFrameBudgetSource)
+const htmlCardRoomDocCountCode = stripHtmlCardComments(htmlCardRoomDocCountSource)
+
+// ---- 门禁 1：三个领域模块必须是可被 Node 真跑的纯 TS（无 React / storage / DOM）----
+assert.ok(!/from\s+['"]react/.test(htmlCardTypesCode) && !htmlCardTypesCode.includes('core/storage'),
+  '【htmlcard 纯函数】htmlCardDocumentTypes 不得 import React / storage')
+assert.ok(!/from\s+['"]react/.test(htmlCardContractCode) && !htmlCardContractCode.includes('core/storage')
+  && !htmlCardContractCode.includes('document.') && !htmlCardContractCode.includes('window.'),
+  '【htmlcard 纯函数】htmlCardContract 不得 import React / storage / 触碰 DOM（否则门禁无法真跑）')
+assert.ok(!/from\s+['"]react/.test(htmlCardRuntimeCode) && !htmlCardRuntimeCode.includes('core/storage'),
+  '【htmlcard 纯函数】htmlCardRuntime 不得 import React / storage')
+
+// ---- 门禁 2：载荷类型契约 ----
+assert.equal(htmlCardTypes.HTMLCARD_DOCUMENT_SCHEMA, 'topomind.htmlcard-document')
+assert.equal(htmlCardTypes.HTMLCARD_DOCUMENT_VERSION, 1)
+assert.equal(htmlCardTypes.HTMLCARD_CONTAINER_TYPE, 'htmlcard')
+assert.equal(htmlCardTypes.HTMLCARD_LIMITS.maxHtml, 64_000)
+assert.equal(htmlCardTypes.HTMLCARD_LIMITS.maxSummary, 500)
+assert.equal(htmlCardTypes.HTMLCARD_LIMITS.maxHistory, 5)
+assert.throws(
+  () => htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 2, html: '<p>x</p>' }, 'T'),
+  /版本不受支持/,
+  '【htmlcard 版本】未知 version 必须抛错，绝不静默降级成空卡片')
+const htmlCardOversized = 'x'.repeat(htmlCardTypes.HTMLCARD_LIMITS.maxHtml + 6_000)
+assert.equal(
+  htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 1, html: htmlCardOversized, summary: 's' }, 'T').html.length,
+  htmlCardOversized.length,
+  '【htmlcard 不截断】normalize 绝不能截断 html —— 静默截断会把模型写的源码改成半截坏文档且不报错（上限由 AI 通道硬失败保证）')
+assert.equal(
+  htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 1, html: '<p>x</p>', summary: 'y'.repeat(900) }, 'T').summary.length,
+  htmlCardTypes.HTMLCARD_LIMITS.maxSummary,
+  '【htmlcard 摘要】summary 超长必须截断（它只是索引文本，截断不影响渲染）')
+assert.equal(
+  htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 1, html: 42, summary: null }, 'T').html, '',
+  '【htmlcard 脏值】html / summary 类型不对时落空串而不是抛错（脏数据不该让整份文档打不开）')
+// normalize 必须是确定性纯函数：AI 写通道靠 stableContentDigest 比对预览与落盘内容，
+// 一旦 normalize 里出现 Date.now()，两次算出的摘要就会不同，写入被误判成 revision 不匹配。
+assert.deepEqual(
+  htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 1, html: '<p>x</p>', summary: 's' }, 'T'),
+  htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 1, html: '<p>x</p>', summary: 's' }, 'T'),
+  '【htmlcard 确定性】normalize 必须对同一份输入产出完全相同的结果（缺时间戳时省略字段，绝不用当前时间补齐）')
+assert.equal(
+  htmlCardTypes.normalizeHtmlCardDocumentContent({ version: 1, html: '<p>x</p>', summary: 's' }, 'T').metadata?.createdAt,
+  undefined,
+  '【htmlcard 确定性】缺失的 createdAt 必须省略，不能用 Date.now() 补')
+const htmlCardBase = htmlCardTypes.normalizeHtmlCardDocumentContent(
+  { version: 1, title: 'A', html: '<p>x</p>', summary: 's' }, 'A')
+const htmlCardBaseVersion = htmlCardTypes.htmlCardContentVersion(htmlCardBase)
+assert.equal(
+  htmlCardTypes.htmlCardContentVersion({ ...htmlCardBase, title: 'B', metadata: { updatedAt: 999 } }),
+  htmlCardBaseVersion,
+  '【htmlcard 不重挂】title / metadata 变化不得改变内容版本号（否则每次保存都重挂 iframe、丢光卡片内部状态）')
+assert.notEqual(
+  htmlCardTypes.htmlCardContentVersion({ ...htmlCardBase, html: '<p>y</p>' }),
+  htmlCardBaseVersion,
+  '【htmlcard 内容寻址】html 变化必须改变内容版本号')
+assert.notEqual(
+  htmlCardTypes.htmlCardContentVersion({ ...htmlCardBase, summary: 't' }),
+  htmlCardBaseVersion,
+  '【htmlcard 内容寻址】summary 变化必须改变内容版本号（降级占位与摘要视图都靠它）')
+const htmlCardLongHistory = Array.from({ length: 9 }, (_, index) => ({ at: index + 1, html: `h${index}`, summary: `s${index}` }))
+assert.deepEqual(
+  htmlCardTypes.normalizeHtmlCardDocumentContent(
+    { version: 1, html: '<p>x</p>', summary: 's', metadata: { history: htmlCardLongHistory } }, 'T')
+    .metadata?.history?.map((entry: { at: number }) => entry.at),
+  [5, 6, 7, 8, 9],
+  '【htmlcard 历史】history 必须只保留最近 5 份（尾部最新）')
+const htmlCardWithHistory = htmlCardTypes.appendHtmlCardHistory(
+  htmlCardBase, { ...htmlCardBase, html: '<p>y</p>' }, 1_000)
+assert.equal(htmlCardWithHistory.metadata?.history?.length, 1,
+  '【htmlcard 历史】写入新内容时必须把旧内容压进 history')
+assert.equal(
+  htmlCardTypes.appendHtmlCardHistory(
+    htmlCardTypes.createEmptyHtmlCardDocumentContent('空白'), htmlCardBase, 1_000).metadata?.history,
+  undefined,
+  '【htmlcard 历史】空白卡片不进历史（否则回滚列表全是空快照）')
+
+// ---- 门禁 3：action 白名单与参数 schema（出参唯一的收窄处）----
+assert.deepEqual([...htmlCardContract.HTMLCARD_ACTION_IDS],
+  ['openDocument', 'openRoom', 'focusNode', 'openUrl', 'createDocument'],
+  '【htmlcard 白名单】v1 action 必须恰好这 5 个；新增必须同步设计文档 §6.3 与宿主分发器')
+assert.deepEqual([...htmlCardContract.HTMLCARD_CREATE_DOC_TYPES], ['smart', 'mindmap', 'sketch'],
+  '【htmlcard 白名单】createDocument 只能建宿主已有可视化编辑器的类型')
+for (const rejected of [
+  ['runAgentTool', {}],
+  ['openDocument', { target: '../etc/passwd' }],
+  ['openDocument', { target: 'doc ok' }],
+  ['openDocument', {}],
+  ['openRoom', { roomPath: '../../secret' }],
+  ['openRoom', { roomPath: '/absolute' }],
+  ['openRoom', { roomPath: 'C:\\Windows' }],
+  ['openRoom', { roomPath: '' }],
+  ['focusNode', { nodeId: 'n 1' }],
+  ['focusNode', { nodeId: 'n1/../n2' }],
+  ['openUrl', { url: 'http://example.com' }],
+  ['openUrl', { url: 'javascript:alert(1)' }],
+  ['openUrl', { url: 'data:text/html,<script>1</script>' }],
+  ['openUrl', { url: 'https://trusted.example@evil.example/' }],
+  ['createDocument', { docType: 'htmlcard' }],
+  ['createDocument', { docType: 'excalidraw' }],
+  ['openDocument', 'self'],
+]) {
+  assert.equal(htmlCardContract.validateCardAction(rejected[0], rejected[1]).ok, false,
+    `【htmlcard schema】必须拒绝 ${JSON.stringify(rejected)}`)
+}
+assert.deepEqual(htmlCardContract.validateCardAction('openDocument', { target: 'self', extra: 'drop' }),
+  { ok: true, action: 'openDocument', args: { target: 'self' } },
+  '【htmlcard schema】合法 action 必须剥掉多余字段（不透传未校验输入）')
+assert.deepEqual(htmlCardContract.validateCardAction('createDocument', { docType: 'smart' }),
+  { ok: true, action: 'createDocument', args: { docType: 'smart' } })
+assert.ok(htmlCardContract.HTMLCARD_WRITE_ACTION_IDS.includes('createDocument')
+  && !htmlCardContract.HTMLCARD_WRITE_ACTION_IDS.includes('openUrl'),
+  '【htmlcard 写操作】只有 createDocument 属于写操作（必须二次确认）')
+
+// ---- 门禁 4：出参解析必须严格 ----
+assert.equal(htmlCardContract.parseCardOutput({ payload: { type: 'boot' } }).ok, false,
+  '【htmlcard 出参】缺少 __tm 标记的消息必须拒')
+assert.equal(htmlCardContract.parseCardOutput({ __tm: 1 }).ok, false,
+  '【htmlcard 出参】payload 缺失必须拒')
+assert.equal(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'eval' } }).ok, false,
+  '【htmlcard 出参】type 不在白名单内必须拒')
+assert.equal(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'action', action: 'runAgentTool', args: {} } }).ok, false,
+  '【htmlcard 出参】越权 action 必须拒')
+assert.equal(htmlCardContract.parseCardOutput('not-an-object').ok, false,
+  '【htmlcard 出参】非对象消息必须拒且不抛错（卡片可以每帧发一万条垃圾）')
+assert.deepEqual(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'boot' } }),
+  { ok: true, output: { type: 'boot' } })
+assert.deepEqual(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'escape' } }),
+  { ok: true, output: { type: 'escape' } },
+  '【htmlcard 出参】escape 必须被接受（交互态下键盘焦点在 iframe 里，Esc 只能由 runtime 转发）')
+assert.deepEqual(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'resize', height: 5 } }),
+  { ok: true, output: { type: 'resize', height: htmlCardContract.HTMLCARD_CONTRACT_LIMITS.resizeMinHeight } },
+  '【htmlcard 尺寸】resize 高度必须钳制到下限')
+assert.deepEqual(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'resize', height: 99_999 } }),
+  { ok: true, output: { type: 'resize', height: htmlCardContract.HTMLCARD_CONTRACT_LIMITS.resizeMaxHeight } },
+  '【htmlcard 尺寸】resize 高度必须钳制到上限')
+assert.equal(htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'resize', height: -1 } }).ok, false,
+  '【htmlcard 尺寸】非正数高度必须拒')
+assert.equal(
+  (htmlCardContract.parseCardOutput({ __tm: 1, payload: { type: 'error', message: 'x'.repeat(5_000) } }) as {
+    output: { message: string }
+  }).output.message.length,
+  htmlCardContract.HTMLCARD_CONTRACT_LIMITS.maxMessageLength,
+  '【htmlcard 出参】自由文本必须截断（否则卡片可以用超长字符串刷爆日志）')
+
+// ---- 门禁 5：运行时审计与熔断（静态门禁管不到脚本，只能靠这些计数器）----
+const htmlCardAudit = htmlCardContract.createCardAuditState()
+for (let index = 0; index < htmlCardContract.HTMLCARD_CONTRACT_LIMITS.maxActionsPerMinute; index += 1) {
+  assert.equal(htmlCardContract.allowCardAction(htmlCardAudit, 1_000), true)
+}
+assert.equal(htmlCardContract.allowCardAction(htmlCardAudit, 1_000), false,
+  '【htmlcard 熔断】每分钟 action 超过 30 次必须被拒')
+const htmlCardSessionAudit = { ...htmlCardContract.createCardAuditState(), sessionActions: 199 }
+assert.equal(htmlCardContract.allowCardAction(htmlCardSessionAudit, 1_000), true)
+assert.equal(htmlCardContract.allowCardAction(htmlCardSessionAudit, 1_000), false,
+  '【htmlcard 熔断】单会话 action 超过 200 次必须被拒')
+const htmlCardResizeAudit = htmlCardContract.createCardAuditState()
+for (let index = 0; index < htmlCardContract.HTMLCARD_CONTRACT_LIMITS.maxResizesPerMinute; index += 1) {
+  assert.equal(htmlCardContract.allowCardResize(htmlCardResizeAudit, 1_000), true)
+}
+assert.equal(htmlCardContract.allowCardResize(htmlCardResizeAudit, 1_000), false,
+  '【htmlcard 熔断】每分钟 resize 超过 6 次必须被拒')
+const htmlCardErrorAudit = htmlCardContract.createCardAuditState()
+for (let index = 0; index < htmlCardContract.HTMLCARD_CONTRACT_LIMITS.maxConsecutiveErrors - 1; index += 1) {
+  assert.equal(htmlCardContract.recordCardError(htmlCardErrorAudit), false)
+}
+assert.equal(htmlCardContract.recordCardError(htmlCardErrorAudit), true,
+  '【htmlcard 熔断】连续 5 次 error 必须触发降级')
+htmlCardContract.clearCardErrors(htmlCardErrorAudit)
+assert.equal(htmlCardContract.recordCardError(htmlCardErrorAudit), false,
+  '【htmlcard 熔断】任何成功信号都必须把连续 error 清零')
+const htmlCardPongAudit = htmlCardContract.createCardAuditState()
+for (let index = 0; index < htmlCardContract.HTMLCARD_CONTRACT_LIMITS.maxMissedPongs - 1; index += 1) {
+  assert.equal(htmlCardContract.recordMissedPong(htmlCardPongAudit), false)
+}
+assert.equal(htmlCardContract.recordMissedPong(htmlCardPongAudit), true,
+  '【htmlcard 熔断】连续 3 次无 pong 必须触发重载')
+htmlCardContract.recordPong(htmlCardPongAudit)
+assert.equal(htmlCardContract.recordMissedPong(htmlCardPongAudit), false,
+  '【htmlcard 熔断】收到 pong 必须把丢失计数清零')
+const htmlCardReloadAudit = htmlCardContract.createCardAuditState()
+assert.equal(htmlCardContract.allowCardReload(htmlCardReloadAudit), true)
+assert.equal(htmlCardContract.allowCardReload(htmlCardReloadAudit), true)
+assert.equal(htmlCardContract.allowCardReload(htmlCardReloadAudit), false,
+  '【htmlcard 熔断】重载预算只有 2 次，用尽后必须降级而不是无限重试')
+
+// ---- 门禁 6：入参规范化与比较键 ----
+const htmlCardLight = htmlCardContract.buildCardInput({
+  theme: 'light', size: { width: 320, height: 240 }, locale: 'zh-CN',
+  node: { id: 'n1', title: 'T', path: 'room/n1', childCount: 3, docCount: 1, hasDoc: true },
+  room: { path: 'room', nodeCount: 12, docCount: 4 },
+})
+const htmlCardDark = htmlCardContract.buildCardInput({ ...htmlCardLight, theme: 'dark' } as never)
+assert.notEqual(htmlCardContract.cardInputKey(htmlCardLight), htmlCardContract.cardInputKey(htmlCardDark),
+  '【htmlcard 入参】主题变化必须改变入参比较键（否则切主题不会推给卡片）')
+assert.equal(
+  htmlCardContract.cardInputKey(htmlCardContract.buildCardInput({
+    theme: 'light', size: { width: 320, height: 240 }, locale: 'zh-CN',
+    node: { id: 'n1', title: 'T', path: 'room/n1', childCount: 3, docCount: 1, hasDoc: true },
+    room: { path: 'room', nodeCount: 12, docCount: 4 },
+  })),
+  htmlCardContract.cardInputKey(htmlCardLight),
+  '【htmlcard 入参】同一份来源必须产出同一个比较键（否则每次渲染都白推一遍 postMessage）')
+assert.deepEqual(htmlCardLight.node.tags, [],
+  '【htmlcard 入参】v1 宿主没有节点标签体系，tags 必须恒为空数组而不是编造')
+assert.equal(htmlCardLight.node.updatedAt, 0,
+  '【htmlcard 入参】宿主拿不到节点修改时间时必须给 0，而不是编一个时间戳')
+assert.equal(
+  htmlCardContract.buildCardInput({
+    theme: 'light', size: { width: Number.NaN, height: -5 }, locale: 'zh-CN',
+    node: { id: 'n1', title: 'T', path: 'p', childCount: -3, docCount: Number.NaN },
+    room: { path: 'r' },
+  }).size.height, 0,
+  '【htmlcard 入参】脏尺寸 / 脏计数必须钳成非负整数')
+
+// ---- 门禁 7：沙箱边界 —— sandbox 与 CSP 逐字锁定 ----
+assert.equal(htmlCardRuntime.HTMLCARD_SANDBOX, 'allow-scripts',
+  '【htmlcard 沙箱】sandbox 必须逐字等于 allow-scripts')
+for (const forbidden of ['allow-same-origin', 'allow-top-navigation', 'allow-popups', 'allow-forms', 'allow-modals']) {
+  assert.ok(!htmlCardRuntime.HTMLCARD_SANDBOX.includes(forbidden),
+    `【htmlcard 沙箱】sandbox 绝不能给 ${forbidden}`)
+  assert.ok(!htmlCardRuntimeCode.includes(`'${forbidden}'`),
+    `【htmlcard 沙箱】runtime / 模板里不得出现 ${forbidden}`)
+}
+for (const directive of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", "base-uri 'none'"]) {
+  assert.ok(htmlCardRuntime.HTMLCARD_CSP.includes(directive),
+    `【htmlcard CSP】必须包含 ${directive}`)
+}
+const htmlCardSrcDoc = htmlCardRuntime.buildHtmlCardSrcDoc('<style>.a{color:red}</style><div class="a">hi</div><script>tm.ready()</script>')
+assert.ok(htmlCardSrcDoc.includes(`content="${htmlCardRuntime.HTMLCARD_CSP}"`),
+  '【htmlcard CSP】CSP meta 必须真的出现在 srcdoc 里')
+assert.ok(htmlCardSrcDoc.includes('<html data-theme="light">'),
+  '【htmlcard 主题】srcdoc 必须恒为 data-theme="light"（主题由 runtime 收到 input 后改写）')
+assert.ok(htmlCardSrcDoc.indexOf('id="tm-runtime"') < htmlCardSrcDoc.indexOf('<div class="a">hi</div>'),
+  '【htmlcard 顺序】runtime 必须先于模型 HTML 执行（模型脚本执行时 window.tm 一定已存在）')
+assert.ok(htmlCardSrcDoc.includes('<style>.a{color:red}</style>') && htmlCardSrcDoc.includes('tm.ready()'),
+  '【htmlcard 自由度】模型 HTML 必须原样插入，不做净化（净化会破坏 SVG / 自定义元素 / 模板结构）')
+assert.equal(htmlCardRuntime.buildHtmlCardSrcDoc('<p>x</p>'), htmlCardRuntime.buildHtmlCardSrcDoc('<p>x</p>'),
+  '【htmlcard 主题】srcdoc 必须是 html 的确定性函数 —— 主题一旦拼进 srcdoc，每次切主题都会重挂 iframe')
+assert.ok(/export function buildHtmlCardSrcDoc\(modelHtml: string\)/.test(htmlCardRuntimeCode),
+  '【htmlcard 主题】buildHtmlCardSrcDoc 只接受 html 一个参数，不得新增 theme 形参')
+for (const runtimeNeedle of [
+  "Object.defineProperty(window, 'tm'",
+  'writable: false',
+  'configurable: false',
+  'event.source !== parent',
+  'data[HOST_MARK] !== 1',
+  "post({ type: 'boot' })",
+  "window.addEventListener('error'",
+  "window.addEventListener('unhandledrejection'",
+  "e.key === 'Escape'",
+]) {
+  assert.ok(htmlCardRuntimeCode.includes(runtimeNeedle),
+    `【htmlcard runtime】源码必须包含 ${runtimeNeedle}`)
+}
+assert.ok(!htmlCardRuntimeCode.includes('allow-same-origin')
+  && !htmlCardRuntimeCode.includes('localStorage')
+  && !htmlCardRuntimeCode.includes('fetch('),
+  '【htmlcard runtime】runtime 自身不得使用同源能力 / 本地存储 / 网络请求')
+
+// ---- 门禁 8：宿主预览组件的源码契约 ----
+assert.ok(htmlCardPreviewCode.includes('sandbox={HTMLCARD_SANDBOX}'),
+  '【htmlcard 沙箱】预览必须用常量下发 sandbox，不得写字符串字面量（否则门禁锁不住）')
+assert.ok(!htmlCardPreviewCode.includes('allow-same-origin') && !htmlCardPreviewCode.includes('allowSameOrigin'),
+  '【htmlcard 沙箱】预览不得出现 allow-same-origin')
+assert.ok(htmlCardPreviewCode.includes('event.source !== frame.contentWindow'),
+  '【htmlcard 鉴权】来源必须比对 contentWindow（opaque origin 的 event.origin 恒为 "null"，拿它鉴权等于没鉴）')
+assert.ok(htmlCardPreviewCode.includes('parseCardOutput(event.data)'),
+  '【htmlcard 出参】所有卡片消息必须过 parseCardOutput，不得有旁路')
+for (const guard of ['allowCardAction', 'allowCardResize', 'recordCardError', 'recordMissedPong', 'allowCardReload']) {
+  assert.ok(htmlCardPreviewCode.includes(guard),
+    `【htmlcard 熔断】预览必须真的调用 ${guard}（登记了不调用 = 永远不熔断）`)
+}
+assert.ok(/if \(readOnly\) \{ audit\('htmlcard\.action_rejected'/.test(htmlCardPreviewCode),
+  '【htmlcard 只读】画布只读时必须拒绝 action')
+assert.ok(/if \(readOnly\) \{ audit\('htmlcard\.resize_rejected'/.test(htmlCardPreviewCode),
+  '【htmlcard 只读】画布只读时必须拒绝 resize')
+assert.ok(/if \(!interactive\) \{ audit\('htmlcard\.action_rejected'/.test(htmlCardPreviewCode),
+  '【htmlcard 交互态】未选中时必须拒绝 action（卡片自己的定时器也能调 tm.action，不能只看用户点不到）')
+assert.ok(htmlCardPreviewCode.includes('{showMask && (') && htmlCardPreviewCode.includes('data-tm-htmlcard-mask="true"'),
+  '【htmlcard 蒙版】只读 / 宿主手势护盾期间必须盖透明蒙版（内容区恒可交互后，蒙版只剩这两种用途）')
+assert.ok(htmlCardPreviewCode.includes('const showMask = !cardLive || hostGesture'),
+  '【htmlcard 护盾】蒙版必须由「画布只读 + 宿主手势进行中」共同决定')
+assert.ok(htmlCardPreviewCode.includes('isHostGestureActive') && htmlCardPreviewCode.includes('subscribeHostGesture'),
+  '【htmlcard 护盾】预览必须订阅宿主手势护盾（指针落进跨源 iframe 后宿主收不到 pointerup，不让出命中会把拖拽永久卡死）')
+assert.ok(htmlCardPreviewCode.includes('const interactive = cardLive && (selected === true || focused)'),
+  '【htmlcard action 闸门】内容区恒可交互后，action 必须改由「非只读 &&（已选中 || 持有焦点）」放行')
+assert.ok(htmlCardPreviewCode.includes("document.addEventListener('focusin', sync, true)")
+  && htmlCardPreviewCode.includes('setFocused(document.activeElement === iframeRef.current)'),
+  '【htmlcard action 闸门】焦点必须由宿主 document 级 focusin / activeElement 观测（跨源 iframe 的 onFocus 实测不触发，卡片也伪造不了 activeElement）')
+assert.ok(!/pointer-events-none/.test(htmlCardPreviewCode),
+  '【htmlcard 蒙版】蒙版必须可命中（pointer-events: auto 是它全部的作用）')
+assert.ok(htmlCardPreviewCode.includes('key={frameKey}') && htmlCardPreviewCode.includes('const frameKey = `${documentId}:${version}:${reloadNonce}`'),
+  '【htmlcard 不重挂】iframe 的 key 必须由「内容版本 + 重载次数」决定 —— 主题 / 数据 / 尺寸变化一律走 postMessage')
+assert.ok(htmlCardPreviewCode.includes("type: 'input'") && htmlCardPreviewCode.includes('type: \'ping\''),
+  '【htmlcard 通信】入参推送与心跳必须走 postMessage')
+assert.ok(htmlCardPreviewCode.includes('useDocumentExternalRevision(documentId)'),
+  '【htmlcard 定向订阅】预览必须按 documentId 订阅外部写')
+assert.ok(!htmlCardPreviewCode.includes('activeContainerStore'),
+  '【htmlcard 定向订阅】预览不得订阅全局 activeContainerStore（任何容器落盘都会唤醒所有卡片）')
+assert.ok(htmlCardPreviewCode.includes('api.invoke(\'app:openExternal\', url)'),
+  '【htmlcard 外链】必须走主进程 shell.openExternal，不得在当前窗口内导航')
+assert.ok(!htmlCardPreviewCode.includes('window.location'),
+  '【htmlcard 外链】绝不能用 window.location 导航（卡片一个外链就能把整个应用带走）')
+
+// ---- 门禁 8b：审计事件必须已登记（P2 替换 P1 的内存 trace）----
+const htmlCardLogContract = await import('../src/shared/observability/logContract.ts')
+const htmlCardPerfContract = await import('../src/shared/observability/performanceContract.ts')
+const htmlCardRegisteredActions = new Set<string>(htmlCardLogContract.LOG_ACTION_IDS as readonly string[])
+const htmlCardAuditCalls = [...htmlCardPreviewCode.matchAll(/\baudit\(\s*'([^']+)'/g)].map((match) => match[1])
+// P3 起卡片源码面板也会上报（回滚成功 / 失败）：它走 logAction 而不是预览的 audit 包装，
+// 反向「死事件」检查必须把两处调用点合起来看，否则面板的两个事件会被误判成死事件。
+const htmlCardPanelActionCalls = [...htmlCardSourcePanelCode.matchAll(/\blogAction\(\s*'([^']+)'/g)].map((match) => match[1])
+const htmlCardAllActionCalls = [...htmlCardAuditCalls, ...htmlCardPanelActionCalls]
+assert.ok(htmlCardAuditCalls.length > 0, '【htmlcard 审计】预览必须真的调用 audit（登记了不调用 = 永远没有观测）')
+for (const action of new Set(htmlCardAllActionCalls)) {
+  assert.ok(htmlCardRegisteredActions.has(action),
+    `【htmlcard 审计】audit('${action}') 未在 LOG_ACTIONS 登记 —— 未登记的 action 会被记成 unknown 并降级为 WARN`)
+}
+// 反向：登记了却没有任何调用点的 id 等于死事件，会让事件目录的覆盖率虚高。
+for (const action of htmlCardRegisteredActions) {
+  if (!action.startsWith('htmlcard.')) continue
+  assert.ok(htmlCardAllActionCalls.includes(action),
+    `【htmlcard 审计】已登记的 ${action} 没有任何调用点（死事件会让覆盖率虚高）`)
+}
+assert.ok(!htmlCardPreviewCode.includes('recordStep') && !htmlCardPreviewCode.includes('traceBuffer'),
+  '【htmlcard 审计】P2 起必须走已登记的 logAction，不得再退回 P1 的内存 trace（重启即丢）')
+assert.ok(htmlCardPreviewCode.includes('AUDIT_PARAM_LIMIT') && htmlCardPreviewCode.includes('detail.slice(0, AUDIT_PARAM_LIMIT)'),
+  '【htmlcard 审计】detail 含卡片可控的任意文本，进日志前必须截断（否则卡片能用超长字符串刷爆日志文件）')
+assert.ok(htmlCardPreviewCode.includes('PERFORMANCE_METRICS.htmlcardMount')
+  && htmlCardPreviewCode.includes('PERFORMANCE_METRICS.htmlcardActiveFrames'),
+  '【htmlcard 埋点】两个 iframe 指标必须真的从预览上报（iframe 内存随节点数线性增长，是本方案唯一的性能风险）')
+assert.ok(htmlCardPerfContract.PERFORMANCE_METRIC_IDS.includes('htmlcard_mount_total')
+  && htmlCardPerfContract.PERFORMANCE_METRIC_IDS.includes('htmlcard_active_frames'),
+  '【htmlcard 埋点】两个指标必须先进性能契约注册表（未注册的 id 会被 shouldReport 直接丢弃）')
+assert.ok(htmlCardPreviewCode.includes('activeFrames') && htmlCardPreviewCode.includes('evicted'),
+  '【htmlcard 埋点】活跃 iframe 数与淘汰数必须随样本上报（否则 P3 的挂载预算无从验证）')
+
+// ---- 门禁 9：注册链路 ----
+assert.ok(htmlCardContainerTypeSource.includes('ownsDataRead: true'),
+  '【htmlcard 读盘】容器 spec 必须声明 ownsDataRead（否则 ContainerCard 会多读一次盘并跟着全局 revision 重新 normalize）')
+assert.ok(htmlCardContainerTypeSource.includes("documentType: 'htmlcard'"))
+assert.ok(htmlCardRegisterCode.includes('type: HTMLCARD_CONTAINER_TYPE')
+  && htmlCardRegisterCode.includes('Preview: HtmlCardPreview')
+  && htmlCardRegisterCode.includes('interactivePreview: true'),
+  '【htmlcard 注册】必须注册预览并标记 interactivePreview（否则双击会开出「容器缺少编辑器」的空全屏页）')
+assert.ok(!/registerContainerRenderer\(\{\s*type: HTMLCARD_CONTAINER_TYPE[\s\S]*?Editor:/.test(htmlCardRegisterCode),
+  '【htmlcard 注册】不得注册 Editor —— 卡片内容是模型写的整段源码，没有可视化编辑器')
+assert.ok(htmlCardRendererSource.includes('interactivePreview?: boolean')
+  && htmlCardRendererSource.includes('nodeData?: KnowledgeNodeData')
+  && htmlCardRendererSource.includes('selected?: boolean')
+  && htmlCardRendererSource.includes('readOnly?: boolean'),
+  '【htmlcard 契约】ContainerPreviewProps 必须提供 nodeData / selected / readOnly')
+assert.ok(htmlCardContainerCardSource.includes('nodeData={data}')
+  && htmlCardContainerCardSource.includes('selected={Boolean(selected)}')
+  && htmlCardContainerCardSource.includes('readOnly={canvasReadOnly}'),
+  '【htmlcard 契约】ContainerCard 必须把节点数据 / 选中态 / 只读态传给预览')
+assert.ok(htmlCardContainerCardSource.includes('if (interactivePreview) return'),
+  '【htmlcard 交互态】ContainerCard 双击时必须跳过全屏激活')
+assert.ok(htmlCardContainerCardSource.includes('data-tm-node-control-frame="true"')
+  && htmlCardContainerCardSource.includes('subscribeNodeHover('),
+  '【容器控制层】节点级操作必须走 hover 出现的外框控制层（四边拖拽移动 / 四角 resize），内容区不再承担节点手势')
+assert.ok(htmlCardContainerCardSource.includes('const showResizeHandles = !canvasReadOnly && !isEditingThis'),
+  '【容器控制层】resize 手柄不得再要求先选中（hover 即出现）')
+assert.ok(htmlCardElectronSource.includes("htmlcard: 'topomind.htmlcard-document'")
+  && htmlCardElectronSource.includes("'sketch', 'htmlcard']")
+  && htmlCardElectronSource.includes("case 'htmlcard': return { ...base, html: '', summary: ''"),
+  '【htmlcard 落盘】主进程必须登记 SCHEMAS / CREATABLE / initialContent')
+assert.ok(htmlCardTypeRegistrySource.includes("type: 'htmlcard'")
+  && /htmlcard: \{[\s\S]*?surface: 'container-only'/.test(htmlCardTypeRegistrySource),
+  '【htmlcard surface】必须是 container-only（它没有可视化编辑器，进右栏只会得到一个改不了的空文档）')
+assert.ok(htmlCardSchemaSource.includes("'summary']"),
+  '【htmlcard 搜索】全文索引白名单必须含 summary（卡片本体在跨源 iframe 里，宿主只能索引摘要）')
+assert.ok(!htmlCardSchemaSource.includes("'html'"),
+  '【htmlcard 搜索】html 字段绝不能进全文索引（否则搜 div 会命中所有卡片）')
+assert.ok(!htmlCardTypesCode.includes('cardSpec') && !htmlCardPreviewCode.includes('cardSpec'),
+  '【htmlcard 隔离】新载体不得复用 CardSpec —— 既有「AI 禁 html 组件 / 禁样式载荷」两条禁令必须原样保留')
+
+// ---- 门禁 10：P3（源码面板只读 / 版本快照 / 挂载预算 / 摘要链路）----
+
+// 10.1 源码面板必须**只读**：用户决策（2026-12-15）= 只读查看 + 回滚，不给改。
+assert.ok(!/<textarea/i.test(htmlCardSourcePanelCode) && !/contentEditable/i.test(htmlCardSourcePanelCode),
+  '【htmlcard 只读面板】面板不得出现 textarea / contentEditable —— 卡片源码只能由模型整篇写入')
+assert.ok(htmlCardSourcePanelCode.includes('<pre') && htmlCardSourcePanelCode.includes('data-tm-htmlcard-source-html'),
+  '【htmlcard 只读面板】源码必须用 <pre> 只读展示（textarea 即使 readOnly 也会让人以为能改）')
+assert.ok(htmlCardSourcePanelCode.includes('rollbackHtmlCardContent')
+  && htmlCardSourcePanelCode.includes('isActiveCanvasReadOnly()'),
+  '【htmlcard 只读面板】回滚必须走纯函数 + 画布只读闸门')
+assert.ok(htmlCardSourcePanelCode.includes('useDocumentExternalRevision('),
+  '【htmlcard 只读面板】必须按 documentId 订阅外部写（AI 改完卡片后面板要自动刷新）')
+assert.ok(htmlCardAppSource.includes('HtmlCardSourcePanel'),
+  '【htmlcard 只读面板】面板必须挂在 App 根层（store 是全局单例，不随标签页隔离）')
+
+// 10.2 版本快照必须在**写盘侧**（buildDocumentWrite 是纯函数，压历史会让预览与提交摘要不一致）。
+assert.ok(htmlCardWorkspaceApiSource.includes('withHtmlCardHistory')
+  && htmlCardWorkspaceApiSource.includes('appendHtmlCardHistory'),
+  '【htmlcard 版本】历史快照必须在 applyDocumentWrites 写盘侧压入（buildDocumentWrite 必须保持纯函数）')
+assert.ok(!htmlCardWorkspaceApiSource.includes('buildDocumentWrite(') || !/buildDocumentWrite\([\s\S]{0,400}appendHtmlCardHistory/.test(htmlCardWorkspaceApiSource),
+  '【htmlcard 版本】buildDocumentWrite 不得压历史（AI 写通道靠 stableContentDigest 比对预览与落盘内容）')
+
+// 10.3 回滚语义：越界 / 空快照必须返回 null，调用方放弃写入。
+const htmlCardTypesModule = htmlCardTypes as {
+  rollbackHtmlCardContent: (current: unknown, index: number, at: number) => unknown
+  appendHtmlCardHistory: (previous: unknown, next: unknown, at: number) => unknown
+  htmlCardPlainText: (value: unknown) => string
+}
+{
+  const base = {
+    schema: 'topomind.htmlcard-document', version: 1, title: '卡片',
+    html: '<p>v2</p>', summary: '第二版',
+    metadata: { history: [{ at: 1, html: '<p>v1</p>', summary: '第一版' }] },
+  }
+  assert.equal(htmlCardTypesModule.rollbackHtmlCardContent(base, 5, 2), null,
+    '【htmlcard 回滚】index 越界必须返回 null（调用方必须放弃写入，绝不能写出空卡片）')
+  assert.equal(htmlCardTypesModule.rollbackHtmlCardContent({
+    ...base, metadata: { history: [{ at: 1, html: '', summary: '' }] },
+  }, 0, 2), null,
+    '【htmlcard 回滚】空快照必须返回 null')
+  const rolled = htmlCardTypesModule.rollbackHtmlCardContent(base, 0, 2) as {
+    html: string; metadata?: { history?: Array<{ html: string }> }
+  }
+  assert.ok(rolled && rolled.html === '<p>v1</p>',
+    '【htmlcard 回滚】必须恢复成历史快照的内容')
+  assert.equal(rolled.metadata?.history?.length, 2,
+    '【htmlcard 回滚】回滚是「再写一版」：当前内容也必须压进 history（历史只追加，回滚本身也能被回滚）')
+  assert.equal(rolled.metadata?.history?.[1]?.html, '<p>v2</p>',
+    '【htmlcard 回滚】被压进历史的必须是回滚前的当前内容')
+}
+
+// 10.4 摘要链路：导出 / 复制共用一个纯函数，且必须带上「交互卡片」说明。
+{
+  const text = htmlCardTypesModule.htmlCardPlainText({
+    schema: 'topomind.htmlcard-document', version: 1, title: '卡片', html: '<p>x</p>', summary: '摘要',
+  })
+  assert.ok(text.includes('摘要') && text.includes('交互卡片'),
+    '【htmlcard 摘要】导出文本必须含摘要 + 「交互卡片」说明（否则读者以为卡片本来就是一段文字）')
+}
+
+// 10.5 挂载预算：真跑淘汰语义（写错了不会有任何报错，只会在大房间里悄悄卸掉用户在看的卡片）。
+const htmlCardBudget = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardFrameBudget.ts')
+{
+  htmlCardBudget.resetFrameBudget()
+  const max = htmlCardBudget.HTMLCARD_MAX_ACTIVE_FRAMES
+  assert.ok(max > 0 && max <= 64, '【htmlcard 预算】同时存活上限必须是有限小数（iframe 内存随节点数线性增长）')
+  const scopeA = { tab: 'A' }
+  const evictedIds: string[] = []
+  for (let i = 0; i < max; i += 1) {
+    htmlCardBudget.acquireFrameLease(scopeA, `doc-${i}`, i + 1, () => { evictedIds.push(`doc-${i}`) })
+  }
+  assert.equal(htmlCardBudget.activeFrameCount(scopeA), max, '【htmlcard 预算】未超限时不应淘汰')
+  // 新来的卡片比所有已挂载的都更远：仍然要能挂上，且淘汰的是最远的那张。
+  htmlCardBudget.acquireFrameLease(scopeA, 'doc-new', max + 1, () => { evictedIds.push('doc-new') })
+  assert.equal(htmlCardBudget.activeFrameCount(scopeA), max,
+    '【htmlcard 预算】存活数任何时刻都不得超过上限')
+  // priority 随下标递增 ⇒ doc-(max-1) 离视口中心最远，必须先被淘汰。
+  assert.deepEqual(evictedIds, [`doc-${max - 1}`],
+    '【htmlcard 预算】必须淘汰 priority 最大（距视口中心最远）的那一张')
+  assert.equal(htmlCardBudget.evictedFrameCount(), 1, '【htmlcard 预算】淘汰计数必须累加（指标靠它验证）')
+  // 重复申请同一文档只更新优先级，不新增租约。
+  htmlCardBudget.acquireFrameLease(scopeA, 'doc-new', 0, () => {})
+  assert.equal(htmlCardBudget.activeFrameCount(scopeA), max, '【htmlcard 预算】同一 documentId 只能有一个租约')
+
+  // 【2026-12-16 画布常驻挂载】预算必须按 scope 隔离：另一个标签页塞满自己的名额，
+  // 绝不能把本标签页的卡片挤掉（否则切回来看见的全是「已暂停渲染」占位）。
+  const scopeB = { tab: 'B' }
+  const evictedInB: string[] = []
+  for (let i = 0; i < max; i += 1) {
+    htmlCardBudget.acquireFrameLease(scopeB, `b-${i}`, 1, () => { evictedInB.push(`b-${i}`) })
+  }
+  assert.equal(evictedInB.length, 0, '【htmlcard 预算】B 标签页塞满自己的名额时不得淘汰任何卡片')
+  assert.equal(htmlCardBudget.activeFrameCount(scopeA), max,
+    '【htmlcard 预算】A 标签页的存活数不受 B 影响（跨标签页零淘汰）')
+  assert.equal(htmlCardBudget.activeFrameCount(), max * 2,
+    '【htmlcard 预算】不传 scope 时返回全部标签页合计（指标口径）')
+  // 释放到底后 scope 条目必须摘掉，标签页关闭后不留强引用。
+  htmlCardBudget.resetFrameBudget()
+  const scopeC = { tab: 'C' }
+  const releaseC = htmlCardBudget.acquireFrameLease(scopeC, 'c-0', 1, () => {})
+  assert.equal(htmlCardBudget.activeFrameCount(scopeC), 1)
+  releaseC()
+  assert.equal(htmlCardBudget.activeFrameCount(scopeC), 0, '【htmlcard 预算】释放后该 scope 不得残留租约')
+  assert.equal(htmlCardBudget.activeFrameCount(), 0, '【htmlcard 预算】释放到底后不得残留任何 scope')
+  htmlCardBudget.resetFrameBudget()
+}
+assert.ok(htmlCardPreviewCode.includes('acquireFrameLease') && htmlCardPreviewCode.includes('HTMLCARD_LOD_MIN_ZOOM'),
+  '【htmlcard 预算】预览必须真的走租约 + LOD 阈值（登记了不接 = 预算形同虚设）')
+assert.ok(!/from\s+['"]react/.test(htmlCardFrameBudgetCode),
+  '【htmlcard 预算】预算模块必须是纯 TS（门禁要能在 Node 里真跑它的淘汰语义）')
+assert.ok(htmlCardPreviewCode.includes('acquireFrameLease(storeApi,'),
+  '【htmlcard 预算】租约必须以本标签页的 graph store 实例为 scope（跨标签页隔离）')
+
+// 10.5a 【2026-12-16】标签页切换不得重建画布 / 卡片。
+// 旧实现：GraphPage 用 `isActive ? <GraphCanvas/> : <占位/>` 把整张画布卸载，
+// App 再叠一层 `content-visibility: hidden`；实测切走 2ms 内 iframe 全部从 DOM 消失、
+// 切回 93~125ms 才全部重建，且全是新元素（卡片内部状态全丢、srcdoc 重新解析、重新读盘）。
+const graphPageSource = await readFile(
+  new URL('../src/features/graph/GraphPage/GraphPage.tsx', import.meta.url), 'utf-8')
+const graphPageCode = stripHtmlCardComments(graphPageSource)
+assert.ok(graphPageCode.includes('<GraphCanvas tabId={tabId} {...canvasProps} />'),
+  '【标签页常驻】画布必须无条件挂载')
+assert.ok(!/isActive\s*\?\s*\(?\s*<GraphCanvas/.test(graphPageCode),
+  '【标签页常驻】画布不得按 isActive 条件卸载（切走即销毁全部节点与卡片 iframe）')
+assert.ok(!/contentVisibility/.test(stripHtmlCardComments(htmlCardAppSource)),
+  '【标签页常驻】非活跃标签页不得用 content-visibility:hidden（会跳过 layout，'
+  + 'xyflow 读到 0×0 后 onlyRenderVisibleElements 把节点全部裁掉）')
+assert.ok(stripHtmlCardComments(htmlCardAppSource).includes("visibility: activeTabId === tab.id ? 'visible' : 'hidden'"),
+  '【标签页常驻】非活跃标签页仍必须 visibility:hidden（不绘制、不占合成层）')
+
+// 10.5b 【2026-12-16】blob URL + 串行挂载队列。
+// 实测（Electron 41 / Chromium 146）：srcdoc 单张启动 ~80ms 且几乎全是固定管线成本
+// （极简卡也要 70~85ms）；blob URL 单张 p50 11ms。两者安全边界**完全等价**
+// （cookie / parent.document / localStorage 全部 SecurityError、origin 恒 "null"、
+// fetch 被 CSP 拦掉）—— 边界来自 sandbox 的 opaque origin + 文档内 CSP meta。
+assert.ok(htmlCardPreviewCode.includes('createHtmlCardBlobUrl(') && htmlCardPreviewCode.includes('src={frameSrc}'),
+  '【htmlcard blob】预览必须用 blob URL 而不是 srcdoc（单张启动 80ms → 11ms）')
+assert.ok(!/srcDoc=\{/.test(htmlCardPreviewCode),
+  '【htmlcard blob】预览不得再回退到 srcDoc（安全等价但慢一个数量级）')
+assert.ok(htmlCardPreviewCode.includes('HTMLCARD_BLOB_REVOKE_DELAY_MS'),
+  '【htmlcard blob】必须延后回收 blob URL（boot 后立刻 revoke 会和加载收尾竞争，'
+  + '实测出现过 2.5~3.0s 异常值；延后则 p50 11ms / max 15ms、零异常）')
+assert.ok(/setTimeout\(\(\) => URL\.revokeObjectURL\(frameSrc\), HTMLCARD_BLOB_REVOKE_DELAY_MS\)/.test(htmlCardPreviewCode),
+  '【htmlcard blob】回收必须走 setTimeout + 统一延迟常量，不许写死毫秒数'
+  + '（回收对象是 useMemo 派生的 frameSrc，不是 effect 内的局部 url）')
+assert.ok(/const frameSrc = useMemo\(/.test(htmlCardPreviewCode),
+  '【htmlcard blob】blob URL 必须由 useMemo 派生，不许在 effect 里 setState 生成'
+  + '（后者会让卡片多渲染一轮，且触发 eslint react-hooks/set-state-in-effect）')
+assert.ok(htmlCardPreviewCode.includes('sandbox={HTMLCARD_SANDBOX}'),
+  '【htmlcard blob】换 src 方案不得放松 sandbox（边界来自 opaque origin + CSP，与 src 无关）')
+assert.ok(htmlCardPreviewCode.includes('requestCardMount(') && htmlCardPreviewCode.includes('releaseCardMount('),
+  '【htmlcard 队列】预览必须真的走串行挂载队列（登记了不接 = 队列形同虚设）')
+assert.ok(htmlCardPreviewCode.includes('data-tm-htmlcard-pending'),
+  '【htmlcard 队列】排队中的卡片必须给占位（否则「一张一张来」会变成一片空白）')
+
+// 队列语义真跑：排序 = 紧急 → 视口内 → 从上到下 → 从左到右；一张一张放行；取消要还名额。
+const htmlCardMountQueue = await import(
+  '../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardMountQueue.ts')
+{
+  htmlCardMountQueue.resetCardMountQueue()
+  const scope = { tab: 'Q' }
+  const granted: string[] = []
+  const order = (y: number, x: number, extra: Partial<{ urgent: boolean; inView: boolean }> = {}) => ({
+    urgent: false, inView: true, y, x, ...extra,
+  })
+  // 故意乱序登记：左下 → 右上 → 左上 → 右下
+  htmlCardMountQueue.requestCardMount(scope, 'left-bottom', order(200, 0), () => { granted.push('left-bottom') })
+  htmlCardMountQueue.requestCardMount(scope, 'right-top', order(0, 200), () => { granted.push('right-top') })
+  htmlCardMountQueue.requestCardMount(scope, 'left-top', order(0, 0), () => { granted.push('left-top') })
+  htmlCardMountQueue.requestCardMount(scope, 'right-bottom', order(200, 200), () => { granted.push('right-bottom') })
+  assert.equal(granted.length, 0, '【htmlcard 队列】名额未释放前不得放行任何卡片')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(granted, ['left-top'], '【htmlcard 队列】必须先放行最靠上、最靠左的那张')
+  assert.equal(htmlCardMountQueue.activeCardMountKey(scope), 'left-top')
+  htmlCardMountQueue.releaseCardMount(scope, 'left-top')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(granted, ['left-top', 'right-top'], '【htmlcard 队列】同一行内按从左到右')
+  htmlCardMountQueue.releaseCardMount(scope, 'right-top')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(granted, ['left-top', 'right-top', 'left-bottom'], '【htmlcard 队列】下一行优先于更远的行')
+  // 视口外的卡片必须排在视口内之后
+  htmlCardMountQueue.requestCardMount(scope, 'offscreen', order(0, 0, { inView: false }), () => {
+    granted.push('offscreen')
+  })
+  htmlCardMountQueue.releaseCardMount(scope, 'left-bottom')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(granted, ['left-top', 'right-top', 'left-bottom', 'right-bottom'],
+    '【htmlcard 队列】视口内的卡片必须先于视口外')
+  // 紧急（选中 / 焦点）插队
+  htmlCardMountQueue.requestCardMount(scope, 'urgent', order(9999, 9999, { urgent: true }), () => {
+    granted.push('urgent')
+  })
+  htmlCardMountQueue.releaseCardMount(scope, 'right-bottom')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.equal(granted[granted.length - 1], 'urgent', '【htmlcard 队列】选中 / 焦点的卡片必须插队到最前')
+  // 取消必须还名额：正在启动的卡片卸载后，下一张要能立刻补上
+  const cancel = htmlCardMountQueue.requestCardMount(scope, 'cancel-me', order(1, 1), () => {
+    granted.push('cancel-me')
+  })
+  htmlCardMountQueue.releaseCardMount(scope, 'urgent')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.equal(granted[granted.length - 1], 'cancel-me')
+  cancel()
+  await new Promise((r) => setTimeout(r, 5))
+  assert.equal(granted[granted.length - 1], 'offscreen',
+    '【htmlcard 队列】被取消的卡片必须把名额让给下一张')
+  assert.equal(htmlCardMountQueue.pendingCardMountCount(scope), 0)
+  htmlCardMountQueue.resetCardMountQueue()
+}
+const htmlCardMountQueueSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardMountQueue.ts', import.meta.url), 'utf-8')
+assert.ok(!/from\s+['"]react/.test(stripHtmlCardComments(htmlCardMountQueueSource)),
+  '【htmlcard 队列】队列模块必须是纯 TS（门禁要能在 Node 里真跑它的排序语义）')
+
+// 10.6 房间文档数：并发刷新必须共享同一次列目录（否则 N 张卡片 = N 次全量 IO）。
+const htmlCardRoomDocCount = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRoomDocCount.ts')
+{
+  htmlCardRoomDocCount.resetRoomDocCountCache()
+  let loadCalls = 0
+  const load = async () => { loadCalls += 1; return 7 }
+  await Promise.all([
+    htmlCardRoomDocCount.refreshRoomDocCount('room-a', load),
+    htmlCardRoomDocCount.refreshRoomDocCount('room-a', load),
+    htmlCardRoomDocCount.refreshRoomDocCount('room-a', load),
+  ])
+  assert.equal(loadCalls, 1, '【htmlcard 房间文档数】并发刷新必须去重成一次列目录')
+  assert.equal(htmlCardRoomDocCount.readRoomDocCount('room-a'), 7, '【htmlcard 房间文档数】刷新后必须写入缓存')
+  htmlCardRoomDocCount.resetRoomDocCountCache()
+}
+assert.ok(htmlCardPreviewCode.includes('refreshRoomDocCount') && htmlCardPreviewCode.includes('subscribeRoomDocCount'),
+  '【htmlcard 房间文档数】预览必须订阅共享缓存，而不是各自列目录')
+
+// 10.7 菜单入口：建卡片 + 只读查看源码，两个入口都必须存在。
+assert.ok(htmlCardContextMenuSource.includes('新建 HTML 卡片容器'),
+  '【htmlcard 菜单】必须提供「新建 HTML 卡片容器」入口（否则用户只能靠 AI 建节点）')
+assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCardContextMenuSource.includes('isHtmlCardNode'),
+  '【htmlcard 菜单】源码面板入口必须只在 htmlcard 节点上出现')
+
+// ===== 统一两段式：所有节点 = header + body（2026-12-16）=====
+// 用户要求：「所有节点统一逻辑，分为 header 和 body，header 都是统一的，body 就是个
+// 容器，普通节点只有 header，非普通节点的 header 可以隐藏」。
+// 这一组锁住「header 只有一个实现」「body 恒 nodrag」「隐藏开关走既有落盘字段」
+// 「隐藏后是浮出而不是消失」四条，别让两套 header 重新长出来。
+{
+  const readH = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+  const headerSrc = await readH('src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx')
+  const cardSrc = await readH('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
+  const containerSrc = await readH('src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx')
+  const menuStoreSrc = await readH('src/features/graph/GraphPage/model/contextMenuStore.ts')
+  const pageActionsSrc = await readH('src/features/graph/GraphPage/model/useGraphPageActions.ts')
+  const menuSrc = await readH('src/features/graph/GraphPage/components/GraphPageContextMenu.tsx')
+  const containerGuiSrc = await readH('scripts/verify-container-gui.mjs')
+  const pkgSrc = await readH('package.json')
+
+  assert.ok(headerSrc.includes('export function NodeHeader(')
+    && headerSrc.includes('export function NodeHeaderLeading(')
+    && headerSrc.includes('export function NodeHeaderTrailing(')
+    && headerSrc.includes('export function useNodeHeaderEmoji(')
+    && headerSrc.includes('data-tm-node-title-floating')
+    && headerSrc.includes('absolute inset-x-0 top-0')
+    && headerSrc.includes('opacity-0 pointer-events-none'),
+  '【统一 header】共享 header 必须同时导出本体 / 前后装饰 / 表情能力，并支持「浮出且不可命中」的隐藏态')
+  // 浮出态绝不能带外阴影：新 shadow 工具类会被设计系统门禁判为新增视觉值。
+  // 允许的只有搬迁过来的标题编辑 focus ring（inset）与 input 的 shadow-none。
+  const headerShadowTokens = headerSrc.match(/shadow-[^\s'"]*/g) ?? []
+  const illegalHeaderShadows = headerShadowTokens
+    .filter((token) => token !== 'shadow-none' && !token.startsWith('shadow-[inset'))
+  assert.ok(illegalHeaderShadows.length === 0,
+    '【统一 header】浮出 header 用 border-b 表达层级，不得引入新的外阴影视觉值：'
+    + illegalHeaderShadows.join(', '))
+  assert.ok(cardSrc.includes("from '../shared/nodeHeader'")
+    && !strip(cardSrc).includes('data-tm-node-title-group'),
+  '【统一 header】普通节点必须复用共享 header，不得再内联第二份三段式标题栏实现')
+  assert.ok(containerSrc.includes("from '../shared/nodeHeader'")
+    && containerSrc.includes('headerPinned && headerNode')
+    && containerSrc.includes('{!headerPinned && headerNode}')
+    && containerSrc.includes('floating={!headerPinned}')
+    && containerSrc.includes('floatingVisible={controlVisible}')
+    && containerSrc.includes('data-tm-node-body={id}')
+    && containerSrc.includes('data-tm-container-type-chip'),
+  '【统一 header】容器节点必须挂同一份 header + body：常驻占位 / 隐藏浮出两种形态都在，body 与类型标记不可丢')
+  // body 一律 nodrag nowheel：节点移动只能走 header（或外框控制层兜底）。
+  assert.ok(/data-tm-node-body=\{id\}[\s\S]{0,160}nodrag nowheel/.test(containerSrc),
+    '【统一 header】body 必须恒带 nodrag nowheel：指针落进内容区不得启动节点拖拽')
+  assert.ok(menuStoreSrc.includes('onSetNodeTitleVisible')
+    && pageActionsSrc.includes('applyNodeTemplate([nodeId], { showNodeTitle: visible })')
+    && menuSrc.includes('隐藏标题栏') && menuSrc.includes('显示标题栏')
+    && menuSrc.includes('...(targetContainer ? [{'),
+  '【统一 header】「隐藏 / 显示标题栏」必须只在容器节点上出现，并复用既有 showNodeTitle 落盘字段（不新增字段）')
+  assert.ok(containerGuiSrc.includes('容器节点常驻统一 header')
+    && containerGuiSrc.includes('在 body 上按下拖动不会移动节点')
+    && containerGuiSrc.includes('在 header 上按住拖动可移动节点并落盘')
+    && containerGuiSrc.includes('隐藏后 header 不占布局'),
+  '【统一 header】必须有 GUI 运行时证据：header 占位、body 不拖节点、header 可拖动并落盘、隐藏后 hover 浮出')
+  assert.ok(pkgSrc.includes('"verify:container:gui"'),
+    '【统一 header】容器 GUI 门禁的 npm 入口必须在位')
+}
 
 console.log('Critical regression checks verified')

@@ -14,6 +14,7 @@
 
 import type { AiIndexQuery, AiIndexResult, AiReference, AiToolDefinition, AiToolCall } from '@/core/ai-types'
 import type { AgentDocumentState, AgentPatchOp, WorkspaceSnapshot } from '../patch/agentPatchTypes'
+import type { TaskPlanStep } from '../plan/taskPlan'
 
 export type ToolKind = 'read' | 'write'
 
@@ -42,9 +43,21 @@ export interface SelectionContextSnapshot {
   documentNodeId: string | null
   nodeIds: string[]
   nodeLabels: string[]
+  /**
+   * 选中节点里「容器节点 → 它绑定的文档 id」。
+   * 容器（HTML 卡片 / 画板 / 知识卡片）是 container-only，没有右栏文档，
+   * 不带这一项模型就拿不到 documentId，只能走 create 新建 —— 原地修改必然落空。
+   */
+  containerDocs: SelectionContainerDoc[]
   blockIds: string[]
   blockExcerpt: string
   pinned: SelectionTargetRef[]
+}
+
+export interface SelectionContainerDoc {
+  nodeId: string
+  containerType: string
+  documentId: string
 }
 
 /** 工具执行期可用的只读上下文；全部由渲染层注入，工具本身不碰全局单例。 */
@@ -97,6 +110,8 @@ export interface AgentDelegateResult {
   rounds: number
   /** 子调用本轮固定的只读工具快照 id。 */
   toolIds: string[]
+  /** P1-4：本轮子调用实际生效的模型 id（可能被路由到便宜模型）。 */
+  modelId?: string
   code?: string
   error?: string
 }
@@ -124,6 +139,8 @@ export type ToolOutcome =
   | { kind: 'delegate'; text: string; delegation: AgentDelegateResult }
   /** P3：kb.ask 的检索片段；references 只进渲染层内存，不外发 docId / 磁盘路径。 */
   | { kind: 'references'; text: string; references: AiReference[] }
+  /** 任务计划：只更新渲染层内存里的待办清单，不碰业务数据、不进写闸门。 */
+  | { kind: 'plan'; text: string; steps: TaskPlanStep[] }
   | { kind: 'error'; text: string; code: string }
 
 export interface ToolHandler {
@@ -146,6 +163,8 @@ export interface ToolExecutionResult {
   delegation?: AgentDelegateResult
   /** P3：kb.ask 的 [ref:i] → docId 映射，供回答里的引用按钮跳转。 */
   references?: AiReference[]
+  /** 任务计划最新状态，供面板渲染进度条。 */
+  plan?: TaskPlanStep[]
 }
 
 export type { AiToolCall }

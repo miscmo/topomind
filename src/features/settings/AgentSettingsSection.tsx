@@ -317,6 +317,8 @@ export default function AgentSettingsSection() {
   const upsert = useAgentDefinitionStore((state) => state.upsert)
   const remove = useAgentDefinitionStore((state) => state.remove)
   const createFromTemplate = useAgentDefinitionStore((state) => state.createFromTemplate)
+  const migration = useAgentDefinitionStore((state) => state.migration)
+  const dismissMigration = useAgentDefinitionStore((state) => state.dismissMigration)
   const modelsLoaded = useAiModelStore((state) => state.loaded)
   const ensureModelsLoaded = useAiModelStore((state) => state.ensureLoaded)
 
@@ -408,6 +410,46 @@ export default function AgentSettingsSection() {
         用模板创建自定义智能体，每个 Agent 独立配置系统提示词、模板变量、生效模型与模型参数。
         连接地址与 API Key 由「AI 助手」里的模型配置统一提供，Agent 只绑定模型 id，不单独存放密钥。
       </p>
+
+      {migration && (migration.added.length > 0 || migration.renamed.length > 0 || migration.dropped.length > 0 || migration.promptPatched.length > 0) && (
+        <div
+          className="mb-4 rounded-lg border border-[var(--color-border-light)] bg-[var(--color-warning-soft)] p-3"
+          data-tm-agent-migration=""
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="tm-label">智能体配置已自动升级</span>
+            <button
+              type="button"
+              className={tmUI(TM_UI.button, 'shrink-0')}
+              data-tm-agent-migration-dismiss=""
+              onClick={() => dismissMigration()}
+            >知道了</button>
+          </div>
+          <p className="tm-hint mt-1 leading-relaxed">
+            这个工作区的 Agent 配置是旧版本生成的，缺失的新工具已自动补齐。你手动关掉的旧工具不会被重新打开。
+          </p>
+          {migration.added.length > 0 && (
+            <p className="tm-hint mt-2 break-words" data-tm-agent-migration-added="">
+              已补齐工具：{migration.added.join('、')}
+            </p>
+          )}
+          {migration.promptPatched.length > 0 && (
+            <p className="tm-hint mt-1 break-words" data-tm-agent-migration-prompt="">
+              已补写系统提示词规范：{migration.promptPatched.join('、')}
+            </p>
+          )}
+          {migration.renamed.length > 0 && (
+            <p className="tm-hint mt-1 break-words" data-tm-agent-migration-renamed="">
+              已改名的工具 id：{migration.renamed.map((item) => `${item.from} → ${item.to}`).join('、')}
+            </p>
+          )}
+          {migration.dropped.length > 0 && (
+            <p className="tm-hint mt-1 break-words" data-tm-agent-migration-dropped="">
+              已失效并移除的工具 id：{migration.dropped.join('、')}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="tm-label">内置模板</div>
       <div className="mt-2 flex flex-wrap gap-2">

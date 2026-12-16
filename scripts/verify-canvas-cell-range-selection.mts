@@ -175,4 +175,63 @@ const canvasModelSrc = await readSrc('src/features/graph/GraphCanvas/model/useGr
 assert.ok(canvasModelSrc.includes('snapToGrid: false'),
   '右键选区命中判定也必须拿未吸附的连续世界坐标')
 
+// ---- 10) 【2026-12-16】选区拖出画布时镜头跟随（速度规则真跑） ----
+const {
+  planCanvasAutoScroll,
+  isAutoScrolling,
+  CANVAS_AUTOSCROLL_MIN_PX,
+  CANVAS_AUTOSCROLL_MAX_PX,
+} = await loadBundled('../src/domain/graph/canvasAutoScroll.ts')
+
+const VIEW = { left: 100, top: 50, right: 1100, bottom: 850 }
+assert.deepEqual(planCanvasAutoScroll({ x: 500, y: 400 }, VIEW), { dx: 0, dy: 0 },
+  '指针在画布内：一步都不滚，既有选区手感不变')
+assert.deepEqual(planCanvasAutoScroll({ x: 100, y: 50 }, VIEW), { dx: 0, dy: 0 }, '正好贴边不算越界')
+// 右侧越界 100px：线性系数 0.3 → 30px/帧，方向为正（往右滚）。
+const right = planCanvasAutoScroll({ x: 1200, y: 400 }, VIEW)
+assert.equal(right.dx, 30, '右侧越界按越界距离线性加速')
+assert.equal(right.dy, 0)
+assert.equal(isAutoScrolling(right), true)
+// 左侧 / 上方越界：方向为负。
+const left = planCanvasAutoScroll({ x: 60, y: 400 }, VIEW)
+assert.equal(left.dx, -Math.max(CANVAS_AUTOSCROLL_MIN_PX, 40 * 0.3), '左侧越界往左滚')
+const up = planCanvasAutoScroll({ x: 500, y: 20 }, VIEW)
+assert.equal(up.dy, -Math.max(CANVAS_AUTOSCROLL_MIN_PX, 30 * 0.3), '上方越界往上滚')
+// 贴边一点点也要动（不能像卡住），甩出去再远也不失控。
+assert.equal(planCanvasAutoScroll({ x: 1101, y: 400 }, VIEW).dx, CANVAS_AUTOSCROLL_MIN_PX,
+  '刚越界 1px 用起步速度')
+assert.equal(planCanvasAutoScroll({ x: 100000, y: 400 }, VIEW).dx, CANVAS_AUTOSCROLL_MAX_PX,
+  '越界再远也钳在每帧上界')
+// 斜向越界：两个轴各自独立。
+const corner = planCanvasAutoScroll({ x: 1200, y: 900 }, VIEW)
+assert.ok(corner.dx > 0 && corner.dy > 0, '右下角越界时两个方向同时滚')
+// 脏输入一律不滚：绝不能因为脏读数把镜头推走。
+for (const [pointer, rect] of [
+  [null, VIEW], [undefined, VIEW],
+  [{ x: Number.NaN, y: Number.NaN }, VIEW], [{ x: null, y: null }, VIEW],
+  [{ x: 1, y: 1 }, null], [{ x: 1, y: 1 }, { left: Number.NaN, top: 0, right: 10, bottom: 10 }],
+  [{ x: 1, y: 1 }, { left: 10, top: 10, right: 10, bottom: 10 }],   // 退化成 0 宽
+  [{ x: 1, y: 1 }, { left: 10, top: 10, right: 5, bottom: 20 }],    // 上下界颠倒
+]) {
+  assert.deepEqual(planCanvasAutoScroll(pointer as any, rect as any), { dx: 0, dy: 0 },
+    `脏输入不滚：${JSON.stringify(pointer)} / ${JSON.stringify(rect)}`)
+}
+// 单轴脏值只关掉那一轴：另一个轴的越界照常生效（两轴互相独立）。
+assert.deepEqual(planCanvasAutoScroll({ x: Number.NaN, y: 900 }, VIEW), { dx: 0, dy: planCanvasAutoScroll({ x: 500, y: 900 }, VIEW).dy },
+  'x 脏值不连累 y：y 越界照常滚')
+assert.equal(isAutoScrolling({ dx: 0, dy: 0 }), false)
+assert.equal(isAutoScrolling(null), false)
+
+// 手势层必须真的接上这条规则：宿主来自 scroll 外壳、越界才滚、松手必须停。
+assert.ok(gestureSrc.includes("querySelector('[data-tm-canvas-scroll-host]')"),
+  '手势层必须从画布容器里找到原生滚动宿主（镜头唯一真源是 scrollLeft/Top）')
+assert.ok(gestureSrc.includes('planCanvasAutoScroll(') && gestureSrc.includes('isAutoScrolling(delta)'),
+  '拖拽期间必须按 planCanvasAutoScroll 滚动宿主，越界才滚')
+assert.ok(gestureSrc.includes('host.scrollLeft += delta.dx') && gestureSrc.includes('host.scrollTop += delta.dy'),
+  '跟随只能写 scrollLeft/Top：绝不能直接写 transform 绕过滚动条真源')
+assert.ok(gestureSrc.includes('if (autoRaf) window.cancelAnimationFrame(autoRaf)'),
+  '松手 / 收口必须停掉跟随循环，否则镜头会被带离用户松手的位置')
+assert.ok(!gestureSrc.includes('setViewport(') && !gestureSrc.includes('panBy('),
+  '手势层不得绕过滚动外壳直接改 viewport')
+
 console.log('CELL_RANGE_SELECTION_VERIFY_PASSED')

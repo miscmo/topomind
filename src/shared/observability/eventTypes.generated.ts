@@ -93,6 +93,17 @@ export type EventId =
   | "ai.patch_commit"
   | "ai.patch_reject"
   | "ai.tool"
+  | "htmlcard.action"
+  | "htmlcard.action_rejected"
+  | "htmlcard.action_failed"
+  | "htmlcard.error"
+  | "htmlcard.degraded"
+  | "htmlcard.reload"
+  | "htmlcard.resize_rejected"
+  | "htmlcard.output_rejected"
+  | "htmlcard.log"
+  | "htmlcard.rollback"
+  | "htmlcard.rollback_failed"
   | "perf.room_load"
   | "perf.kb_list_load"
   | "perf.app_startup"
@@ -113,6 +124,10 @@ export type EventId =
   | "perf.graph_meta_build"
   | "perf.graph_meta_flush"
   | "perf.canvas_query"
+  | "perf.sketch_redraw_total"
+  | "perf.sketch_active_canvases"
+  | "perf.htmlcard_mount_total"
+  | "perf.htmlcard_active_frames"
 
 export const EVENT_IDS: readonly EventId[] = [
   "app.startup",
@@ -205,6 +220,17 @@ export const EVENT_IDS: readonly EventId[] = [
   "ai.patch_commit",
   "ai.patch_reject",
   "ai.tool",
+  "htmlcard.action",
+  "htmlcard.action_rejected",
+  "htmlcard.action_failed",
+  "htmlcard.error",
+  "htmlcard.degraded",
+  "htmlcard.reload",
+  "htmlcard.resize_rejected",
+  "htmlcard.output_rejected",
+  "htmlcard.log",
+  "htmlcard.rollback",
+  "htmlcard.rollback_failed",
   "perf.room_load",
   "perf.kb_list_load",
   "perf.app_startup",
@@ -224,7 +250,11 @@ export const EVENT_IDS: readonly EventId[] = [
   "perf.canvas_gesture",
   "perf.graph_meta_build",
   "perf.graph_meta_flush",
-  "perf.canvas_query"
+  "perf.canvas_query",
+  "perf.sketch_redraw_total",
+  "perf.sketch_active_canvases",
+  "perf.htmlcard_mount_total",
+  "perf.htmlcard_active_frames"
 ]
 
 /** 人读中文标签（UI 筛选器、详情面板共用，禁止在组件里手写）。 */
@@ -319,6 +349,17 @@ export const EVENT_LABELS: Record<EventId, string> = {
   "ai.patch_commit": "AI 变更提交",
   "ai.patch_reject": "AI 变更放弃",
   "ai.tool": "AI 工具调用摘要",
+  "htmlcard.action": "卡片触发动作",
+  "htmlcard.action_rejected": "卡片动作被拒",
+  "htmlcard.action_failed": "卡片动作失败",
+  "htmlcard.error": "卡片运行报错",
+  "htmlcard.degraded": "卡片熔断降级",
+  "htmlcard.reload": "卡片心跳重载",
+  "htmlcard.resize_rejected": "卡片尺寸请求被拒",
+  "htmlcard.output_rejected": "卡片出参被拒",
+  "htmlcard.log": "卡片调试日志",
+  "htmlcard.rollback": "卡片版本回滚",
+  "htmlcard.rollback_failed": "卡片回滚失败",
   "perf.room_load": "性能 · 房间加载",
   "perf.kb_list_load": "性能 · 知识库列表加载",
   "perf.app_startup": "性能 · 应用启动",
@@ -338,7 +379,11 @@ export const EVENT_LABELS: Record<EventId, string> = {
   "perf.canvas_gesture": "性能 · 画布连续手势",
   "perf.graph_meta_build": "性能 · 图数据全量构建",
   "perf.graph_meta_flush": "性能 · 图数据写盘",
-  "perf.canvas_query": "性能 · 画布查询与定位"
+  "perf.canvas_query": "性能 · 画布查询与定位",
+  "perf.sketch_redraw_total": "性能 · 画板重绘",
+  "perf.sketch_active_canvases": "性能 · 画板活跃 canvas",
+  "perf.htmlcard_mount_total": "性能 · HTML 卡片挂载",
+  "perf.htmlcard_active_frames": "性能 · HTML 卡片活跃 iframe"
 }
 
 export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
@@ -432,6 +477,17 @@ export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
   "ai.patch_commit": "internal",
   "ai.patch_reject": "error",
   "ai.tool": "internal",
+  "htmlcard.action": "internal",
+  "htmlcard.action_rejected": "error",
+  "htmlcard.action_failed": "error",
+  "htmlcard.error": "error",
+  "htmlcard.degraded": "internal",
+  "htmlcard.reload": "internal",
+  "htmlcard.resize_rejected": "error",
+  "htmlcard.output_rejected": "error",
+  "htmlcard.log": "internal",
+  "htmlcard.rollback": "internal",
+  "htmlcard.rollback_failed": "error",
   "perf.room_load": "performance",
   "perf.kb_list_load": "performance",
   "perf.app_startup": "performance",
@@ -451,7 +507,11 @@ export const EVENT_CATEGORY_BY_ID: Record<EventId, string> = {
   "perf.canvas_gesture": "performance",
   "perf.graph_meta_build": "performance",
   "perf.graph_meta_flush": "performance",
-  "perf.canvas_query": "performance"
+  "perf.canvas_query": "performance",
+  "perf.sketch_redraw_total": "performance",
+  "perf.sketch_active_canvases": "performance",
+  "perf.htmlcard_mount_total": "performance",
+  "perf.htmlcard_active_frames": "performance"
 }
 
 /** 分级保留期，与 ELECTRON 侧 electron/log-categories.generated.js 同源。 */
@@ -546,6 +606,17 @@ export const EVENT_RETENTION_DAYS_BY_ID: Record<EventId, number> = {
   "ai.patch_commit": 14,
   "ai.patch_reject": 90,
   "ai.tool": 14,
+  "htmlcard.action": 14,
+  "htmlcard.action_rejected": 90,
+  "htmlcard.action_failed": 90,
+  "htmlcard.error": 90,
+  "htmlcard.degraded": 14,
+  "htmlcard.reload": 14,
+  "htmlcard.resize_rejected": 90,
+  "htmlcard.output_rejected": 90,
+  "htmlcard.log": 14,
+  "htmlcard.rollback": 14,
+  "htmlcard.rollback_failed": 90,
   "perf.room_load": 14,
   "perf.kb_list_load": 14,
   "perf.app_startup": 14,
@@ -565,5 +636,9 @@ export const EVENT_RETENTION_DAYS_BY_ID: Record<EventId, number> = {
   "perf.canvas_gesture": 14,
   "perf.graph_meta_build": 14,
   "perf.graph_meta_flush": 14,
-  "perf.canvas_query": 14
+  "perf.canvas_query": 14,
+  "perf.sketch_redraw_total": 14,
+  "perf.sketch_active_canvases": 14,
+  "perf.htmlcard_mount_total": 14,
+  "perf.htmlcard_active_frames": 14
 }

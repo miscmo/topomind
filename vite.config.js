@@ -15,8 +15,14 @@ const BUNDLE_STATS = process.env.TOPOMIND_BUNDLE_STATS === '1'
 // 而是高亮整体失效）。它只放行 wasm 编译，不放开 JS eval。
 // img-src 的 *.myqcloud.com 供可插拔存储的 COS 驱动签名 URL 使用；
 // 若配置了自定义域名，需在此登记对应来源，不要放开整个 https:。
-const DEV_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' http://localhost:5173; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data: blob: https://*.myqcloud.com; font-src 'self' data:; connect-src 'self' http://localhost:5173 ws://localhost:5173; worker-src 'self' blob:; frame-src 'self' local-file:;"
-const PROD_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data: blob: https://*.myqcloud.com; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' local-file:;"
+// media-src 必须与 img-src 同源放行：缺了它 media 请求会回落到 default-src 'self'，
+// local-file:（本地驱动 / 缓存副本）与 COS 签名 URL 全部被拒，CardSpec 的
+// audio / video 组件会 100% 加载失败（图片能显示只是因为 img-src 单独开了口子）。
+// 注意：这两条必须是完整单行字面量，不要拆成字符串拼接 —— verify-critical-regressions.mts
+// 用正则整段抓取 DEV_CSP / PROD_CSP 的首个字面量后断言 'wasm-unsafe-eval'，
+// 拆拼接会让它只看到前半段；注释里也不要出现同形的赋值语句，会被优先匹配。
+const DEV_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' http://localhost:5173; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data: blob: https://*.myqcloud.com; media-src 'self' local-file: blob: https://*.myqcloud.com; font-src 'self' data:; connect-src 'self' http://localhost:5173 ws://localhost:5173; worker-src 'self' blob:; frame-src 'self' local-file:;"
+const PROD_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data: blob: https://*.myqcloud.com; media-src 'self' local-file: blob: https://*.myqcloud.com; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' local-file:;"
 
 function cspPlugin() {
   return {
@@ -62,7 +68,10 @@ export default defineConfig({
             // BrowserWindow, ...), so the main window never appears. The var can be
             // inherited from a parent terminal/IDE and is invisible otherwise.
             const cleanEnv = { ...process.env, ELECTRON_RUN_AS_NODE: undefined }
-            startup(['.', '--no-sandbox'], { env: cleanEnv }).catch((error) => {
+            // 不传 --no-sandbox：它会关掉整个 Chromium 沙箱，使 dev 窗口的实际隔离级别
+            // 低于生产（main.js 的 webPreferences.sandbox = true 会被架空）。preload 已按
+            // 沙箱模式构建（external: ['electron']），无需该 flag 即可正常加载。
+            startup(['.'], { env: cleanEnv }).catch((error) => {
               console.error('[startup] Electron 启动失败', error)
             })
           }

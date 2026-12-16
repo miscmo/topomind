@@ -12,6 +12,7 @@ import { normalizeGraphMeta } from '../../domain/graph/normalizeGraphMeta'
 import { normalizeLinkedDocuments } from '../../domain/graph/linkedDocuments'
 import { isImportableDocumentType, isTopoDocumentType, type TopoDocumentType } from '../topoDocumentTypes'
 import { normalizeConfig } from './normalizeConfig'
+import type { DBNodeMoveOptions } from '../db-backend'
 import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, LocalMarkdownFileSelection, ReadLocalMarkdownFilesInput, VaultConfig } from './types'
 export type {
   AttachmentItem,
@@ -251,7 +252,7 @@ export function createStore(backend: StorageBackend) {
     async moveTopoDocumentToCard(cardPath: string, documentId: string, targetCardPath: string) {
       try { return await backend.moveTopoDocumentToCard(cardPath, documentId, targetCardPath) } catch (e) { logger.catch('Store.moveTopoDocumentToCard', `跨节点移动文档失败: ${cardPath}/${documentId} -> ${targetCardPath}`, e); throw e }
     },
-    async moveTopoNodesToRoom(sourceRoomPath: string, nodeIds: string[], targetRoomPath: string, options?: { positionsByNode?: Record<string, { x: number; y: number } | null> }) {
+    async moveTopoNodesToRoom(sourceRoomPath: string, nodeIds: string[], targetRoomPath: string, options?: DBNodeMoveOptions) {
       try { return await backend.moveTopoNodesToRoom(sourceRoomPath, nodeIds, targetRoomPath, options) } catch (e) { logger.catch('Store.moveTopoNodesToRoom', `跨房间移动节点失败: ${sourceRoomPath} -> ${targetRoomPath}`, e); throw e }
     },
     async listRoomNodeTargets() {

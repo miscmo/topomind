@@ -183,6 +183,8 @@ export interface MoveTopoNodesToRoomResult {
   renamed: Record<string, string>
   /** 移动前的原始坐标（键为移动后的 basename），撤销时原样写回 */
   positions: Record<string, { x: number; y: number } | null>
+  /** 随节点一起迁到目标房间的组 id（整组移动；未传 groupIds 时为空数组） */
+  movedGroups: string[]
 }
 
 export interface AttachmentItem {

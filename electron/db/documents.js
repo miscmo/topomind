@@ -9,7 +9,7 @@ import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  now, newDocId, jsonParse, requireObject, normalizeRoomKey,
+  now, newDocId, jsonParse, jsonString, isPlainObject, requireObject, normalizeRoomKey,
   safeFileName, rowToDocItem, indexDocumentContent, DOC_EXTENSIONS,
 } from './util.js'
 
@@ -21,8 +21,10 @@ const SCHEMAS = {
   image: 'topomind.image-document',
   html: 'topomind.imported-document',
   flowchart: 'topomind.flowchart-document',
+  sketch: 'topomind.sketch-document',
+  htmlcard: 'topomind.htmlcard-document',
 }
-const CREATABLE = new Set(['smart', 'mindmap', 'excalidraw', 'cardspec', 'image'])
+const CREATABLE = new Set(['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'sketch', 'htmlcard'])
 const IMPORT_SPECS = {
   html: { extensions: ['.html', '.htm'], mimeType: 'text/html', exportExtension: '.html', maxFileBytes: 20 * 1024 * 1024 },
 }
@@ -42,7 +44,18 @@ export function createDocumentRepository(core) {
         metadata: { createdAt: timestamp, updatedAt: timestamp, editor: 'excalidraw' } }
       case 'cardspec': return { ...base, layout: 'stack', components: [], metadata: { createdAt: timestamp, updatedAt: timestamp, generatedBy: 'user' } }
       case 'image': return { ...base, src: '', alt: '', fit: 'contain', metadata: { createdAt: timestamp, updatedAt: timestamp, editor: 'image' } }
+      // sketch 的块 id 必须由创建时生成：normalize 路径刻意不补 id（随机 id 会让
+      // 同一份落盘内容每次读盘都得到不同版本号），所以新建时就要给一个稳定 id。
+      case 'sketch': return { ...base, blocks: [{
+        id: `blk_${randomUUID().replace(/-/g, '')}`,
+        type: 'sketch',
+        props: { width: 960, height: 600, background: '#ffffff', gridSize: 0, elements: [] },
+      }], metadata: { createdAt: timestamp, updatedAt: timestamp, editor: 'sketch' } }
       case 'html': return { ...base, kind: 'html', payload: null, importedAt: timestamp, missing: true }
+      // htmlcard 的源码由模型整篇编写，新建时只能是空的：宿主不提供可视化编辑器，
+      // 空 html 会渲染成「空白卡片」占位，等 AI 通道（card.html）或源码编辑写入。
+      case 'htmlcard': return { ...base, html: '', summary: '',
+        metadata: { createdAt: timestamp, updatedAt: timestamp, generatedBy: 'user' } }
       default: throw new Error('不支持的文档类型: ' + type)
     }
   }
@@ -400,11 +413,22 @@ export function createDocumentRepository(core) {
     return { files }
   }
 
-  /** 跨房间移动节点：assetScope 冻结（只改 room_id），SQL 事务重分配内部连线。 */
+  /**
+   * 跨房间移动节点：assetScope 冻结（只改 room_id），SQL 事务重分配内部连线。
+   *
+   * options.positionsByNode：撤销时按目标 basename 精确写回原坐标。
+   * options.groupIds（2026-12-16）：整组移动时把**组定义**（rooms.groups_json）一起迁到目标房间。
+   *   组定义与节点归属是两份落盘真源：节点行只改 room_id，group_id 列原样保留，
+   *   所以组定义必须同步迁移，否则目标房间会出现「节点 groupId 指向不存在的组」。
+   * options.groupSnapshots：撤销时用移动前冻结的定义重建（保留原 parentGroupId），
+   *   缺省时以源房间当前定义为准。
+   */
   function moveTopoNodesToRoom(workDir, sourceRoomPath, nodeIds, targetRoomPath, options = {}) {
     const source = normalizeRoomKey(sourceRoomPath)
     const target = normalizeRoomKey(targetRoomPath)
     const ids = (Array.isArray(nodeIds) ? nodeIds : []).map(String)
+    const groupIds = (Array.isArray(options?.groupIds) ? options.groupIds : []).map(String).filter(Boolean)
+    const groupSnapshots = isPlainObject(options?.groupSnapshots) ? options.groupSnapshots : null
     const c = conn(workDir)
     const result = c.transaction(() => {
       const rows = []
@@ -415,9 +439,28 @@ export function createDocumentRepository(core) {
       }
       const idSet = new Set(ids)
       const edges = c.db.prepare('SELECT * FROM edges WHERE room_id = ?').all(source)
-      const kept = edges.filter((edge) => idSet.has(edge.source_id) && idSet.has(edge.target_id))
-      const dropped = edges.length - kept.length
-      c.db.prepare('DELETE FROM edges WHERE room_id = ? AND (source_id NOT IN (SELECT node_id FROM nodes WHERE room_id = ?) OR 1)').run(source, source)
+      /**
+       * 【2026-12-16 修复】只处理与被移动集合**相关**的边：
+       *   - 两端都在集合内 → 随节点迁到目标房间（kept）；
+       *   - 恰好一端在集合内 → 跨边界，丢弃（dropped）；
+       *   - 两端都与集合无关 → **必须原地保留**。
+       *
+       * 旧实现是 `DELETE FROM edges WHERE room_id = ? AND (source_id NOT IN (...) OR 1)`：
+       * 条件里的 `OR 1` 恒真，等于把源房间的边整片删掉 —— 移动一个节点就会清空整个房间的连线，
+       * `droppedEdges` 也因此把「与移动无关的边」算成了丢弃（与类型注释矛盾）。
+       * edges.id 是全局主键，所以必须先删后插，迁过去的边才不会被 INSERT OR IGNORE 吞掉。
+       */
+      const kept = []
+      const dropped = []
+      const deleteEdge = c.db.prepare('DELETE FROM edges WHERE room_id = ? AND id = ?')
+      for (const edge of edges) {
+        const sourceIn = idSet.has(edge.source_id)
+        const targetIn = idSet.has(edge.target_id)
+        if (!sourceIn && !targetIn) continue
+        deleteEdge.run(source, edge.id)
+        if (sourceIn && targetIn) kept.push(edge)
+        else dropped.push(edge)
+      }
       const positions = {}
       const renamed = {}
       for (const row of rows) {
@@ -441,8 +484,53 @@ export function createDocumentRepository(core) {
         c.db.prepare('UPDATE nodes SET room_id = ?, kb_id = ?, updated_at = ? WHERE room_id = ? AND deleted_at IS NULL')
           .run(row.scope, row.scope.split('/')[0], now(), row.scope)
       }
-      return { moved: rows.map((row) => row.node_id), keptEdges: kept.length, droppedEdges: dropped,
-        targetRoomPath: target, sourceRoomPath: source, renamed, positions }
+
+      // ── 组定义随节点迁移（整组移动）──────────────────────────────────────
+      // 组定义按房间存在 rooms.groups_json；节点归属存在 nodes.group_id。
+      // 只搬组定义、不搬节点会让成员变成「归属悬空」，只搬节点、不搬组定义同理。
+      let movedGroups = []
+      if (groupIds.length) {
+        const readGroups = (room) => {
+          const row = c.db.prepare('SELECT groups_json FROM rooms WHERE room_key = ?').get(room)
+          const parsed = jsonParse(row?.groups_json, null)
+          return isPlainObject(parsed) ? parsed : {}
+        }
+        const sourceGroups = readGroups(source)
+        const targetGroups = readGroups(target)
+        const moving = {}
+        for (const groupId of groupIds) {
+          // 撤销时优先用冻结快照重建（保留移动前的 parentGroupId / 样式 / header 显隐）。
+          const snapshot = groupSnapshots && isPlainObject(groupSnapshots[groupId]) ? groupSnapshots[groupId] : null
+          const definition = snapshot ?? sourceGroups[groupId]
+          if (!isPlainObject(definition)) continue
+          moving[groupId] = definition
+          delete sourceGroups[groupId]
+        }
+        const movingIds = new Set(Object.keys(moving))
+        if (movingIds.size) {
+          for (const [groupId, definition] of Object.entries(moving)) {
+            const next = { ...definition, id: groupId }
+            const parentId = next.parentGroupId
+            // 父组若既不在迁移集合里、也不在目标房间里 → 悬空指针必须摘掉
+            // （移动子组时父组留在源房间，目标房间不存在它）。
+            if (typeof parentId === 'string' && parentId && !movingIds.has(parentId) && !targetGroups[parentId]) {
+              delete next.parentGroupId
+            }
+            targetGroups[groupId] = next
+          }
+          // 源房间只 UPDATE（行不存在就说明本来没有组定义，不该凭空造一行）；
+          // 目标房间可能尚未物化（轻量节点），必须能 INSERT。
+          c.db.prepare('UPDATE rooms SET groups_json = ?, updated_at = ? WHERE room_key = ?')
+            .run(jsonString(sourceGroups), now(), source)
+          c.db.prepare(`INSERT INTO rooms (room_key, groups_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(room_key) DO UPDATE SET groups_json = excluded.groups_json, updated_at = excluded.updated_at`)
+            .run(target, jsonString(targetGroups), now())
+          movedGroups = [...movingIds]
+        }
+      }
+
+      return { moved: rows.map((row) => row.node_id), keptEdges: kept.length, droppedEdges: dropped.length,
+        targetRoomPath: target, sourceRoomPath: source, renamed, positions, movedGroups }
     })
     return result
   }

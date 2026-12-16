@@ -152,6 +152,8 @@ export function toModelInput(profile: AiModelProfile): AiModelProfileInput {
     maxTokens: profile.maxTokens,
     timeoutMs: profile.timeoutMs,
     contextBudget: profile.contextBudget,
+    // 老配置没有这个字段时按「自动」处理，绝不能退化成 0 / undefined。
+    contextWindow: profile.contextWindow ?? null,
   }
 }
 
@@ -167,5 +169,7 @@ export function newModelDraft(base?: AiModelProfile | null): AiModelProfileInput
     maxTokens: base?.maxTokens ?? 2048,
     timeoutMs: base?.timeoutMs ?? 60000,
     contextBudget: base?.contextBudget ?? 8000,
+    // 新模型一律从「自动」开始：窗口是模型属性，不该继承别人手填的数字。
+    contextWindow: null,
   }
 }

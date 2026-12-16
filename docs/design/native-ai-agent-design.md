@@ -277,8 +277,11 @@ export interface AgentPatch {
 | `node.create` / `node.rename` / `node.link` | 写 | 指令 | 对应 Patch | ✅ |
 | `canvas.layout` | 写 | roomPath + nodeIds | `canvas.layout` Patch（需 `dagre` / `elkjs`） | ✅ |
 | `cardspec.generate` | 写 | nodeId / docId | `cardspec.create` / `cardspec.update` Patch | ✅ |
+| `sketch.generate` | 写 | roomPath / title / content / nodeId / docId | `sketch.create` / `sketch.update` Patch（整篇写入，不做增量） | ✅ |
+| `card.html` | 写 | roomPath / title / html / summary / nodeId / docId | `htmlcard.create` / `htmlcard.update` Patch（整篇源码覆盖；卡片跑在沙箱 iframe 内） | ✅ |
 | `agent.delegate` | 调度 | subAgentId / task | 子 Agent 独立回答摘要 + 委托卡片（S3） | ✅ |
 | `kb.ask` | 读 | question | 带引用的回答（`[ref:i]` 编号 + 文档跳转，P3/D） | ✅ |
+| `plan.update` | 调度 | steps（完整清单，整份覆盖） | 计划已更新确认 + 面板进度条（不写业务数据、不需确认） | ✅ |
 | `node.delete` / `node.move_room` / `document.clear` | — | — | — | **永不开放** |
 
 ### 6.2 权限矩阵
@@ -604,10 +607,10 @@ GUI 冒烟脚本（`npm run verify:*:gui`，需真机 Electron，**不进 `verif
 | `params`（实现字段名） | 最小参数草案（参数名 / 类型 / 必填 / 说明），**不是完整 JSON Schema**；完整 schema 由 `toolSchemas.ts` 单独持有 |
 | `output` | 人话描述，不承诺可执行 |
 | `source` | `builtin`（一期全部） |
-| `status` | `not-wired`（S1 / S2 全部，P2 后仅剩 `kb.ask`）→ `wired`（15）/ `never`（3） |
+| `status` | `not-wired`（S1 / S2 全部，P2 后仅剩 `kb.ask`）→ `wired`（18）/ `never`（3） |
 
 > **交付口径（v1.1 补充，S1-1 / S1-2 按此执行）**：
-> 1. §6.1 表格 15 行、按 `/` 展开后 **19 个 id**：读 6（`workspace.getContext` / `document.read` / `document.search` / `graph.read` / `graph.relations` / `kb.list`）、写 9（`document.draft` / `document.polish` / `document.outline` / `node.template` / `node.create` / `node.rename` / `node.link` / `canvas.layout` / `cardspec.generate`）、P3 读 1（`kb.ask`）、永不开放 3（`node.delete` / `node.move_room` / `document.clear`）。目录必须一行一 id，静态断言解析 §6.1 表格并展开 `/` 后与目录 id 集合双向比对。
+> 1. §6.1 表格 16 行、按 `/` 展开后 **21 个 id**：读 6（`workspace.getContext` / `document.read` / `document.search` / `graph.read` / `graph.relations` / `kb.list`）、写 9（`document.draft` / `document.polish` / `document.outline` / `node.template` / `node.create` / `node.rename` / `node.link` / `canvas.layout` / `cardspec.generate` / `sketch.generate`）、调度 1（`agent.delegate`）、P3 读 1（`kb.ask`）、永不开放 3（`node.delete` / `node.move_room` / `document.clear`）。目录必须一行一 id，静态断言解析 §6.1 表格并展开 `/` 后与目录 id 集合双向比对。
 > 2. `params` 只存**最小草案**（参数名 / 类型 / 必填 / 说明），不承诺可直接下发；**P2 由 `toolSchemas.ts` 持有完整 JSON Schema**，经 `toolRegistry.exportToolSchemas()` 与 `normalizeTools()` 白名单化后才进请求体。目录永远不会成为发给模型的 `tools` 请求体来源，避免双份真源。
 > 3. `status` 是**编译期字段**：S1 全部 `not-wired`，P2 通过改源码翻为 `wired`；UI 的「已接入」只由目录 `status` 只读派生，一致性由 `verify:contracts` 的「注册表 ↔ 目录 wired 集合双向比对」断言兜底，**运行时不修改目录、不在 UI 层合并注册表**（§19.1）。
 

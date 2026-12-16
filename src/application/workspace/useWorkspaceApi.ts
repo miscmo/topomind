@@ -17,6 +17,7 @@ import { useGraphSession } from '../../stores/tabs/tabStore'
 import { isCanvasReadOnly } from '../../stores/canvasReadOnlyStore'
 import { recordUser } from '../../core/observe'
 import { useStorage } from '../../core/storage'
+import { isTopoDocumentType } from '../../core/topoDocumentTypes'
 import { isDocumentDirty, publishDocumentExternalWrite } from '../../features/documents/services/documentExternalWriteBus'
 import { useActiveContainerStore } from '../../features/graph/GraphCanvas/containers/activeContainerStore'
 import { useGraphUiStore } from '../../stores/graphUiStore'
@@ -43,8 +44,15 @@ function bindDocumentPort(storage: ReturnType<typeof useStorage>): {
     resolveDocumentById: (docId) => storage.resolveDocumentById(docId) as never,
     readTopoDocument: (cardPath, documentId) => storage.readTopoDocument(cardPath, documentId),
     writeTopoDocument: (cardPath, documentId, content) => storage.writeTopoDocument(cardPath, documentId, content),
-    createTopoDocument: (cardPath, input) =>
-      storage.createTopoDocument(cardPath, { type: input.type as 'cardspec', title: input.title }),
+    createTopoDocument: (cardPath, input) => {
+      // 旧实现写死 `input.type as 'cardspec'`：运行时透传所以别的类型也建得出来，
+      // 但 TS 把类型锁死成 cardspec，新增 sketch-create 时编译器会误报。
+      // 这里改成真校验 —— 端口契约是 `type: string`，边界处必须自己把住。
+      if (!isTopoDocumentType(input.type)) {
+        throw new Error(`不支持的文档类型: ${String(input.type)}`)
+      }
+      return storage.createTopoDocument(cardPath, { type: input.type, title: input.title })
+    },
     renameTopoDocument: (cardPath, documentId, title) => storage.renameTopoDocument(cardPath, documentId, title),
   }
   return {

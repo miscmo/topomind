@@ -24,8 +24,15 @@
 import { app } from 'electron'
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
-import { buildPiModelOverrides } from './pi-request-builder.js'
+import { buildPiModelOverrides, resolveOutputBudget } from './pi-request-builder.js'
+import { estimateContextUsage } from './pi-context-usage.js'
+import {
+  parseModelsResponse,
+  parseOllamaShowResponse,
+  resolveContextWindow,
+} from './pi-context-window.js'
 import { createPiSessionStore } from './pi-session-store.js'
+import { parseImageAttachments } from './pi-image-input.js'
 
 const TOOL_REQUEST_TIMEOUT_MS = 30000
 const MAX_EVENT_TEXT = 4000
@@ -47,6 +54,16 @@ const MAIN_SILENCE_TIMEOUT_MS = 90_000
  * 实测 32k 窗口在 45k 字符上下文下仍能保留完整 maxTokens；用户显式配更大值时尊重配置。
  */
 const PI_MIN_CONTEXT_WINDOW = 32768
+
+/** 窗口探测超时：只读 GET /models / POST /api/show，15s 足够，超时即视为「网关不自报」。 */
+const WINDOW_PROBE_TIMEOUT_MS = 15000
+/** 装配会话时的探测超时更短：探测失败不该把用户的第一句话拖成「卡住」。 */
+const WINDOW_PROBE_INLINE_TIMEOUT_MS = 5000
+/**
+ * 探测结果缓存（进程内）：key = baseURL|model。
+ * 窗口是模型的静态属性，同一次运行里反复探测纯属浪费；用户改配置后 key 变化自动失效。
+ */
+const windowProbeCache = new Map()
 
 /**
  * 阶段 2B：旧 self-built 链路已物理删除，pi 是唯一引擎。
@@ -216,11 +233,97 @@ export function resolvePatchDecision(payload) {
   return { ok: true, requestId: shortText(data.requestId, 120) }
 }
 
+/** 带超时的 JSON 请求；失败一律归一成 { ok:false }，探测绝不能抛给业务流程。 */
+async function fetchJsonWithTimeout(url, init, timeoutMs) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal })
+    if (!response.ok) return { ok: false, status: response.status }
+    return { ok: true, data: await response.json() }
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 向网关要模型真实上下文窗口。
+ *
+ * 依次尝试：
+ *   1. GET {baseURL}/models          —— OpenAI 兼容网关的通用入口
+ *   2. POST {origin}/api/show        —— 仅 Ollama：它的 /v1/models 兼容层不带窗口，
+ *                                        必须走原生接口读 model_info["<arch>.context_length"]
+ *
+ * 只读、不写日志、不记 Key、不落盘 —— 探测结果只进内存缓存与返回值。
+ *
+ * @returns {Promise<{ window: number|null, tried: string[] }>}
+ */
+async function probeGatewayWindow(config, apiKey, timeoutMs) {
+  const baseUrl = shortText(config.baseURL, 300).replace(/\/+$/, '')
+  const modelName = shortText(config.model, 120) || 'gpt-4o-mini'
+  const tried = []
+  if (!baseUrl) return { window: null, tried }
+
+  tried.push('GET /models')
+  const models = await fetchJsonWithTimeout(`${baseUrl}/models`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${apiKey}` },
+  }, timeoutMs)
+  if (models.ok) {
+    const value = parseModelsResponse(models.data, modelName)
+    if (value) return { window: value, tried }
+  }
+
+  // Ollama 原生接口挂在 origin 上（baseURL 通常带 /v1 后缀）。
+  const origin = baseUrl.replace(/\/v\d+(?:beta\d*)?$/i, '')
+  tried.push('POST /api/show')
+  const show = await fetchJsonWithTimeout(`${origin}/api/show`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: modelName, name: modelName }),
+  }, timeoutMs)
+  if (show.ok) {
+    const value = parseOllamaShowResponse(show.data)
+    if (value) return { window: value, tried }
+  }
+
+  return { window: null, tried }
+}
+
+/**
+ * 解析一次会话真正该用的上下文窗口，并记住来源。
+ * 优先级：用户手填 > 网关自报（带缓存）> 内置表 > 兜底。
+ *
+ * 刻意**不再统一抬到 32k 下限**：那个下限是旧实现拿裁剪预算当窗口时的止血措施。
+ * 现在手填 / 网关 / 内置表给出的都是模型的真实上限，如实采用才能让
+ * pi 的 clampMaxTokensToContext 与自动压缩阈值对着真实边界工作；
+ * 抬到 32k 只会让「用量条显示还很空」而模型早已拒绝请求。
+ * 兜底值本身就是 32k，且纯函数已把脏值夹在 [1024, 10_000_000]。
+ */
+async function resolveWindowForConfig(config, apiKey, timeoutMs) {
+  const configured = Number(config?.contextWindow)
+  if (Number.isFinite(configured) && configured > 0) {
+    return resolveContextWindow({ configured, modelName: config?.model })
+  }
+  const cacheKey = `${shortText(config?.baseURL, 300)}|${shortText(config?.model, 120)}`
+  if (!windowProbeCache.has(cacheKey)) {
+    // 缓存「探测结果」，不缓存「最终窗口」：内置表可能随版本更新。
+    const { window } = await probeGatewayWindow(config, apiKey, timeoutMs)
+    windowProbeCache.set(cacheKey, window)
+  }
+  const probed = windowProbeCache.get(cacheKey) ?? null
+  return resolveContextWindow({ probed, modelName: config?.model })
+}
+
 /**
  * 用 ai-key-store 的解析结果注册一个 OpenAI-compatible provider。
  * Key 只经 setRuntimeApiKey 进内存；baseURL / model 来自用户配置，不进日志。
+ *
+ * @param {object} [run] 传入时把窗口来源记在 run 上，供用量条展示「这个数字哪来的」。
  */
-async function resolveModel(modelRuntime, modelId, agentSnapshot) {
+async function resolveModel(modelRuntime, modelId, agentSnapshot, run) {
   if (!host?.keyStore?.resolveModel) throw new Error('AI 配置未就绪')
   const resolved = host.keyStore.resolveModel(modelId)
   const config = resolved?.config ?? {}
@@ -232,15 +335,27 @@ async function resolveModel(modelRuntime, modelId, agentSnapshot) {
   // 各家 thinking 协议经 samplingParams 合并进 pi-ai 的请求体（同名 key 优先），
   // 深度思考 / top_k 不会因删除自研网关而静默失效。
   const overrides = buildPiModelOverrides(config, agentSnapshot)
+  const window = await resolveWindowForConfig(config, apiKey, WINDOW_PROBE_INLINE_TIMEOUT_MS)
+  if (run) run.contextWindowSource = window.source
+  // 输出预算与窗口一起记在 run 上：收尾时用它判定「是被 max_tokens 截断」还是
+  // 「输入把窗口挤没了」，面板才能给出对症的提示（调大输出 / 先压缩上下文）。
+  if (run) {
+    run.outputBudget = Number(overrides.maxTokens) || 0
+    run.baseOutputBudget = Number(overrides.meta?.baseMaxTokens) || run.outputBudget
+    run.reasoningBudgetBoost = Boolean(overrides.meta?.reasoningBudgetBoost)
+  }
   const model = {
     id: modelName,
     name: modelName,
     api: 'openai-completions',
-    input: ['text'],
+    // 声明图片输入：pi 在 model.input 不含 image 时会**静默丢掉**图片（openai-completions 路径），
+    // 用户以为图发出去了、模型其实没看到。这里如实声明，模型不支持时由网关报错而不是悄悄吞掉。
+    input: ['text', 'image'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     reasoning: Boolean(agentSnapshot?.reasoning?.mode && agentSnapshot.reasoning.mode !== 'off'),
-    // 绝不能把 contextBudget 直接当 contextWindow：见 PI_MIN_CONTEXT_WINDOW 注释。
-    contextWindow: Math.max(PI_MIN_CONTEXT_WINDOW, Number(config.contextBudget) || PI_MIN_CONTEXT_WINDOW),
+    // 绝不能把 contextBudget（历史裁剪预算）当 contextWindow：见 PI_MIN_CONTEXT_WINDOW 注释。
+    // 真实窗口来自 用户手填 > 网关自报 > 内置表 > 兜底，来源记在 run.contextWindowSource。
+    contextWindow: window.value,
     temperature: overrides.temperature,
     maxTokens: overrides.maxTokens,
     samplingParams: overrides.samplingParams,
@@ -260,13 +375,52 @@ async function resolveModel(modelRuntime, modelId, agentSnapshot) {
   return resolvedModel
 }
 
+/**
+ * 设置页「自动探测」：只读探测 + 返回解析结果，**不写任何配置**。
+ * 用户看到结果后自行决定是否保存；这样探测永远不会悄悄改掉他的手填值。
+ */
+export async function probePiContextWindow(modelId) {
+  if (!host?.keyStore?.resolveModel) return { ok: false, message: 'AI 配置尚未加载' }
+  const resolved = host.keyStore.resolveModel(shortText(modelId, 80))
+  const config = resolved?.config ?? {}
+  const apiKey = resolved?.apiKey
+  if (!apiKey) return { ok: false, message: '尚未配置 API Key' }
+  if (!shortText(config.baseURL, 300)) return { ok: false, message: '尚未配置服务地址' }
+  // 手动探测必须拿最新结果：清掉缓存再探。
+  const cacheKey = `${shortText(config.baseURL, 300)}|${shortText(config.model, 120)}`
+  windowProbeCache.delete(cacheKey)
+  const { window, tried } = await probeGatewayWindow(config, apiKey, WINDOW_PROBE_TIMEOUT_MS)
+  windowProbeCache.set(cacheKey, window)
+  const final = resolveContextWindow({ configured: config.contextWindow, probed: window, modelName: config.model })
+  return {
+    ok: true,
+    probed: window,
+    contextWindow: final.value,
+    source: final.source,
+    tried,
+    message: window
+      ? `网关返回上下文窗口 ${window} tokens`
+      : '网关未返回上下文窗口，将使用内置表 / 默认值',
+  }
+}
+
 /** 只注册 renderer 白名单里、且 function name 与 allowedToolIds 对应的工具。 */
+/**
+ * 「重工具」名单：声明体积最大、但只在特定请求下才用得到的生成类工具。
+ *
+ * 实测（20 个工具合计约 3.7k token）：sketch_generate ≈ 704、card_html ≈ 423、
+ * cardspec_generate ≈ 286 —— 这三个就占了近四成，却不是每轮都要用。
+ * 开启延迟暴露后它们不再随每轮请求声明，模型需要时先用 pi 官方的 tool_search 加载。
+ */
+const DEFERRED_TOOL_NAMES = new Set(['sketch_generate', 'card_html', 'cardspec_generate'])
+
 function buildCustomTools(sdk, run, payload) {
   const definitions = Array.isArray(payload.toolDefinitions) ? payload.toolDefinitions : []
   const allowed = new Set(
     (Array.isArray(payload.allowedToolIds) ? payload.allowedToolIds : [])
       .map((id) => String(id).replace(/\./g, '_')),
   )
+  const deferHeavy = payload?.deferHeavyTools === true
   const tools = []
   const names = []
   for (const entry of definitions) {
@@ -279,6 +433,8 @@ function buildCustomTools(sdk, run, payload) {
       label: name,
       description: shortText(fn.description, 2000) || name,
       parameters,
+      // 延迟暴露：仍然注册、仍然可被 tool_search 找到并加载，只是不随每轮请求声明。
+      ...(deferHeavy && DEFERRED_TOOL_NAMES.has(name) ? { exposure: 'deferred' } : {}),
       execute: async (toolCallId, params) => {
         const result = await emitTool(run, name, params && typeof params === 'object' ? params : {})
         return {
@@ -292,7 +448,7 @@ function buildCustomTools(sdk, run, payload) {
   return { tools, names }
 }
 
-function buildResourceLoader(sdk, settings, run, payload) {
+function buildResourceLoader(sdk, settings, run, payload, deferHeavyTools) {
   return new sdk.DefaultResourceLoader({
     cwd: host.getWorkDir(),
     agentDir: run.agentDir,
@@ -317,6 +473,10 @@ function buildResourceLoader(sdk, settings, run, payload) {
         }
         return { messages }
       })
+      // 延迟暴露需要 pi 官方的 tool_search 扩展：模型靠它按需加载重工具。
+      if (deferHeavyTools && typeof sdk.createToolSearchExtension === 'function') {
+        sdk.createToolSearchExtension()(pi)
+      }
     }],
   })
 }
@@ -368,6 +528,16 @@ function forwardEvent(run, event) {
   const type = event?.type
   // 看门狗以「pi 侧仍有活动」为准，任何事件都刷新静默计时。
   run.lastActivity = Date.now()
+  // pi 官方的队列事件：插话 / 排队消息被消费时也会推（列表变短），
+  // 渲染层靠它实时维护「待发队列」气泡，不需要自己猜何时送达。
+  if (type === 'queue_update') {
+    emit(run, {
+      type: 'queue_update',
+      steering: (Array.isArray(event.steering) ? event.steering : []).map((item) => shortText(String(item), 2000)),
+      followUp: (Array.isArray(event.followUp) ? event.followUp : []).map((item) => shortText(String(item), 2000)),
+    })
+    return
+  }
   if (type === 'message_update') {
     const streamEvent = event.assistantMessageEvent
     if (streamEvent?.type === 'text_delta' && typeof streamEvent.delta === 'string' && streamEvent.delta) {
@@ -375,8 +545,14 @@ function forwardEvent(run, event) {
       run.accumulatedText += streamEvent.delta
       emit(run, { type: 'delta', delta: streamEvent.delta })
     } else if (streamEvent?.type === 'thinking_delta' && typeof streamEvent.delta === 'string' && streamEvent.delta) {
-      // 深度思考正文不写入会话气泡，只推一条轻量提示，避免用户以为卡住。
+      // 深度思考正文不写入会话正文（气泡），但必须完整推给渲染层：面板要把
+      // 「思考过程」与「最终回答」分开呈现，思考块要能展开复盘。
       emit(run, { type: 'thinking', delta: shortText(streamEvent.delta, 500) })
+    } else if (streamEvent?.type === 'thinking_start') {
+      // 定界事件：渲染层靠它把连续 delta 归到同一个思考块，跨轮次不串。
+      emit(run, { type: 'thinking_start' })
+    } else if (streamEvent?.type === 'thinking_end') {
+      emit(run, { type: 'thinking_end' })
     }
     return
   }
@@ -420,6 +596,19 @@ function forwardEvent(run, event) {
   }
   if (type === 'tool_execution_end') {
     emit(run, { type: 'tool_end', toolName: shortText(event.toolName, 80), isError: Boolean(event.isError) })
+    return
+  }
+  if (type === 'compaction_start') {
+    emit(run, { type: 'compaction_start' })
+    return
+  }
+  if (type === 'compaction_end') {
+    emit(run, {
+      type: 'compaction_end',
+      text: shortText(String(event.result?.summary ?? ''), 200),
+      tokensBefore: Number(event.result?.tokensBefore) || 0,
+      tokensAfter: Number(event.result?.estimatedTokensAfter) || 0,
+    })
     return
   }
   if (type === 'compaction') {
@@ -497,6 +686,14 @@ function createRun(taskId, data, mode) {
     /** 最近一条 assistant message 的 stopReason / output tokens，供收尾判定与诊断日志。 */
     lastStopReason: '',
     lastOutputTokens: 0,
+    /** 本轮下发的输出预算（max_tokens）与用户配置的原始预算；收尾诊断用。 */
+    outputBudget: 0,
+    baseOutputBudget: 0,
+    reasoningBudgetBoost: false,
+    /** 本轮采用的上下文窗口来源（configured/gateway/known/fallback），随用量快照回传。 */
+    contextWindowSource: 'fallback',
+    /** 本轮开跑时的 pi 官方 token 统计基线；收尾时用它算本轮增量。 */
+    statsBaseline: null,
     timedOut: false,
     failureEmitted: false,
     lastActivity: Date.now(),
@@ -508,6 +705,119 @@ function createRun(taskId, data, mode) {
 }
 
 /**
+ * 装配一个 pi 会话（主会话 / 子委托 / 只读检视 / 手动压缩共用）。
+ *
+ * 抽出来的原因：上下文占用检视与手动压缩都必须在**不发起对话**的前提下
+ * 拿到一个能读 / 能写同一份 JSONL 的 session，而 executeRun 原先把装配
+ * 和「立刻 prompt」写在了一起。
+ */
+async function assembleSession(run, payload) {
+  const sdk = await loadSdk()
+  let sessionManager
+  if (run.mode === 'delegate') {
+    sessionManager = sdk.SessionManager.inMemory(host.getWorkDir())
+  } else {
+    await host.sessionStore.migrateFromLegacy()
+    // 空会话由索引分配 id；pi 在第一次 prompt() 写 user message 时才真正落盘。
+    sessionManager = await host.sessionStore.getSessionManager(payload.sessionId)
+  }
+  const modelRuntime = await sdk.ModelRuntime.create({
+    authPath: nodePath.join(run.agentDir, 'auth.json'),
+    modelsPath: null,
+    modelsStorePath: nodePath.join(run.agentDir, 'models'),
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  })
+  const model = await resolveModel(modelRuntime, payload.modelId, payload.agentSnapshot, run)
+  const settings = sdk.SettingsManager.inMemory({}, { projectTrusted: true })
+  const deferHeavyTools = payload?.deferHeavyTools === true
+  const resourceLoader = buildResourceLoader(sdk, settings, run, payload, deferHeavyTools)
+  await resourceLoader.reload()
+  const { tools, names } = buildCustomTools(sdk, run, payload)
+  const created = await sdk.createAgentSession({
+    cwd: host.getWorkDir(),
+    agentDir: run.agentDir,
+    modelRuntime,
+    model,
+    noTools: 'all',
+    // tool_search 必须显式进白名单才会被激活（它注册时 defaultActive: false）。
+    tools: deferHeavyTools ? [...names, 'tool_search'] : names,
+    customTools: tools,
+    resourceLoader,
+    sessionManager,
+    settingsManager: settings,
+  })
+  // pi 官方 prompt 缓存预热：system prompt + 工具声明每轮完全固定，是缓存收益最高的场景。
+  // 只透传档位，是否真的发预热请求由 pi 按 warmCost / missCost / 续聊概率自己判断。
+  const warming = payload?.cacheWarming
+  if (warming === 'off' || warming === 'streaming' || warming === 'idle') {
+    try { created.session.setCacheWarmingMode(warming) } catch { /* 旧 SDK 无此能力时静默跳过 */ }
+  }
+  // 本轮用量基线：必须在 prompt 之前取，收尾时才能算出「这一轮花了多少」。
+  try {
+    run.statsBaseline = created.session?.getSessionStats?.()?.tokens ?? null
+  } catch {
+    run.statsBaseline = null
+  }
+  return { sdk, session: created.session, names, model }
+}
+
+/** 读一次会话的上下文占用快照（分类 token + 空闲 + 窗口来源 + 用量统计）。 */
+function readContextUsage(session, run) {
+  const contextWindow = Number(session?.model?.contextWindow) || PI_MIN_CONTEXT_WINDOW
+  return {
+    ...estimateContextUsage({
+      messages: session?.messages ?? [],
+      systemPrompt: session?.systemPrompt ?? '',
+      contextWindow,
+    }),
+    // 窗口来源必须随快照一起给 UI：只显示数字不显示来源，用户无法判断该不该信。
+    contextWindowSource: run?.contextWindowSource ?? 'fallback',
+    stats: readSessionStats(session, run),
+  }
+}
+
+/**
+ * 用量与成本统计：完全取 pi 官方的 `AgentSession.getSessionStats()`。
+ *
+ * pi 的统计覆盖**整个会话**（含已被压缩掉的历史），因此能回答「这个会话一共花了多少」，
+ * 这正是我们自己的估算做不到的。`run` 传入时再给出本轮增量（收尾值 − 开跑时的基线），
+ * 让用户既能看到单轮开销，也能看到累计。
+ */
+function readSessionStats(session, run) {
+  let stats
+  try {
+    stats = session?.getSessionStats?.()
+  } catch {
+    return undefined
+  }
+  if (!stats) return undefined
+  const tokens = stats.tokens ?? {}
+  const baseline = run?.statsBaseline
+  const delta = (key) => Math.max(0, (Number(tokens[key]) || 0) - (Number(baseline?.[key]) || 0))
+  return {
+    session: {
+      input: Number(tokens.input) || 0,
+      output: Number(tokens.output) || 0,
+      cacheRead: Number(tokens.cacheRead) || 0,
+      cacheWrite: Number(tokens.cacheWrite) || 0,
+      total: Number(tokens.total) || 0,
+      cost: Number(stats.cost) || 0,
+      toolCalls: Number(stats.toolCalls) || 0,
+      userMessages: Number(stats.userMessages) || 0,
+      assistantMessages: Number(stats.assistantMessages) || 0,
+    },
+    run: baseline ? {
+      input: delta('input'),
+      output: delta('output'),
+      cacheRead: delta('cacheRead'),
+      cacheWrite: delta('cacheWrite'),
+      total: delta('total'),
+    } : undefined,
+  }
+}
+
+/**
  * 主会话与子委托共用装配。子委托用 SessionManager.inMemory，绝不在磁盘上
  * 留下 JSONL；也不发 pi:agent:event / 不推 Patch，避免污染主会话 UI 状态。
  */
@@ -515,52 +825,23 @@ async function executeRun(run, payload) {
   const result = { ok: false, text: '', rounds: 0, toolIds: [], code: '', message: '' }
   writeRunLog(run, 'start')
   try {
-    const sdk = await loadSdk()
-    if (run.disposed) return result
-    let sessionManager
-    if (run.mode === 'delegate') {
-      sessionManager = sdk.SessionManager.inMemory(host.getWorkDir())
-    } else {
-      await host.sessionStore.migrateFromLegacy()
-      // 空会话由索引分配 id；pi 在第一次 prompt() 写 user message 时才真正落盘。
-      sessionManager = await host.sessionStore.getSessionManager(payload.sessionId)
-    }
-    const modelRuntime = await sdk.ModelRuntime.create({
-      authPath: nodePath.join(run.agentDir, 'auth.json'),
-      modelsPath: null,
-      modelsStorePath: nodePath.join(run.agentDir, 'models'),
-      allowModelNetwork: false,
-      refreshOnCreate: false,
-    })
-    const model = await resolveModel(modelRuntime, payload.modelId, payload.agentSnapshot)
-    const settings = sdk.SettingsManager.inMemory({}, { projectTrusted: true })
-    const resourceLoader = buildResourceLoader(sdk, settings, run, payload)
-    await resourceLoader.reload()
-    const { tools, names } = buildCustomTools(sdk, run, payload)
-    const created = await sdk.createAgentSession({
-      cwd: host.getWorkDir(),
-      agentDir: run.agentDir,
-      modelRuntime,
-      model,
-      noTools: 'all',
-      tools: names,
-      customTools: tools,
-      resourceLoader,
-      sessionManager,
-      settingsManager: settings,
-    })
+    const { session, names } = await assembleSession(run, payload)
     if (run.disposed) {
-      created.session.dispose()
+      session.dispose()
       return result
     }
-    run.session = created.session
-    run.unsubscribe = created.session.subscribe((event) => forwardEvent(run, event))
-    installWriteGate(created.session, run)
+    run.session = session
+    run.unsubscribe = session.subscribe((event) => forwardEvent(run, event))
+    installWriteGate(session, run)
+    // 自动压缩走 pi 官方阈值策略（shouldCompact + DEFAULT_COMPACTION_SETTINGS），
+    // 这里只负责把开关透传给 session，不自造第二套判断。
+    session.setAutoCompactionEnabled(payload.autoCompact !== false)
     emit(run, { type: 'started', toolCount: names.length })
     armWatchdog(run)
-    await created.session.prompt(shortText(payload.text, 24000))
-    await created.session.waitForIdle()
-    const text = shortText(created.session.getLastAssistantText?.() || run.accumulatedText, MAX_EVENT_TEXT * 8)
+    const parsed = parseImageAttachments(payload.images)
+    await session.prompt(shortText(payload.text, 24000), parsed.images.length ? { images: parsed.images } : undefined)
+    await session.waitForIdle()
+    const text = shortText(session.getLastAssistantText?.() || run.accumulatedText, MAX_EVENT_TEXT * 8)
     // pi 的 provider 失败只留 stopReason:'error' 的 assistant message，不抛异常；
     // 若此时照常 settled，renderer 会删掉空的流式气泡并把状态置回 idle —— 用户看到
     // 的就是「发了消息没回答、也没报错」。无正文且有失败记录/静默超时一律走 error。
@@ -577,7 +858,7 @@ async function executeRun(run, payload) {
         result.message = `模型请求失败：${run.lastError}`
       } else {
         result.code = 'length_truncated'
-        result.message = '模型输出被长度限制截断，未生成任何正文。请在「AI 设置 → AI 助手」里调大上下文预算 / 最大输出，或关闭深度思考后重试'
+        result.message = '模型输出被长度限制截断，未生成任何正文。请在「AI 设置 → AI 助手」里调大最大输出（max_tokens），或关闭深度思考后重试'
       }
       result.message = shortText(result.message, 500)
       emitError(run, result.code, result.message)
@@ -588,7 +869,26 @@ async function executeRun(run, payload) {
       result.toolIds = [...run.toolNames].sort()
       if (run.mode === 'main') {
         pushPatchRequest(run)
-        emit(run, { type: 'settled', aborted: false, writeGate: run.writeGateHit })
+        // 收尾时顺手推一份占用快照：面板不必再为「刷新用量条」单独装配一次会话。
+        const usage = readContextUsage(session, run)
+        // 有正文被截断时旧实现照样 ok:true 静默收尾，用户只看到「回答一半突然没了」。
+        // 现在把截断事实与输出预算诊断一起推给渲染层，由面板明确提示并提供「继续生成」。
+        const budget = resolveOutputBudget({
+          requested: run.outputBudget,
+          contextWindow: usage.contextWindow,
+          estimatedInput: usage.used,
+        })
+        emit(run, {
+          type: 'settled',
+          aborted: false,
+          writeGate: run.writeGateHit,
+          usage,
+          truncated: run.lastStopReason === 'length',
+          outputTokens: run.lastOutputTokens,
+          outputBudget: run.outputBudget,
+          outputHeadroom: budget.headroom,
+          outputStarved: budget.starved,
+        })
       }
     }
   } catch (error) {
@@ -611,10 +911,205 @@ export async function startPiRun(payload) {
   const taskId = shortText(data.taskId, 80)
   if (!taskId) return { ok: false, code: 'invalid_config', message: '缺少会话标识' }
   if (runs.has(taskId)) return { ok: false, code: 'busy', message: '同一任务已在运行' }
+  // 图片附件必须在建 run 之前校验：不合法就直接拒绝，绝不留下一个空跑的任务。
+  const parsedImages = parseImageAttachments(data.images)
+  if (!parsedImages.ok) return { ok: false, code: 'invalid_config', message: parsedImages.message }
   const run = createRun(taskId, data, 'main')
   runs.set(taskId, run)
   void executeRun(run, data)
   return { ok: true, taskId, engine: 'pi' }
+}
+
+/**
+ * 运行中插话 / 排队：完全走 pi 官方的 `AgentSession.steer()` / `followUp()`。
+ *
+ * - steer    ：当前 assistant 轮的工具跑完、下一次 LLM 调用之前送达 —— 用来纠偏
+ *              （「别改那个文档」「先给我大纲」），不必掐掉重来。
+ * - followUp ：等 agent 彻底收尾后再作为新一轮提问处理 —— 用来追加任务。
+ *
+ * 两条都不新建 run、不动会话真源；队列状态由 pi 的 `queue_update` 事件回推。
+ */
+export async function steerPiRun(payload) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  const data = payload && typeof payload === 'object' ? payload : {}
+  const run = runs.get(shortText(data.taskId, 80))
+  if (!run) return { ok: false, code: 'task_not_found', message: '当前没有进行中的任务' }
+  const session = run.session
+  if (!session) return { ok: false, code: 'busy', message: '任务正在启动，请稍后再试' }
+  const text = shortText(data.text, 8000)
+  if (!text) return { ok: false, code: 'invalid_config', message: '缺少内容' }
+  const mode = data.mode === 'followUp' ? 'followUp' : 'steer'
+  const parsed = parseImageAttachments(data.images)
+  if (!parsed.ok) return { ok: false, code: 'invalid_config', message: parsed.message }
+  const images = parsed.images.length ? parsed.images : undefined
+  try {
+    const disposition = mode === 'followUp'
+      ? await session.followUp(text, images)
+      : await session.steer(text, images)
+    return {
+      ok: true,
+      disposition,
+      mode,
+      pending: Number(session.pendingMessageCount) || 0,
+    }
+  } catch (error) {
+    return { ok: false, code: 'bad_response', message: shortText(errorMessage(error), 300) || '插话失败' }
+  }
+}
+
+/**
+ * 撤回全部待发消息并把原文交还渲染层（pi 官方 `clearQueue()`）。
+ * 用户点「停止」或反悔时用；返回的文本由输入框回填，不丢字。
+ */
+export async function clearPiQueue(taskId) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  const run = runs.get(shortText(taskId, 80))
+  if (!run?.session) return { ok: true, steering: [], followUp: [] }
+  try {
+    const cleared = run.session.clearQueue()
+    return {
+      ok: true,
+      steering: (cleared?.steering ?? []).map((item) => shortText(String(item), 2000)),
+      followUp: (cleared?.followUp ?? []).map((item) => shortText(String(item), 2000)),
+    }
+  } catch {
+    return { ok: true, steering: [], followUp: [] }
+  }
+}
+
+/**
+ * 列出当前分支上可回溯的提问点（pi 官方 `SessionManager.getBranch()`）。
+ *
+ * 只取**当前分支**而不是文件里的全部 user message：会话可能有多条旁路，
+ * 按文件顺序匹配会把「另一条分支上的同名提问」当成当前这条，回溯到错误位置。
+ */
+export async function listPiForkPoints(payload) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  const data = payload && typeof payload === 'object' ? payload : {}
+  if (!shortText(data.sessionId, 120)) {
+    return { ok: false, code: 'invalid_config', message: '缺少会话标识' }
+  }
+  if (runs.size > 0) return { ok: false, code: 'busy', message: '有任务正在进行，请等它结束后再试' }
+  const run = createRun(newId('fork-points'), data, 'main')
+  try {
+    const { session } = await assembleSession(run, data)
+    try {
+      const branch = session.sessionManager?.getBranch?.() ?? []
+      const points = []
+      for (const entry of branch) {
+        if (entry?.type !== 'message' || entry.message?.role !== 'user') continue
+        const content = entry.message.content
+        const text = typeof content === 'string'
+          ? content
+          : (Array.isArray(content)
+            ? content.filter((block) => block?.type === 'text').map((block) => block.text).join('')
+            : '')
+        if (text) points.push({ entryId: entry.id, text: shortText(text, 4000) })
+      }
+      return { ok: true, points }
+    } finally {
+      try { session.dispose() } catch { /* 已释放 */ }
+    }
+  } catch (error) {
+    return { ok: false, code: 'bad_response', message: shortText(errorMessage(error), 300) }
+  }
+}
+
+/**
+ * 回到某个提问点重新提问（pi 官方 `AgentSession.navigateTree()`）。
+ *
+ * 不新建会话文件、不删历史：pi 只是把叶子指针移回该提问的父节点，
+ * 被放弃的那条分支仍留在 JSONL 里，会话树窗口照样能看到。
+ * 目标提问的原文由 pi 以 `editorText` 返回，渲染层回填输入框供用户改写后再发。
+ */
+export async function forkPiSession(payload) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  const data = payload && typeof payload === 'object' ? payload : {}
+  const sessionId = shortText(data.sessionId, 120)
+  const entryId = shortText(data.entryId, 120)
+  if (!sessionId || !entryId) {
+    return { ok: false, code: 'invalid_config', message: '缺少会话标识或目标条目' }
+  }
+  if (runs.size > 0) return { ok: false, code: 'busy', message: '有任务正在进行，请等它结束后再试' }
+  const run = createRun(newId('fork'), data, 'main')
+  try {
+    const { session } = await assembleSession(run, data)
+    try {
+      const result = await session.navigateTree(entryId, { summarize: Boolean(data.summarize) })
+      if (result?.cancelled) return { ok: false, code: 'cancelled', message: '已取消' }
+      return { ok: true, editorText: shortText(String(result?.editorText ?? ''), 8000) }
+    } finally {
+      try { session.dispose() } catch { /* 已释放 */ }
+    }
+  } catch (error) {
+    return { ok: false, code: 'bad_response', message: shortText(errorMessage(error), 300) }
+  }
+}
+
+/**
+ * 只读检视一次会话的上下文占用：装配 session → 读 messages / systemPrompt /
+ * contextWindow → 立刻 dispose。**不 prompt、不发事件、不写盘**，因此可以随时调用。
+ */
+export async function inspectPiContext(payload) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  const data = payload && typeof payload === 'object' ? payload : {}
+  if (!shortText(data.sessionId, 120)) {
+    return { ok: false, code: 'invalid_config', message: '缺少会话标识' }
+  }
+  const run = createRun(newId('inspect'), data, 'main')
+  try {
+    const { session } = await assembleSession(run, data)
+    try {
+      return {
+        ok: true,
+        usage: readContextUsage(session, run),
+        autoCompactionEnabled: Boolean(session.autoCompactionEnabled),
+        isCompacting: Boolean(session.isCompacting),
+        cacheWarming: session.cacheWarmingStatus?.state ?? 'inactive',
+      }
+    } finally {
+      try { session.dispose() } catch { /* 已释放 */ }
+    }
+  } catch (error) {
+    return { ok: false, code: 'bad_response', message: shortText(errorMessage(error), 500) }
+  }
+}
+
+/**
+ * 手动压缩一次会话的上下文。
+ *
+ * 完全走 pi 官方的 `AgentSession.compact()`：由它自己找切点（findCutPoint）、
+ * 保留最近 keepRecentTokens、调用 LLM 生成结构化摘要并写 compaction entry。
+ * 本项目**不自造第二套压缩策略**，否则摘要质量与 pi 的自动压缩会互相打架。
+ */
+export async function compactPiContext(payload) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  const data = payload && typeof payload === 'object' ? payload : {}
+  if (!shortText(data.sessionId, 120)) {
+    return { ok: false, code: 'invalid_config', message: '缺少会话标识' }
+  }
+  // 压缩期间不允许与在途 run 抢同一份 JSONL。
+  if (runs.size > 0) {
+    return { ok: false, code: 'busy', message: '有任务正在进行，请等它结束后再压缩' }
+  }
+  const run = createRun(newId('compact'), data, 'main')
+  try {
+    const { session } = await assembleSession(run, data)
+    try {
+      const result = await session.compact(shortText(data.instructions, 2000) || undefined)
+      return {
+        ok: true,
+        summary: shortText(String(result?.summary ?? ''), 4000),
+        tokensBefore: Number(result?.tokensBefore) || 0,
+        tokensAfter: Number(result?.estimatedTokensAfter) || 0,
+        usage: readContextUsage(session, run),
+      }
+    } finally {
+      try { session.dispose() } catch { /* 已释放 */ }
+    }
+  } catch (error) {
+    return { ok: false, code: 'bad_response', message: shortText(errorMessage(error), 500) }
+  }
 }
 
 /**
@@ -685,10 +1180,21 @@ export async function abortPiRun(taskId) {
   const run = runs.get(shortText(taskId, 80))
   if (!run) return { ok: false, reason: 'task_not_found' }
   try { await run.session?.abort() } catch { /* 已结束 */ }
+  // 中止时把还没送达的插话原文取回来，渲染层回填输入框 —— 用户敲的字不能凭空消失。
+  let restored = { steering: [], followUp: [] }
+  try {
+    const cleared = run.session?.clearQueue?.()
+    if (cleared) {
+      restored = {
+        steering: (cleared.steering ?? []).map((item) => shortText(String(item), 2000)),
+        followUp: (cleared.followUp ?? []).map((item) => shortText(String(item), 2000)),
+      }
+    }
+  } catch { /* 队列已空 */ }
   // 已推过 error 的 run 不能再补 settled，否则会把 renderer 的错误状态冲掉。
   if (!run.failureEmitted) emit(run, { type: 'settled', aborted: true, writeGate: run.writeGateHit })
   disposeRun(run)
-  return { ok: true }
+  return { ok: true, restored }
 }
 
 export function disposePiHost() {

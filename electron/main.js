@@ -21,12 +21,17 @@ import { createStorageCredentialStore } from './services/storage/storage-credent
 import { REQUIRED_STORAGE_DRIVER, resolveStorageConfig } from './services/storage/storage-config.js';
 import { testCosConnection } from './services/storage/storage-connectivity.js';
 import { storageKeyFromAttachmentRef } from './services/storage/storage-key.js';
+// 容器媒体扩展名/大小上限的唯一真源：导入对话框过滤器必须由它派生，
+// 不得在 main.js 里再硬编码一份（漏改不会报错，但用户会直接选不到新格式）。
+import { CARD_ASSET_RULES } from './services/card-asset-path.js';
 import { readAppConfigFile, patchAppConfigFile } from './services/workspace-config-io.js';
 import { dialogService } from './dialog-service.js';
 import LogService from './log-service.js';
 import { mainLog, mainLifecycle } from './main-log.js';
 import { createAiKeyStore } from './services/ai-key-store.js';
 import { createAiAgentStore } from './services/ai-agent-store.js';
+import { createAiMemoryStore } from './services/ai-memory-store.js';
+import { createAiFeedbackStore } from './services/ai-feedback-store.js';
 import { createAiIndexService } from './services/ai-index-service.js';
 import {
   abortPiRun,
@@ -35,6 +40,13 @@ import {
   getPiSessionStore,
   initPiHost,
   probePiAgent,
+  compactPiContext,
+  inspectPiContext,
+  probePiContextWindow,
+  steerPiRun,
+  clearPiQueue,
+  listPiForkPoints,
+  forkPiSession,
   resolvePatchDecision,
   resolveToolResponse,
   runPiDelegate,
@@ -513,9 +525,9 @@ function registerIPC() {
       title: '选择媒体文件',
       properties: ['openFile'],
       filters: [
-        { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] },
-        { name: '音频', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac'] },
-        { name: '视频', extensions: ['mp4', 'webm', 'mov'] },
+        { name: '图片', extensions: [...CARD_ASSET_RULES.image.exts] },
+        { name: '音频', extensions: [...CARD_ASSET_RULES.audio.exts] },
+        { name: '视频', extensions: [...CARD_ASSET_RULES.video.exts] },
       ],
     });
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) return null;
@@ -529,7 +541,7 @@ function registerIPC() {
       title: '选择图片',
       properties: ['openFile'],
       filters: [
-        { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] },
+        { name: '图片', extensions: [...CARD_ASSET_RULES.image.exts] },
       ],
     });
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) return null;
@@ -938,6 +950,17 @@ function registerIPC() {
     };
   }
 
+  /**
+   * 存储配置 / 凭证变更后通知渲染层作废图片缓存（方案 B）。
+   * 只在成功落盘 / 变更凭证后发：失败分支会提前 throw，不会广播，界面不抖动。
+   * 主进程侧 facade 本来就按配置指纹热切换，这里补的是渲染层缓存的失效信号。
+   */
+  function broadcastStorageConfigChanged() {
+    const workDir = storageWorkDir();
+    if (!win || win.isDestroyed() || !workDir) return;
+    win.webContents.send('storage:config-changed', { workDir, epoch: Date.now() });
+  }
+
   function text(value, max = 300) {
     return String(value ?? '').trim().slice(0, max);
   }
@@ -1000,12 +1023,14 @@ function registerIPC() {
     resolveStorageConfig(injected, { env: process.env, requiredDriver: REQUIRED_STORAGE_DRIVER });
     writeStorageSection(section);
     mainLog.info('app', '附件存储配置已保存', { driver, credentialMode: status.mode }, 'storage.config_save');
+    broadcastStorageConfigChanged();
     return publicStorageConfig();
   });
 
   ipcMain.handle('storage:credentials:unlock', function(e, passphrase) {
     const status = storageCredentialStore.unlock(passphrase);
     mainLog.info('app', '存储凭证包已解锁', { mode: status.mode }, 'storage.credential_unlock');
+    broadcastStorageConfigChanged();
     return publicStorageConfig();
   });
 
@@ -1016,6 +1041,7 @@ function registerIPC() {
     section.driver = REQUIRED_STORAGE_DRIVER;
     if (storageWorkDir()) writeStorageSection(section);
     mainLog.info('app', '存储凭证已清除', {}, 'storage.credential_clear');
+    broadcastStorageConfigChanged();
     return publicStorageConfig();
   });
 
@@ -1042,6 +1068,8 @@ function registerIPC() {
   // 密钥只在本进程解密，会话正文只落 <workDir>/.topomind/ai/pi-sessions 下的 JSONL。
   const aiKeyStore = createAiKeyStore({ getWorkDir: currentAiWorkDir });
   const aiAgentStore = createAiAgentStore({ getWorkDir: currentAiWorkDir });
+  const aiMemoryStore = createAiMemoryStore({ getWorkDir: currentAiWorkDir });
+  const aiFeedbackStore = createAiFeedbackStore({ getWorkDir: currentAiWorkDir });
   // P3 / D：简版 RAG 索引。只在 kb.ask 首次问答时惰性建索引，不在启动时扫描业务文件；
   // 只写 .topomind/ai-index/，绝不改写业务文件；正文不入日志。
   // 索引的「可索引源 / 图元信息 / 正文」经 SQLite 派生视图读取；只有派生缓存
@@ -1072,6 +1100,13 @@ function registerIPC() {
     mainLog.info('app', 'AI 智能体配置已保存', { count: next.agents.length }, undefined, 'ai.agent_save');
     return next;
   });
+  // P1-5：跨会话记忆独立存 .topomind/ai/memory.json。
+  // 刻意不写日志：记忆正文是用户资产，且新增产生点会让事件覆盖率表过期（与 ai:index:query 同口径）。
+  ipcMain.handle('ai:memory:get', function() { return aiMemoryStore.getMemory(); });
+  ipcMain.handle('ai:memory:set', function(e, payload) { return aiMemoryStore.saveMemory(payload); });
+  // P2-1：回答反馈独立存 .topomind/ai/feedback.json；同样不写日志（正文是用户资产）。
+  ipcMain.handle('ai:feedback:get', function() { return aiFeedbackStore.getFeedback(); });
+  ipcMain.handle('ai:feedback:set', function(e, payload) { return aiFeedbackStore.saveFeedback(payload); });
   // P3 / D：本地倒排检索（invoke 通道，不新增流式通道）。返回片段带 docId / cardPath /
   // charRange，由渲染层 buildContextEnvelope() 统一组装后才允许外发给模型。
   ipcMain.handle('ai:index:query', function(e, payload) { return aiIndexService.query(payload); });
@@ -1085,6 +1120,14 @@ function registerIPC() {
   });
   ipcMain.handle('pi:agent:start', function(e, payload) { return startPiRun(payload); });
   ipcMain.handle('pi:agent:abort', function(e, taskId) { return abortPiRun(taskId); });
+  // 上下文占用检视（只读，不 prompt、不写盘）与手动压缩（走 pi 官方 compact()）。
+  ipcMain.handle('pi:context:inspect', function(e, payload) { return inspectPiContext(payload); });
+  ipcMain.handle('pi:context:compact', function(e, payload) { return compactPiContext(payload); });
+  ipcMain.handle('pi:model:probe-window', function(e, modelId) { return probePiContextWindow(modelId); });
+  ipcMain.handle('pi:agent:steer', function(e, payload) { return steerPiRun(payload); });
+  ipcMain.handle('pi:agent:queue:clear', function(e, taskId) { return clearPiQueue(taskId); });
+  ipcMain.handle('pi:session:fork:points', function(e, payload) { return listPiForkPoints(payload); });
+  ipcMain.handle('pi:session:fork', function(e, payload) { return forkPiSession(payload); });
   // S3 子委托：一次性 inMemory 会话，await 完整 loop 后直接把结论作为 tool result 回灌。
   ipcMain.handle('pi:delegate:run', function(e, payload) { return runPiDelegate(payload); });
   ipcMain.handle('pi:tool:response', function(e, payload) { return resolveToolResponse(payload); });

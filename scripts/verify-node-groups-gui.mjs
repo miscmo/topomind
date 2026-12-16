@@ -29,6 +29,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_CDP_PORT || 9260)
@@ -44,6 +46,11 @@ const NODE_IDS = ['node-a', 'node-b', 'node-c', 'node-d', 'node-e']
 const results = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const readGraph = () => JSON.parse(fs.readFileSync(GRAPH_FILE, 'utf8'))
+/** 读某个节点房间（= 下钻后的子房间）的落盘图；读层把旧路径翻译成 SQL 派生视图。 */
+const readRoom = (nodeId) => {
+  try { return JSON.parse(fs.readFileSync(path.join(KB_DIR, nodeId, '_graph.json'), 'utf8')) }
+  catch { return {} }
+}
 const nodeOwner = (id) => readGraph().children?.[id]?.groupId ?? null
 const groupParent = (id) => readGraph().groups?.[id]?.parentGroupId ?? null
 
@@ -83,6 +90,9 @@ function setupWorkDir() {
     fs.mkdirSync(path.join(KB_DIR, id, '_docs'), { recursive: true })
     fs.writeFileSync(path.join(KB_DIR, id, '_docs', 'tree.json'), JSON.stringify({ version: 2, documents: {} }), 'utf8')
   }
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -672,6 +682,85 @@ async function main() {
       await sleep(400)
     }
 
+    // ── 9c. 嵌套父组整组移动（子组必须跟着走，层级指针必须保留）──
+    // 此刻 grp-outer 仍是 grp-inner 的父组，菜单已由上面重新右键打开。
+    // 搬运对象由显式归属递归展开：父组 + 后代子组 + 它们的全部成员。
+    const nestedMoveEntry = await waitFor(page, () => !!document.querySelector('[data-tm-group-menu-move-room]'), 5000)
+    check('父组菜单同样提供「移动到房间…」', nestedMoveEntry)
+    if (nestedMoveEntry) {
+      await page.evaluate(() => document.querySelector('[data-tm-group-menu-move-room]')?.click())
+      await sleep(500)
+      const nestedDialog = await waitFor(page, () => {
+        const title = document.querySelector('#node-move-to-room-title')
+        return !!title && (title.textContent || '').includes('移动组到房间')
+      }, 8000)
+      check('父组移动对话框按「组」措辞打开', nestedDialog)
+      if (nestedDialog) {
+        const pickedNested = await page.evaluate(() => {
+          const nameBtn = [...document.querySelectorAll('[role="dialog"] button')]
+            .find((b) => (b.textContent || '').trim().startsWith('节点 D'))
+          const row = nameBtn?.parentElement
+          const btn = row
+            ? [...row.querySelectorAll('button')].find((b) => (b.textContent || '').includes('移动到此'))
+            : null
+          if (!btn) return false
+          btn.click()
+          return true
+        })
+        check('父组移动可选中目标房间', pickedNested)
+        await sleep(1500)
+        check('父组与子组定义都离开源房间',
+          await waitForGraph(() => !readGraph().groups?.['grp-outer'] && !readGraph().groups?.['grp-inner'], 12000),
+          JSON.stringify(Object.keys(readGraph().groups ?? {})))
+        check('目标房间拿到父组定义（改名 / 样式原样迁移）',
+          await waitForGraph(() => readRoom('node-d').groups?.['grp-outer']?.name === 'Renamed-Outer', 12000),
+          JSON.stringify(readRoom('node-d').groups?.['grp-outer'] ?? null))
+        check('目标房间拿到子组定义且层级指针保留',
+          await waitForGraph(() => readRoom('node-d').groups?.['grp-inner']?.parentGroupId === 'grp-outer', 12000),
+          JSON.stringify(readRoom('node-d').groups?.['grp-inner'] ?? null))
+        check('嵌套成员全部迁到目标房间且归属保留',
+          await waitForGraph(() => {
+            const children = readRoom('node-d').children ?? {}
+            return children['node-a']?.groupId === 'grp-outer' && children['node-b']?.groupId === 'grp-inner'
+          }, 12000),
+          JSON.stringify(Object.keys(readRoom('node-d').children ?? {})))
+        check('画布上父组与子组边框都消失',
+          await waitFor(page, () => !document.querySelector('[data-tm-group-frame][data-tm-group-id="grp-outer"]')
+            && !document.querySelector('[data-tm-group-frame][data-tm-group-id="grp-inner"]'), 8000))
+
+        const undoNested = await waitFor(page, () => {
+          const btn = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '撤销')
+          if (!btn) return false
+          btn.click()
+          return true
+        }, 4000)
+        check('toast 提供「撤销」入口（父组移动）', undoNested)
+        if (undoNested) {
+          check('撤销后父组与子组定义回到源房间',
+            await waitForGraph(() => !!readGraph().groups?.['grp-outer'] && !!readGraph().groups?.['grp-inner'], 12000))
+          check('撤销后子组父指针恢复',
+            await waitForGraph(() => readGraph().groups?.['grp-inner']?.parentGroupId === 'grp-outer', 12000),
+            JSON.stringify(readGraph().groups?.['grp-inner'] ?? null))
+          check('撤销后成员回到源房间且归属恢复',
+            await waitForGraph(() => readGraph().children?.['node-a']?.groupId === 'grp-outer'
+              && readGraph().children?.['node-b']?.groupId === 'grp-inner', 12000))
+          check('撤销后目标房间不留任何组定义',
+            await waitForGraph(() => Object.keys(readRoom('node-d').groups ?? {}).length === 0, 12000),
+            JSON.stringify(readRoom('node-d').groups ?? null))
+        }
+      }
+    }
+
+    // 第 10 步要直接点解散按钮：撤销后重新选中外层组并打开菜单。
+    const outerForDissolve = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
+    if (outerForDissolve) {
+      await selectGroup(page, 'grp-outer', topEdgePoint(outerForDissolve))
+      await page.mouse.click(Math.round(outerForDissolve.x + outerForDissolve.w / 2),
+        Math.round(outerForDissolve.y + outerForDissolve.h / 2), { button: 'right' })
+      await sleep(450)
+      await waitFor(page, () => !!document.querySelector('[data-tm-group-menu-dissolve]'), 5000)
+    }
+
     // ── 10. 解散组 ──
     await page.evaluate(() => document.querySelector('[data-tm-group-menu-dissolve]')?.click())
     await sleep(700)
@@ -812,6 +901,85 @@ async function main() {
           innerShrunk && bRect ? JSON.stringify({ b: bRect, g: innerShrunk }) : 'n/a')
         check('拉框不得改变任何节点归属',
           nodeOwner('node-b') === 'grp-inner' && nodeOwner('node-d') === null)
+      }
+    }
+
+    // ── 12. 整组移动到房间（组定义随成员同事务迁移）──
+    // 目标房间 = 组外节点 node-d（下钻即房间）。搬 grp-inner（成员 node-b）；
+    // 外层组已在第 10 步解散，grp-inner 此时是顶层组。
+    // 组定义（rooms.groups_json）与节点归属（nodes.group_id）是两份真源：
+    // 只搬节点不搬组定义，目标房间会出现「节点归属指向不存在的组」。
+    const innerMoveFrame = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-inner"]')
+    if (innerMoveFrame) {
+      const movePoint = {
+        x: Math.round(innerMoveFrame.x + innerMoveFrame.w / 2),
+        y: Math.round(innerMoveFrame.y + innerMoveFrame.h / 2),
+      }
+      await selectGroup(page, 'grp-inner', movePoint)
+      await page.mouse.click(movePoint.x, movePoint.y, { button: 'right' })
+      await sleep(450)
+      const moveEntryReady = await waitFor(page, () => !!document.querySelector('[data-tm-group-menu-move-room]'), 5000)
+      check('组菜单含「移动到房间…」', moveEntryReady)
+      if (moveEntryReady) {
+        await page.evaluate(() => document.querySelector('[data-tm-group-menu-move-room]')?.click())
+        await sleep(500)
+        check('点菜单项后组菜单收起',
+          await waitFor(page, () => !document.querySelector('[data-tm-group-menu]'), 5000))
+        const dialogReady = await waitFor(page, () => {
+          const title = document.querySelector('#node-move-to-room-title')
+          return !!title && (title.textContent || '').includes('移动组到房间')
+        }, 8000)
+        check('打开移动对话框并按「组」措辞', dialogReady)
+        if (dialogReady) {
+          // 目标房间 = 源房间下的子节点 node-d：列表里点它那一行的「移动到此」。
+          // 精确匹配「房间名按钮」再取它那一行的「移动到此」：
+          // 用容器文本 includes 会命中整张列表的祖先 div，点到的就是别人的按钮。
+          const picked = await page.evaluate(() => {
+            const nameBtn = [...document.querySelectorAll('[role="dialog"] button')]
+              .find((b) => (b.textContent || '').trim().startsWith('节点 D'))
+            const row = nameBtn?.parentElement
+            const btn = row
+              ? [...row.querySelectorAll('button')].find((b) => (b.textContent || '').includes('移动到此'))
+              : null
+            if (!btn) return false
+            btn.click()
+            return true
+          })
+          check('对话框可选中目标房间', picked)
+          await sleep(1200)
+          check('成员节点已离开源房间',
+            await waitForGraph(() => !readGraph().children?.['node-b'], 10000),
+            JSON.stringify(Object.keys(readGraph().children ?? {})))
+          check('源房间不再有该组定义',
+            await waitForGraph(() => !readGraph().groups?.['grp-inner'], 10000))
+          check('目标房间拿到成员节点且归属保留',
+            await waitForGraph(() => readRoom('node-d').children?.['node-b']?.groupId === 'grp-inner', 10000),
+            JSON.stringify(readRoom('node-d').children?.['node-b'] ?? null))
+          check('目标房间拿到组定义（边框样式 / 名称原样迁移）',
+            await waitForGraph(() => readRoom('node-d').groups?.['grp-inner']?.name === '1.1 基础', 10000),
+            JSON.stringify(readRoom('node-d').groups ?? null))
+          check('画布上该组边框与成员节点都消失',
+            await waitFor(page, () => !document.querySelector('[data-tm-group-frame][data-tm-group-id="grp-inner"]')
+              && !document.querySelector('.react-flow__node[data-id="node-b"]'), 8000))
+
+          // 撤销：toast 的「撤销」按钮（与画布状态面板常驻按钮共用同一历史栈）。
+          const undoClicked = await waitFor(page, () => {
+            const btn = [...document.querySelectorAll('button')]
+              .find((b) => (b.textContent || '').trim() === '撤销')
+            if (!btn) return false
+            btn.click()
+            return true
+          }, 4000)
+          check('toast 提供「撤销」入口', undoClicked)
+          if (undoClicked) {
+            check('撤销后组定义回到源房间',
+              await waitForGraph(() => !!readGraph().groups?.['grp-inner'], 10000))
+            check('撤销后成员节点回到源房间且归属恢复',
+              await waitForGraph(() => readGraph().children?.['node-b']?.groupId === 'grp-inner', 10000))
+            check('撤销后目标房间不再有该组',
+              await waitForGraph(() => !readRoom('node-d').groups?.['grp-inner'], 10000))
+          }
+        }
       }
     }
   } finally {

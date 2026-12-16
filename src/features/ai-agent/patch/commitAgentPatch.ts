@@ -139,11 +139,12 @@ export async function commitAgentPatch(
     }
   }
 
-  // cardspec.create 的真实 documentId 只有写盘后才知道，此刻补上容器节点指针。
+  // cardspec.create / sketch.create / htmlcard.create 的真实 documentId 只有写盘后才知道，此刻补上容器节点指针。
   const outcomeByOpId = new Map(writeOutcomes.map((outcome) => [outcome.opId, outcome]))
   let createdContainers = 0
   for (const item of documentItems) {
-    if (item.op !== 'cardspec.create' || !item.documentWrite) continue
+    if (item.op !== 'cardspec.create' && item.op !== 'sketch.create' && item.op !== 'htmlcard.create') continue
+    if (!item.documentWrite) continue
     const outcome = outcomeByOpId.get(item.opId)
     if (!outcome?.ok) continue
     const write = item.documentWrite
@@ -151,13 +152,19 @@ export async function commitAgentPatch(
     const ys = state.nodes.map((node) => node.position.y)
     const node: SnapshotNode = {
       id: write.nodeId ?? `agent-n-${item.index}`,
-      label: write.title ?? '知识卡片容器',
+      label: write.title ?? (
+        item.op === 'sketch.create' ? '画板容器' : item.op === 'htmlcard.create' ? 'HTML 卡片容器' : '知识卡片容器'
+      ),
       roomPath: liveSnapshot.roomPath,
       position: clampCanvasOriginPosition({
         x: xs.length > 0 ? Math.max(...xs) + 280 : 0,
         y: ys.length > 0 ? Math.min(...ys) : 0,
       }),
-      containerType: 'cardspec',
+      // 容器类型必须与写入的载荷类型一致：写的是 sketch 文档却挂 cardspec 容器，
+      // 画布会按错误渲染器读盘，节点永远空白。
+      containerType: item.op === 'sketch.create'
+        ? 'sketch'
+        : item.op === 'htmlcard.create' ? 'htmlcard' : 'cardspec',
       linkedDocumentIds: [outcome.documentId],
     }
     state = { nodes: [...state.nodes, node], edges: state.edges }

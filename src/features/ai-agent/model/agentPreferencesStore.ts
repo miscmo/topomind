@@ -42,6 +42,31 @@ const REASONING_MODE_KEY = 'topomind:ai-reasoning-mode'
 const REASONING_PROTOCOL_KEY = 'topomind:ai-reasoning-protocol'
 const MAX_TOOL_ROUNDS_KEY = 'topomind:ai-max-tool-rounds'
 const SESSION_MODEL_ID_KEY = 'topomind:ai-session-model-id'
+const AUTO_COMPACT_KEY = 'topomind:ai-auto-compact'
+const CACHE_WARMING_KEY = 'topomind:ai-cache-warming'
+const TOOL_SEARCH_KEY = 'topomind:ai-tool-search'
+const DELEGATE_MODEL_KEY = 'topomind:ai-delegate-model'
+const MEMORY_KEY = 'topomind:ai-memory-enabled'
+
+/** pi 官方缓存预热档位：off / streaming（仅流式期间）/ idle（空闲时也保活）。 */
+export type AiCacheWarmingMode = 'off' | 'streaming' | 'idle'
+
+/**
+ * 默认 idle：读完回答再追问是聊天场景的常态，而 system prompt + 工具声明每轮完全固定，
+ * 正是 prompt 缓存收益最高的地方。是否真的发预热请求由 pi 自己按
+ * warmCost / missCost / 续聊概率判断，我们只负责把档位透传。
+ */
+export const DEFAULT_CACHE_WARMING: AiCacheWarmingMode = 'idle'
+
+export const CACHE_WARMING_OPTIONS: ReadonlyArray<{ value: AiCacheWarmingMode; label: string; hint: string }> = [
+  { value: 'off', label: '关', hint: '不保活 prompt 缓存' },
+  { value: 'streaming', label: '流式中', hint: '只在模型输出期间保活缓存' },
+  { value: 'idle', label: '空闲时', hint: '读完回答后也保活缓存，追问更快更省' },
+]
+
+function normalizeCacheWarming(value: unknown): AiCacheWarmingMode {
+  return value === 'off' || value === 'streaming' || value === 'idle' ? value : DEFAULT_CACHE_WARMING
+}
 
 /** 非数字 / 越界 / NaN 一律夹回合法区间，非法存档不抛错。 */
 export function normalizeMaxToolRounds(value: unknown): number {
@@ -92,11 +117,38 @@ interface AgentPreferencesState {
   maxToolRounds: number
   /** P5：对话界面临时选择的模型 id；null = 跟随 Agent 绑定 / 全局默认。只存短 id。 */
   sessionModelId: string | null
+  /**
+   * 是否开启 pi 官方自动压缩（超过模型阈值时由 pi 自己压缩历史）。
+   * 默认开启：长会话不压缩会直接撞上下文窗口，表现为「回答半截就没了」。
+   */
+  autoCompact: boolean
+  /** pi 官方 prompt 缓存预热档位。 */
+  cacheWarming: AiCacheWarmingMode
+  /**
+   * 是否把重工具（画板 / HTML 卡片 / CardSpec）改为延迟暴露，交给 pi 官方 tool_search 按需加载。
+   * 默认开启：这三个工具的声明占了全部工具声明的近四成，却不是每轮都要用。
+   */
+  deferHeavyTools: boolean
+  /**
+   * P1-4：子委托统一走这个模型（通常选便宜快的）；null = 跟随子 Agent 自己的绑定。
+   * 只存短 id：模型被删 / 换工作区时回落，不留死链。
+   */
+  delegateModelId: string | null
+  /**
+   * P1-5：是否把用户维护的跨会话记忆注入 system prompt。
+   * 默认开启：记忆只有几十到几百字，收益远大于成本；关闭后提示词逐字节回到旧行为。
+   */
+  memoryEnabled: boolean
   setFontSize: (size: AiChatFontSize) => void
   setReasoningMode: (mode: ReasoningMode | null) => void
   setReasoningProtocol: (protocol: ReasoningProtocol) => void
   setMaxToolRounds: (rounds: number) => void
   setSessionModelId: (id: string | null) => void
+  setAutoCompact: (enabled: boolean) => void
+  setCacheWarming: (mode: AiCacheWarmingMode) => void
+  setDeferHeavyTools: (enabled: boolean) => void
+  setDelegateModelId: (id: string | null) => void
+  setMemoryEnabled: (enabled: boolean) => void
 }
 
 export const useAgentPreferencesStore = create<AgentPreferencesState>((set) => ({
@@ -105,6 +157,11 @@ export const useAgentPreferencesStore = create<AgentPreferencesState>((set) => (
   reasoningProtocol: normalizeReasoningProtocol(read(REASONING_PROTOCOL_KEY)),
   maxToolRounds: normalizeMaxToolRounds(read(MAX_TOOL_ROUNDS_KEY)),
   sessionModelId: read(SESSION_MODEL_ID_KEY),
+  autoCompact: read(AUTO_COMPACT_KEY) !== 'false',
+  cacheWarming: normalizeCacheWarming(read(CACHE_WARMING_KEY)),
+  deferHeavyTools: read(TOOL_SEARCH_KEY) !== 'false',
+  delegateModelId: read(DELEGATE_MODEL_KEY) || null,
+  memoryEnabled: read(MEMORY_KEY) !== 'false',
 
   setFontSize: (size) => {
     const next = normalizeFont(size)
@@ -135,5 +192,35 @@ export const useAgentPreferencesStore = create<AgentPreferencesState>((set) => (
     const next = id && id.trim() ? id.trim().slice(0, 80) : null
     write(SESSION_MODEL_ID_KEY, next)
     set({ sessionModelId: next })
+  },
+
+  setAutoCompact: (enabled) => {
+    const next = Boolean(enabled)
+    write(AUTO_COMPACT_KEY, String(next))
+    set({ autoCompact: next })
+  },
+
+  setCacheWarming: (mode) => {
+    const next = normalizeCacheWarming(mode)
+    write(CACHE_WARMING_KEY, next)
+    set({ cacheWarming: next })
+  },
+
+  setDelegateModelId: (id) => {
+    const next = id && id.trim() ? id.trim().slice(0, 80) : null
+    write(DELEGATE_MODEL_KEY, next)
+    set({ delegateModelId: next })
+  },
+
+  setMemoryEnabled: (enabled) => {
+    const next = Boolean(enabled)
+    write(MEMORY_KEY, String(next))
+    set({ memoryEnabled: next })
+  },
+
+  setDeferHeavyTools: (enabled) => {
+    const next = Boolean(enabled)
+    write(TOOL_SEARCH_KEY, String(next))
+    set({ deferHeavyTools: next })
   },
 }))

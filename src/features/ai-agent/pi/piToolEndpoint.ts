@@ -24,7 +24,7 @@ import { normalizeAgentPatch } from '../patch/normalizeAgentPatch'
 import { AGENT_PATCH_SCHEMA, AGENT_PATCH_VERSION, type AgentDocumentState, type AgentPatchOp } from '../patch/agentPatchTypes'
 import { WIRED_TOOL_IDS, executeToolCall } from '../tools/toolRegistry'
 import type { ToolRuntime } from '../tools/toolTypes'
-import { useAgentSessionStore, type ToolCallRecord } from '../model/agentSessionStore'
+import { useAgentSessionStore, type TimelineToolOutcome } from '../model/agentSessionStore'
 import { useGraphUiStore } from '@/stores/graphUiStore'
 
 interface ToolOverride {
@@ -37,9 +37,6 @@ interface EndpointState {
   allowedIds: ReadonlySet<string>
   /** S3 子委托：按 taskId 隔离的只读 runtime / 白名单，不污染主会话工具端点。 */
   overrides: Map<string, ToolOverride>
-  round: number
-  calls: ToolCallRecord[]
-  taskId: string
 }
 
 const GLOBAL_KEY = '__topomindPiToolEndpoint__'
@@ -51,9 +48,6 @@ function state(): EndpointState {
       runtime: null,
       allowedIds: new Set(WIRED_TOOL_IDS),
       overrides: new Map<string, ToolOverride>(),
-      round: 0,
-      calls: [],
-      taskId: '',
     }
   }
   return scope[GLOBAL_KEY] as EndpointState
@@ -86,30 +80,23 @@ export function clearPiToolOverride(taskId: string): void {
   state().overrides.delete(taskId)
 }
 
-/** pi 的 turn_start 事件：把上一轮的工具明细收口，UI 的轮次序号用 turnIndex。 */
-export function notePiTurnStart(taskId: string, turnIndex: number): void {
+/**
+ * 子委托的工具属于独立子会话，绝不能混进主会话的时间线 ——
+ * 否则主气泡里会出现一堆与本轮回答无关的工具条目。委托卡片另有 recordDelegation。
+ */
+function isTracked(request: PiToolRequest): boolean {
   const current = state()
-  flushPiToolRound()
-  current.taskId = taskId
-  current.round = Math.max(0, Math.floor(turnIndex))
+  if (current.overrides.has(request.taskId)) return false
+  return true
 }
 
-/** 任务收敛时把最后一轮明细写进 store；工具明细只在内存，不落盘（C10 / C15）。 */
-export function flushPiToolRound(): void {
-  const current = state()
-  if (current.calls.length === 0) return
-  useAgentSessionStore.getState().recordToolRound({ round: current.round, calls: [...current.calls] })
-  current.calls = []
-}
-
-function recordCall(request: PiToolRequest, kind: ToolCallRecord['kind'], toolId: string, summary: string): void {
-  const current = state()
-  // 子委托的工具明细属于独立子会话，不混进主会话的 UI 工具轮次；
-  // 委托卡片由主会话的 tool_result 单独 recordDelegation。
-  if (current.overrides.has(request.taskId)) return
-  if (current.taskId && current.taskId !== request.taskId) flushPiToolRound()
-  current.taskId = request.taskId
-  current.calls.push({ callId: request.requestId, toolId, kind, summary: summary.slice(0, 160) })
+/** 入参原样留档：展开详情要能看到模型到底传了什么，而不是只有一句摘要。 */
+function stringifyArgs(params: unknown): string {
+  try {
+    return JSON.stringify(params ?? {}, null, 2)
+  } catch {
+    return '（入参无法序列化）'
+  }
 }
 
 async function handleToolRequest(request: PiToolRequest): Promise<void> {
@@ -122,6 +109,20 @@ async function handleToolRequest(request: PiToolRequest): Promise<void> {
     await respondPiTool({ requestId: request.requestId, content: 'AI 面板尚未就绪，工具无法执行', isError: true })
     return
   }
+  // 主会话的工具执行必须在面板上可见（「正在调用 document.read…」）；
+  // 子委托的工具不改主会话状态，否则主气泡会被子任务的状态带偏。
+  const sessionStore = useAgentSessionStore.getState()
+  const tracked = isTracked(request)
+  if (tracked) {
+    sessionStore.setActivity('tool_running', request.name)
+    // 开始即入时间线：跑工具期间面板不再空白，条目可展开看入参。
+    sessionStore.startToolCall({
+      callId: request.requestId,
+      toolId: request.name,
+      args: stringifyArgs(request.params),
+    })
+  }
+  const startedAt = Date.now()
   try {
     const result = await executeToolCall({
       call: {
@@ -133,10 +134,17 @@ async function handleToolRequest(request: PiToolRequest): Promise<void> {
       allowedIds,
     })
     const ops = result.outcome.kind === 'patch' ? result.outcome.ops : []
-    const kind: ToolCallRecord['kind'] = result.outcome.kind === 'patch' ? 'patch'
+    const outcome: Exclude<TimelineToolOutcome, 'pending'> = result.outcome.kind === 'patch' ? 'patch'
       : result.outcome.kind === 'error' ? 'error'
         : result.outcome.kind === 'delegate' ? 'delegate' : 'result'
-    recordCall(request, kind, result.toolId, result.content)
+    if (tracked) {
+      useAgentSessionStore.getState().finishToolCall(request.requestId, {
+        outcome,
+        result: result.content,
+        ops: ops as unknown[],
+        durationMs: Date.now() - startedAt,
+      })
+    }
     if (result.delegation) {
       useAgentSessionStore.getState().recordDelegation({
         ...result.delegation,
@@ -146,6 +154,8 @@ async function handleToolRequest(request: PiToolRequest): Promise<void> {
       })
     }
     if (result.references?.length) useAgentSessionStore.getState().recordReferences(result.references)
+    // 任务计划只在主会话面板可见；子委托的计划不进主会话进度条。
+    if (result.plan && tracked) useAgentSessionStore.getState().setTaskPlan(result.plan)
     await respondPiTool({
       requestId: request.requestId,
       content: result.content,
@@ -154,8 +164,18 @@ async function handleToolRequest(request: PiToolRequest): Promise<void> {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : '工具执行失败'
-    recordCall(request, 'error', request.name, message)
+    if (tracked) {
+      useAgentSessionStore.getState().finishToolCall(request.requestId, {
+        outcome: 'error',
+        result: message,
+        ops: [],
+        durationMs: Date.now() - startedAt,
+      })
+    }
     await respondPiTool({ requestId: request.requestId, content: message, isError: true })
+  } finally {
+    // 工具跑完模型要接着思考，阶段回到「等模型」—— 绝不能停在一个已经结束的工具名上。
+    if (tracked) useAgentSessionStore.getState().setActivity('waiting_model')
   }
 }
 

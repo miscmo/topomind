@@ -10,10 +10,14 @@
  */
 
 import type { CardSpecContent } from '../../documents/CardSpecDocument/cardSpecTypes'
+import type { SketchDocumentContent } from '../../documents/SketchDocument/sketchDocumentTypes'
+import type { HtmlCardDocumentContent } from '../../documents/HtmlCardDocument/htmlCardDocumentTypes'
 import type { AiIndexScope } from '@/core/ai-types'
 import { buildRetrievalEnvelope } from '../model/contextBuilder'
 import type { AgentPatchOp, DocumentBlock } from '../patch/agentPatchTypes'
+import { resolveHtmlCardDocumentId } from '../patch/htmlCardTarget'
 import type { AgentDelegateResult, ToolHandler, ToolOutcome, ToolRuntime } from './toolTypes'
+import { normalizeTaskPlan, planAckText } from '../plan/taskPlan'
 
 /** 回灌给模型的单条 tool 结果上限，避免把整篇文档塞爆上下文。 */
 export const MAX_TOOL_RESULT_LENGTH = 12000
@@ -55,11 +59,26 @@ function asSpec(args: Record<string, unknown>): CardSpecContent {
   return args.spec as CardSpecContent
 }
 
+function asSketchContent(args: Record<string, unknown>): SketchDocumentContent {
+  // 同上：readSketch 才是真正的闸（补确定性 id + 拒绝被丢弃的元素 + 拒绝空画板）。
+  if (!args.content || typeof args.content !== 'object' || Array.isArray(args.content)) {
+    throw new Error('缺少参数 content')
+  }
+  return args.content as SketchDocumentContent
+}
+
 /**
  * 写工具 → 单个 AgentPatch op 的纯映射。导出供门禁打包真跑。
  * 抛出的错误由 executeToolCall 转成 error outcome，不会中断整轮会话。
+ *
+ * `runtime` 只用于**读**图快照做目标解析（card.html 的 nodeId → documentId），
+ * 写工具依然绝不 commit、绝不写盘。
  */
-export function mapWriteToolToOp(toolId: string, args: Record<string, unknown>): AgentPatchOp {
+export function mapWriteToolToOp(
+  toolId: string,
+  args: Record<string, unknown>,
+  runtime?: ToolRuntime,
+): AgentPatchOp {
   switch (toolId) {
     case 'document.draft':
     case 'document.outline': {
@@ -134,6 +153,44 @@ export function mapWriteToolToOp(toolId: string, args: Record<string, unknown>):
       if (nodeId) op.nodeId = nodeId
       return op
     }
+    case 'sketch.generate': {
+      const content = asSketchContent(args)
+      const documentId = asString(args, 'documentId', false)
+      if (documentId) return { op: 'sketch.update', documentId, content }
+      const op: AgentPatchOp = {
+        op: 'sketch.create',
+        roomPath: asString(args, 'roomPath'),
+        title: asString(args, 'title', false) || 'AI 生成画板',
+        content,
+      }
+      const nodeId = asString(args, 'nodeId', false)
+      if (nodeId) op.nodeId = nodeId
+      return op
+    }
+    case 'card.html': {
+      // readHtmlCard 才是真正的闸（长度 / 必填摘要 / 越界写法静态扫描）。
+      const html = asString(args, 'html')
+      const summary = asString(args, 'summary')
+      const content = { html, summary } as unknown as HtmlCardDocumentContent
+      const documentId = asString(args, 'documentId', false)
+      if (documentId) return { op: 'htmlcard.update', documentId, content }
+      const nodeId = asString(args, 'nodeId', false)
+      // 原地修改：nodeId 指向的节点**已经是 HTML 卡片容器**时必须走 update。
+      // 只带 nodeId 的 create 会新建一篇文档并追加一个同 id 节点，原卡片一个字节
+      // 都不动（用户看到的就是「模型说改完了，节点没变」）。
+      const boundDocumentId = nodeId
+        ? resolveHtmlCardDocumentId(runtime?.snapshot(), nodeId)
+        : null
+      if (nodeId && boundDocumentId) return { op: 'htmlcard.update', documentId: boundDocumentId, content }
+      const op: AgentPatchOp = {
+        op: 'htmlcard.create',
+        roomPath: asString(args, 'roomPath'),
+        title: asString(args, 'title', false) || 'AI 生成卡片',
+        content,
+      }
+      if (nodeId) op.nodeId = nodeId
+      return op
+    }
     default:
       throw new Error(`未知写工具 ${toolId}`)
   }
@@ -142,7 +199,7 @@ export function mapWriteToolToOp(toolId: string, args: Record<string, unknown>):
 const WRITE_TOOL_IDS = new Set([
   'document.draft', 'document.polish', 'document.outline',
   'node.template', 'node.create', 'node.rename', 'node.link',
-  'canvas.layout', 'cardspec.generate',
+  'canvas.layout', 'cardspec.generate', 'sketch.generate', 'card.html',
 ])
 
 export function isWriteToolId(toolId: string): boolean {
@@ -150,12 +207,14 @@ export function isWriteToolId(toolId: string): boolean {
 }
 
 export function createWriteHandler(toolId: string): ToolHandler {
-  return async (args) => {
+  return async (args, runtime) => {
     try {
-      const op = mapWriteToolToOp(toolId, args)
+      const op = mapWriteToolToOp(toolId, args, runtime)
       return {
         kind: 'patch',
-        text: `已生成 1 项「${op.op}」变更建议，等待用户预览确认后才会写入。`,
+        // 回执必须把「还没写盘」说死：模型看到「已生成」很容易直接回复「改完了」。
+        text: `尚未写入任何数据：已生成 1 项「${op.op}」变更建议，必须由用户在变更预览里确认后才会落盘。`
+          + '请如实告诉用户「已生成修改建议，等你确认后生效」，不要说「已经改好了」。',
         ops: [op],
       }
     } catch (cause) {
@@ -307,6 +366,15 @@ const READ_HANDLERS: ReadHandlerMap = {
   },
   // P3 / D：函数声明会提升，此处可直接注册；READ_TOOL_IDS 与目录 wired 只读集合同源。
   'kb.ask': createKbAskHandler(),
+  // 任务计划：只归一 + 回执，状态由渲染层 agentSessionStore 持有；不碰业务数据、不产 Patch。
+  'plan.update': async (args) => {
+    try {
+      const steps = normalizeTaskPlan(args.steps)
+      return { kind: 'plan', text: planAckText(steps), steps }
+    } catch (cause) {
+      return error('tool_args_invalid', cause instanceof Error ? cause.message : '步骤清单不合法')
+    }
+  },
 }
 
 export const READ_TOOL_IDS: readonly string[] = Object.keys(READ_HANDLERS).sort()
