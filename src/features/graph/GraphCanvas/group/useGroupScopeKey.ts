@@ -6,6 +6,7 @@
  * 反复重建（拖组途中松空格也不会打断事务）。
  */
 import { useCallback, useEffect, useState } from 'react'
+import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import {
   INITIAL_GROUP_SCOPE,
   reduceGroupScope,
@@ -40,31 +41,37 @@ export function useGroupScopeKey(enabled: boolean): GroupScopeController {
 
   useEffect(() => {
     if (!enabled) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== GROUP_SCOPE_KEY_CODE) return
-      if (isTypingTarget(event.target)) return
-      // 捕获阶段 preventDefault：空格不再激活焦点按钮、不再滚动页面。
-      // 必须同时 stopPropagation：xyflow 的 elementSelectionKeys = ['Enter',' ','Escape']，
-      // 焦点落在节点上时它的 React onKeyDown 会把空格当「选中节点」，与层级切换冲突。
-      // React 17+ 事件委托在根容器，window 捕获阶段更早，停传播即可让合成事件不触发。
-      // repeat 交给 reducer 的幂等处理，按住期间不会反复重渲染。
-      event.preventDefault()
-      event.stopPropagation()
-      dispatch({ kind: 'scopeDown' })
-    }
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code !== GROUP_SCOPE_KEY_CODE) return
-      dispatch({ kind: 'scopeUp' })
-    }
-    const onBlur = () => dispatch({ kind: 'blur' })
-    window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('keyup', onKeyUp, true)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('keyup', onKeyUp, true)
-      window.removeEventListener('blur', onBlur)
-    }
+    /**
+     * 【2026-12-16 输入总线】空格是全局输入层的按键，订阅总线而不是自己挂 window 捕获监听：
+     * 消费只置标记位，原生传播由总线统一掐一次，浮层栈与其它手势层都不会因此收不到事件。
+     */
+    return subscribeInput<KeyboardEvent>({
+      id: 'group-scope-key',
+      phase: 'gesture',
+      priority: 90,
+      types: ['keydown', 'keyup', 'windowblur'],
+      handle: (ctx) => {
+        if (ctx.type === 'windowblur') {
+          dispatch({ kind: 'blur' })
+          return
+        }
+        const event = ctx.event as KeyboardEvent
+        if (event.code !== GROUP_SCOPE_KEY_CODE) return
+        if (ctx.type === 'keyup') {
+          dispatch({ kind: 'scopeUp' })
+          return
+        }
+        if (isTypingTarget(event.target)) return
+        // preventDefault：空格不再激活焦点按钮、不再滚动页面。
+        // 同时必须掐住下游：xyflow 的 elementSelectionKeys = ['Enter',' ','Escape']，
+        // 焦点落在节点上时它的 React onKeyDown 会把空格当「选中节点」，与层级切换冲突。
+        // repeat 交给 reducer 的幂等处理，按住期间不会反复重渲染。
+        ctx.consume('group-scope-key:space')
+        ctx.requestNativeStop()
+        ctx.requestPreventDefault()
+        dispatch({ kind: 'scopeDown' })
+      },
+    })
   }, [dispatch, enabled])
 
   return {

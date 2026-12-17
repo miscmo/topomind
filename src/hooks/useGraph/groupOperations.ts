@@ -31,20 +31,18 @@ import {
   collectGroupLineage,
   collectMoveTargets,
   DEFAULT_NODE_GROUP_NAME,
-  DEFAULT_NODE_GROUP_FRAME_STYLE,
   isGroupHeaderPinned,
   NODE_GROUP_ID_PREFIX,
   normalizeNodeGroupFrameStyle,
   nodeCellRect,
   planGroupFrameFromNodeRects,
-  planGroupHeaderMinRow,
+  planGroupHeaderBandRows,
   planMinimumGroupFrame,
   resolveDropTargetGroup,
   shiftGroupFrame,
   type GroupCellRect,
   type NodeGroup,
 } from '../../domain/graph/nodeGroups'
-import { NODE_TITLE_HEADER_HEIGHT } from '../../features/graph/GraphCanvas/nodes/KnowledgeCard/model/cardSizeLimits'
 import { getRoomGrid } from '../../stores/graphUiStore'
 import { generateId } from './graphBuilder'
 import type { KnowledgeNode } from '../../types'
@@ -154,7 +152,8 @@ export function buildGroupOperations({
     const groupName = typeof name === 'string' && name.trim() ? name.trim() : DEFAULT_NODE_GROUP_NAME
     const nextGroups = {
       ...store.groups,
-      [groupId]: { id: groupId, name: groupName, frame, frameStyle: DEFAULT_NODE_GROUP_FRAME_STYLE },
+      // 不写 frameStyle：新组默认**跟随全局「编组样式」模板**（缺省即跟随）。
+      [groupId]: { id: groupId, name: groupName, frame },
     }
     // 显式编组动作：把这些节点直接挂到新组；原属其它组的节点在此一次改归属。
     await commitOwnership(nextGroups, new Map(ids.map((id) => [id, groupId])), 'create', ids.length)
@@ -202,6 +201,40 @@ export function buildGroupOperations({
   }
 
   /**
+   * 【2026-12-17】边框样式回到「跟随全局编组样式模板」：**删掉落盘字段**，
+   * 与 setGroupHeaderVisible 重新常驻同一口径（不留噪声值）。
+   */
+  const clearGroupFrameStyle = async (groupId: string): Promise<boolean> => {
+    const store = storeApi.getState()
+    const group = store.groups[groupId]
+    if (!group || group.frameStyle === undefined) return false
+    const next: NodeGroup = { ...group }
+    delete next.frameStyle
+    await commitOwnership({ ...store.groups, [groupId]: next }, new Map(), 'frame-style', 1)
+    return true
+  }
+
+  /** 全部组回到「跟随模板」：一次事务清掉所有显式 frameStyle（画布设置里的入口）。 */
+  const resetAllGroupFrameStyles = async (): Promise<number> => {
+    const store = storeApi.getState()
+    const nextGroups: Record<string, NodeGroup> = {}
+    let cleared = 0
+    for (const [id, group] of Object.entries(store.groups)) {
+      if (group.frameStyle === undefined) {
+        nextGroups[id] = group
+        continue
+      }
+      const next: NodeGroup = { ...group }
+      delete next.frameStyle
+      nextGroups[id] = next
+      cleared += 1
+    }
+    if (cleared === 0) return 0
+    await commitOwnership(nextGroups, new Map(), 'frame-style', cleared)
+    return cleared
+  }
+
+  /**
    * 组 header 显隐（与节点「显示 / 隐藏标题栏」同语义）：缺省 = 常驻，显式 false 才隐藏。
    * 只写组表一个字段、零归属改动；重新常驻时**删掉字段**回到缺省，不留 `showHeader: true` 噪声。
    */
@@ -228,7 +261,7 @@ export function buildGroupOperations({
     if (!group) return false
     const grid = getRoomGrid(resolveRoomPath())
     // 上边不得越过 header 的下限（只对本来就合规的组生效，历史组不强行下推）。
-    const minRow = planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)
+    const minRow = planGroupHeaderBandRows(grid)
     const rowFloor = group.frame.row >= minRow ? minRow : 0
     const candidate: GroupCellRect = {
       col: Math.max(0, Math.round(frame.col)),
@@ -304,7 +337,7 @@ export function buildGroupOperations({
       [...session.baselineGroups.values(), ...session.baselineNodeCells],
       dCol,
       dRow,
-      planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid),
+      planGroupHeaderBandRows(grid),
       session.baselineGroups.get(session.groupId) ?? null,
     )
     const nextFrames = new Map<string, GroupCellRect>()
@@ -417,6 +450,8 @@ export function buildGroupOperations({
     renameGroup,
     updateGroupFrame,
     updateGroupFrameStyle,
+    clearGroupFrameStyle,
+    resetAllGroupFrameStyles,
     setGroupHeaderVisible,
     beginGroupMove,
     applyGroupMove,

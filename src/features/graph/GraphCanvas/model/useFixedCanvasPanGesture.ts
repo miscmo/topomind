@@ -15,10 +15,12 @@
  *
  * 【落点仲裁】只认画布空白层；节点 / 连线 / 手柄 / 组控件 / 浮层 / 输入 /
  * 标头 / 滚动条 / 缩放控件一律保留自己的交互。修饰键让给表格格选区，
- * 空格组感知态让给编组层级（window 捕获阶段的组手势会先 stopPropagation）。
+ * 空格组感知态让给编组层级（组手势在总线上优先级更高并消费）。
  * 拖完吞掉浏览器补发的那一次 click，否则 onPaneClick 会清掉已有选中。
  */
 import { useEffect, useRef, type RefObject } from 'react'
+import { subscribeInput } from '../../../../shared/input/inputBus.ts'
+import { suppressFollowUpClick } from '../../../../shared/input/suppressFollowUpClick.ts'
 
 /** 空白命中：这些层都在 pane 内，且没有自己的指针语义。 */
 const PAN_BLANK_SELECTOR = [
@@ -56,21 +58,7 @@ function isBlankPane(target: EventTarget | null): boolean {
   return !target.closest(PAN_BLOCKED_SELECTOR)
 }
 
-/** 与格选区同构：只吞紧随手势的那一次 click，120ms 后自动摘除。 */
-function suppressFollowUpClick(): void {
-  let timer = 0
-  const cleanup = () => {
-    window.removeEventListener('click', onClick, true)
-    window.clearTimeout(timer)
-  }
-  const onClick = (event: MouseEvent) => {
-    event.preventDefault()
-    event.stopPropagation()
-    cleanup()
-  }
-  timer = window.setTimeout(cleanup, 120)
-  window.addEventListener('click', onClick, true)
-}
+/** 与格选区同构：只吞紧随手势的那一次 click（共用总线实现）。 */
 
 /** 只在滚动外壳里挂载，外壳之外不注册任何监听。 */
 export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | null>): void {
@@ -93,6 +81,8 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
       // 空格按住 = 组感知态：整块组矩形要可选 / 可拖，画布不抢这一手势。
       if (document.querySelector('.react-flow[data-tm-group-scope="true"]')) return
+      // 总线在 window 捕获派发，这里补回「只管滚动宿主内部」的边界。
+      if (!host.contains(event.target as Node)) return
       if (!isBlankPane(event.target)) return
       sessionRef.current = {
         pointerId: event.pointerId,
@@ -133,17 +123,28 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       finish(sessionRef.current.dragging)
     }
 
-    // 捕获阶段挂在滚动宿主上：早于 GraphCanvas 根容器的格选区监听，
-    // 晚于 window 捕获阶段的组层级手势；三者不互相 stopPropagation。
-    host.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('pointermove', onPointerMove, true)
-    window.addEventListener('pointerup', onPointerUp, true)
-    window.addEventListener('pointercancel', onPointerCancel, true)
+    /**
+     * 【2026-12-16 输入总线】仲裁顺序显式化：组手势 priority 100 > 平移 50 > 格选区 40。
+     * 旧实现靠「window 捕获 → 宿主捕获 → 容器捕获」的 DOM 层级隐式排序，
+     * 任何一层改挂载点都会悄悄改变优先级。
+     */
+    const unsubscribe = subscribeInput<PointerEvent>({
+      id: 'canvas-fixed-pan',
+      phase: 'gesture',
+      priority: 50,
+      types: ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'],
+      handle: (ctx) => {
+        const event = ctx.event as PointerEvent
+        switch (ctx.type) {
+          case 'pointerdown': onPointerDown(event); break
+          case 'pointermove': onPointerMove(event); break
+          case 'pointerup': onPointerUp(event); break
+          case 'pointercancel': onPointerCancel(); break
+        }
+      },
+    })
     return () => {
-      host.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', onPointerUp, true)
-      window.removeEventListener('pointercancel', onPointerCancel, true)
+      unsubscribe()
       finish(false)
     }
   }, [hostRef])

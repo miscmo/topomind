@@ -14,9 +14,10 @@
  *   - 指针移到节点外（宿主重新收到 pointermove）⇒ 立刻收起；
  *   - 指针离开窗口 / 窗口失焦 ⇒ 收起。
  *
- * 单例监听：全画布只有一个 window pointermove 监听，订阅者各自提供矩形测量函数，
- * 状态变化才回调，避免 N 个容器节点各挂一套监听。
+ * 单例监听：全画布只有一个指针监听（走输入总线 observer 档位），订阅者各自提供矩形
+ * 测量函数，状态变化才回调，避免 N 个容器节点各挂一套监听。
  */
+import { subscribeInput } from '../../../../../shared/input/inputBus.ts'
 
 interface HoverEntry {
   measure: () => DOMRect | null
@@ -29,6 +30,7 @@ const entries = new Set<HoverEntry>()
 let installed = false
 let frame = 0
 let lastPoint: { x: number; y: number } | null = null
+let unsubscribe: (() => void) | null = null
 
 function evaluate(): void {
   frame = 0
@@ -64,19 +66,26 @@ function onLeave(): void {
 function install(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
-  window.addEventListener('pointermove', onMove, { passive: true, capture: true })
-  window.addEventListener('pointerdown', onMove, { passive: true, capture: true })
-  document.addEventListener('pointerleave', onLeave)
-  window.addEventListener('blur', onLeave)
+  // 只观测不仲裁：observer 档位永不被消费标记挡住。
+  unsubscribe = subscribeInput<PointerEvent>({
+    id: 'node-hover-tracker',
+    phase: 'observer',
+    types: ['pointermove', 'pointerdown', 'pointerleave', 'windowblur'],
+    handle: (ctx) => {
+      if (ctx.type === 'pointerleave' || ctx.type === 'windowblur') {
+        onLeave()
+        return
+      }
+      onMove(ctx.event as PointerEvent)
+    },
+  })
 }
 
 function uninstall(): void {
   if (!installed) return
   installed = false
-  window.removeEventListener('pointermove', onMove, { capture: true } as EventListenerOptions)
-  window.removeEventListener('pointerdown', onMove, { capture: true } as EventListenerOptions)
-  document.removeEventListener('pointerleave', onLeave)
-  window.removeEventListener('blur', onLeave)
+  unsubscribe?.()
+  unsubscribe = null
   if (frame) cancelAnimationFrame(frame)
   frame = 0
   lastPoint = null

@@ -9,11 +9,13 @@
  * 护盾的判定刻意只认「宿主自己看见的指针」：iframe 内的按下宿主根本收不到，
  * 所以卡片自己的交互不会被误伤；只有宿主发起的于势才会让所有卡片临时让出命中。
  *
- * 模块级单例 + `useSyncExternalStore`：N 张卡片共用一对 window 监听器，
+ * 模块级单例 + `useSyncExternalStore`：N 张卡片共用一份总线订阅，
  * 万级房间里不会为每张卡片各挂一套。
  */
+import { subscribeInput } from '../../../../../shared/input/inputBus.ts'
 let installed = false
 let snapshot = false
+let unsubscribe: (() => void) | null = null
 const activePointers = new Set<number>()
 const listeners = new Set<() => void>()
 
@@ -27,21 +29,37 @@ function emit(): void {
 function install(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
-  window.addEventListener('pointerdown', (event: PointerEvent) => {
-    activePointers.add(event.pointerId ?? 0)
-    emit()
-  }, true)
-  const release = (event: PointerEvent) => {
-    activePointers.delete(event.pointerId ?? 0)
-    emit()
-  }
-  // 松手事件可能落在窗口外（拖出应用），blur 兜底清空，否则护盾会永久挂着。
-  window.addEventListener('pointerup', release, true)
-  window.addEventListener('pointercancel', release, true)
-  window.addEventListener('blur', () => {
-    activePointers.clear()
-    emit()
+  // 只观测不仲裁：走输入总线 observer 档位，不再自己挂 window 捕获监听。
+  unsubscribe = subscribeInput<PointerEvent>({
+    id: 'htmlcard-host-gesture',
+    phase: 'observer',
+    types: ['pointerdown', 'pointerup', 'pointercancel', 'windowblur'],
+    handle: (ctx) => {
+      // 松手事件可能落在窗口外（拖出应用），blur 兜底清空，否则护盾会永久挂着。
+      if (ctx.type === 'windowblur') {
+        activePointers.clear()
+        emit()
+        return
+      }
+      const event = ctx.event as PointerEvent
+      if (ctx.type === 'pointerdown') {
+        activePointers.add(event.pointerId ?? 0)
+        emit()
+        return
+      }
+      activePointers.delete(event.pointerId ?? 0)
+      emit()
+    },
   })
+}
+
+function uninstall(): void {
+  if (!installed) return
+  installed = false
+  unsubscribe?.()
+  unsubscribe = null
+  activePointers.clear()
+  snapshot = false
 }
 
 /** `useSyncExternalStore` 的 subscribe：首次订阅时才装监听器。 */
@@ -50,6 +68,7 @@ export function subscribeHostGesture(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
+    if (listeners.size === 0) uninstall()
   }
 }
 

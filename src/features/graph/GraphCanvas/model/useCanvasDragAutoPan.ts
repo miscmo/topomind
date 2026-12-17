@@ -36,6 +36,7 @@
  * 把会话 reset 归零，绝不让跟随循环变成常驻。
  */
 import { useEffect } from 'react'
+import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import {
   CANVAS_DRAG_AUTOPAN_EDGE_ZONE_PX,
   isAutoScrolling,
@@ -107,9 +108,6 @@ export function useCanvasDragAutoPan(
       if (typeof event.pointerId === 'number') lastPointerId = event.pointerId
     }
     const onEnd = () => resetCanvasDragSession()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') resetCanvasDragSession()
-    }
 
     const step = () => {
       raf = window.requestAnimationFrame(step)
@@ -140,17 +138,23 @@ export function useCanvasDragAutoPan(
     }
 
     raf = window.requestAnimationFrame(step)
-    window.addEventListener('pointermove', onPointerMove, true)
-    window.addEventListener('pointerup', onEnd, true)
-    window.addEventListener('pointercancel', onEnd, true)
-    window.addEventListener('blur', onEnd)
-    window.addEventListener('keydown', onKeyDown, true)
+    // 只观测不仲裁：订阅输入总线 observer 档位，不再自己挂 window 捕获监听。
+    const unsubscribe = subscribeInput({
+      id: 'canvas-drag-autopan',
+      phase: 'observer',
+      types: ['pointermove', 'pointerup', 'pointercancel', 'keydown', 'windowblur'],
+      handle: (ctx) => {
+        switch (ctx.type) {
+          case 'pointermove': onPointerMove(ctx.event as PointerEvent); break
+          case 'keydown':
+            if ((ctx.event as KeyboardEvent).key === 'Escape') resetCanvasDragSession()
+            break
+          default: onEnd(); break
+        }
+      },
+    })
     return () => {
-      window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', onEnd, true)
-      window.removeEventListener('pointercancel', onEnd, true)
-      window.removeEventListener('blur', onEnd)
-      window.removeEventListener('keydown', onKeyDown, true)
+      unsubscribe()
       // 跟随循环必须跟着会话一起收：松手后还在滚会把镜头带离用户松手的位置。
       if (raf) window.cancelAnimationFrame(raf)
       raf = 0

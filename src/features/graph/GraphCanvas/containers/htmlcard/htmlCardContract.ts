@@ -111,6 +111,13 @@ export type CardOutput =
   | { type: 'ready' }
   | { type: 'pong'; at: number }
   | { type: 'action'; action: CardActionId; args: CardActionArgs }
+  /**
+   * 卡片请求高度。
+   *
+   * 【2026-12-17】**宿主一律忽略**：节点尺寸恒由用户手动管理（拖四角 resize）。
+   * 出参与限频仍保留，是为了让存量卡片发的 resize 仍是合法消息（不会被判成
+   * 非法出参刷审计日志），宿主只记 `htmlcard.resize_rejected` 便于观测。
+   */
   | { type: 'resize'; height: number }
   /**
    * 卡片请求宿主收起交互态（退出选中）。

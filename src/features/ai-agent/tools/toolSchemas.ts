@@ -241,8 +241,8 @@ export const TOOL_SCHEMAS: Readonly<Record<string, ToolSchemaEntry>> = Object.fr
     description: [
       '编写一张**沙箱卡片**：一段完整的 HTML（可含 <style> 与 <script>），运行在隔离的 iframe 中。产出预览后需人工确认。',
       '可用能力：任意 HTML / CSS / SVG / Canvas / JS；CSS 变量 --tm-bg --tm-fg --tm-muted --tm-border --tm-accent --tm-danger --tm-success --tm-radius --tm-font；明暗主题通过 <html data-theme="light|dark"> 切换。',
-      '与宿主通信（唯一方式）是 window.tm：读入参 tm.input（theme / size / node / room / locale），变化时用 tm.on(\'input\', fn) 订阅——tm.input 在首个入参到达前为 null，不能假设它已就绪；触发动作 tm.action(name, args)，白名单为 openDocument / openRoom / focusNode / openUrl / createDocument，动作只在卡片被选中（交互态）时才生效；请求高度 tm.requestResize(420)（宽度不可请求）；声明完成 tm.ready()。',
-      '必须遵守：①同时适配 light 与 dark，优先用 var(--tm-*)，写死颜色时必须提供 :root[data-theme="dark"] 覆盖；②内容只能画在卡片范围内，不得假设能弹出卡片边界（tooltip / 下拉会被裁掉，需要弹层请走 tm.action）；③不得使用网络请求、localStorage / cookie、访问 parent / top、alert / confirm / prompt（沙箱内均不可用）；④不得阻塞主线程（无无限循环、无高频 setInterval、无大面积 filter: blur）；⑤不得伪装成系统界面（系统弹窗、登录框、权限提示等）；⑥尺寸自适应：按 tm.input.size 布局，内容超出时自行滚动或收敛；⑦<script> 写在整段 HTML 的最后。',
+      '与宿主通信（唯一方式）是 window.tm：读入参 tm.input（theme / size / node / room / locale），变化时用 tm.on(\'input\', fn) 订阅——tm.input 在首个入参到达前为 null，不能假设它已就绪；触发动作 tm.action(name, args)，白名单为 openDocument / openRoom / focusNode / openUrl / createDocument，动作只在卡片被选中（交互态）时才生效；声明完成 tm.ready()。',
+      '必须遵守：①同时适配 light 与 dark，优先用 var(--tm-*)，写死颜色时必须提供 :root[data-theme="dark"] 覆盖；②内容只能画在卡片范围内，不得假设能弹出卡片边界（tooltip / 下拉会被裁掉，需要弹层请走 tm.action）；③不得使用网络请求、localStorage / cookie、访问 parent / top、alert / confirm / prompt（沙箱内均不可用）；④不得阻塞主线程（无无限循环、无高频 setInterval、无大面积 filter: blur）；⑤不得伪装成系统界面（系统弹窗、登录框、权限提示等）；⑥尺寸自适应：按 tm.input.size 布局，内容超出时自行滚动或收敛；**节点尺寸由用户在画布上手动调整，卡片绝不能请求或假设能改变节点大小（不要调用 tm.requestResize，宿主一律忽略）**；⑦<script> 写在整段 HTML 的最后。',
       '必须同时产出 summary：一句话纯文本，≤ 500 字，概括卡片内容（用于搜索、导出与无障碍）。',
       '【原地修改已有卡片 · 必读】用户说「改一下这张卡片 / 这个节点」时必须**更新**，不能新建：',
       '① 先用 document.read（docId）读到卡片现有源码，基于原文改写，不要凭空重写；',

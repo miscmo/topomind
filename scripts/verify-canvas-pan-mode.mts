@@ -362,8 +362,9 @@ const panGestureCode = panGestureSrc
 const baseCssSrc = await readSrc('src/styles/base.css')
 assert.ok(frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef)'),
   '滚动外壳必须挂上空白拖拽手势')
-assert.ok(panGestureCode.includes("host.addEventListener('pointerdown', onPointerDown, true)"),
-  '起手必须在滚动宿主捕获阶段：早于格选区容器监听、晚于 window 捕获的组层级手势')
+assert.ok(panGestureCode.includes("id: 'canvas-fixed-pan'") && panGestureCode.includes('priority: 50')
+  && panGestureCode.includes('host.contains(event.target as Node)'),
+  '起手必须订阅输入总线（gesture 档 priority 50：晚于组手势 100、早于格选区 40），并自己补回「只管滚动宿主内部」的边界')
 assert.ok(panGestureCode.includes('host.scrollLeft = left') && panGestureCode.includes('host.scrollTop = top'),
   '拖拽只写 scrollLeft/scrollTop：镜头仍由滚动条真源驱动')
 assert.ok(!panGestureCode.includes('setViewport') && !panGestureCode.includes('panBy')
@@ -610,8 +611,8 @@ assert.deepEqual(dirty.viewport, { x: 0, y: 0, zoom: 1 }, '脏 viewport 保守�
     '顺序必须是「先补发上一帧的合成事件、再滚本帧」：同帧补发会读到旧 transform')
   assert.ok(autoPanCode.includes('resetCanvasDragSession()')
     && autoPanCode.includes('event.buttons === 0')
-    && autoPanCode.includes("event.key === 'Escape'")
-    && autoPanCode.includes("window.addEventListener('blur', onEnd)"),
+    && autoPanCode.includes(".key === 'Escape'")
+    && autoPanCode.includes("'windowblur'"),
     '安全网必须齐全：blur / Escape / pointerup / pointercancel / buttons === 0')
   assert.ok(autoPanCode.includes('window.cancelAnimationFrame(raf)'),
     '松手后跟随循环必须立刻停，否则镜头会被带离用户松手的位置')

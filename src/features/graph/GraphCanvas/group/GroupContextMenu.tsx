@@ -5,11 +5,12 @@
  * 成员数 / 子组数 / 上级组全部由**显式归属**派生（成员与父子链都是落盘真源），
  * 「上级组」同时是层级选择的一个可见入口（点它直接切到父组的选中模态）。
  */
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import {
   NODE_GROUP_FRAME_STYLES,
   NODE_GROUP_FRAME_STYLE_LABELS,
 } from '../../../../domain/graph/nodeGroups'
+import { useDismissableOverlay } from '../../../../shared/ui/useDismissableOverlay'
 import type { GroupMenuState } from './useGroupGesture'
 
 export interface GroupMenuInfo {
@@ -18,6 +19,8 @@ export interface GroupMenuInfo {
   childCount: number
   parentName?: string
   frameStyle: string
+  /** 组表上是否显式写了边框样式；false = 跟随全局「编组样式」模板。 */
+  frameStyleExplicit: boolean
   /** header 是否常驻（缺省常驻；显式 false 才隐藏成浮出态）。 */
   headerPinned: boolean
 }
@@ -27,6 +30,7 @@ export default memo(function GroupContextMenu({
   info,
   onRename,
   onStyle,
+  onFollowTemplate,
   onDissolve,
   onSelectParent,
   onToggleHeader,
@@ -37,6 +41,8 @@ export default memo(function GroupContextMenu({
   info: GroupMenuInfo
   onRename: (name: string) => void
   onStyle: (style: string) => void
+  /** 边框样式回到「跟随全局编组样式模板」（删掉组表上的显式值）。 */
+  onFollowTemplate: () => void
   onDissolve: () => void
   /** 无父组时不渲染该项；由编排层按派生结果决定是否传。 */
   onSelectParent: (() => void) | null
@@ -48,9 +54,15 @@ export default memo(function GroupContextMenu({
 }) {
   const [renaming, setRenaming] = useState(false)
   const [draftName, setDraftName] = useState('')
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // 菜单自己负责关闭：点画布 / 节点 / 另一个组 / 按 Esc 都走同一套契约，
+  // 不再依赖画布手势命中了哪个分支。重命名输入框里的 Esc 不关闭菜单（hook 默认让位给控件）。
+  useDismissableOverlay({ open: true, rootRef, onDismiss: onClose })
 
   return (
     <div
+      ref={rootRef}
       data-tm-group-menu=""
       data-tm-group-id={menu.groupId}
       className="fixed min-w-[180px] bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] p-1.5"
@@ -145,6 +157,15 @@ export default memo(function GroupContextMenu({
         </button>
       )}
       <div className="h-px bg-[var(--color-border-subtle)] mx-1 my-1" />
+      <button
+        type="button"
+        data-tm-group-menu-style-follow=""
+        className="flex items-center gap-2 w-full h-8 px-2 border-none rounded-md cursor-pointer text-left text-[length:var(--font-size-md)] font-medium text-[var(--color-text-primary)] bg-transparent hover:bg-[var(--color-hover-bg)]"
+        onClick={() => { onFollowTemplate(); onClose() }}
+      >
+        边框样式：跟随模板
+        {!info.frameStyleExplicit ? ' ✓' : ''}
+      </button>
       {NODE_GROUP_FRAME_STYLES.map((style) => (
         <button
           key={style}
@@ -154,7 +175,7 @@ export default memo(function GroupContextMenu({
           onClick={() => { onStyle(style); onClose() }}
         >
           边框样式：{NODE_GROUP_FRAME_STYLE_LABELS[style] ?? style}
-          {info.frameStyle === style ? ' ✓' : ''}
+          {info.frameStyleExplicit && info.frameStyle === style ? ' ✓' : ''}
         </button>
       ))}
       <div className="h-px bg-[var(--color-border-subtle)] mx-1 my-1" />

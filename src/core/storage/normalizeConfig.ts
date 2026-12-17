@@ -1,5 +1,6 @@
 import { normalizeStyleConfig } from '../../domain/style/normalizeStyleConfig.ts'
 import { normalizeNodeStyleTemplateLibrary } from '../../domain/style/nodeStyleTemplate.ts'
+import { normalizeGroupStyleTemplate } from '../../domain/style/groupStyleTemplate.ts'
 import { normalizeEdgeRelationDefinitions } from '../../domain/graph/edgeRelations.ts'
 import { normalizeRoomProfiles } from '../../domain/graph/graphProfiles.ts'
 import { normalizeRoomZoomModes } from '../../domain/graph/zoomModes.ts'
@@ -31,6 +32,9 @@ export function normalizeConfig(configRaw: unknown): VaultConfig {
     // 节点样式模板库必须显式重建：normalizeConfig 会丢弃所有未列出的字段（字段白名单铁律），
     // 漏列会让画布设置里新增 / 编辑的模板写进 _config.json 后读回来凭空消失。
     nodeStyleTemplates: normalizeNodeStyleTemplateLibrary(c.nodeStyleTemplates),
+    // 编组样式预设同理必须显式重建（字段白名单铁律）：漏列会让画布设置里编辑的
+    // 组边框色 / 线宽 / 标题样式写进 _config.json 后读回来凭空消失。
+    groupStyleTemplate: normalizeGroupStyleTemplate(c.groupStyleTemplate),
     // 关系定义必须在这里显式重建：normalizeConfig 会丢弃所有未列出的字段，
     // 漏一个就会让自定义关系写进 _config.json 后读回来凭空消失（字段白名单铁律）。
     edgeRelations: normalizeEdgeRelationDefinitions(c.edgeRelations),

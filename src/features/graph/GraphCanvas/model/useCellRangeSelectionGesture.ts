@@ -15,6 +15,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useReactFlow } from '@xyflow/react'
+import { subscribeInput, type InputContext } from '../../../../shared/input/inputBus.ts'
+import { suppressFollowUpClick } from '../../../../shared/input/suppressFollowUpClick.ts'
 import { useGraphStore } from '../../../../stores/graphStore'
 import { useGraphUiStore } from '../../../../stores/graphUiStore'
 import {
@@ -59,23 +61,8 @@ function rangeActionFor(event: { shiftKey: boolean; ctrlKey: boolean; metaKey: b
 
 /**
  * 手势结束后浏览器仍会合成一次 click，ReactFlow 的 onPaneClick / onNodeClick
- * 会把刚建立的选区清成「单选 / 无选中」。在 window 捕获阶段吞掉紧随手势的那一次。
- * 120ms 后自动摘除：若浏览器根本没派发 click，也不会误吞用户的下一次普通点击。
+ * 会把刚建立的选区清成「单选 / 无选中」。共用总线实现（订阅一次、自摘除、120ms 兜底）。
  */
-function suppressFollowUpClick(): void {
-  let timer = 0
-  const cleanup = () => {
-    window.removeEventListener('click', onClick, true)
-    window.clearTimeout(timer)
-  }
-  const onClick = (event: MouseEvent) => {
-    event.preventDefault()
-    event.stopPropagation()
-    cleanup()
-  }
-  timer = window.setTimeout(cleanup, 120)
-  window.addEventListener('click', onClick, true)
-}
 
 export interface CellRangeGestureProps {
   tabId: string
@@ -142,9 +129,8 @@ export function useCellRangeSelectionGesture({
     selectNodeIds(ids)
   }, [selection, regions, nodes, selectNodeIds])
 
-  const beginFromNative = useCallback((native: PointerEvent) => {
+  const beginFromNative = useCallback((native: PointerEvent, ctx: InputContext | null) => {
     if (handledRef.current.has(native)) return
-    handledRef.current.add(native)
     const action = rangeActionFor(native)
     if (action === 'none') return
     const target = native.target
@@ -152,8 +138,19 @@ export function useCellRangeSelectionGesture({
     const ui = useGraphUiStore.getState()
     // 格式刷是更高优先级的输入模式，让位给它（唯一一处输入仲裁）。
     if (ui.nodeTemplatePainterId !== null || ui.edgeFormatPainterStyle !== null) return
-    native.preventDefault()
-    native.stopPropagation()
+    handledRef.current.add(native)
+    /**
+     * 总线路径用标记位消费（原生传播由总线统一掐一次，浮层栈仍然收得到事件）；
+     * React 合成路径仍走原生 API —— 它要挡的是同层 React 处理器，没有仲裁诉求。
+     */
+    if (ctx) {
+      ctx.consume('cell-range:pointerdown')
+      ctx.requestNativeStop()
+      ctx.requestPreventDefault()
+    } else {
+      native.preventDefault()
+      native.stopPropagation()
+    }
     applyCellRangeSelectionAction(tabId, {
       kind: 'begin',
       cell: pointToCell(native.clientX, native.clientY),
@@ -161,23 +158,29 @@ export function useCellRangeSelectionGesture({
     })
   }, [tabId, pointToCell])
 
-  // 原生捕获：挡在 xyflow 的 d3-drag（mousedown / touchstart）之前。
+  // 输入总线：挡在 xyflow 的 d3-drag（mousedown / touchstart）与组 / 平移手势之后
+  // （priority 40 < 平移 50 < 组 100），顺序显式声明，不再靠 DOM 层级碰运气。
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return
-      if (!container.contains(event.target as Node)) return
-      beginFromNative(event)
-    }
-    container.addEventListener('pointerdown', onPointerDown, true)
-    return () => container.removeEventListener('pointerdown', onPointerDown, true)
+    return subscribeInput<PointerEvent>({
+      id: 'cell-range-selection',
+      phase: 'gesture',
+      priority: 40,
+      types: ['pointerdown'],
+      handle: (ctx) => {
+        const event = ctx.event as PointerEvent
+        if (event.button !== 0) return
+        if (!container.contains(event.target as Node)) return
+        beginFromNative(event, ctx)
+      },
+    })
   }, [containerRef, beginFromNative])
 
   // React 合成捕获：挡在 KnowledgeCard.onPointerDownCapture 之前。
   const handlePointerDownCapture = useCallback((event: React.PointerEvent) => {
     if (event.button !== 0) return
-    beginFromNative(event.nativeEvent as PointerEvent)
+    beginFromNative(event.nativeEvent as PointerEvent, null)
   }, [beginFromNative])
 
   // 拖动期间：rAF 合帧改 focus；松手 / 修饰键松开 / 指针取消收口。
@@ -230,15 +233,22 @@ export function useCellRangeSelectionGesture({
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Meta') onEnd()
     }
-    window.addEventListener('pointermove', onMove, true)
-    window.addEventListener('pointerup', onEnd, true)
-    window.addEventListener('pointercancel', onEnd, true)
-    window.addEventListener('keyup', onKeyUp, true)
+    const unsubscribe = subscribeInput({
+      id: 'cell-range-selection:drag',
+      phase: 'gesture',
+      priority: 40,
+      types: ['pointermove', 'pointerup', 'pointercancel', 'keyup'],
+      handle: (ctx) => {
+        switch (ctx.type) {
+          case 'pointermove': onMove(ctx.event as PointerEvent); break
+          case 'pointerup':
+          case 'pointercancel': onEnd(); break
+          case 'keyup': onKeyUp(ctx.event as KeyboardEvent); break
+        }
+      },
+    })
     return () => {
-      window.removeEventListener('pointermove', onMove, true)
-      window.removeEventListener('pointerup', onEnd, true)
-      window.removeEventListener('pointercancel', onEnd, true)
-      window.removeEventListener('keyup', onKeyUp, true)
+      unsubscribe()
       if (raf !== null) window.cancelAnimationFrame(raf)
       // 跟随循环必须跟着手势一起收：松手后还在滚会把镜头带离用户松手的位置。
       if (autoRaf) window.cancelAnimationFrame(autoRaf)
@@ -246,8 +256,13 @@ export function useCellRangeSelectionGesture({
   }, [selection?.dragging, tabId, pointToCell, containerRef])
 
   // Esc 放弃选区；Shift + 方向键扩展焦点（表格的键盘版，同一状态机）。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+  useEffect(() => subscribeInput<KeyboardEvent>({
+    id: 'cell-range-selection:keys',
+    phase: 'gesture',
+    priority: 40,
+    types: ['keydown'],
+    handle: (ctx) => {
+      const event = ctx.event as KeyboardEvent
       if (event.key === 'Escape') {
         if (!getCellRangeSelectionForTab(tabId)) return
         dismissCellRangeSelection(tabId)
@@ -263,15 +278,12 @@ export function useCellRangeSelectionGesture({
       const active = document.activeElement
       if (active instanceof HTMLElement
         && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return
-      event.preventDefault()
-      event.stopPropagation()
+      ctx.consume('cell-range-selection:arrow')
+      ctx.requestNativeStop()
+      ctx.requestPreventDefault()
       applyCellRangeSelectionAction(tabId, { kind: 'nudge', ...delta })
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [tabId, deselectNode])
+    },
+  }), [tabId, deselectNode])
 
   return {
     selection,

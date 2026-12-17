@@ -21,6 +21,9 @@ const BUNDLE_STATS = process.env.TOPOMIND_BUNDLE_STATS === '1'
 // 注意：这两条必须是完整单行字面量，不要拆成字符串拼接 —— verify-critical-regressions.mts
 // 用正则整段抓取 DEV_CSP / PROD_CSP 的首个字面量后断言 'wasm-unsafe-eval'，
 // 拆拼接会让它只看到前半段；注释里也不要出现同形的赋值语句，会被优先匹配。
+// HTML 卡片文档走主进程协议 local-file://tm-card/<docId>：真实响应，**不继承**宿主 CSP，
+// 内联 runtime 与模型脚本才跑得起来（srcdoc / blob: / data: 都会继承，卡片会「能显示但不交互」）。
+// 因此这里刻意不给 frame 指令放开 blob: / data: —— 既救不了卡片，又放宽了整个应用。
 const DEV_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' http://localhost:5173; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data: blob: https://*.myqcloud.com; media-src 'self' local-file: blob: https://*.myqcloud.com; font-src 'self' data:; connect-src 'self' http://localhost:5173 ws://localhost:5173; worker-src 'self' blob:; frame-src 'self' local-file:;"
 const PROD_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data: blob: https://*.myqcloud.com; media-src 'self' local-file: blob: https://*.myqcloud.com; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' local-file:;"
 

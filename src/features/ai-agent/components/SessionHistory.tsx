@@ -14,6 +14,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Clock3, Plus, Trash2, X } from 'lucide-react'
+import { subscribeInput } from '@/shared/input/inputBus.ts'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { useAgentSessionListStore } from '../model/agentSessionListStore'
 import { useAgentSessionTabsStore } from '../model/agentSessionTabsStore'
@@ -44,25 +45,23 @@ export default function SessionHistory({ triggerRef, onClose }: SessionHistoryPr
   const [busyId, setBusyId] = useState<string | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
 
-  // 捕获阶段监听：左栏不是标题栏拖拽区，不需要 no-drag 透明遮罩。
+  // 输入总线 overlay 档位：关闭判定永不被手势层的消费标记挡住。
   // trigger 与浮窗内部都算「内部点击」，避免点历史按钮时先关再开。
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target
+  useEffect(() => subscribeInput({
+    id: 'ai-session-history',
+    phase: 'overlay',
+    types: ['pointerdown', 'keydown'],
+    handle: (ctx) => {
+      if (ctx.type === 'keydown') {
+        if ((ctx.event as KeyboardEvent).key === 'Escape') onClose()
+        return
+      }
+      const target = ctx.event.target
       if (target instanceof Node
         && (popoverRef.current?.contains(target) || triggerRef.current?.contains(target))) return
       onClose()
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('pointerdown', handlePointerDown, true)
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown, true)
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [onClose, triggerRef])
+    },
+  }), [onClose, triggerRef])
 
   const createNew = () => {
     void useAgentSessionListStore.getState().newSession()

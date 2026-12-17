@@ -72,6 +72,9 @@ const {
   isGroupHeaderPinned,
   planGroupHeaderMinRow,
   planGroupHeaderPlacement,
+  planGroupHeaderBandRows,
+  planGroupHeaderBandHeight,
+  planGroupDisplayFrame,
   clampGroupShiftDelta,
 } = await loadBundled('../src/domain/graph/nodeGroups.ts')
 
@@ -100,7 +103,16 @@ const dirty = normalizeNodeGroups({
   '   ': { name: '脏 key', frame: { col: 0, row: 0, columns: 1, rows: 1 } },
 })
 assert.equal(dirty['grp-a'].name, '第一章', '组名去空白')
-assert.equal(dirty['grp-a'].frameStyle, DEFAULT_NODE_GROUP_FRAME_STYLE, '缺省边框样式回落 double')
+assert.ok(!('frameStyle' in dirty['grp-a']),
+  '缺省不得凭空写出 frameStyle：缺省 = 跟随全局「编组样式」模板（归一化补写会让「跟随模板」存不下来）')
+const styleKept = normalizeNodeGroups({
+  'grp-a': { name: '显式', frame: { col: 0, row: 0, columns: 2, rows: 2 }, frameStyle: ' solid ' },
+  'grp-b': { name: '脏值', frame: { col: 0, row: 0, columns: 2, rows: 2 }, frameStyle: 'nope' },
+  'grp-c': { name: '非字符串', frame: { col: 0, row: 0, columns: 2, rows: 2 }, frameStyle: 42 },
+})
+assert.equal(styleKept['grp-a'].frameStyle, 'solid', '显式合法边框样式必须原样落盘（组级覆盖模板）')
+assert.ok(!('frameStyle' in styleKept['grp-b']), '未知边框样式不得落盘（等价于跟随模板）')
+assert.ok(!('frameStyle' in styleKept['grp-c']), '非字符串边框样式不得落盘')
 assert.equal(dirty['grp-b'].name, DEFAULT_NODE_GROUP_NAME, '空组名回落默认名')
 assert.equal(dirty['grp-c'], undefined, '矩形脏的组整条丢弃（画不出框、也没有成员）')
 assert.equal(dirty['grp-d'], undefined, '没有 frame 的组整条丢弃')
@@ -608,8 +620,12 @@ assert.ok(!/addNodesToGroup|removeNodesFromGroup|pruneEmptyGroups|collectNodeIds
   '写回层不得再有任何几何派生成员 / 旧成员动作')
 assert.ok(groupOpsSrc.includes('duplicate'),
   '同一批节点反复编组会生成完全重合的框，必须拦截')
-assert.ok(groupOpsSrc.includes('frameStyle: DEFAULT_NODE_GROUP_FRAME_STYLE'),
-  '新建组必须显式写缺省边框样式，避免 undefined 与缺省值在撤销比较里来回跳')
+assert.ok(!groupOpsSrc.includes('frameStyle: DEFAULT_NODE_GROUP_FRAME_STYLE'),
+  '新建组不得写死边框样式：缺省即跟随全局「编组样式」模板')
+assert.ok(groupOpsSrc.includes('const clearGroupFrameStyle = async')
+  && groupOpsSrc.includes('delete next.frameStyle')
+  && groupOpsSrc.includes('const resetAllGroupFrameStyles = async'),
+  '必须提供「跟随模板」写回入口：单个组删字段 + 全部组一次事务清掉显式边框样式')
 assert.ok(groupOpsSrc.includes('CANVAS_OPERATIONS.groupCreate')
   && groupOpsSrc.includes('CANVAS_OPERATIONS.groupDissolve')
   && groupOpsSrc.includes('CANVAS_OPERATIONS.groupAssign'),
@@ -636,8 +652,9 @@ assert.ok(!framesSrc.includes('data-tm-group-label'),
 assert.ok(framesSrc.includes('data-tm-group-frame-inner'), '必须渲染双线的内线')
 assert.ok(/boxSizing: 'border-box'/.test(framesSrc),
   '边框必须 box-sizing: border-box：线宽全部向内，组外一像素都不占')
-assert.ok(framesSrc.includes('NODE_GROUP_FRAME_DOUBLE_GAP') && framesSrc.includes('NODE_GROUP_FRAME_INNER_WIDTH'),
-  '内线必须由领域常量算（间隙 + 线宽），不得在组件里另写魔法数字')
+assert.ok(framesSrc.includes('NODE_GROUP_FRAME_DOUBLE_GAP')
+  && framesSrc.includes('resolveGroupAppearance'),
+  '内线偏移必须由领域常量算（间隙），线宽 / 颜色必须由「编组样式」模板解析，不得在组件里另写魔法数字')
 assert.ok(framesSrc.includes('.react-flow__handle'), '连线手柄在任何层级都必须优先放行')
 assert.ok(framesSrc.includes('isOverHandle') && framesSrc.includes('getBoundingClientRect'),
   'scoped 下看得见的连线手柄必须按几何优先放行（pointer-events:none 时 target 祖先链命中不到）')
@@ -707,8 +724,9 @@ assert.ok(!baseCssSrc.includes('data-tm-group-border-hover'),
 assert.ok(framesSrc.includes('data-tm-group-menu-parent'),
   '组菜单必须提供「选择上级组」：层级导航要有可见出口')
 assert.ok(framesSrc.includes('suppressClickRef')
-  && framesSrc.includes("addEventListener('click', onClickCapture, true)"),
-  '必须在捕获阶段抑制「选组 / 组内按下」同一手势的 click，否则 xyflow NodeWrapper.onClick 会选中节点')
+  && framesSrc.includes("case 'click': onClickCapture(")
+  && framesSrc.includes('subscribeInput('),
+  '必须在输入总线上抑制「选组 / 组内按下」同一手势的 click，否则 xyflow NodeWrapper.onClick 会选中节点')
 assert.ok(!framesSrc.includes('graph.selectNode'),
   '组件不得再主动选中组内节点：组内单击只退出模态，回到正常模式')
 
@@ -772,12 +790,12 @@ assert.ok(pointerDownBody.includes('resolveGroupPointerTarget') && pointerDownBo
   'pointerdown 必须走统一落点分发：正常放行 / scoped 解析组 / 模态内或组外由真源决定')
 assert.ok(pointerDownBody.includes('suppressClickRef.current = {') && pointerDownBody.includes('snapshot'),
   '接管的手势要登记 click 抑制，且层级与组表都在事件发生时读最新值')
-assert.ok(framesSrc.includes("addEventListener('contextmenu', onContextMenu, true)")
+assert.ok(framesSrc.includes("case 'contextmenu': onContextMenu(")
   && !framesSrc.includes('onContextMenu={() => setSelectedGroupId(null)}'),
-  '右键菜单必须由 window 捕获分发接管，且不得改变组选中状态')
+  '右键菜单必须由输入总线的手势订阅接管，且不得改变组选中状态')
 assert.ok(framesSrc.includes('[data-tm-group-menu], [data-context-menu-item]'),
   '捕获分发必须放行菜单内点击，否则按钮 click / 输入框聚焦会被吞掉')
-assert.ok(framesSrc.includes("addEventListener('blur', cancelActiveSession)")
+assert.ok(framesSrc.includes("case 'windowblur': cancelActiveSession()")
   && framesSrc.includes("event.key !== 'Escape'")
   && framesSrc.includes('actions.cancelGroupMove()'),
   '必须有 blur / Esc / 卸载兜底，不能把 temporal.pause() 悬挂在写回层')
@@ -849,8 +867,11 @@ assert.ok(headerSrc.includes("from '../nodes/shared/nodeHeader'") && headerSrc.i
   '组 header 必须复用统一 NodeHeader：视觉与节点一致，不另起一套标题条')
 assert.ok(/GROUP_HEADER_HEIGHT = NODE_TITLE_HEADER_HEIGHT/.test(headerSrc),
   '组 header 高度必须与节点 header 同源（不另立常量）')
-assert.ok(headerSrc.includes('frame.y - GROUP_HEADER_HEIGHT') && headerSrc.includes('width: frame.width'),
-  '组 header 必须画在框外上方且宽度等于框宽：不进 frame、不参与归属判定')
+assert.ok(headerSrc.includes('bandHeight') && headerSrc.includes('width: bandWidth')
+  && !headerSrc.includes('frame.y - GROUP_HEADER_HEIGHT'),
+  '【方案 3】组 header 必须画在**显示框内的顶部标题区**（bandHeight 整格高、宽度等于显示框宽）：不再占组外空间，组因此能贴到世界原点')
+assert.ok(headerSrc.includes('const bandTop = above ? frame.y : frame.y + frame.height'),
+  '标题区位置只有两个分支：above = 显示框顶部（框内），below = 落盘 frame 下方之外（row 不够时的兜底）')
 assert.ok(headerSrc.includes('borderRadius: NODE_GROUP_FRAME_RADIUS_PX'),
   '组 header 的圆角必须走领域直角常量（零留白下与边框轮廓重合）')
 
@@ -858,15 +879,17 @@ assert.ok(headerSrc.includes('borderRadius: NODE_GROUP_FRAME_RADIUS_PX'),
 assert.ok(framesSrc.includes('stroke={stroke}') && framesSrc.includes('lineWidth={lineWidth}')
   && framesSrc.includes('frameStyle={frameStyle}'),
   'header 的描边色 / 线宽 / 样式必须由编排层按组框同一份判定传入，header 自己不做状态判断')
-assert.ok(headerSrc.includes('borderTop: `${lineWidth}px solid ${stroke}`')
+assert.ok(headerSrc.includes('borderBottom: `${lineWidth}px solid ${stroke}`')
   && headerSrc.includes('borderLeft: `${lineWidth}px solid ${stroke}`')
   && headerSrc.includes('borderRight: `${lineWidth}px solid ${stroke}`'),
-  'header 外线必须与组框外线同色同宽（三边：上 / 左 / 右）')
-assert.ok(headerSrc.includes("borderBottom: 'none'"),
-  'header 底边不得自己画线：组框外线的顶边就是「header | 组内容」的分界线，必须与组框完全同款')
-assert.ok(headerSrc.includes('NODE_GROUP_FRAME_INNER_WIDTH') && headerSrc.includes('NODE_GROUP_FRAME_DOUBLE_GAP')
-  && headerSrc.includes('bottom: -NODE_GROUP_FRAME_DOUBLE_GAP'),
-  '双线样式下 header 内线必须与组框内线同宽同 gap，并向下溢出一个 gap 与组框内线的顶边相接')
+  'header 外线必须与组框外线同色同宽（above 画底边分界线；below 画下 / 左 / 右三边）')
+assert.ok(headerSrc.includes("borderTop: 'none'"),
+  'above 的标题区不得自己画上 / 左 / 右三边：它们就是显示框外线本身，再画一遍会双倍线宽并错位')
+assert.ok(headerSrc.includes('background: above ? \'transparent\' : \'var(--color-surface)\''),
+  'above 标题区必须透明：不能盖掉显示框自己的内外线；below 在框外才需要 surface 底色')
+assert.ok(headerSrc.includes('innerWidth') && headerSrc.includes('NODE_GROUP_FRAME_DOUBLE_GAP')
+  && headerSrc.includes('top: -NODE_GROUP_FRAME_DOUBLE_GAP'),
+  '双线样式下 header 内线必须与组框内线同宽同 gap：线宽由编排层按模板解析传入，below 朝组框方向溢出一个 gap 相接，above 在分界线下方留 gap 再画横线')
 assert.ok(headerSrc.includes("frameStyle === 'double' && ("),
   'header 内线只在 double 样式下画：切到 solid 后 header 必须与组框一起变成单线')
 assert.ok(!/border[A-Za-z]*:\s*[`'"][^`'"]*--color-/.test(headerCode),
@@ -882,8 +905,11 @@ assert.ok(framesSrc.includes('visible={isGroupHeaderPinned(group) || isSelected 
 assert.ok(headerSrc.includes("visibility: visible ? 'visible' : 'hidden'")
   && headerSrc.includes("pointerEvents: visible ? 'auto' : 'none'"),
   '隐藏态必须 visibility:hidden + pointer-events:none：NodeHeader 内部带 pointer-events-auto 段，父级 none 挡不住')
-assert.ok(headerSrc.includes('data-tm-group-header-control'),
-  'header 内控件（成员 / 子组徽章）必须打标，落点分发才能把它们放行给控件自己')
+assert.ok(!headerSrc.includes('data-tm-group-header-members')
+  && !headerSrc.includes('data-tm-group-header-children')
+  && !headerSrc.includes('data-tm-group-header-control')
+  && !/memberCount|childGroupCount|badgeStyle/.test(headerCode),
+  '【2026-12-17】组标题不渲染任何数字徽标（成员数 / 子组数徽章已按需求移除，header 只渲染组名）')
 assert.ok(headerSrc.includes('onRename(group.id, next)') && !/graph\.(applyNodeTemplate|setGroups|updateGroup)/.test(headerCode),
   'header 只能通过既有 renameGroup 写组名，不得新增任何写回通道')
 
@@ -894,9 +920,9 @@ const controlGuardAt = pointerTargetSrc.indexOf('if (isOverControl(target)) retu
 assert.ok(handleGuardAt > 0 && handleGuardAt < headerBranchAt && headerBranchAt < controlGuardAt,
   '角手柄必须先于 header 判定：nw / ne 手柄的上半格落在 header 带里，否则「拉框」会变成「拖整组」')
 const headerBranch = pointerTargetSrc.slice(headerBranchAt, controlGuardAt)
-assert.ok(headerBranch.includes("'[data-tm-group-header-control], input, textarea'")
+assert.ok(headerBranch.includes("closest?.('input, textarea')")
   && headerBranch.includes("getAttribute('data-tm-group-header-editing')"),
-  'header 分支必须放行徽章与编辑态输入框，否则 window 捕获阶段的 preventDefault 会让输入框拿不到焦点')
+  'header 分支必须放行编辑态输入框，否则 window 捕获阶段的 preventDefault 会让输入框拿不到焦点')
 assert.ok(headerBranch.includes('isOverHandle(context.clientX, context.clientY)'),
   'header 浮出时会盖住上方邻居的连线手柄：看得见的手柄仍必须按几何优先放行')
 
@@ -916,12 +942,15 @@ assert.ok(gestureSrc.includes("closest?.('[data-tm-group-header]')")
   '右键 header 必须直接开组管理菜单（不需要先选中组、不改变选中态）')
 
 // hover：单例 + rAF 节流，命中口径复用唯一几何真源。
-assert.ok(headerStateSrc.includes('resolveGroupAtPoint') && headerStateSrc.includes('GROUP_HEADER_HEIGHT'),
-  'header hover 命中必须复用 resolveGroupAtPoint 唯一几何真源（落点下移一个 header 高度 = 命中面上扩）')
+assert.ok(headerStateSrc.includes('resolveGroupAtPoint') && headerStateSrc.includes('GROUP_HEADER_HEIGHT')
+  && headerStateSrc.includes('planGroupHeaderBandRows')
+  && headerStateSrc.includes('latest.groups, latest.grid, headerRows'),
+  '【方案 3】header hover 命中必须复用 resolveGroupAtPoint 唯一几何真源，并按**显示框**（传 headerRows）一次探查覆盖「标题区 + 组内容」')
 assert.ok(!stripComments(hoverTrackerSrc).includes('resolveGroupAtPoint'),
   '几何命中口径不得在 hover tracker 里出现第二份')
-assert.ok(hoverTrackerSrc.includes('requestAnimationFrame') && hoverTrackerSrc.includes("addEventListener('pointermove'"),
-  'hover 监听必须单例 + rAF 节流：N 个组不各挂一套监听，pointermove 不逐帧 setState')
+assert.ok(hoverTrackerSrc.includes('requestAnimationFrame') && hoverTrackerSrc.includes("id: 'group-hover-tracker'")
+  && hoverTrackerSrc.includes("phase: 'observer'") && hoverTrackerSrc.includes("types: ['pointermove'"),
+  'hover 监听必须单例 + rAF 节流 + 订阅输入总线 observer 档位：N 个组不各挂一套监听，pointermove 不逐帧 setState')
 const subscribeAt = headerStateSrc.indexOf('subscribeGroupHover(')
 const subscribeDepsAt = headerStateSrc.indexOf('), [])', subscribeAt)
 assert.ok(headerStateSrc.includes('latestRef') && subscribeAt > 0 && subscribeDepsAt > subscribeAt
@@ -966,7 +995,7 @@ assert.ok(!/shadow-/.test(headerCode),
 assert.ok(!headerCode.includes('useKnowledgeCardModel') && !headerCode.includes('useNodeHeaderEmoji'),
   '组表没有表情 / 文档字段：header 不得假装自己有节点外观模型')
 assert.ok(!headerCode.includes('renderEmoji') && !headerCode.includes('<Link2'),
-  '组 header 只渲染标题 + 派生徽章：不得引入节点专属装饰')
+  '组 header 只渲染标题：不得引入节点专属装饰')
 
 // ── 【2026-12-16】整组移动到房间 ────────────────────────────────────────────
 // 组定义（rooms.groups_json）与节点归属（nodes.group_id）是两份落盘真源：
@@ -1081,6 +1110,64 @@ assert.equal(planGroupHeaderMinRow(0, GRID), 0, 'header 高度为 0 ⇒ 不设�
 assert.equal(planGroupHeaderMinRow(28, { width: 30, height: 0 }), 0, '脏格子尺寸 ⇒ 不设下限（不产生 Infinity）')
 assert.equal(planGroupHeaderMinRow(Number.NaN, GRID), 0, '脏 header 高度 ⇒ 不设下限')
 
+// 1b) 【方案 3】显示框 = 落盘 frame 向上扩标题行；**落盘语义一个字节都不变**。
+// 标题区**恒占 1 行**（不再按 header 本体 28px 算成 2 行）：本体由渲染层 clamp 进标题区。
+assert.equal(planGroupHeaderBandRows(GRID), 1, '缺省格 24px ⇒ 标题区恒占 1 行（不是 2 行）')
+assert.equal(planGroupHeaderBandRows({ width: 30, height: 40 }), 1, '格子更高也仍是 1 行')
+assert.equal(planGroupHeaderBandRows({ width: 30, height: 10 }), 1, '格子更矮也仍是 1 行')
+assert.equal(planGroupHeaderBandRows({ width: 30, height: 0 }), 0, '脏格子尺寸 ⇒ 不扩行、不设下限')
+assert.equal(planGroupHeaderBandHeight(GRID), 24, '标题区高度 = 1 行 × 格高')
+assert.equal(planGroupHeaderBandHeight({ width: 30, height: 0 }), 0, '脏格子 ⇒ 标题区高度 0（不产生 NaN）')
+assert.deepEqual(planGroupDisplayFrame({ col: 2, row: 5, columns: 4, rows: 3 }, 1),
+  { col: 2, row: 4, columns: 4, rows: 4 }, '标题区 1 行：显示框向上扩 1 行')
+assert.deepEqual(planGroupDisplayFrame({ col: 2, row: 5, columns: 4, rows: 3 }, 2),
+  { col: 2, row: 3, columns: 4, rows: 5 }, '显示框向上扩 2 行：col / columns 不变，行数补上标题行')
+assert.deepEqual(planGroupDisplayFrame({ col: 0, row: 0, columns: 4, rows: 3 }, 2),
+  { col: 0, row: 0, columns: 4, rows: 3 }, '成员贴世界原点（row < headerRows）⇒ 退回落盘 frame，标题走 below 兜底，绝不产生负 row')
+assert.deepEqual(planGroupDisplayFrame({ col: 0, row: 1, columns: 4, rows: 3 }, 2),
+  { col: 0, row: 1, columns: 4, rows: 3 }, 'row 差一行也不够整条标题 ⇒ 同样不扩（不出现半行标题区）')
+assert.deepEqual(planGroupDisplayFrame({ col: 0, row: 3, columns: 2, rows: 2 }, 0),
+  { col: 0, row: 3, columns: 2, rows: 2 }, 'headerRows = 0 ⇒ 显示框恒等于落盘 frame（老调用点口径不变）')
+assert.deepEqual(planGroupDisplayFrame({ col: 0, row: 3, columns: 2, rows: 2 }, Number.NaN),
+  { col: 0, row: 3, columns: 2, rows: 2 }, '脏 headerRows ⇒ 不扩，不产生 NaN 矩形')
+// 整格等价性：两个真源不会分叉（渲染层用「显示框是否扩行」，领域层另有 planGroupHeaderPlacement）。
+// 标题区口径（调用点实际用的就是这一组）：恒 1 行、分界 = 标题区高度。
+for (const grid of [GRID, { width: 30, height: 28 }, { width: 30, height: 40 }, { width: 30, height: 10 }]) {
+  for (const row of [0, 1, 2, 5]) {
+    const rows = planGroupHeaderBandRows(grid)
+    const frame = { col: 0, row, columns: 2, rows: 2 }
+    const extended = planGroupDisplayFrame(frame, rows)
+    const placement = planGroupHeaderPlacement(
+      groupFramePixels(frame, grid).y,
+      planGroupHeaderBandHeight(grid),
+    )
+    assert.equal(extended.row !== frame.row, placement === 'above',
+      `标题区口径下「显示框扩行」必须与 placement === above 恒等价（row=${row}, grid.height=${grid.height}）`)
+  }
+}
+for (const [row, grid] of [[0, GRID], [1, GRID], [2, GRID], [5, GRID], [0, { width: 30, height: 28 }], [1, { width: 30, height: 28 }]]) {
+  const rows = planGroupHeaderMinRow(28, grid)
+  const frame = { col: 0, row, columns: 2, rows: 2 }
+  const extended = planGroupDisplayFrame(frame, rows)
+  const placement = planGroupHeaderPlacement(groupFramePixels(frame, grid).y, 28)
+  assert.equal(extended.row !== frame.row, placement === 'above',
+    `整格前提下「显示框扩行」必须与 planGroupHeaderPlacement === above 恒等价（row=${row}, grid.height=${grid.height}）`)
+}
+// 命中面：标题区算「组的一部分」；缺省 headerRows = 0 时口径与旧实现完全一致。
+// 落盘 frame = row 4~5（y 96~144）；显示框（headerRows = 2）= row 2~5（y 48~144）。
+// 取 y = 60：落在标题区内、落盘 frame 之外。
+const hitGroups = { g: { id: 'g', name: 'G', frame: { col: 0, row: 4, columns: 4, rows: 2 } } }
+assert.equal(resolveGroupAtPoint({ x: 10, y: 60 }, hitGroups, GRID), undefined,
+  '缺省 headerRows = 0：标题区（row 2~3）不算组内')
+assert.equal(resolveGroupAtPoint({ x: 10, y: 60 }, hitGroups, GRID, 2), 'g',
+  '传 headerRows = 2：标题区算组内（scoped 落点 / hover / 选中模态都按显示框判定）')
+assert.equal(isPointInsideGroup({ x: 10, y: 60 }, hitGroups.g, GRID, 2), true,
+  '选中模态的命中面同样用显示框：标题区也在蒙版范围内')
+assert.equal(isPointInsideGroup({ x: 10, y: 60 }, hitGroups.g, GRID), false,
+  '缺省 headerRows = 0 时命中面仍是落盘 frame（老调用点不受影响）')
+assert.ok(nodeGroupsSrc.includes('export function planGroupDisplayFrame'),
+  '显示框派生必须是领域层纯函数：渲染 / 手势 / hover 不得各写一份')
+
 // 2) 位移钳制：逐轴停住，另一轴照常跟手；尺寸一个都不改。
 const shiftFrames = [{ col: 3, row: 4, columns: 16, rows: 6 }]
 assert.deepEqual(clampGroupShiftDelta(shiftFrames, -10, 0), { dCol: -3, dRow: 0 },
@@ -1110,28 +1197,44 @@ const groupHeaderSrc = await readSrc('src/features/graph/GraphCanvas/group/Group
 const groupGestureSrc = await readSrc('src/features/graph/GraphCanvas/group/useGroupGesture.ts')
 const groupOpsSrc2 = await readSrc('src/hooks/useGraph/groupOperations.ts')
 const groupHeaderStateSrc2 = await readSrc('src/features/graph/GraphCanvas/group/useGroupHeaderState.ts')
-assert.ok(groupHeaderSrc.includes('planGroupHeaderPlacement(frame.y, GROUP_HEADER_HEIGHT)')
+assert.ok(groupHeaderSrc.includes('placement: GroupHeaderPlacement')
+  && !stripComments(groupHeaderSrc).includes('planGroupHeaderPlacement(')
   && groupHeaderSrc.includes('frame.y + frame.height'),
-  'header 上方放不下时必须改画到框外下方，绝不退回框内（那会盖住本组内容第一行）；放置判定走唯一真源 planGroupHeaderPlacement')
+  '【方案 3】header 不再自己判定放置：placement 由编排层按显示框算好传入（唯一真源在渲染层 resolveDisplay）；下方兜底分支仍在')
 assert.ok(groupHeaderSrc.includes('data-tm-group-header-placement={placement}'),
   'placement 必须打到 DOM 上：门禁与调试都要能断言 header 到底画在哪一侧')
-assert.ok(!/headerTop\s*=\s*frame\.y\s*$/.test(stripComments(groupHeaderSrc)),
-  '贴顶回退到框内的旧分支必须彻底删除，不留第二份 headerTop 口径')
-assert.ok(groupGestureSrc.includes('planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)')
+assert.ok(!stripComments(groupHeaderSrc).includes('headerTop'),
+  '旧的 headerTop 口径（框外上方 / 贴顶回退框内）必须彻底删除，不留第二份标题定位')
+assert.ok(framesSrc.includes('planGroupDisplayFrame(')
+  && framesSrc.includes('planGroupHeaderBandRows(grid)'),
+  '边框 / 角手柄 / 拖入高亮 / header 必须统一用显示框（planGroupDisplayFrame），标题行数走 planGroupHeaderBandRows（恒 1 行）')
+assert.ok(headerSrc.includes('const bodyHeight = above ? Math.min(GROUP_HEADER_HEIGHT, bandHeight) : GROUP_HEADER_HEIGHT'),
+  'above 的 header 本体必须 clamp 到标题区高度：标题区只有 1 行，28px 本体溢出会压住成员第一行')
+assert.ok(headerSrc.includes('height={bodyHeight}') && headerSrc.includes('height: bodyHeight,'),
+  'NodeHeader 与其包裹层都用 clamp 后的 bodyHeight，不留第二份 28px 口径')
+assert.ok(framesSrc.includes('onStartResize(event, group.id, corner, cells)'),
+  '拉框手势必须继续喂**落盘 frame**：dRow / dCol 语义与写回层不变（显示框只存在于渲染 / 命中层）')
+assert.ok(framesSrc.includes('resolveDisplay(') && framesSrc.includes('headerPlacements?.get('),
+  '显示框派生必须收敛成渲染层唯一一处 resolveDisplay：边框 / header / 选中蒙版不各算各的')
+assert.ok(pointerTargetSrc.split('context.headerRows ?? 0').length - 1 >= 2
+  && pointerTargetSrc.includes('isPointInsideGroup(context.flowPoint, selected, context.grid, context.headerRows ?? 0)')
+  && pointerTargetSrc.includes('resolveGroupAtPoint('),
+  '落点分发必须按显示框判定（标题区也算「组的一部分」）：scoped 选组与 selected 模态两处命中面都要传 headerRows，才与视觉一致')
+assert.ok(groupGestureSrc.includes('planGroupHeaderBandRows(grid)')
   && groupGestureSrc.includes('clampGroupShiftDelta('),
-  '手势层必须用 header 下限 + 位移钳制：预览与落点高亮不能与写回层分叉')
+  '手势层必须用标题区行数（恒 1 行）+ 位移钳制：预览与落点高亮不能与写回层分叉')
 assert.ok(groupGestureSrc.includes('resolveGroupRowFloor(base.row, grid)'),
-  '拉框上边也不得越过 header 下限（否则拉框途中 header 会跳位）')
-assert.ok(groupOpsSrc2.includes('planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)')
+  '拉框上边也不得越过标题区下限（否则拉框途中标题区会被推到世界原点之外）')
+assert.ok(groupOpsSrc2.includes('planGroupHeaderBandRows(grid)')
   && groupOpsSrc2.includes('clampGroupShiftDelta('),
   '写回层必须是钳制的权威：手势层漏钳也由它兜住')
 assert.ok(groupOpsSrc2.includes('const rowFloor = group.frame.row >= minRow ? minRow : 0'),
-  '改组矩形同样要守住 header 下限（且历史组不强行下推）')
+  '改组矩形同样要守住标题区下限（且历史组不强行下推）')
 assert.ok(!groupOpsSrc2.includes('Math.round(dCol) * grid.width'),
   '节点位移必须用钳制后的格数：旧口径会让节点与组框错位')
 assert.ok(groupHeaderStateSrc2.includes('flow.y - GROUP_HEADER_HEIGHT')
-  && groupHeaderStateSrc2.includes('planGroupHeaderPlacement(groupFramePixels(frame, latest.grid).y, GROUP_HEADER_HEIGHT)'),
-  'hover 命中面必须覆盖框外下方的 header，但**只对真正下方放置的组**生效（否则指针在任意组下沿外 28px 内都会把隐藏态 header 凭空浮出来）；判定与渲染层共用同一真源')
+  && groupHeaderStateSrc2.includes('planGroupHeaderBandHeight(latest.grid)'),
+  'hover 命中面必须覆盖框外下方的 header，但**只对真正下方放置的组**生效（否则指针在任意组下沿外一个 header 高度内都会把隐藏态 header 凭空浮出来）；判定与渲染层共用同一真源（分界 = 标题区高度）')
 
 // 4) 【2026-12-16】成员节点也必须纳入位移钳制：归属是显式真源、与矩形互不派生，
 //    「成员一定在框内」不是硬不变量（AI 写 groupId / 老档脏数据 / 跨房间迁移中间态都能打破它）。
@@ -1158,12 +1261,14 @@ assert.equal(planGroupHeaderPlacement(24, 28), 'below', '缺省格 row 1 ⇒ 上
 assert.equal(planGroupHeaderPlacement(0, 28), 'below', '组框贴世界原点 ⇒ 画在框外下方')
 assert.equal(planGroupHeaderPlacement(Number.NaN, 28), 'below', '脏 frame.y 一律 below（与旧真值表一致）')
 assert.equal(planGroupHeaderPlacement(48, Number.NaN), 'below', '脏 header 高度一律 below（与旧真值表一致）')
-assert.ok(groupHeaderSrc.includes('placementOverride')
-  && groupHeaderSrc.includes('placementOverride ??'),
-  '渲染层必须优先用会话冻结的放置，缺省才按当前矩形现算')
+assert.ok(!stripComments(groupHeaderSrc).includes('placementOverride')
+  && framesSrc.includes('headerPlacements?.get(group.id)')
+  && framesSrc.includes('frozen ?? (extended.row !== cells.row'),
+  '渲染层必须优先用会话冻结的放置，缺省才按显示框是否扩行现算；header 自己不接收第二份 override 口径')
 assert.ok(groupGestureSrc.includes('freezeHeaderPlacements(')
-  && groupGestureSrc.includes('planGroupHeaderPlacement(groupFramePixels(frame, grid).y, NODE_TITLE_HEADER_HEIGHT)'),
-  '冻结值必须由唯一真源在会话开始时算一次，不另写第二份判定')
+  && groupGestureSrc.includes('planGroupHeaderPlacement(groupFramePixels(frame, grid).y, bandHeight)')
+  && groupGestureSrc.includes('planGroupHeaderBandHeight(grid)'),
+  '冻结值必须由唯一真源在会话开始时算一次（分界 = 标题区高度），不另写第二份判定')
 assert.ok(groupGestureSrc.includes('startPlacements: freezeHeaderPlacements(lineageIds, startGroups, grid)'),
   '拖组必须在会话开始时冻结本组 + 全部后代组的放置（后代组同样会随父组移动）')
 assert.ok(groupGestureSrc.includes('setHeaderPlacements(session.startPlacements)'),
@@ -1183,4 +1288,132 @@ assert.ok(groupGestureSrc.includes('if (!graphRef.current.applyGroupMove(dCol, d
 assert.ok(!/graphRef\.current\.applyGroupMove\(dCol, dRow\)\s*\n\s*\}/.test(stripComments(groupGestureSrc)),
   'applyGroupMove 的返回值不得被丢弃')
 
-console.log('NODE_GROUPS_VERIFIED  矩形与归属双真源 / 显式单父 / 显式父子链与环检测 / 三种写入动作 / 拖出解除 / 最小框钳制 / 组不进 children / 组表进 undo / 六处白名单 / 落点→组选择层级 / 三级状态机真跑 / Space 让出 xyflow 平移 / 拖入高亮与落盘同源 / 浅主题色蒙版 / click 穿透根治 / 组 header 统一两段式（复用 NodeHeader·缺省常驻·showHeader 可隐藏·角手柄优先·几何 hover 单例）/ 模块拆分与性能契约 / 拖组事务真跑（取消零历史·松手一条·零位移可撤销）/ 整组移动到房间（显式归属展开·组定义同事务迁移·悬空父指针摘掉·撤销恢复）/ 嵌套子组随父组一起移动（后代 BFS 真跑·层级指针保留）/ header 永不覆盖本组内容（above·below 两种放置 + 逐轴位移钳制 + header 行下限）/ header 放置会话期冻结（拖拽途中不翻转）+ 写回拒绝即整条手势作废（不提交空历史）')
+// ───────────── 【2026-12-17】全局「编组样式」预设（单例模板，不可删除只能编辑） ─────────────
+
+const [
+  groupStyleSrc, normalizeConfigSrc2, storageServiceSrc, configServiceSrc,
+  uiStoreSrc, settingsPanelSrc, groupStyleSettingsSrc, groupStyleHookSrc,
+] = await Promise.all([
+  readSrc('src/domain/style/groupStyleTemplate.ts'),
+  readSrc('src/core/storage/normalizeConfig.ts'),
+  readSrc('src/core/storage/service.ts'),
+  readSrc('src/application/config/configService.ts'),
+  readSrc('src/stores/graphUiStore.ts'),
+  readSrc('src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx'),
+  readSrc('src/features/graph/GraphPage/components/CanvasGroupStyleSettings.tsx'),
+  readSrc('src/features/graph/GraphPage/model/useGroupStyleTemplate.ts'),
+])
+
+const {
+  GROUP_STYLE_TEMPLATE_ID,
+  GROUP_STYLE_TEMPLATE_NAME,
+  GROUP_STYLE_THEME_COLOR,
+  GROUP_BORDER_THEME_VAR,
+  GROUP_HEADER_THEME_VAR,
+  DEFAULT_GROUP_STYLE,
+  normalizeGroupStyle,
+  normalizeGroupStyleTemplate,
+  cloneDefaultGroupStyleTemplate,
+  updateGroupStyleTemplate,
+  resolveGroupAppearance,
+  resolveGroupFrameLineWidths,
+  resolveGroupColor,
+} = await loadBundled('../src/domain/style/groupStyleTemplate.ts')
+
+// 1) 单例预设：id / name / builtin 恒为内置值，落盘里写什么都改不了（不可删除、不可改名）。
+const defaultTemplate = cloneDefaultGroupStyleTemplate()
+assert.equal(defaultTemplate.id, GROUP_STYLE_TEMPLATE_ID, '模板 id 必须是固定单例 id')
+assert.equal(defaultTemplate.name, '编组样式', '模板名称必须是「编组样式」')
+assert.equal(defaultTemplate.builtin, true, '模板必须标记为内置预设（不可删除）')
+const tampered = normalizeGroupStyleTemplate({ id: 'x', name: 'y', builtin: false, style: { borderWidth: 2 } })
+assert.equal(tampered.id, GROUP_STYLE_TEMPLATE_ID, '落盘里的 id 一律被忽略：单例预设不可改名 / 换 id')
+assert.equal(tampered.name, GROUP_STYLE_TEMPLATE_NAME, '落盘里的名称一律被忽略')
+assert.equal(tampered.builtin, true, '落盘里的 builtin 一律被忽略')
+assert.equal(tampered.style.borderWidth, 2, '只有 style 会被读回')
+assert.ok(!groupStyleSrc.includes('deleteGroupStyleTemplate') && !groupStyleSrc.includes('renameGroupStyleTemplate'),
+  '单例预设不得提供删除 / 改名入口：只能编辑与恢复默认')
+
+// 2) 脏值一律回落默认（老档零跳变）。
+const dirtyGroupStyle = normalizeGroupStyle({
+  frameStyle: 'nope', borderColor: 'red', borderWidth: 99, headerFontSize: 'a',
+  headerColor: 12, headerFontWeight: 'x', headerFontStyle: 'y', headerTextAlign: 'up',
+})
+assert.equal(dirtyGroupStyle.frameStyle, DEFAULT_GROUP_STYLE.frameStyle, '未知边框样式回落默认')
+assert.equal(dirtyGroupStyle.borderColor, GROUP_STYLE_THEME_COLOR, '非法颜色回落「跟随主题」（不得写死色值）')
+assert.equal(dirtyGroupStyle.headerColor, GROUP_STYLE_THEME_COLOR, '非法标题色回落「跟随主题」')
+assert.equal(dirtyGroupStyle.headerFontSize, DEFAULT_GROUP_STYLE.headerFontSize, '非数字字号回落默认')
+assert.equal(dirtyGroupStyle.headerFontWeight, 'normal', '非法字重回落默认')
+assert.equal(dirtyGroupStyle.headerFontStyle, 'normal', '非法字形回落默认')
+assert.equal(dirtyGroupStyle.headerTextAlign, 'left', '非法对齐回落默认（左对齐 = 改造前表现）')
+assert.equal(dirtyGroupStyle.borderWidth, 4, '数值越界按上限钳制（不是回落默认）')
+assert.equal(normalizeGroupStyle({ borderWidth: 0 }).borderWidth, 1, '边框宽钳到下限')
+assert.equal(normalizeGroupStyle({ headerFontSize: 99 }).headerFontSize, 16, '标题字号钳到上限（标题区恒 1 行）')
+assert.deepEqual(normalizeGroupStyleTemplate(normalizeGroupStyleTemplate(defaultTemplate)), defaultTemplate,
+  '模板归一化幂等')
+
+// 3) 颜色：默认跟随主题变量（与改造前逐像素一致），自定义色原样输出。
+assert.equal(resolveGroupColor(GROUP_STYLE_THEME_COLOR, GROUP_BORDER_THEME_VAR), GROUP_BORDER_THEME_VAR,
+  'theme 必须换回主题变量，否则深浅主题下组框会失配')
+assert.equal(resolveGroupColor('#123456', GROUP_BORDER_THEME_VAR), '#123456', '自定义色原样输出')
+
+// 4) 线宽：默认基准 1 ⇒ 与历史常量逐像素一致；任何取值都不得超出边框带（线宽全部向内）。
+const doubleDefault = resolveGroupFrameLineWidths('double', 1)
+assert.equal(doubleDefault.outer, NODE_GROUP_FRAME_OUTER_WIDTH, '双线外线默认必须等于历史常量')
+assert.equal(doubleDefault.inner, NODE_GROUP_FRAME_INNER_WIDTH, '双线内线默认必须等于历史常量')
+const solidDefault = resolveGroupFrameLineWidths('solid', 1)
+assert.equal(solidDefault.outer, NODE_GROUP_FRAME_INNER_WIDTH, '单线默认必须等于历史常量（1.5）')
+assert.equal(solidDefault.inner, 0, '单线不画内线')
+for (const width of [1, 2, 3, 4]) {
+  const double = resolveGroupFrameLineWidths('double', width)
+  assert.ok(double.outer + NODE_GROUP_FRAME_DOUBLE_GAP + double.inner <= NODE_GROUP_FRAME_BAND,
+    `双线总厚度（基准 ${width}）必须落在边框带内：线宽全部向内，超出就会压到成员第一行`)
+  assert.ok(resolveGroupFrameLineWidths('solid', width).outer <= NODE_GROUP_FRAME_BAND,
+    `单线厚度（基准 ${width}）必须落在边框带内`)
+}
+
+// 5) 解析：模板给默认，组表显式 frameStyle 覆盖。
+const resolvedDefault = resolveGroupAppearance(defaultTemplate, null)
+assert.equal(resolvedDefault.frameStyle, 'double', '缺省跟随模板边框样式')
+assert.equal(resolvedDefault.frameStyleExplicit, false, '组表无显式值时必须标记为「跟随模板」')
+assert.equal(resolvedDefault.borderColor, GROUP_BORDER_THEME_VAR, '默认边框色跟随主题')
+assert.equal(resolvedDefault.headerColor, GROUP_HEADER_THEME_VAR, '默认标题色跟随主题')
+assert.equal(resolvedDefault.headerFontSize, 10, '默认标题字号必须等于改造前的 --font-size-xs（10px）')
+assert.equal(resolvedDefault.headerTextAlign, 'left', '默认标题左对齐（与改造前一致）')
+const solidTemplate = updateGroupStyleTemplate(defaultTemplate, { frameStyle: 'solid' })
+assert.equal(resolveGroupAppearance(solidTemplate, {}).frameStyle, 'solid', '组表缺省 ⇒ 跟随模板')
+const overridden = resolveGroupAppearance(solidTemplate, { frameStyle: 'double' })
+assert.equal(overridden.frameStyle, 'double', '组表显式值必须优先于模板（组级覆盖）')
+assert.equal(overridden.frameStyleExplicit, true, '显式值必须标记为非跟随')
+
+// 6) 落盘链路：字段白名单铁律 —— 漏一环就是「界面改了、刷新变回去」。
+assert.ok(normalizeConfigSrc2.includes('groupStyleTemplate: normalizeGroupStyleTemplate(c.groupStyleTemplate)'),
+  'normalizeConfig 必须显式重建 groupStyleTemplate（字段白名单铁律）')
+assert.ok(storageServiceSrc.includes('nextConfig.groupStyleTemplate = config.groupStyleTemplate'),
+  'writeConfig 必须显式透传 groupStyleTemplate（单例对象不能被浅合并吞掉）')
+assert.ok(configServiceSrc.includes('graphUi.setGroupStyleTemplate(normalizeGroupStyleTemplate(config.groupStyleTemplate))'),
+  'hydrate 必须把模板灌进 graphUiStore')
+assert.ok(uiStoreSrc.includes('groupStyleTemplate: cloneDefaultGroupStyleTemplate()')
+  && uiStoreSrc.includes('setGroupStyleTemplate'),
+  '运行时镜像必须有初始值与 setter')
+assert.ok(groupStyleHookSrc.includes('storage.writeConfig({ groupStyleTemplate: next })')
+  && groupStyleHookSrc.includes('setGroupStyleTemplate(previous)'),
+  'UI 写入口必须先改运行时再写盘，失败回滚')
+
+// 7) 配置入口：只有编辑 / 恢复默认，没有删除。
+assert.ok(settingsPanelSrc.includes('<CanvasGroupStyleSettings />') && settingsPanelSrc.includes('id="groupStyle"'),
+  '画布设置必须挂出「编组样式」分区')
+assert.ok(groupStyleSettingsSrc.includes('data-tm-group-style-settings')
+  && groupStyleSettingsSrc.includes('data-tm-group-style-restore')
+  && !/data-tm-group-style-delete/.test(groupStyleSettingsSrc),
+  '面板只能编辑 / 恢复默认，不得出现删除入口')
+
+// 8) 渲染层与菜单必须真的消费模板。
+assert.ok(framesSrc.includes('resolveGroupAppearance(groupStyleTemplate, group)'),
+  '组框外观必须走模板解析唯一入口，不得在组件里各算各的')
+assert.ok(framesSrc.includes('headerFontSize={appearance.headerFontSize}')
+  && framesSrc.includes('headerTextAlign={appearance.headerTextAlign}'),
+  '标题外观必须由编排层解析后传入 header（header 自己不读 store）')
+assert.ok(framesSrc.includes('data-tm-group-menu-style-follow') && framesSrc.includes('onFollowTemplate'),
+  '组菜单必须提供「跟随模板」入口，否则显式覆盖无法撤销')
+
+console.log('NODE_GROUPS_VERIFIED  矩形与归属双真源 / 显式单父 / 显式父子链与环检测 / 三种写入动作 / 拖出解除 / 最小框钳制 / 组不进 children / 组表进 undo / 六处白名单 / 落点→组选择层级 / 三级状态机真跑 / Space 让出 xyflow 平移 / 拖入高亮与落盘同源 / 浅主题色蒙版 / click 穿透根治 / 组 header 统一两段式（复用 NodeHeader·缺省常驻·showHeader 可隐藏·角手柄优先·几何 hover 单例）/ 模块拆分与性能契约 / 拖组事务真跑（取消零历史·松手一条·零位移可撤销）/ 整组移动到房间（显式归属展开·组定义同事务迁移·悬空父指针摘掉·撤销恢复）/ 嵌套子组随父组一起移动（后代 BFS 真跑·层级指针保留）/ header 永不覆盖本组内容（above·below 两种放置 + 逐轴位移钳制 + header 行下限）/ 【方案 3】标题进显示框（落盘 frame 语义零改动·显示框纯派生·整格等价性·命中面含标题区）/ header 放置会话期冻结（拖拽途中不翻转）+ 写回拒绝即整条手势作废（不提交空历史）/ 【编组样式】全局单例预设（不可删除只能编辑·默认零跳变·线宽不超边框带·组级显式覆盖优先·落盘白名单全链路）')

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Panel, useReactFlow, useStore } from '@xyflow/react'
 import { CornerUpLeft, X } from 'lucide-react'
+import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import { useGraphStoreApi } from '../../../../stores/graphStore'
 import {
   VIEWPORT_RETURN_ANIMATION_MS,
@@ -70,20 +71,19 @@ export default function ViewportReturnButton({ tabId }: { tabId: string }) {
   }, [entry, movedAway, dismiss, tabId])
 
   // 用户一旦自己操作画布 / 点别处，就说明已经在新视野里开工，提示立刻失效。
-  // 点击胶囊自身除外（捕获阶段拦下，用 contains 排除）。
+  // 点击胶囊自身除外（用 contains 排除）。订阅输入总线 observer 档位：只观测不仲裁。
   useEffect(() => {
     if (!entry) return
-    const onInteract = (event: Event) => {
-      const target = event.target as Node | null
-      if (target && containerRef.current?.contains(target)) return
-      dismiss(tabId)
-    }
-    window.addEventListener('pointerdown', onInteract, true)
-    window.addEventListener('wheel', onInteract, true)
-    return () => {
-      window.removeEventListener('pointerdown', onInteract, true)
-      window.removeEventListener('wheel', onInteract, true)
-    }
+    return subscribeInput({
+      id: 'viewport-return-dismiss',
+      phase: 'observer',
+      types: ['pointerdown', 'wheel'],
+      handle: (ctx) => {
+        const target = ctx.event.target as Node | null
+        if (target && containerRef.current?.contains(target)) return
+        dismiss(tabId)
+      },
+    })
   }, [entry, dismiss, tabId])
 
   const handleReturn = useCallback(() => {

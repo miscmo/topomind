@@ -35,6 +35,11 @@ export interface GroupPointerContext {
   flowPoint: { x: number; y: number }
   groups: Readonly<Record<string, NodeGroup>>
   grid: GridSizeLike
+  /**
+   * 标题行数（`planGroupHeaderMinRow`）：命中面按**显示框**判定，
+   * 标题区也算「组的一部分」。缺省 0 = 按落盘 frame（老调用点口径不变）。
+   */
+  headerRows?: number
   /** 空格是否按住（scoped 态）。 */
   scopeHeld: boolean
   selectedGroupId: string | null
@@ -74,7 +79,7 @@ function isOverHandle(clientX: number, clientY: number): boolean {
  *  1. 控件优先，任何层级都放行；
  *  2. scoped（空格按住）：忽略已有选中态，落点按面积最小取最内层组 —— 这一条同时
  *     覆盖了「组外空白」「内容密集」「嵌套层级导航」三种情况，几何靶子不再退化；
- *  3. selected（组模态）：落在选中组矩形内 = 拖整组 / 单击退出，组外 = 退出并放行；
+ *  3. selected（组模态）：落在选中组**显示框**内 = 拖整组 / 单击退出，组外 = 退出并放行；
  *  4. normal：完全放行，组对画布零影响。
  */
 export function resolveGroupPointerTarget(
@@ -86,11 +91,11 @@ export function resolveGroupPointerTarget(
   if (target?.closest?.('[data-tm-group-resize-handle]')) return PASSTHROUGH
 
   // header 分支必须排在 isOverControl 之前：header 不是「放行控件」，它是组的入口。
-  // header 内的控件（徽章 / 编辑中的输入框）由 data-tm-group-header-control 与
-  // 编辑态标记单独放行 —— 否则 window 捕获阶段的 preventDefault 会让输入框拿不到焦点。
+  // 编辑中的输入框必须单独放行 —— 否则 window 捕获阶段的 preventDefault 会让输入框拿不到焦点。
+  // （header 内的成员 / 子组徽章已按需求移除，不再有 header 内控件。）
   const headerEl = target?.closest?.('[data-tm-group-header]')
   if (headerEl) {
-    if (target?.closest?.('[data-tm-group-header-control], input, textarea')) return PASSTHROUGH
+    if (target?.closest?.('input, textarea')) return PASSTHROUGH
     if (headerEl.getAttribute('data-tm-group-header-editing') === 'true') return PASSTHROUGH
     // 看得见的连线手柄仍然优先：header 浮出时会盖住上方邻居的底部手柄，
     // 不能把「点手柄连线」变成「拖整组」。
@@ -105,12 +110,17 @@ export function resolveGroupPointerTarget(
   if (context.scopeHeld) {
     // 看得见的连线手柄优先：scoped 态也不能把「点手柄连线」变成「选中组」。
     if (isOverHandle(context.clientX, context.clientY)) return PASSTHROUGH
-    const groupId = resolveGroupAtPoint(context.flowPoint, context.groups, context.grid)
+    const groupId = resolveGroupAtPoint(
+      context.flowPoint,
+      context.groups,
+      context.grid,
+      context.headerRows ?? 0,
+    )
     return groupId ? { kind: 'group', groupId, via: 'point' } : PASSTHROUGH
   }
 
   const selected = context.selectedGroupId ? context.groups[context.selectedGroupId] : undefined
   if (!selected) return PASSTHROUGH
-  if (!isPointInsideGroup(context.flowPoint, selected, context.grid)) return EXIT
+  if (!isPointInsideGroup(context.flowPoint, selected, context.grid, context.headerRows ?? 0)) return EXIT
   return { kind: 'group', groupId: selected.id, via: 'point' }
 }

@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
+import { subscribeInput, type InputContext } from '../../../../shared/input/inputBus.ts'
 import { useGraphStoreApi } from '../../../../stores/graphStore'
 import { useGraphContext } from '../../../../contexts/GraphContext'
 import {
@@ -20,7 +21,8 @@ import {
   groupFramePixels,
   isPointInsideGroup,
   nodeCellRect,
-  planGroupHeaderMinRow,
+  planGroupHeaderBandRows,
+  planGroupHeaderBandHeight,
   planGroupHeaderPlacement,
   planMinimumGroupFrame,
   resolveDropTargetGroup,
@@ -30,7 +32,6 @@ import {
   type GroupHeaderPlacement,
   type NodeGroup,
 } from '../../../../domain/graph/nodeGroups'
-import { NODE_TITLE_HEADER_HEIGHT } from '../nodes/KnowledgeCard/model/cardSizeLimits'
 import { toGroupNodes } from '../../../../domain/graph/nodeGroupMembers'
 import { setGroupDropTargets } from '../../../../domain/graph/groupDropTargetRuntime'
 import { resolveGroupPointerTarget } from './pointerTarget'
@@ -45,18 +46,19 @@ import type { ResizeCorner } from './resize'
 export const DRAG_THRESHOLD_PX = 4
 
 /**
- * 组框 row 的下限：保证 header 永远画得进框外上方。
+ * 组框 row 的下限：保证**显示框**（落盘 frame 向上扩标题行）永不越过世界原点，
+ * 也就是组标题能拖到画布第一行、但整组不会被画布左上角裁掉。
  * 已经低于下限的历史组（成员贴世界原点）下限回落 0 —— 不强行往下推，只是不许继续往上。
  */
 function resolveGroupRowFloor(baseRow: number, grid: GridSizeLike): number {
-  const minRow = planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid)
+  const minRow = planGroupHeaderBandRows(grid)
   return baseRow >= minRow ? minRow : 0
 }
 
 /**
  * 【2026-12-16】会话开始时把 header 放置冻结下来（above / below 各算一次）。
- * 判定仍走 `planGroupHeaderPlacement` 唯一真源；这里只是**在会话期间不再重算**，
- * 让历史组被拖离顶部时 header 不会在拖拽途中从框外下方瞬移到框外上方。
+ * 判定仍走 `planGroupHeaderPlacement` 唯一真源（分界用**标题区高度** = 1 行），
+ * 这里只是**在会话期间不再重算**，让历史组被拖离顶部时 header 不会在拖拽途中瞬移。
  */
 function freezeHeaderPlacements(
   groupIds: readonly string[],
@@ -64,10 +66,11 @@ function freezeHeaderPlacements(
   grid: GridSizeLike,
 ): Map<string, GroupHeaderPlacement> {
   const frozen = new Map<string, GroupHeaderPlacement>()
+  const bandHeight = planGroupHeaderBandHeight(grid)
   for (const id of groupIds) {
     const frame = groups[id]?.frame
     if (!frame) continue
-    frozen.set(id, planGroupHeaderPlacement(groupFramePixels(frame, grid).y, NODE_TITLE_HEADER_HEIGHT))
+    frozen.set(id, planGroupHeaderPlacement(groupFramePixels(frame, grid).y, bandHeight))
   }
   return frozen
 }
@@ -177,6 +180,10 @@ export function useGroupGesture(options: {
   const suppressClickRef = useRef<{ x: number; y: number } | null>(null)
   const [moving, setMoving] = useState(false)
   const [menu, setMenu] = useState<GroupMenuState | null>(null)
+  // 菜单是否打开只给 Esc 分流用：菜单打开时 Esc 先由浮层契约关闭菜单，
+  // 不连带退出组选中态。手势 effect 不依赖 menu，监听器不会因开关菜单重建。
+  const menuOpenRef = useRef(false)
+  menuOpenRef.current = menu !== null
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
   // 只在会话开始 / 结束时变一次：拖拽逐帧不触发任何重渲染。
   const [headerPlacements, setHeaderPlacements] =
@@ -205,7 +212,9 @@ export function useGroupGesture(options: {
   }, [dispatch])
 
   useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
+    // 命中面按**显示框**判定（标题区在框内），与渲染层同一份标题行数。
+    const headerRows = planGroupHeaderBandRows(grid)
+    const onPointerDown = (event: PointerEvent, ctx: InputContext) => {
       // 新按下先消费掉可能残留的 click 抑制（手势被外部打断时 click 不派发）。
       suppressClickRef.current = null
       /**
@@ -225,6 +234,7 @@ export function useGroupGesture(options: {
         flowPoint,
         groups: storeApi.getState().groups,
         grid,
+        headerRows,
         scopeHeld: snapshot.scopeHeld,
         selectedGroupId: snapshot.selectedGroupId,
       })
@@ -241,11 +251,16 @@ export function useGroupGesture(options: {
        * 关键：xyflow 在 NodeWrapper.onClick 里选中节点，pointerdown 的 preventDefault
        * 按规范不抑制 click。凡是我们要拦下的这同一手势（选组 / 组内按下 / 按 header），
        * 都登记一次 click 抑制，否则节点会被顺手选中。
+       *
+       * 【2026-12-16 输入总线】不再自己 `stopPropagation`：消费用 `ctx.consume()` 标记位，
+       * 原生传播由总线在派发结束后统一掐一次。区别是**浮层栈永远能收到这次按下** ——
+       * 旧实现在 window 捕获阶段掐传播，挂在 document 的浮层关闭监听因此收不到事件，
+       * 组右键菜单点画布不消失。
        */
-      event.stopPropagation()
-      event.preventDefault()
+      ctx.consume('group-gesture:pointerdown')
+      ctx.requestNativeStop()
+      ctx.requestPreventDefault()
       suppressClickRef.current = { x: event.clientX, y: event.clientY }
-      setMenu(null)
       // scoped 态按落点可以切换层级（点子组区域选子组、点父组区域选父组），
       // 且「按住空格直接拖」当场就能移动刚选中的组，不需要二次点击。
       // header 入口不立刻切层级：拖动只移动、单击才选中（由 finishMove 决定）。
@@ -282,13 +297,14 @@ export function useGroupGesture(options: {
     }
 
     /** 吞掉「选组 / 组内按下」这同一手势的 click，防止它穿透到 xyflow 节点选中。 */
-    const onClickCapture = (event: MouseEvent) => {
+    const onClickCapture = (event: MouseEvent, ctx: InputContext) => {
       const pending = suppressClickRef.current
       suppressClickRef.current = null
       if (!pending) return
       if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > DRAG_THRESHOLD_PX) return
-      event.stopPropagation()
-      event.preventDefault()
+      ctx.consume('group-gesture:click')
+      ctx.requestNativeStop()
+      ctx.requestPreventDefault()
     }
 
     const onPointerMove = (event: PointerEvent) => {
@@ -317,7 +333,7 @@ export function useGroupGesture(options: {
         let row = base.row
         let nextEndCol = endCol
         let nextEndRow = endRow
-        // 上边不得越过 header 的下限：否则 header 只能改画到框外下方，拉框途中会跳位。
+        // 上边不得越过显示框的下限：否则标题区会被推到世界原点之外被画布裁掉。
         const rowFloor = resolveGroupRowFloor(base.row, grid)
         if (session.corner === 'nw' || session.corner === 'sw') col = Math.max(0, Math.min(base.col + dCol, endCol - 1))
         else nextEndCol = Math.max(base.col + 1, endCol + dCol)
@@ -362,7 +378,7 @@ export function useGroupGesture(options: {
         session.startShiftFrames,
         dCol,
         dRow,
-        planGroupHeaderMinRow(NODE_TITLE_HEADER_HEIGHT, grid),
+        planGroupHeaderBandRows(grid),
         session.startGroupFrame,
       )
       const shifted = shiftGroupFrame(session.startGroupFrame, clamped.dCol, clamped.dRow)
@@ -427,20 +443,26 @@ export function useGroupGesture(options: {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       cancelActiveSession()
+      // 菜单开着时，Esc 先由浮层契约收菜单，保留组选中态；
+      // 第二次在菜单外按 Esc 才退出组模态（与「浮层优先、画布其次」一致）。
+      // 输入总线下，浮层栈在 overlay 档位先跑并 consume，手势层（respectConsumed）
+      // 根本不会执行；这里保留 menuOpenRef 作为兜底。
+      if (menuOpenRef.current) return
       dispatch({ kind: 'exit' })
     }
 
     /** 组选中后组内任意位置右键 = 组管理菜单（盖掉节点自己的右键菜单）。 */
-    const onContextMenu = (event: MouseEvent) => {
+    const onContextMenu = (event: MouseEvent, ctx: InputContext) => {
       const target = event.target as Element | null
       // header 是显式入口：右键 header 直接开组菜单，**不需要先选中组**，
       // 也不改变当前选中态（与既有「弹菜单不改变组选中状态」契约一致）。
       const headerEl = target?.closest?.('[data-tm-group-header]')
-      if (headerEl && !target?.closest?.('[data-tm-group-header-control], input, textarea')) {
+      if (headerEl && !target?.closest?.('input, textarea')) {
         const headerGroupId = headerEl.getAttribute('data-tm-group-id')
         if (headerGroupId && storeApi.getState().groups[headerGroupId]) {
-          event.preventDefault()
-          event.stopPropagation()
+          ctx.consume('group-gesture:contextmenu')
+          ctx.requestNativeStop()
+          ctx.requestPreventDefault()
           setMenu({ groupId: headerGroupId, x: event.clientX, y: event.clientY })
           return
         }
@@ -450,31 +472,44 @@ export function useGroupGesture(options: {
       const selected = storeApi.getState().groups[snapshot.selectedGroupId]
       if (!selected) return
       const point = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
-      if (!isPointInsideGroup(point, selected, grid)) return
-      event.preventDefault()
-      event.stopPropagation()
+      if (!isPointInsideGroup(point, selected, grid, headerRows)) return
+      ctx.consume('group-gesture:contextmenu')
+      ctx.requestNativeStop()
+      ctx.requestPreventDefault()
       setMenu({ groupId: snapshot.selectedGroupId, x: event.clientX, y: event.clientY })
     }
 
-    window.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('pointermove', onPointerMove, true)
-    window.addEventListener('pointerup', onPointerUp, true)
-    window.addEventListener('pointercancel', onPointerCancel, true)
-    window.addEventListener('click', onClickCapture, true)
-    window.addEventListener('contextmenu', onContextMenu, true)
-    // 没有 setPointerCapture：指针拖出浏览器窗口再松手时 window 收不到 pointerup，
-    // blur / Esc 是唯一的收口机会，否则 temporal.pause() 会一直挂着。
-    window.addEventListener('blur', cancelActiveSession)
-    window.addEventListener('keydown', onKeyDown)
+    /**
+     * 【2026-12-16 输入总线】全部监听收敛为一次订阅：仲裁顺序由 `phase` + `priority`
+     * 显式声明（gesture 档最高优先级），不再依赖「谁先 addEventListener」。
+     * 消费只置标记位，原生传播由总线在派发结束后统一掐一次 —— 浮层栈因此永远收得到
+     * 这次按下，不会再出现「组接管手势 ⇒ 组菜单点画布不消失」。
+     */
+    const unsubscribe = subscribeInput({
+      id: 'group-gesture',
+      phase: 'gesture',
+      priority: 100,
+      types: [
+        'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
+        'click', 'contextmenu', 'keydown', 'windowblur',
+      ],
+      handle: (ctx) => {
+        switch (ctx.type) {
+          case 'pointerdown': onPointerDown(ctx.event as PointerEvent, ctx); break
+          case 'pointermove': onPointerMove(ctx.event as PointerEvent); break
+          case 'pointerup': onPointerUp(ctx.event as PointerEvent); break
+          case 'pointercancel': onPointerCancel(ctx.event as PointerEvent); break
+          case 'click': onClickCapture(ctx.event as MouseEvent, ctx); break
+          case 'contextmenu': onContextMenu(ctx.event as MouseEvent, ctx); break
+          case 'keydown': onKeyDown(ctx.event as KeyboardEvent); break
+          // 没有 setPointerCapture：指针拖出浏览器窗口再松手时 window 收不到 pointerup，
+          // blur / Esc 是唯一的收口机会，否则 temporal.pause() 会一直挂着。
+          case 'windowblur': cancelActiveSession(); break
+        }
+      },
+    })
     return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', onPointerUp, true)
-      window.removeEventListener('pointercancel', onPointerCancel, true)
-      window.removeEventListener('click', onClickCapture, true)
-      window.removeEventListener('contextmenu', onContextMenu, true)
-      window.removeEventListener('blur', cancelActiveSession)
-      window.removeEventListener('keydown', onKeyDown)
+      unsubscribe()
       suppressClickRef.current = null
       // 只摘监听器：effect 可能因 grid 变化重建，在 cleanup 里取消事务会误伤手势。
       // 卸载兜底见下面的空依赖 effect。
@@ -503,7 +538,6 @@ export function useGroupGesture(options: {
     // 画布平移已经开始了，角手柄的拉框手势会被它抢走。
     event.stopPropagation()
     event.preventDefault()
-    setMenu(null)
     // 先记会话再捕获指针：setPointerCapture 抛错时手势仍然可用，不会静默失效。
     const store = storeApi.getState()
     const frozen = freezeHeaderPlacements([groupId], store.groups, grid)

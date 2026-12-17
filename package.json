@@ -53,7 +53,9 @@
     "verify:canvas:cell-region-shift": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-cell-region-shift.mts",
     "verify:canvas:cell-range-selection": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-cell-range-selection.mts",
     "verify:canvas:cell-range-selection:gui": "node scripts/verify-canvas-cell-range-selection-gui.mjs",
+    "verify:canvas:pane-context-selection:gui": "node scripts/verify-canvas-pane-context-selection-gui.mjs",
     "verify:node:groups": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-node-groups.mts",
+    "verify:overlay:dismiss": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-overlay-dismiss.mts",
     "verify:node:groups:gui": "node scripts/verify-node-groups-gui.mjs",
     "verify:node:groups:header:gui": "node scripts/verify-node-groups-header-gui.mjs",
     "verify:canvas:grid:gui": "node scripts/verify-canvas-grid-gui.mjs",
@@ -68,6 +70,7 @@
     "verify:canvas:scrollbar": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-scrollbar.mts",
     "verify:logging": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-logging.mts",
     "gen:events": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/gen-event-types.mts",
+    "gen:htmlcard": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/gen-htmlcard-srcdoc.mts",
     "gen:coverage": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/gen-event-coverage.mts",
     "migrate:actions": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/migrate-legacy-actions.mts",
     "emoji:build": "node scripts/build-emoji-assets.mjs",
@@ -115,7 +118,8 @@
     "build:win": "node ./scripts/build-win.mjs",
     "prebuild:linux": "npm run build",
     "build:linux": "electron-builder --linux",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "verify:input:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-input-contracts.mts"
   },
   "build": {
     "appId": "com.topomind.app",

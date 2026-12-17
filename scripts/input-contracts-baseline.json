@@ -1,0 +1,127 @@
+[
+  {
+    "file": "src/features/documents/SmartDocumentEditor/components/DocumentLinkPicker.tsx",
+    "type": "keydown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/components/DocumentLinkPicker.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/components/EditorStylePopover.tsx",
+    "type": "keydown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/components/EditorStylePopover.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/components/ExcalidrawBlockToolbar.tsx",
+    "type": "click",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/excalidrawBlockSupport.tsx",
+    "type": "keydown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
+    "type": "contextmenu",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx",
+    "type": "mouseup",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/useSmartDocumentAttachmentInsert.ts",
+    "type": "click",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/documents/SmartDocumentEditor/useSmartDocumentAttachmentInsert.ts",
+    "type": "keyup",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/graph/GraphCanvas/containers/ContainerFullscreenEditorHost.tsx",
+    "type": "keydown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx",
+    "type": "focusin",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/layout/CustomTitleBar/CustomTitleBar.tsx",
+    "type": "pointerdown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/layout/TabBar/TabBar.tsx",
+    "type": "pointerdown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/right-panel/RightPanelContainer.tsx",
+    "type": "focusin",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/features/right-panel/RightPanelContainer.tsx",
+    "type": "pointerdown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/hooks/useGraph/graphEventHandlers.ts",
+    "type": "mouseup",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/hooks/useShortcut.ts",
+    "type": "keydown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/shared/ui/emoji/EmojiPickerPanel.tsx",
+    "type": "keydown",
+    "kind": "capture-listener"
+  },
+  {
+    "file": "src/shared/ui/emoji/EmojiPickerPanel.tsx",
+    "type": "mousedown",
+    "kind": "capture-listener"
+  }
+]

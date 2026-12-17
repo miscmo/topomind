@@ -11,8 +11,8 @@
  *   grp-inner  嵌套子组（完全落在 outer 内）；node-b 是它的成员
  *   node-c / node-d 组外
  *
- * 覆盖：header 缺省常驻（不依赖 hover）/ 画在框外上方且宽 = 框宽、直角、无阴影、
- *       高度与节点 header 同源 / 常驻时成员仍可点 /
+ * 覆盖：header 缺省常驻（不依赖 hover）/ 【方案 3】标题区画在显示框内顶部且宽 = 框宽、
+ *       直角、无阴影、标题区高度 = 标题行数 × 格高 / 常驻时成员仍可点 /
  *       单击 header 选中组（幂等、不误选成员）/ 角手柄不被 header 盖住 /
  *       按住 header 拖动整组并落盘 / 拖动途中 Esc 回原位零落盘 /
  *       双击 header 标题改名并落盘 /
@@ -40,6 +40,13 @@ const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
 const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
 const NODE_IDS = ['node-a', 'node-b', 'node-c', 'node-d', 'node-e', 'node-f']
 const HEADER_HEIGHT = 28
+/**
+ * 【方案 3】缺省格 30×24 ⇒ 标题区**恒占 1 行**（planGroupHeaderBandRows）= 24px；
+ * 显示框 = 落盘 frame 向上扩 1 行，header 本体 clamp 到 24px（不再按 28px 算成 2 行）。
+ */
+const GRID_HEIGHT = 24
+const HEADER_ROWS = 1
+const BAND_HEIGHT = GRID_HEIGHT * HEADER_ROWS
 
 const results = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -213,8 +220,15 @@ const headerInfo = (page, id) => page.evaluate((gid) => {
   }
 }, id)
 
-/** 标题文字的落点（避开右侧徽章：徽章是 header 内的控件，点击会被放行）。 */
-const titlePointOf = (page, id) => page.evaluate((gid) => {
+/** 标题文字矩形的垂直中心（断言 NodeHeader 本体在标题区内垂直居中）。 */
+const titleLabelRect = (page, id) => page.evaluate((gid) => {
+  const label = document.querySelector(`[data-tm-group-header="${gid}"] [data-tm-node-title-label]`)
+  if (!label) return null
+  const r = label.getBoundingClientRect()
+  return { x: r.x, y: r.y, w: r.width, h: r.height, cy: r.y + r.height / 2 }
+}, id)
+
+/** 标题文字的落点（标题右侧已无徽章，落点取标题文字左侧一小段）。 */const titlePointOf = (page, id) => page.evaluate((gid) => {
   const root = document.querySelector(`[data-tm-group-header="${gid}"]`)
   const label = root?.querySelector('[data-tm-node-title-label]')
     ?? root?.querySelector('[data-tm-node-title-group]')
@@ -246,7 +260,10 @@ const headerLines = (page, id) => page.evaluate((gid) => {
     const cs = getComputedStyle(el)
     return {
       top: cs.borderTopWidth, left: cs.borderLeftWidth, right: cs.borderRightWidth,
-      bottom: cs.borderBottomWidth, color: cs.borderTopColor,
+      bottom: cs.borderBottomWidth,
+      // 【方案 3】above 只画底边分界线：颜色必须读 borderBottomColor（top / left / right 是 none）
+      color: cs.borderBottomColor,
+      topColor: cs.borderTopColor,
     }
   }
   const box = (el) => (el ? el.getBoundingClientRect().toJSON() : null)
@@ -298,52 +315,56 @@ async function main() {
       && h0.visibility === 'visible' && h1.visibility === 'visible',
       JSON.stringify({ outer: h0 && { visible: h0.visible, visibility: h0.visibility }, inner: h1 && { visible: h1.visible, visibility: h1.visibility } }))
     if (!h0 || !h1) return
-    check('header 画在框外上方：顶边 = 框顶 - 28、宽 = 框宽、左对齐',
-      Math.abs(h0.y - (outerFrame.y - HEADER_HEIGHT)) < 1
+    check('【方案 3】标题区画在显示框内顶部：顶边 = 框顶、宽 = 框宽、左对齐',
+      Math.abs(h0.y - outerFrame.y) < 1
       && Math.abs(h0.x - outerFrame.x) < 1
       && Math.abs(h0.w - outerFrame.w) < 1,
       JSON.stringify({ header: { x: h0.x, y: h0.y, w: h0.w }, frame: outerFrame }))
-    check('header 高度与节点 header 同源（28）', Math.abs(h0.h - HEADER_HEIGHT) < 1, String(h0.h))
+    check('标题区高度 = 1 行格高（24px，恒 1 行，不出现半行也不白占两行）',
+      Math.abs(h0.h - BAND_HEIGHT) < 1, String(h0.h))
+    const label0 = await titleLabelRect(page, 'grp-outer')
+    check('header 本体已 clamp 进 1 行标题区并垂直居中（不再溢出到成员区）',
+      !!label0 && label0.h <= HEADER_HEIGHT + 1
+      && Math.abs(label0.cy - (h0.y + h0.h / 2)) < 8,
+      JSON.stringify({ label: label0, bandCenter: h0.y + h0.h / 2 }))
     check('header 是直角且无阴影', h0.borderRadius === '0px' && h0.boxShadow === 'none',
       `${h0.borderRadius} / ${h0.boxShadow}`)
     check('常驻 header 可命中（elementFromPoint 落在 header 上）',
       (await hitTagAt(page, h0.cx, h0.cy)).header,
       JSON.stringify(await hitTagAt(page, h0.cx, h0.cy)))
     const lines0 = await headerLines(page, 'grp-outer')
-    check('header 外线与组框外线同色同宽',
+    check('标题区分界线与组框外线同色同宽',
       !!lines0.headerOuter && !!lines0.frameOuter
       && lines0.headerOuter.color === lines0.frameOuter.color
-      && lines0.headerOuter.top === lines0.frameOuter.top
-      && lines0.headerOuter.left === lines0.frameOuter.left,
+      && lines0.headerOuter.bottom === lines0.frameOuter.top,
       JSON.stringify({ header: lines0.headerOuter, frame: lines0.frameOuter }))
-    check('header 底边不画线（分界线由组框外线的顶边承担）',
-      lines0.headerOuter.bottom === '0px', lines0.headerOuter.bottom)
-    check('header 底边与组框顶边相接：那条线就是 header 与内容的边界',
+    check('标题区上 / 左 / 右不自己画线（那三边就是显示框外线本身）',
+      lines0.headerOuter.top === '0px' && lines0.headerOuter.left === '0px'
+      && lines0.headerOuter.right === '0px',
+      JSON.stringify(lines0.headerOuter))
+    check('分界线落在显示框内部（= 框顶 + 标题区高度），不再占组外空间',
       !!lines0.headerRect && !!lines0.frameRect
-      && Math.abs(lines0.headerRect.bottom - lines0.frameRect.top) < 1,
+      && Math.abs(lines0.headerRect.bottom - (lines0.frameRect.top + BAND_HEIGHT)) < 1,
       JSON.stringify({ headerBottom: lines0.headerRect?.bottom, frameTop: lines0.frameRect?.top }))
-    check('header 左右与组框左右完全对齐（一整圈轮廓）',
+    check('标题区左右与显示框左右完全对齐（一整圈轮廓）',
       !!lines0.headerRect && !!lines0.frameRect
       && Math.abs(lines0.headerRect.left - lines0.frameRect.left) < 1
       && Math.abs(lines0.headerRect.right - lines0.frameRect.right) < 1,
       JSON.stringify({ header: [lines0.headerRect?.left, lines0.headerRect?.right], frame: [lines0.frameRect?.left, lines0.frameRect?.right] }))
-    check('双线样式：header 内线与组框内线同色同宽',
+    check('双线样式：标题区内线与组框内线同色同宽',
       !!lines0.headerInner && !!lines0.frameInner
       && lines0.headerInner.color === lines0.frameInner.color
-      && lines0.headerInner.top === lines0.frameInner.top,
+      && lines0.headerInner.bottom === lines0.frameInner.top,
       JSON.stringify({ header: lines0.headerInner, frame: lines0.frameInner }))
-    check('header 内线左右与组框内线对齐，并向下与组框内线顶边相接',
-      !!lines0.headerInnerRect && !!lines0.frameInnerRect
-      && Math.abs(lines0.headerInnerRect.left - lines0.frameInnerRect.left) < 1
-      && Math.abs(lines0.headerInnerRect.bottom - lines0.frameInnerRect.top) < 2,
-      JSON.stringify({ headerInner: [lines0.headerInnerRect?.left, lines0.headerInnerRect?.bottom], frameInner: [lines0.frameInnerRect?.left, lines0.frameInnerRect?.top] }))
+    check('标题区内线紧贴分界线下方（留一个 gap，与显示框内线同偏移）',
+      !!lines0.headerInnerRect && !!lines0.headerRect
+      && Math.abs(lines0.headerInnerRect.top - lines0.headerRect.bottom) < 1
+      && Math.abs(lines0.headerInnerRect.left - (lines0.frameRect.left + 3)) < 1,
+      JSON.stringify({ headerInner: [lines0.headerInnerRect?.left, lines0.headerInnerRect?.top], headerBottom: lines0.headerRect?.bottom }))
 
-    check('header 徽章显示派生成员数 / 子组数（outer：2 个直接成员 + 1 个子组）',
-      h0.members === '2' && h0.children === '1',
-      JSON.stringify({ members: h0.members, children: h0.children }))
-    check('内层 header 徽章只算自己的直接成员（1 个，无子组徽章）',
-      h1.members === '1' && h1.children === null,
-      JSON.stringify({ members: h1.members, children: h1.children }))
+    check('【2026-12-17】组标题不渲染任何数字徽标（成员数 / 子组数徽章已移除，header 只渲染组名）',
+      h0.members === null && h0.children === null && h1.members === null && h1.children === null,
+      JSON.stringify({ outer: { members: h0.members, children: h0.children }, inner: { members: h1.members, children: h1.children } }))
 
     // ── 2. header 常驻时成员仍可点 ──
     // node-e 与 node-a 在夹具里重叠：落点取 node-a 右侧不被 node-e 盖住的一段。
@@ -520,6 +541,22 @@ async function main() {
       JSON.stringify(menu))
     check('右键 header 不改变组选中态', (await selectedGroupId(page)) === groupBeforeMenu,
       `${groupBeforeMenu} → ${await selectedGroupId(page)}`)
+
+    // 回归：菜单开着时左键点画布空白必须收起菜单；不能依赖组选中态或画布命中了哪个分支。
+    await page.mouse.click(blank3.x, blank3.y)
+    await sleep(300)
+    check('菜单打开时左键点空白画布 → 组菜单收起',
+      await page.evaluate(() => !document.querySelector('[data-tm-group-menu]')))
+
+    // 重新打开，继续验证菜单项本身（点击菜单内仍必须正常工作）。
+    const tp6Reopen = await titlePointOf(page, 'grp-outer')
+    await page.mouse.move(Math.round(tp6Reopen.x), Math.round(tp6Reopen.y))
+    await sleep(250)
+    await page.mouse.click(Math.round(tp6Reopen.x), Math.round(tp6Reopen.y), { button: 'right' })
+    await sleep(550)
+    check('重新右键 header → 组菜单再次出现',
+      await waitFor(page, () => !!document.querySelector('[data-tm-group-menu]'), 3000))
+
     await page.evaluate(() => document.querySelector('[data-tm-group-menu-header]')?.click())
     await sleep(900)
     check('点「隐藏标题栏」→ 落盘 showHeader === false',
@@ -613,7 +650,7 @@ async function main() {
     check('单线样式：header 外线与组框外线仍同色同宽',
       !!linesSolid.headerOuter && !!linesSolid.frameOuter
       && linesSolid.headerOuter.color === linesSolid.frameOuter.color
-      && linesSolid.headerOuter.top === linesSolid.frameOuter.top,
+      && linesSolid.headerOuter.bottom === linesSolid.frameOuter.top,
       JSON.stringify({ header: linesSolid.headerOuter, frame: linesSolid.frameOuter }))
 
     const tp10 = await titlePointOf(page, 'grp-outer')
@@ -658,13 +695,15 @@ async function main() {
     const topFrame = await frameOf('grp-outer')
     const topHeader = await headerInfo(page, 'grp-outer')
     const topPlacement = await placementOf('grp-outer')
-    check('往上顶到头：header 仍画在框外上方（placement = above）',
+    check('往上顶到头：标题区仍在显示框内顶部（placement = above）',
       topPlacement === 'above', String(topPlacement))
-    check('往上顶到头：header 底边不越过组框顶边（内容第一行不被盖住）',
-      !!topFrame && !!topHeader && topHeader.y + topHeader.h <= topFrame.top + 0.5,
-      JSON.stringify({ headerBottom: topHeader ? topHeader.y + topHeader.h : null, frameTop: topFrame?.top }))
-    check('往上顶到头：header 仍完整可见（没有被画布顶部裁掉）',
-      !!topHeader && topHeader.y >= 0 && topHeader.h >= HEADER_HEIGHT - 1,
+    check('往上顶到头：标题区底边 = 显示框顶 + 标题区高度（不占组外一像素）',
+      !!topFrame && !!topHeader
+      && Math.abs(topHeader.y - topFrame.top) < 1
+      && Math.abs(topHeader.y + topHeader.h - (topFrame.top + BAND_HEIGHT)) < 1,
+      JSON.stringify({ headerTop: topHeader?.y, headerBottom: topHeader ? topHeader.y + topHeader.h : null, frameTop: topFrame?.top }))
+    check('往上顶到头：标题区仍完整可见（没有被画布顶部裁掉）',
+      !!topHeader && topHeader.y >= 0 && topHeader.h >= BAND_HEIGHT - 1,
       JSON.stringify({ y: topHeader?.y, h: topHeader?.h }))
 
     // 顶到头之后横向再拖：旧口径整条拒绝，组会彻底卡死。
@@ -682,19 +721,20 @@ async function main() {
 
     await page.mouse.up()
     await sleep(1000)
-    check('落盘 row 不低于 header 下限（缺省格 24px 高、header 28px ⇒ row ≥ 2）',
-      await waitForGraph(() => readGraph().groups['grp-outer'].frame.row >= 2, 10000),
+    check('落盘 row 不低于标题区下限（标题区恒 1 行 ⇒ row ≥ 1，显示框顶到 row 0）',
+      await waitForGraph(() => readGraph().groups['grp-outer'].frame.row >= 1, 10000),
       JSON.stringify(readGraph().groups['grp-outer'].frame))
     const restFrame = await frameOf('grp-outer')
     const restHeader = await headerInfo(page, 'grp-outer')
-    check('松手后 header 仍在框外上方、未压住本组内容',
-      !!restFrame && !!restHeader && restHeader.y + restHeader.h <= restFrame.top + 0.5
+    check('松手后标题区仍在显示框内顶部、未压住本组内容',
+      !!restFrame && !!restHeader
+      && Math.abs(restHeader.y - restFrame.top) < 1
       && (await placementOf('grp-outer')) === 'above',
-      JSON.stringify({ headerBottom: restHeader ? restHeader.y + restHeader.h : null, frameTop: restFrame?.top }))
+      JSON.stringify({ headerTop: restHeader?.y, frameTop: restFrame?.top }))
     const memberTop = await memberTopOf('node-e')
-    check('成员第一行仍在组框内（没有被 header 遮住）',
-      memberTop !== null && !!restFrame && memberTop >= restFrame.top - 0.5,
-      JSON.stringify({ memberTop, frameTop: restFrame?.top }))
+    check('成员第一行仍在标题区下方（没有被标题区遮住）',
+      memberTop !== null && !!restFrame && memberTop >= restFrame.top + BAND_HEIGHT - 0.5,
+      JSON.stringify({ memberTop, bandBottom: restFrame ? restFrame.top + BAND_HEIGHT : null }))
 
     // ── 12. 【2026-12-16 P4】header 放置在拖拽会话期间必须冻结 ──
     // 历史组（组框贴世界原点 ⇒ header 画在框外下方）被往下拖到上方有空间的位置时，
@@ -717,7 +757,7 @@ async function main() {
     const tp12 = await titlePointOf(page, 'grp-top')
     if (!tp12) {
       check('拖拽途中 header 放置不翻转（below → below）', false, '找不到历史组 header 标题落点')
-      check('松手后 header 归位到框外上方（placement = above）', false, '找不到历史组 header 标题落点')
+      check('松手后 header 归位到显示框内顶部（placement = above）', false, '找不到历史组 header 标题落点')
     } else {
       await page.mouse.move(Math.round(tp12.x), Math.round(tp12.y))
       await sleep(300)
@@ -753,13 +793,15 @@ async function main() {
       const placementAfter = await placementOf('grp-top')
       const frameAfter = await frameOf('grp-top')
       const headerAfter = await headerInfo(page, 'grp-top')
-      check('松手后 header 归位到框外上方（placement = above）',
+      check('松手后 header 归位到显示框内顶部（placement = above）',
         placementAfter === 'above', String(placementAfter))
-      check('松手后 header 在框外上方、未压住本组内容',
-        !!frameAfter && !!headerAfter && headerAfter.y + headerAfter.h <= frameAfter.top + 0.5,
-        JSON.stringify({ headerBottom: headerAfter ? headerAfter.y + headerAfter.h : null, frameTop: frameAfter?.top }))
-      check('历史组落盘 row 已离开顶部（≥ header 下限 2）',
-        await waitForGraph(() => readGraph().groups['grp-top'].frame.row >= 2, 10000),
+      check('松手后标题区在显示框内顶部、未压住本组内容',
+        !!frameAfter && !!headerAfter
+        && Math.abs(headerAfter.y - frameAfter.top) < 1
+        && Math.abs(headerAfter.h - BAND_HEIGHT) < 1,
+        JSON.stringify({ headerTop: headerAfter?.y, headerH: headerAfter?.h, frameTop: frameAfter?.top }))
+      check('历史组落盘 row 已离开顶部（≥ 标题区下限 1）',
+        await waitForGraph(() => readGraph().groups['grp-top'].frame.row >= 1, 10000),
         JSON.stringify(readGraph().groups['grp-top'].frame))
     }
   } finally {

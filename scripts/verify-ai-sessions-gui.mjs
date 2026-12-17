@@ -15,6 +15,8 @@ import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_AI_SESSIONS_CDP_PORT || 9239)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -64,6 +66,10 @@ function setupWorkDir() {
     },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具必须显式把造好的 kbs/ 目录导入 SQLite，
+  // 否则工作区里没有 topomind.db，「进入工作空间」第一步就整体跪。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {

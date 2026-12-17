@@ -203,14 +203,17 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
       grid,
     )
     const placements = planToGridPlacements(plan)
-    let created = 0
+    const createdIds: string[] = []
     for (const item of placements) {
       const id = await graph.createChildNode(item.text, undefined, {
         x: pasteImportOrigin.x + item.colSteps * grid.width,
         y: pasteImportOrigin.y + item.rowSteps * grid.height,
       }, { size })
-      if (id) created += 1
+      if (id) createdIds.push(id)
     }
+    const created = createdIds.length
+    // 「新建即唯一选中」是逐个创建的替换式写入，整批导入后把选中态收敛回这一批。
+    if (created > 0) graph.selectNodeIds(createdIds)
     setPasteImportOrigin(null)
     if (created === 0) {
       toast({ level: 'warn', title: '导入未生效', message: '画布可能处于只读状态，请检查后重试' })

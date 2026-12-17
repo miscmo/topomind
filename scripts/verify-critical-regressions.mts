@@ -10397,6 +10397,32 @@ const htmlCardTypes = await import('../src/features/documents/HtmlCardDocument/h
 const htmlCardContract = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardContract.ts')
 const htmlCardRuntime = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRuntime.ts')
 
+// ── 主进程边界（2026-12-17）：main.js 绝不能 import 渲染层源码 ──
+// electron-builder 的 files 只有 dist/ / dist-electron/ / electron/，`src/` 不进 asar：
+// 主进程一旦 import `../src/**/*.ts`，**安装版一启动就 ERR_MODULE_NOT_FOUND**（dev 下
+// 源码在磁盘上所以看不出来）。卡片文档模板因此走生成物 electron/htmlcard-srcdoc.generated.js。
+const electronMainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+const htmlCardGeneratedSource = await readFile(
+  new URL('../electron/htmlcard-srcdoc.generated.js', import.meta.url), 'utf-8')
+const { buildGeneratedJs } = await import('./gen-htmlcard-srcdoc.mts')
+const htmlCardGenerated = await import(
+  new URL('../electron/htmlcard-srcdoc.generated.js', import.meta.url).href)
+assert.ok(!/from\s+['"]\.\.\/src\//.test(electronMainSource)
+  && !/import\(\s*['"]\.\.\/src\//.test(electronMainSource)
+  && !/require\(\s*['"]\.\.\/src\//.test(electronMainSource),
+  '【主进程边界】electron/main.js 不得 import / require ../src/：src/ 不进 asar，安装版启动会 ERR_MODULE_NOT_FOUND')
+assert.ok(electronMainSource.includes("from './htmlcard-srcdoc.generated.js'"),
+  '主进程必须消费生成物 electron/htmlcard-srcdoc.generated.js（真源仍是渲染层 htmlCardRuntime.ts）')
+assert.equal(htmlCardGeneratedSource, await buildGeneratedJs(),
+  'htmlcard-srcdoc.generated.js 已过期，请运行 npm run gen:htmlcard')
+assert.equal(htmlCardGenerated.HTMLCARD_CSP, htmlCardRuntime.HTMLCARD_CSP,
+  '生成物 CSP 必须与真源逐字一致（安全边界，不允许两份口径）')
+assert.equal(htmlCardGenerated.HTMLCARD_SANDBOX, htmlCardRuntime.HTMLCARD_SANDBOX,
+  '生成物 sandbox 必须与真源逐字一致')
+assert.equal(htmlCardGenerated.buildHtmlCardSrcDoc('<p>x</p><script>tm.ready()</script>'),
+  htmlCardRuntime.buildHtmlCardSrcDoc('<p>x</p><script>tm.ready()</script>'),
+  '生成物产出的卡片文档必须与真源逐字一致')
+
 const htmlCardTypesSource = await readFile(
   new URL('../src/features/documents/HtmlCardDocument/htmlCardDocumentTypes.ts', import.meta.url), 'utf-8')
 const htmlCardContractSource = await readFile(
@@ -10731,8 +10757,22 @@ assert.ok(htmlCardPreviewCode.includes('const interactive = cardLive && (selecte
 assert.ok(htmlCardPreviewCode.includes("document.addEventListener('focusin', sync, true)")
   && htmlCardPreviewCode.includes('setFocused(document.activeElement === iframeRef.current)'),
   '【htmlcard action 闸门】焦点必须由宿主 document 级 focusin / activeElement 观测（跨源 iframe 的 onFocus 实测不触发，卡片也伪造不了 activeElement）')
-assert.ok(!/pointer-events-none/.test(htmlCardPreviewCode),
-  '【htmlcard 蒙版】蒙版必须可命中（pointer-events: auto 是它全部的作用）')
+// 【2026-12-16】原断言是「整个文件不得出现 pointer-events-none」，本意只针对蒙版。
+// 摘要占位覆盖层（盖到 iframe load 为止）**必须** pointer-events:none —— 它盖在 iframe 上面，
+// 可命中就会把底下的卡片挡掉，手势门禁的 `hit.inFrame === true` 立刻失效。
+// 因此拆成两条：蒙版必须可命中，占位必须不可命中。
+{
+  const maskTag = htmlCardPreviewCode.match(/<div[^>]*data-tm-htmlcard-mask="true"[^>]*>/)
+  assert.ok(maskTag && !/pointer-events-none/.test(maskTag[0]),
+    '【htmlcard 蒙版】蒙版必须可命中（pointer-events: auto 是它全部的作用）')
+  const pendingTag = htmlCardPreviewCode.match(/<div[^>]*data-tm-htmlcard-pending="true"[^>]*>/)
+  assert.ok(pendingTag && /pointer-events-none/.test(pendingTag[0]),
+    '【htmlcard 占位】摘要占位覆盖层必须 pointer-events:none（它盖在 iframe 上，可命中会挡掉卡片）')
+  assert.ok(/const showPending = /.test(htmlCardPreviewCode)
+    && htmlCardPreviewCode.includes('loadedFrameKey !== frameKey'),
+    '【htmlcard 占位】占位必须盖到 iframe load 为止 —— 协议文档要等主进程响应，'
+    + 'iframe 挂上后到 load 之间是纯空白（启动期实测单张可达 2s），过早撤掉占位就是「文字消失→空白→内容」')
+}
 assert.ok(htmlCardPreviewCode.includes('key={frameKey}') && htmlCardPreviewCode.includes('const frameKey = `${documentId}:${version}:${reloadNonce}`'),
   '【htmlcard 不重挂】iframe 的 key 必须由「内容版本 + 重载次数」决定 —— 主题 / 数据 / 尺寸变化一律走 postMessage')
 assert.ok(htmlCardPreviewCode.includes("type: 'input'") && htmlCardPreviewCode.includes('type: \'ping\''),
@@ -10949,30 +10989,74 @@ assert.ok(!/contentVisibility/.test(stripHtmlCardComments(htmlCardAppSource)),
 assert.ok(stripHtmlCardComments(htmlCardAppSource).includes("visibility: activeTabId === tab.id ? 'visible' : 'hidden'"),
   '【标签页常驻】非活跃标签页仍必须 visibility:hidden（不绘制、不占合成层）')
 
-// 10.5b 【2026-12-16】blob URL + 串行挂载队列。
-// 实测（Electron 41 / Chromium 146）：srcdoc 单张启动 ~80ms 且几乎全是固定管线成本
-// （极简卡也要 70~85ms）；blob URL 单张 p50 11ms。两者安全边界**完全等价**
-// （cookie / parent.document / localStorage 全部 SecurityError、origin 恒 "null"、
-// fetch 被 CSP 拦掉）—— 边界来自 sandbox 的 opaque origin + 文档内 CSP meta。
-assert.ok(htmlCardPreviewCode.includes('createHtmlCardBlobUrl(') && htmlCardPreviewCode.includes('src={frameSrc}'),
-  '【htmlcard blob】预览必须用 blob URL 而不是 srcdoc（单张启动 80ms → 11ms）')
-assert.ok(!/srcDoc=\{/.test(htmlCardPreviewCode),
-  '【htmlcard blob】预览不得再回退到 srcDoc（安全等价但慢一个数量级）')
-assert.ok(htmlCardPreviewCode.includes('HTMLCARD_BLOB_REVOKE_DELAY_MS'),
-  '【htmlcard blob】必须延后回收 blob URL（boot 后立刻 revoke 会和加载收尾竞争，'
-  + '实测出现过 2.5~3.0s 异常值；延后则 p50 11ms / max 15ms、零异常）')
-assert.ok(/setTimeout\(\(\) => URL\.revokeObjectURL\(frameSrc\), HTMLCARD_BLOB_REVOKE_DELAY_MS\)/.test(htmlCardPreviewCode),
-  '【htmlcard blob】回收必须走 setTimeout + 统一延迟常量，不许写死毫秒数'
-  + '（回收对象是 useMemo 派生的 frameSrc，不是 effect 内的局部 url）')
+// 10.5b 【2026-12-16】卡片文档走主进程协议 + 串行挂载队列。
+//
+// 【为什么不能是 srcdoc / blob: / data:】这三类都是本地 scheme，浏览器让文档**继承宿主 CSP**；
+// 宿主 PROD `script-src 'self' 'wasm-unsafe-eval'` 没有 `'unsafe-inline'` ⇒ 卡片里的内联脚本
+// （宿主注入的 runtime + 模型自己写的）整片被拦。实测：`window.tm === undefined`、宿主收不到
+// 任何 message、卡片完全不交互，而静态 HTML/CSS 因 style-src 放行 inline 看起来「正常」。
+// 只有真实响应（自定义协议）不继承父 CSP —— 所以必须是 `local-file://tm-card/<docId>`。
+assert.ok(htmlCardPreviewCode.includes('createHtmlCardDocumentUrl(') && htmlCardPreviewCode.includes('src={frameSrc}'),
+  '【htmlcard 协议】预览必须用主进程文档 URL，而不是 srcdoc / blob: / data:（后者会继承宿主 CSP）')
+assert.ok(!/srcDoc=\{/.test(htmlCardPreviewCode) && !/srcdoc=\{/.test(htmlCardPreviewCode),
+  '【htmlcard 协议】预览不得回退到 srcdoc（内联脚本会被宿主 CSP 拦掉）')
+assert.ok(!/createObjectURL/.test(htmlCardPreviewCode),
+  '【htmlcard 协议】预览不得再自造 blob URL（本地 scheme 继承宿主 CSP，且需要 frame-src 开口子）')
 assert.ok(/const frameSrc = useMemo\(/.test(htmlCardPreviewCode),
-  '【htmlcard blob】blob URL 必须由 useMemo 派生，不许在 effect 里 setState 生成'
+  '【htmlcard 协议】文档 URL 必须由 useMemo 派生，不许在 effect 里 setState 生成'
   + '（后者会让卡片多渲染一轮，且触发 eslint react-hooks/set-state-in-effect）')
 assert.ok(htmlCardPreviewCode.includes('sandbox={HTMLCARD_SANDBOX}'),
-  '【htmlcard blob】换 src 方案不得放松 sandbox（边界来自 opaque origin + CSP，与 src 无关）')
+  '【htmlcard 协议】换 src 方案不得放松 sandbox（边界来自 opaque origin + 卡片自己的 CSP，与 src 无关）')
+{
+  const mainSourceForCard = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  assert.ok(mainSourceForCard.includes("parsedUrl.hostname === 'tm-card'"),
+    '【htmlcard 协议】主进程 local-file handler 必须有 tm-card 分支')
+  assert.ok(mainSourceForCard.includes("row.type !== 'htmlcard'"),
+    '【htmlcard 协议】tm-card 只服务 htmlcard 文档，绝不能变成「任意文档当 HTML 打开」的通道')
+  assert.ok(mainSourceForCard.includes('buildHtmlCardSrcDoc(modelHtml)')
+    && mainSourceForCard.includes('`${HTMLCARD_CSP}; sandbox ${HTMLCARD_SANDBOX}`'),
+    '【htmlcard 协议】响应必须用渲染层同一份模板真源 + 卡片自己的 CSP（响应头 + 响应级 sandbox）')
+  assert.ok(mainSourceForCard.includes("'cache-control': 'no-store'"),
+    '【htmlcard 协议】响应必须 no-store（内容随写盘变化，URL 只带版本号）')
+  const viteForCard = await readFile(new URL('../vite.config.js', import.meta.url), 'utf-8')
+  assert.ok(!/frame-src[^;"]*\bblob:/.test(viteForCard),
+    '【htmlcard 协议】宿主 frame-src 不得为卡片放开 blob:（真实响应不需要，且会放宽整个应用）')
+}
 assert.ok(htmlCardPreviewCode.includes('requestCardMount(') && htmlCardPreviewCode.includes('releaseCardMount('),
   '【htmlcard 队列】预览必须真的走串行挂载队列（登记了不接 = 队列形同虚设）')
 assert.ok(htmlCardPreviewCode.includes('data-tm-htmlcard-pending'),
   '【htmlcard 队列】排队中的卡片必须给占位（否则「一张一张来」会变成一片空白）')
+
+// 10.5c 【2026-12-16】渲染进程预热。
+//
+// 【实测根因】沙箱 + opaque origin 的 iframe 要独占渲染进程，Chromium 在响应到达之后
+// （commit 时）才创建它。启动期实测：响应 4ms 就到齐（responseEnd）、resource entries 为空
+// （没有任何子资源在等），但 domInteractive 要 0.6~2.1s；主进程 handler 0~1ms、宿主 renderer
+// 0 长任务 / 0 卡顿 —— 时间全在等进程。只要进程池里已有一张同类 iframe 活着，后续卡片全部
+// 复用：单张 ~17ms，6 张排队总时长 2196ms → 69ms，串行队列的超时兜底也不再被触发。
+//
+// 【预热的两个必要条件，缺一不可（都实测过）】
+//   1. 必须在**应用启动时**挂 —— 等卡片组件挂载再预热，第一张卡片已经付完冷创建的钱；
+//   2. 预热文档必须是**真实卡片文档** —— 空文档只能热一半（第一张 76ms → 15ms，第二张仍 2032ms）。
+// 两者都满足时：6 张卡的 blankMs max 2111ms → 26ms，排队总时长 2196ms → 59ms，
+// 串行队列的超时兜底也不再被触发。
+const htmlCardWarmupSource = await readFile(
+  new URL('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardProcessWarmup.ts', import.meta.url), 'utf-8')
+const htmlCardWarmupCode = stripHtmlCardComments(htmlCardWarmupSource)
+const mainEntrySource = await readFile(new URL('../src/main.tsx', import.meta.url), 'utf-8')
+assert.ok(stripHtmlCardComments(mainEntrySource).includes('ensureCardProcessWarmup()'),
+  '【htmlcard 预热】必须在 main.tsx 应用启动时预热 —— 放在卡片组件里实测完全无效（6 张卡排队仍要 2s）')
+assert.ok(htmlCardPreviewCode.includes('rememberCardDocumentId(documentId)')
+  && !htmlCardPreviewCode.includes('ensureCardProcessWarmup('),
+  '【htmlcard 预热】卡片组件只负责记住 docId，**不得**自己预热（那时已经晚了，白占渲染进程）')
+assert.ok(htmlCardWarmupCode.includes('createHtmlCardDocumentUrl(id')
+  && htmlCardWarmupCode.includes('HTMLCARD_SANDBOX'),
+  '【htmlcard 预热】预热 iframe 必须用**真实卡片文档**的 URL + 同一 sandbox —— '
+  + '空文档预热只能热一半（实测第二张卡片仍要 2s），进程复用靠的就是特征一致')
+assert.ok(!/data-tm-htmlcard-frame|data-tm-htmlcard-preview|data-tm-htmlcard-pending/.test(htmlCardWarmupCode),
+  '【htmlcard 预热】预热 iframe 绝不能带卡片标记属性（会污染门禁与挂载预算对「真的挂了几张」的计数）')
+assert.ok(!/display\s*:\s*none/.test(htmlCardWarmupCode),
+  '【htmlcard 预热】预热宿主不得 display:none —— Chromium 不会为不渲染的 iframe 创建渲染进程，预热会失效')
 
 // 队列语义真跑：排序 = 紧急 → 视口内 → 从上到下 → 从左到右；一张一张放行；取消要还名额。
 const htmlCardMountQueue = await import(

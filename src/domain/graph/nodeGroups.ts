@@ -54,7 +54,10 @@ export interface NodeGroup {
   name: string
   /** 落盘真源：组的矩形。 */
   frame: GroupCellRect
-  /** 边框样式 id；缺省 / 未知值一律回落 DEFAULT_NODE_GROUP_FRAME_STYLE。 */
+  /**
+   * 边框样式 id；**只在显式设置时落盘**，缺省 = 跟随全局「编组样式」模板
+   * （见 domain/style/groupStyleTemplate）。脏值一律丢弃（等价于跟随模板）。
+   */
   frameStyle?: string
   /** 落盘真源：本组的直接父组。组在归属语义上就是一个节点，与 node.groupId 同口径。 */
   parentGroupId?: string
@@ -110,23 +113,53 @@ export function groupFramePixels(frame: GroupCellRect, grid: GridSizeLike): Grou
 }
 
 /**
- * 落点属于哪个组：**矩形完全包含该点**的组里取面积最小的（最内层）。
+ * 落盘 frame → **显示框**（格矩形，纯派生，零落盘）。
+ *
+ * 【2026-12-17 方案 3】组标题从「框外」搬进「框内」：显示框 = 落盘 frame **向上扩 headerRows 行**，
+ * 标题画在显示框顶部那一段里。**落盘 frame 语义一个字都没变**（仍是成员包围盒、零留白、
+ * 不参与归属判定的口径完全不变），所以零数据迁移、拖动 / 拉框的 row 下限钳制数值也不变
+ * —— 那两行本来就是为了给标题留位置，现在只是从「框外」变成「框内」。
+ *
+ * 【为什么 row 不够就不扩】`frame.row < headerRows` ⇒ 上方放不下整条标题，
+ * 显示框退回落盘 frame（标题仍走 `planGroupHeaderPlacement` 的 `below` 兜底）。
+ * 绝不为了凑标题行数把框往上推到负 row：负坐标会被画布左上角裁掉且永远滚不到。
+ * 整格前提下 `frame.row >= headerRows` 与 `planGroupHeaderPlacement(...) === 'above'` 恒等价，
+ * 两个真源不会分叉。
+ */
+export function planGroupDisplayFrame(frame: GroupCellRect, headerRows: number): GroupCellRect {
+  if (!Number.isFinite(headerRows) || headerRows <= 0) return frame
+  if (frame.row < headerRows) return frame
+  return {
+    col: frame.col,
+    row: frame.row - headerRows,
+    columns: frame.columns,
+    rows: frame.rows + headerRows,
+  }
+}
+
+/**
+ * 落点属于哪个组：**显示框完全包含该点**的组里取面积最小的（最内层）。
  * 这是「组选择层级」的唯一几何真源，与成员归属**无关**：它只决定选中哪个组，
  * 绝不写入任何归属关系。与内容密度、缩放倍率全都无关。
+ *
+ * `headerRows` 缺省 0 = 按落盘 frame 判定（老调用点与门禁真跑断言口径不变）；
+ * 渲染 / 手势 / hover 传 `planGroupHeaderMinRow(...)`，让标题行也算「组的一部分」。
  */
 export function resolveGroupAtPoint(
   point: { x: number; y: number },
   groups: Readonly<Record<string, NodeGroup>>,
   grid: GridSizeLike,
+  headerRows = 0,
 ): string | undefined {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return undefined
   let bestId: string | undefined
   let bestArea = Infinity
   for (const group of Object.values(groups)) {
-    const rect = groupFramePixels(group.frame, grid)
+    const display = planGroupDisplayFrame(group.frame, headerRows)
+    const rect = groupFramePixels(display, grid)
     if (point.x < rect.x || point.x > rect.x + rect.width) continue
     if (point.y < rect.y || point.y > rect.y + rect.height) continue
-    const area = cellArea(group.frame)
+    const area = cellArea(display)
     if (area < bestArea || (area === bestArea && bestId !== undefined && group.id < bestId)) {
       bestArea = area
       bestId = group.id
@@ -135,13 +168,14 @@ export function resolveGroupAtPoint(
   return bestId
 }
 
-/** 点是否落在某个组矩形内（组选中模态的「组内任意位置」判定）。 */
+/** 点是否落在某个组的显示框内（组选中模态的「组内任意位置」判定）。 */
 export function isPointInsideGroup(
   point: { x: number; y: number },
   group: NodeGroup,
   grid: GridSizeLike,
+  headerRows = 0,
 ): boolean {
-  const rect = groupFramePixels(group.frame, grid)
+  const rect = groupFramePixels(planGroupDisplayFrame(group.frame, headerRows), grid)
   return point.x >= rect.x && point.x <= rect.x + rect.width
     && point.y >= rect.y && point.y <= rect.y + rect.height
 }
@@ -218,11 +252,18 @@ export function normalizeNodeGroups(raw: unknown): Record<string, NodeGroup> {
       ? record.name.trim()
       : DEFAULT_NODE_GROUP_NAME
     const parentId = normalizeNodeGroupId(record.parentGroupId)
+    /**
+     * 【2026-12-17】边框样式只在**显式写了合法值**时落盘：缺省 / 脏值一律不写字段，
+     * 表示「跟随全局编组样式模板」。此前归一化会无条件补写 'double'，那会让
+     * 「跟随模板」这个状态根本存不下来（读一次就变回显式值）。
+     */
+    const rawStyle = typeof record.frameStyle === 'string' ? record.frameStyle.trim() : ''
+    const frameStyle = (NODE_GROUP_FRAME_STYLES as readonly string[]).includes(rawStyle) ? rawStyle : undefined
     result[id] = {
       id,
       name,
       frame,
-      frameStyle: normalizeNodeGroupFrameStyle(record.frameStyle),
+      ...(frameStyle ? { frameStyle } : {}),
       ...(parentId && parentId !== id ? { parentGroupId: parentId } : {}),
       // header 显隐与节点同口径：只有显式 false 才落盘，缺省 / true 一律不写字段。
       ...(record.showHeader === false ? { showHeader: false } : {}),
@@ -566,17 +607,20 @@ export function planGroupFrameFromNodeRects(
 }
 
 /**
- * 组 header 画在**框外上方**，因此组框上方必须有画布空间。
- * 这个函数把「header 高度（世界像素）」换算成「至少要留几行」：
- * 缺省格子 24px 高、header 28px ⇒ 至少 2 行。
+ * 标题行数：把「标题区高度（世界像素）」换算成「标题区占几行」。
  *
- * 【为什么不 import UI 常量】领域层刻意零依赖，header 高度由调用方注入
+ * 【2026-12-17 方案 3】它同时是三件事的唯一真源：① 显示框向上扩几行
+ * （`planGroupDisplayFrame`）；② 拖动 / 拉框的 row 下限（`clampGroupShiftDelta` /
+ * `updateGroupFrame`），保证显示框永不越过世界原点；③ `planGroupHeaderPlacement`
+ * 的 above / below 分界（整格前提下 `frame.row >= headerRows` 与 above 恒等价）。
+ *
+ * 【为什么不 import UI 常量】领域层刻意零依赖，标题区高度由调用方注入
  * （ops / 手势层 import 节点 header 常量后传进来）。
  *
  * 【为什么是「下限」而不是「强制值」】组框 = 成员包围盒（零留白），成员本来就贴在
  * 世界原点时框不可能让出上方空间；这类历史组由渲染层把 header 改画到框外下方，
  * 绝不回到「header 压住本组内容第一行」的老路（见 GroupHeader 的 placement）。
- * 这里只约束**用户手势**（拖动 / 拉框）不要主动把组推到放不下 header 的位置。
+ * 这里只约束**用户手势**（拖动 / 拉框）不要主动把组推到放不下标题区的位置。
  */
 export function planGroupHeaderMinRow(headerHeightPx: number, grid: GridSizeLike): number {
   const height = Number.isFinite(headerHeightPx) ? headerHeightPx : 0
@@ -586,14 +630,40 @@ export function planGroupHeaderMinRow(headerHeightPx: number, grid: GridSizeLike
 }
 
 /**
+ * 【2026-12-17】组标题区**恒占 1 行**（= `grid.height`）。
+ *
+ * 【为什么不按 header 本体高度算】旧口径 `planGroupHeaderMinRow(28, {h:24}) = 2`
+ * 会让标题区白占两行（48px 里只有 28px 是标题），组因此被顶到 row 2。
+ * 方案 3 之后标题区在显示框**内部**，高度不必 ≥ header 本体：标题区取 1 行，
+ * header 本体高度由渲染层 clamp 到标题区高度（`Math.min(GROUP_HEADER_HEIGHT, bandHeight)`）。
+ *
+ * 脏格子尺寸（height ≤ 0 / NaN）⇒ 0：显示框不扩行、也不设 row 下限，与旧口径一致。
+ * 调用方仍可用 `planGroupHeaderMinRow` 处理「高度 → 行数」的一般换算。
+ */
+export function planGroupHeaderBandRows(grid: GridSizeLike): number {
+  return planGroupHeaderMinRow(Number.isFinite(grid.height) ? grid.height : 0, grid)
+}
+
+/**
+ * 标题区高度（世界像素）：`planGroupHeaderBandRows(grid) × grid.height`。
+ * above / below 分界与 row 下限都认这一份，保证整格等价（`frame.row >= bandRows`
+ * ⟺ `planGroupHeaderPlacement(frame.y, bandHeight) === 'above'`）。
+ */
+export function planGroupHeaderBandHeight(grid: GridSizeLike): number {
+  return planGroupHeaderBandRows(grid) * (Number.isFinite(grid.height) ? grid.height : 0)
+}
+
+/**
  * header 相对组框的放置：**唯一判定真源**（渲染层与 hover 命中面都用它，不再各判各的）。
  *
- * - `above`：组框上方有画布空间（frame.y ≥ header 高度）⇒ 画在框外上方（缺省形态）；
- * - `below`：上方放不下（历史组 / 成员贴世界原点）⇒ 画在框外下方。
+ * 【2026-12-17 方案 3】
+ * - `above`：上方放得下整条标题（frame.y ≥ header 高度）⇒ **画在显示框内的顶部标题区**
+ *   （显示框 = 落盘 frame 向上扩 `planGroupHeaderMinRow` 行，见 `planGroupDisplayFrame`）；
+ * - `below`：上方放不下（成员贴世界原点的组）⇒ 仍画在框外下方，显示框退回落盘 frame。
  *
- * **header 永不进入组框**（铁律 13）：组框 = 成员包围盒（零留白），框内顶部必然压住成员第一行。
+ * **header 永不压住本组内容**（铁律 13）：标题区恒在落盘 frame 之上、成员包围盒之外。
  * 脏值一律按 `below` 处理 —— 与旧口径 `frame.y >= headerHeight` 的真值表完全一致
- * （NaN / undefined 比较恒为 false）。
+ * （NaN / undefined 比较恒为 false），整格前提下与 `frame.row >= headerRows` 恒等价。
  */
 export type GroupHeaderPlacement = 'above' | 'below'
 
@@ -612,8 +682,9 @@ export function planGroupHeaderPlacement(frameYPx: number, headerHeightPx: numbe
  * 另一个轴照常跟手 —— 这与节点拖到画布边缘的手感一致。
  *
  * - 所有参与框（含后代子组）都不得越过世界原点（col / row ≥ 0）；
- * - 被拖的根组额外不得低于 `minRow`，但**只在它本来就合规时**才生效：
+ * - 被拖的根组额外不得低于 `minRow`（= 标题行数 `planGroupHeaderMinRow`），但**只在它本来就合规时**才生效：
  *   历史组（row 已 < minRow）不会被强行往下推，只是不能继续往上。
+ *   2026-12-17 起这条约束的语义是「显示框（向上扩标题行）不得越过世界原点」。
  */
 export function clampGroupShiftDelta(
   frames: readonly GroupCellRect[],

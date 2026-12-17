@@ -12,6 +12,11 @@ import {
   normalizeNodeStyleTemplateLibrary,
   type NodeStyleTemplateLibrary,
 } from '../domain/style/nodeStyleTemplate.ts'
+import {
+  cloneDefaultGroupStyleTemplate,
+  normalizeGroupStyleTemplate,
+  type GroupStyleTemplate,
+} from '../domain/style/groupStyleTemplate.ts'
 import { normalizeEdgeRelationDefinitions, type EdgeRelationDefinition } from '../domain/graph/edgeRelations'
 import { normalizeRoomProfiles, type GraphProfileId } from '../domain/graph/graphProfiles'
 import { normalizeRoomCanvasRulers } from '../domain/graph/canvasRuler.ts'
@@ -53,6 +58,8 @@ interface GraphUiStore {
   defaultEditorStyle: DefaultEditorStyle
   /** 全局节点样式模板库（_config.json 真源）；节点只存 templateId 引用 */
   nodeStyleTemplates: NodeStyleTemplateLibrary
+  /** 全局「编组样式」预设（单例，只能编辑）；所有编组默认跟随它 */
+  groupStyleTemplate: GroupStyleTemplate
   /** 房间级格子尺寸（roomPath → 格子像素），真源在各房间 _graph.json，这里只是运行时镜像 */
   roomGrids: Record<string, CanvasGridSize>
   /** 全局连线关系定义（由 _config.json hydrate，不进 localStorage） */
@@ -88,6 +95,7 @@ interface GraphUiStore {
   setDefaultEditorStyle: (style: Partial<DefaultEditorStyle>) => void
   replaceDefaultEditorStyle: (style: DefaultEditorStyle) => void
   setNodeStyleTemplates: (library: NodeStyleTemplateLibrary) => void
+  setGroupStyleTemplate: (template: GroupStyleTemplate) => void
   setRoomGrid: (roomPath: string, grid: CanvasGridSize) => void
   setEdgeRelations: (relations: EdgeRelationDefinition[]) => void
   setShowEdgeRelationLabels: (visible: boolean) => void
@@ -101,7 +109,7 @@ interface GraphUiStore {
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'groupStyleTemplate' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
@@ -111,6 +119,7 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   isViewportZooming: false,
   ...STYLE_CONFIG_DEFAULTS,
   nodeStyleTemplates: cloneDefaultTemplateLibrary(),
+  groupStyleTemplate: cloneDefaultGroupStyleTemplate(),
   roomGrids: {},
   edgeRelations: normalizeEdgeRelationDefinitions(undefined),
   showEdgeRelationLabels: true,
@@ -154,6 +163,9 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   replaceDefaultEditorStyle: (defaultEditorStyle) => set({ defaultEditorStyle }),
   setNodeStyleTemplates: (library) => set({
     nodeStyleTemplates: normalizeNodeStyleTemplateLibrary(library),
+  }),
+  setGroupStyleTemplate: (template) => set({
+    groupStyleTemplate: normalizeGroupStyleTemplate(template),
   }),
   setRoomGrid: (roomPath, grid) => set((state) => ({
     roomGrids: { ...state.roomGrids, [roomPath]: normalizeCanvasGridSize(grid) },

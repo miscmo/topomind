@@ -10,6 +10,7 @@ import {
   type NodeTemplatePatch,
 } from './graphBuilder'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
+import { applyNodeSelection } from './selectionCore'
 import { nodeCellRect, resolveDropTargetGroup, type NodeGroup } from '../../domain/graph/nodeGroups'
 import { getRoomGrid, getRoomNewNodeCells, useGraphUiStore } from '../../stores/graphUiStore'
 import { gridCellsToDimensions, snapCanvasGridPosition } from '../../domain/graph/canvasGrid'
@@ -94,6 +95,20 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
   } = deps
 
   /**
+   * 【新建即唯一选中 · 唯一真源】
+   * 新建节点是**替换式**选中：只有新节点 selected，其余一律取消。
+   *
+   * 旧实现把它写成了加法 —— buildCreatedKnowledgeNode 硬编码 `selected: true`，
+   * 乐观路径 `setNodes([...nodes, newNode])` 从不清别人的 selected；冷路径的
+   * editTitle 分支又用整数组 map 做替换。同一语义两条路径两套口径，于是
+   * 「选中 A → 右键空白 → 新建节点」会同时选中 A 和新节点。
+   * 现在两条路径都收敛到 selectionCore.applyNodeSelection（增量、只改真正变化的节点）。
+   */
+  const selectOnlyCreatedNode = (cardId: string) => {
+    applyNodeSelection(storeApi, (node) => node.id === cardId)
+  }
+
+  /**
    * 冷路径：把节点建进子房间（parentId 非空），或当前房间还没加载完成时。
    * 保留原来的「全量写盘 → 写子房间 layout → 重载房间」链，语义零变更；
    * 画布新建的热路径不会走到这里。
@@ -141,13 +156,14 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
       })
       await loadRoom(reloadPath, true)
       isCreatingRef.current = false
+      // 新建即唯一选中（替换式），两条创建路径共用同一个写入口。
+      selectOnlyCreatedNode(cardId)
       if (options?.editTitle) {
         const loadedStore = storeApi.getState()
-        loadedStore.setNodes(loadedStore.nodes.map((node) => ({
+        loadedStore.updateNode(cardId, (node) => ({
           ...node,
-          selected: node.id === cardId,
-          data: node.id === cardId ? { ...node.data, titleEditRequested: true } : node.data,
-        })))
+          data: { ...node.data, titleEditRequested: true },
+        }))
       }
       perfSpan.end({ nodeId: cardId, strategy: 'reload' })
       return cardId
@@ -215,6 +231,9 @@ export function buildNodeCrudOperations(deps: NodeCrudOperationsDeps) {
       })
       // 唯一一次同步写入：未变更节点保持原引用，reconcileMap 只补一条。
       store.setNodes([...store.nodes, newNode])
+      // 新建即唯一选中（替换式）：把其它仍被选中的节点清掉。
+      // 与上一行同处一个同步段，React 批处理后只渲染一次。
+      selectOnlyCreatedNode(cardId)
       logAction('node.create', 'graphOperations', {
         nodeName: name,
         nodeId: cardId,

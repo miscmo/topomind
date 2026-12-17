@@ -7,6 +7,7 @@ import { DocumentContextMenu } from '../../../../features/documents/components/D
 import { DocumentMetaPicker, type DocumentMetaPickerState } from '../../../../features/documents/components/DocumentMetaPicker'
 import { EmojiGlyph } from '../../../../shared/ui/emoji/EmojiGlyph'
 import { usePromptStore } from '../../../../shared/ui/PromptModal/promptStore'
+import { useDismissableOverlay } from '../../../../shared/ui/useDismissableOverlay'
 
 interface DocumentBreadcrumbProps {
   topoDocuments: TopoDocumentManifestItem[]
@@ -38,33 +39,26 @@ export const DocumentBreadcrumb: React.FC<DocumentBreadcrumbProps> = ({
   const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null)
   const [metaPicker, setMetaPicker] = useState<DocumentMetaPickerState | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  useDismissableOverlay({
+    open: contextMenu !== null,
+    rootRef: menuRef,
+    onDismiss: () => setContextMenu(null),
+  })
 
-  // Handle click outside to close dropdown and context menu
+  // 面包屑下拉的关闭判定；右键菜单的关闭由上面的统一浮层契约负责。
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
-      if (menuRef.current && menuRef.current.contains(event.target as Node)) {
-        return
-      }
-      setContextMenu(null)
-
+      // 菜单内点击由菜单自己处理，不应连带收掉仍开着的面包屑下拉。
+      if (menuRef.current && menuRef.current.contains(event.target as Node)) return
       if (breadcrumbRef.current && !breadcrumbRef.current.contains(event.target as Node)) {
         setOpenDropdownId(null)
       }
     }
-    const blockMenu = (e: MouseEvent) => {
-      if (menuRef.current && menuRef.current.contains(e.target as Node)) {
-        e.preventDefault()
-      } else {
-        setContextMenu(null)
-      }
-    }
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('touchstart', handleClickOutside)
-    document.addEventListener('contextmenu', blockMenu)
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('touchstart', handleClickOutside)
-      document.removeEventListener('contextmenu', blockMenu)
     }
   }, [])
 

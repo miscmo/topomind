@@ -17,6 +17,7 @@
  * 由订阅方用 `resolveGroupAtPoint` 表达；这里只负责「单例监听 + rAF 节流 +
  * 变化才回调」，避免 N 个组各挂一套监听、也避免几何真源出现第二份。
  */
+import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 interface GroupHoverEntry {
   resolve: (point: { x: number; y: number } | null) => string | null
   current: string | null
@@ -27,6 +28,7 @@ const entries = new Set<GroupHoverEntry>()
 let installed = false
 let frame = 0
 let lastPoint: { x: number; y: number } | null = null
+let unsubscribe: (() => void) | null = null
 
 function evaluate(): void {
   frame = 0
@@ -54,22 +56,32 @@ function onLeave(): void {
   schedule()
 }
 
+/**
+ * 【2026-12-16 输入总线】hover 只观测不仲裁：订阅 observer 档位，永不被消费标记挡住，
+ * 也不再自己挂 window 捕获监听（那会让「谁先注册谁先赢」继续隐式存在）。
+ */
 function install(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
-  window.addEventListener('pointermove', onMove, { passive: true, capture: true })
-  window.addEventListener('pointerdown', onMove, { passive: true, capture: true })
-  document.addEventListener('pointerleave', onLeave)
-  window.addEventListener('blur', onLeave)
+  unsubscribe = subscribeInput<PointerEvent>({
+    id: 'group-hover-tracker',
+    phase: 'observer',
+    types: ['pointermove', 'pointerdown', 'pointerleave', 'windowblur'],
+    handle: (ctx) => {
+      if (ctx.type === 'pointerleave' || ctx.type === 'windowblur') {
+        onLeave()
+        return
+      }
+      onMove(ctx.event as PointerEvent)
+    },
+  })
 }
 
 function uninstall(): void {
   if (!installed) return
   installed = false
-  window.removeEventListener('pointermove', onMove, { capture: true } as EventListenerOptions)
-  window.removeEventListener('pointerdown', onMove, { capture: true } as EventListenerOptions)
-  document.removeEventListener('pointerleave', onLeave)
-  window.removeEventListener('blur', onLeave)
+  unsubscribe?.()
+  unsubscribe = null
   if (frame) cancelAnimationFrame(frame)
   frame = 0
   lastPoint = null

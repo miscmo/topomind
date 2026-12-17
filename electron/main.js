@@ -24,6 +24,15 @@ import { storageKeyFromAttachmentRef } from './services/storage/storage-key.js';
 // 容器媒体扩展名/大小上限的唯一真源：导入对话框过滤器必须由它派生，
 // 不得在 main.js 里再硬编码一份（漏改不会报错，但用户会直接选不到新格式）。
 import { CARD_ASSET_RULES } from './services/card-asset-path.js';
+// HTML 卡片文档的唯一真源：模板 / runtime / CSP 都在渲染层这一份里，主进程只负责
+// 按 local-file://tm-card/<docId> 把它当真实响应吐出去（见 handler 里的说明）。
+//
+// 【为什么 import 的是生成物】主进程是纯 JS 边界，且 electron-builder 的 files 只打包
+// dist/ / dist-electron/ / electron/ —— `src/` 不进 asar。直接 import 渲染层的 .ts 会让
+// 安装版一启动就抛 ERR_MODULE_NOT_FOUND（2026-12-17 实测）。因此由
+// `npm run gen:htmlcard` 从真源生成 `electron/htmlcard-srcdoc.generated.js`（入库），
+// 门禁 verify-critical-regressions.mts 会逐字比对生成物与真源，过期即失败。
+import { buildHtmlCardSrcDoc, HTMLCARD_CSP, HTMLCARD_SANDBOX } from './htmlcard-srcdoc.generated.js';
 import { readAppConfigFile, patchAppConfigFile } from './services/workspace-config-io.js';
 import { dialogService } from './dialog-service.js';
 import LogService from './log-service.js';
@@ -1581,6 +1590,42 @@ app.whenReady().then(function() {
       // SQLite 字节协议：local-file://tm-db/<docId>/<name> 直接由库里的
       // documents.content_bytes 流出，不对应任何物理目录（导入型文档只读阅读器）。
       const parsedUrl = new URL(request.url);
+      // HTML 卡片文档：local-file://tm-card/<docId>?v=<version>。
+      //
+      // 【为什么必须是协议而不是 srcdoc / blob: / data:】这三类都是本地 scheme，浏览器会让
+      // 文档**继承宿主 CSP**；宿主 script-src 没有 'unsafe-inline'，卡片里的内联脚本
+      // （宿主注入的 runtime + 模型自己写的）会被整片拦掉 —— 表现为「静态 HTML 能显示、
+      // 但 window.tm 不存在、卡片完全不交互」。只有真实响应才不继承，卡片自己的 CSP 才生效。
+      //
+      // 只服务 type='htmlcard'：绝不能把这条路变成「任意文档都能当 HTML 打开」的通道。
+      if (parsedUrl.hostname === 'tm-card') {
+        const parts = parsedUrl.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+        const docId = parts[0] || '';
+        const currentWorkDir = LogService.getCurrentWorkDir();
+        if (!currentWorkDir) return new Response('Access denied', { status: 403 });
+        if (!/^doc_[0-9a-f]{32}$/i.test(docId)) return new Response('Not found', { status: 404 });
+        const conn = getActiveDatabase(currentWorkDir) || openDatabase(currentWorkDir);
+        const row = conn.db.prepare('SELECT type, content_json FROM documents WHERE id = ? AND deleted_at IS NULL').get(docId);
+        if (!row || row.type !== 'htmlcard') return new Response('Not found', { status: 404 });
+        let modelHtml = '';
+        try {
+          const parsed = JSON.parse(row.content_json || '{}');
+          if (typeof parsed?.html === 'string') modelHtml = parsed.html;
+        } catch { modelHtml = ''; }
+        const body = buildHtmlCardSrcDoc(modelHtml);
+        return new Response(body, {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            // 卡片自己的 CSP（与文档内 meta 同一份真源）+ 响应级 sandbox 兜底：
+            // 就算 iframe 属性被谁改掉，这个文档也仍然是 opaque origin、不能弹窗/导航/提交表单。
+            'content-security-policy': `${HTMLCARD_CSP}; sandbox ${HTMLCARD_SANDBOX}`,
+            // 内容随写盘变化，URL 又只带版本号；no-store 防止任何中间层把旧源码喂给新 iframe。
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+          },
+        });
+      }
       if (parsedUrl.hostname === 'tm-db') {
         const currentWorkDir = LogService.getCurrentWorkDir();
         if (!currentWorkDir) return new Response('Access denied', { status: 403 });

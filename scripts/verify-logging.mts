@@ -1443,9 +1443,10 @@ try {
   expect('C15', c15Main.includes('installInteractionBoundary()')
     && c15Main.indexOf('installInteractionBoundary()') < c15Main.indexOf('root.render('),
   '交互边界未早于 React 渲染安装')
-  expect('C15', c15BoundarySrc.includes("addEventListener('pointerdown'")
-    && c15BoundarySrc.includes("addEventListener('keydown'")
-    && c15BoundarySrc.includes(', true)'), '交互边界未使用 window 捕获阶段监听真实输入')
+  expect('C15', c15BoundarySrc.includes("id: 'interaction-boundary'")
+    && c15BoundarySrc.includes("phase: 'observer'")
+    && c15BoundarySrc.includes("types: ['pointerdown', 'keydown']"),
+  '交互边界未订阅输入总线 observer 档位监听真实输入（总线是唯一 window 捕获监听）')
   expect('C15', c15ObsSrc.includes('getCurrentTraceId() ?? newTraceId(actionId)'),
     'recordUser 仍自行 newTraceId，未复用交互边界')
   expect('C15', c15ObsSrc.includes('getCurrentTraceId() ?? newTraceId(name)'),

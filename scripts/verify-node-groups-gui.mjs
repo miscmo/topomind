@@ -42,6 +42,12 @@ const KB_NAME = '编组冒烟库'
 const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
 const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
 const NODE_IDS = ['node-a', 'node-b', 'node-c', 'node-d', 'node-e']
+/**
+ * 【方案 3】缺省格 30×24 ⇒ 标题区**恒占 1 行**（planGroupHeaderBandRows）= 24px；
+ * `[data-tm-group-frame]` 画的是**显示框**（落盘 frame 向上扩 1 行），
+ * 因此框顶比最外成员高 24px，左右 / 底边仍紧贴成员格线。
+ */
+const BAND_HEIGHT = 24
 
 const results = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -235,6 +241,15 @@ async function selectGroup(page, id, xOrPoint, y) {
   const point = typeof xOrPoint === 'object' ? xOrPoint : { x: xOrPoint, y }
   await withScope(page, () => page.mouse.click(Math.round(point.x), Math.round(point.y)))
   await sleep(250)
+  /**
+   * 选中蒙版 = 「拖整组」的唯一命中面：必须等它真正挂上（cursor=grab）再返回。
+   * 否则紧接着的 mouse.down 可能落在成员节点上，表现为「组完全没被拖动」的偶发失败
+   * （2026-12-17 实测：不加这一步时 3 次里有 1 次复现）。
+   */
+  await page.waitForFunction((gid) => {
+    const ov = document.querySelector(`[data-tm-group-selection-overlay][data-tm-group-id="${gid}"]`)
+    return !!ov && ov.getAttribute('data-tm-group-overlay-cursor') === 'grab'
+  }, { timeout: 5000 }, id).catch(() => {})
   return (await selectedGroupId(page)) === id
 }
 
@@ -275,9 +290,11 @@ async function main() {
     check('组外线与内线都是直角（四角贴格线不缩回）', await page.evaluate(() =>
       [...document.querySelectorAll('[data-tm-group-frame], [data-tm-group-frame-inner]')]
         .every((el) => getComputedStyle(el).borderRadius === '0px')))
-    check('组边框紧贴最外成员格线（不再外扩一圈）',
-      Math.abs(outer.x - rects['node-e'].x) < 1 && Math.abs(outer.y - rects['node-e'].y) < 1
-      && Math.abs(nested.x - rects['node-b'].x) < 1 && Math.abs(nested.y - rects['node-b'].y) < 1,
+    check('【方案 3】组边框 = 成员包围盒向上扩标题区（左右 / 底边仍紧贴成员格线）',
+      Math.abs(outer.x - rects['node-e'].x) < 1
+      && Math.abs(outer.y + BAND_HEIGHT - rects['node-e'].y) < 1
+      && Math.abs(nested.x - rects['node-b'].x) < 1
+      && Math.abs(nested.y + BAND_HEIGHT - rects['node-b'].y) < 1,
       JSON.stringify({ outer, nested, e: rects['node-e'], b: rects['node-b'] }))
 
     // ── 2. 双线必须整体向内 ──
@@ -354,7 +371,8 @@ async function main() {
     check('松开 Space → 层级标记与淡色面一起收起',
       !(await scopeActive(page)) && (await scopeTintCount(page)) === 0)
 
-    const nodeInsideBand = { x: Math.round(outer.x + 2), y: Math.round(outer.y + 2) }
+    // 成员 node-e 内部靠左上角的一点（方案 3 后框顶上方 BAND_HEIGHT 是标题区，不能再当"成员贴边点"）。
+    const nodeInsideBand = { x: Math.round(rects['node-e'].x + 2), y: Math.round(rects['node-e'].y + 2) }
     await page.mouse.click(nodeInsideBand.x, nodeInsideBand.y)
     await sleep(350)
     check('normal 下贴边节点内部点击不会误选中组', (await handleCount(page)) === 0,
@@ -526,7 +544,8 @@ async function main() {
     const blankX = Math.round(outerNow.x + outerNow.w * 0.45)
     // 零留白后框恰好贴住成员，不再有一圈缓冲：右键点必须靠上一点，
     // 让默认 4×3 格的新节点完整落进框内（点正中会让新节点下沿出框）。
-    const blankY = Math.round(outerNow.y + outerNow.h * 0.25)
+    // 【方案 3】框顶那 BAND_HEIGHT(24px) 是标题区（右键会开组菜单），落点必须落在标题区之下的成员区。
+    const blankY = Math.round(outerNow.y + BAND_HEIGHT + (outerNow.h - BAND_HEIGHT) * 0.2)
     // 组选中时组内任意位置按下 = 拖整组；先点组外取消选中，再走右键菜单新建。
     await page.mouse.click(Math.round(rects['node-c'].cx), Math.round(rects['node-c'].cy + 160))
     await sleep(400)

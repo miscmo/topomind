@@ -25,12 +25,13 @@ import LeftDockCollapseButton from '@/features/layout/LeftDockCollapseButton'
 import StyleSection from '@/features/right-panel/components/StyleTab/StyleSection'
 import CanvasViewSettings from './CanvasViewSettings'
 import CanvasNodeTemplateSettings from './CanvasNodeTemplateSettings'
+import CanvasGroupStyleSettings from './CanvasGroupStyleSettings'
 import CanvasSelectedNodeSettings from './CanvasSelectedNodeSettings'
 import CanvasGridSettings from './CanvasGridSettings'
 import CanvasCellShiftSettings from './CanvasCellShiftSettings'
 import CanvasNewNodeSizeSettings from './CanvasNewNodeSizeSettings'
 
-type SectionId = 'view' | 'templates' | 'selectedNodes' | 'editing' | 'grid' | 'cellShift' | 'newNode' | 'style'
+type SectionId = 'view' | 'templates' | 'groupStyle' | 'selectedNodes' | 'editing' | 'grid' | 'cellShift' | 'newNode' | 'style'
 
 interface SettingsSectionProps {
   id: SectionId
@@ -150,6 +151,7 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
     view: true,
     templates: true,
+    groupStyle: true,
     selectedNodes: true,
     editing: true,
     grid: true,
@@ -213,6 +215,16 @@ export default memo(function CanvasSettingsPanel({ tabId }: { tabId: string }) {
           onToggle={toggle('templates')}
         >
           <CanvasNodeTemplateSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="groupStyle"
+          title="编组样式"
+          icon={Palette}
+          open={openSections.groupStyle}
+          onToggle={toggle('groupStyle')}
+        >
+          <CanvasGroupStyleSettings />
         </SettingsSection>
 
         <SettingsSection

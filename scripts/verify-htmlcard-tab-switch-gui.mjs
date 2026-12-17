@@ -395,7 +395,10 @@ async function main() {
       .sort((a, b) => (a.y - b.y) || (a.x - b.x))
       .map((c) => c.docId)
     const actualOrder = mountLog.map((entry) => entry.docId)
-    const allBlob = mountLog.length > 0 && mountLog.every((entry) => entry.src.startsWith('blob:'))
+    // 卡片文档必须走主进程协议（真实响应）：srcdoc / blob: / data: 都会继承宿主 CSP，
+    // 内联 runtime 与模型脚本会被整片拦掉（卡片「能显示但不交互」）。
+    const allProtocol = mountLog.length > 0
+      && mountLog.every((entry) => entry.src.startsWith('local-file://tm-card/'))
     const gaps = mountLog.slice(1).map((entry, i) => entry.at - mountLog[i].at)
     const strictlySerial = gaps.every((gap) => gap >= 0)
     console.log('挂载日志：', JSON.stringify({ mountLog, expectedOrder, pendingMax }))
@@ -491,8 +494,8 @@ async function main() {
       JSON.stringify({ card: backLayers.card, preview: backLayers.preview }))
     check('切回后卡片内容区尺寸不变', JSON.stringify(back.holders) === JSON.stringify(baseline.holders),
       JSON.stringify(back.holders))
-    // ---- 串行挂载队列 + blob URL ----
-    check('每张卡片的 iframe 都用 blob URL（不是 srcdoc）', allBlob,
+    // ---- 串行挂载队列 + 文档协议 ----
+    check('每张卡片的 iframe 都走主进程文档协议（不是 srcdoc / blob:）', allProtocol,
       JSON.stringify(mountLog.map((entry) => entry.src.slice(0, 24))))
     check('挂载顺序 = 从上到下、从左到右', JSON.stringify(actualOrder) === JSON.stringify(expectedOrder),
       JSON.stringify({ actualOrder, expectedOrder }))

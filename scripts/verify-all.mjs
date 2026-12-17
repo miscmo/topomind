@@ -29,6 +29,8 @@ const STEPS = [
   ['npm', ['run', 'verify:canvas:cell-region-shift']],
   ['npm', ['run', 'verify:canvas:cell-range-selection']],
   ['npm', ['run', 'verify:node:groups']],
+  ['npm', ['run', 'verify:overlay:dismiss']],
+  ['npm', ['run', 'verify:input:contracts']],
   ['npm', ['run', 'verify:canvas:pan']],
   ['npm', ['run', 'verify:canvas:zoom:persistence']],
   ['npm', ['run', 'verify:canvas:ruler']],

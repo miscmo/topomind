@@ -383,6 +383,10 @@ export function createStore(backend: StorageBackend) {
         if (config.nodeStyleTemplates !== undefined) {
           nextConfig.nodeStyleTemplates = config.nodeStyleTemplates
         }
+        // 编组样式预设是单例对象，必须显式透传（normalizeConfig 白名单铁律）。
+        if (config.groupStyleTemplate !== undefined) {
+          nextConfig.groupStyleTemplate = config.groupStyleTemplate
+        }
         if (config.kbCovers !== undefined) {
           nextConfig.kbCovers = config.kbCovers
         }

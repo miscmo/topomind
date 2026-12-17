@@ -38,6 +38,7 @@ export const DocumentContextMenu: React.FC<DocumentContextMenuProps> = ({
       id="document-context-menu"
       className="fixed min-w-[180px] p-1.5 bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] z-[1200] backdrop-blur-xl tm-popover-enter"
       style={{ left: adjustedX, top: adjustedY }}
+      onContextMenu={(event) => event.preventDefault()}
     >
       <div 
         className="relative"

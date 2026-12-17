@@ -12,7 +12,7 @@ const officialRoot = path.resolve(repoRoot, 'src/plugins/official')
 const publicRoot = path.resolve(repoRoot, 'src/plugins/public')
 const extensionPointsRoot = path.resolve(repoRoot, 'src/plugins/extension-points')
 const sharedRoot = path.resolve(repoRoot, 'src/shared')
-const ALLOWED_SHARED_DOMAINS = ['observability', 'ui', 'utils'] as const
+const ALLOWED_SHARED_DOMAINS = ['observability', 'ui', 'utils', 'input'] as const
 
 const FORBIDDEN_ALIAS_PREFIXES = [
   '@/core/',

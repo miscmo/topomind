@@ -12,7 +12,7 @@
  *    ContainerCard 那次多余的读盘由 `ContainerTypeSpec.ownsDataRead` 关掉。
  *
  * 2. **只有内容版本变化才重挂 iframe**。`frameKey = docId : version : reloadNonce`：
- *    主题 / 数据 / 尺寸变化一律走 `postMessage`（不重写 srcdoc），卡片内部状态不丢。
+ *    主题 / 数据 / 尺寸变化一律走 `postMessage`（不换文档 URL），卡片内部状态不丢。
  *    代价是 iframe 内存随节点数线性增长 —— 挂载预算与淘汰按设计文档排在 P3。
  *
  * 3. **内容区恒归卡片**：不再有「先选中才能交互」的蒙版。节点级操作（移动 / resize /
@@ -43,9 +43,7 @@ import { logAction } from '../../../../../core/log-backend'
 import { recordPerformance } from '../../../../../core/performance-log'
 import { PERFORMANCE_METRICS } from '../../../../../shared/observability/performanceContract'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
-import { useActiveRoomGrid } from '../../../../../hooks/useActiveRoomGrid'
 import { basenameRef } from '../../../../../domain/graph/path-utils'
-import { snapCanvasGridDimensions } from '../../../../../domain/graph/canvasGrid'
 import { useConfirmStore } from '../../../../../shared/ui/ConfirmModal/confirmStore'
 import { toast } from '../../../../../shared/ui/Toaster/toastStore'
 import { useGraphStore, useGraphStoreApi } from '../../../../../stores/graphStore'
@@ -71,7 +69,8 @@ import {
   type CardInput,
   type CardOutput,
 } from './htmlCardContract'
-import { HTMLCARD_SANDBOX, buildHtmlCardSrcDoc, createHtmlCardBlobUrl, HTMLCARD_BLOB_REVOKE_DELAY_MS } from './htmlCardRuntime'
+import { HTMLCARD_SANDBOX, createHtmlCardDocumentUrl } from './htmlCardRuntime'
+import { rememberCardDocumentId } from './htmlCardProcessWarmup'
 import { isHostGestureActive, subscribeHostGesture } from './htmlCardHostGesture'
 import {
   HTMLCARD_LOD_MIN_ZOOM,
@@ -208,7 +207,6 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
    */
   const lodDegraded = useStore((state) => state.transform[2] < HTMLCARD_LOD_MIN_ZOOM)
   const confirm = useConfirmStore((state) => state.open)
-  const grid = useActiveRoomGrid()
   const theme = useThemeStore((state) => state.theme)
   const isDark = isDarkTheme(theme)
   // 房间节点数：只订阅这个标量，不订阅 nodes 数组（否则每张卡片都要在每次写盘时
@@ -218,6 +216,13 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
 
   const holderRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  /**
+   * 记住本卡片文档 id，供**下次启动**预热渲染进程用（`main.tsx` 启动期读它）。
+   *
+   * 刻意**不**在这里预热：实测预热必须发生在应用启动时，等卡片组件挂载再预热，第一张卡片
+   * 已经付完冷创建的钱（6 张卡排队仍要 2s）。这里只负责把 docId 记下来。
+   */
+  useEffect(() => { rememberCardDocumentId(documentId) }, [documentId])
   const auditRef = useRef(createCardAuditState())
   const inputRef = useRef<CardInput | null>(null)
   /**
@@ -239,6 +244,18 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
   const [loadError, setLoadError] = useState(false)
   const [cssSize, setCssSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
   const [bootedFrameKey, setBootedFrameKey] = useState<string | null>(null)
+  /**
+   * iframe 的 `load` 已经触发过的是哪个 frameKey。
+   *
+   * 【为什么需要】摘要占位原本在 iframe 元素挂上那一刻就被撤掉，而协议文档从挂载到
+   * load 之间是**纯空白**（实测启动期单张可达 2s：协议请求要排主进程主线程的队）。
+   * 用户看到的就是「说明文字 → 文字消失 → 空白 → 内容才出来」。占位必须一直盖到
+   * 文档真的加载完，否则这段时间里卡片区什么都没有。
+   *
+   * 刻意用 `load` 而不是 `boot`：boot 只在 runtime 跑起来后才有，卡片脚本抛错 /
+   * 文档 404 时永远等不到，占位会永久卡住；`load` 对错误页也会触发，绝不会卡死。
+   */
+  const [loadedFrameKey, setLoadedFrameKey] = useState<string | null>(null)
   const [degradedReason, setDegradedReason] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   /** 卡片是否持有键盘焦点：iframe 元素在宿主文档里会真的拿到 focus，卡片伪造不了。 */
@@ -259,8 +276,6 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
   const version = useMemo(() => (content ? htmlCardContentVersion(content) : -1), [content])
   const html = content?.html ?? ''
   const hasHtml = html !== ''
-  // srcdoc 按 html 字符串缓存：iframe 不重挂时它也不会变，没必要每次渲染重新拼一遍。
-  const srcDoc = useMemo(() => buildHtmlCardSrcDoc(html), [html])
   // 只有内容版本变化或心跳重载才重建 iframe；主题 / 数据 / 尺寸一律走 postMessage。
   const frameKey = `${documentId}:${version}:${reloadNonce}`
   const booted = bootedFrameKey === frameKey
@@ -295,21 +310,36 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
   // 「想不想挂」：下面几个早退分支（读盘失败 / 未加载 / 熔断 / 预算淘汰 / 空白卡片 /
   // 远景 LOD）都不该挂 iframe。
   const wantFrame = !loadError && content !== undefined && !degradedReason && !evictedByBudget && !lodDegraded && hasHtml
-  // iframe 是否**真的**挂上了：还要等串行队列放行 + blob URL 就绪。埋点与租约必须与
+  // iframe 是否**真的**挂上了：还要等串行队列放行 + 文档 URL 就绪。埋点与租约必须与
   // 「真的挂了」一致，否则 activeFrames 会虚高、淘汰策略无从验证。
   /**
-   * 当前 iframe 的 blob URL；null = 还没轮到 / 还没生成。
+   * 当前 iframe 的文档 URL；null = 还没轮到。
+   *
+   * 走 `local-file://tm-card/<documentId>`（主进程真实响应）：srcdoc / blob: / data:
+   * 这类本地 scheme 会**继承宿主 CSP**，宿主 `script-src` 没有 `'unsafe-inline'`，
+   * 卡片里的内联脚本（runtime + 模型脚本）会被整片拦掉 —— 详见 `htmlCardRuntime.ts`。
    *
    * 刻意用 useMemo 而不是「effect 里 setState」：后者会让卡片多渲染一轮，
-   * 而且 eslint 的 set-state-in-effect 规则会一直报警。URL 的回收交给下面的 effect
-   * （只做延后 revoke，不做 setState）。
-   * 声明位置必须在 wantFrame / srcDoc 之后（渲染期求值，踩 const 的 TDZ）。
+   * 而且 eslint 的 set-state-in-effect 规则会一直报警。
+   * 声明位置必须在 wantFrame 之后（渲染期求值，踩 const 的 TDZ）。
    */
   const frameSrc = useMemo(
-    () => (wantFrame && mountGranted ? createHtmlCardBlobUrl(srcDoc) : null),
-    [mountGranted, srcDoc, wantFrame],
+    () => (wantFrame && mountGranted ? createHtmlCardDocumentUrl(documentId, version) : null),
+    [documentId, mountGranted, version, wantFrame],
   )
   const frameRendered = wantFrame && mountGranted && frameSrc !== null
+  /**
+   * 摘要占位是否还要盖着：排队中（还没轮到）与文档加载中（iframe 空白）都算。
+   *
+   * 覆盖层必须同时满足三件事，否则会破坏既有门禁与交互：
+   *   1. `pointer-events-none` —— `elementFromPoint` 才会继续命中底下的 iframe
+   *      （手势门禁断言 `hit.inFrame === true`）；
+   *   2. 不透明背景 —— 否则底下的空白文档会透出来，等于没盖；
+   *   3. z 序低于蒙版（mask 是 z-10）—— 只读 / 手势护盾仍然优先接管命中。
+   *      刻意用标准 `z-0` 而不是 `z-[5]`：设计系统门禁禁止新增任意 z 值，
+   *      而定位元素带 z-index:0 本来就画在未定位的 iframe 之上，够用。
+   */
+  const showPending = !frameRendered || loadedFrameKey !== frameKey
 
   const tabs = tabStore.getState()
   const session = tabs.getGraphSession(tabs.activeTabId)
@@ -446,22 +476,12 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
   }, [input, frameKey, pushInput])
 
   // ── action 分发（出参唯一的收窄处）──────────────────────────────────────
-  const applyRequestedHeight = useCallback((height: number) => {
-    const node = storeApi.getState().nodesMap.get(nodeId)
-    if (!node) return
-    const currentWidth = node.width ?? node.measured?.width ?? 0
-    if (currentWidth <= 0) return
-    // 高度必须吸附到整格，否则节点会落在两条格线之间（画布格子是唯一对齐机制）。
-    const snapped = snapCanvasGridDimensions({ width: currentWidth, height }, grid)
-    if (Math.abs((node.height ?? 0) - snapped.height) < 1) return
-    storeApi.getState().updateNode(nodeId, (current) => ({
-      ...current,
-      height: snapped.height,
-      measured: { ...(current.measured ?? {}), height: snapped.height },
-    }))
-    void graph.flushCurrentRoomSave()
-  }, [graph, grid, nodeId, storeApi])
-
+  // 【2026-12-17 尺寸恒由用户手动管理】卡片请求高度的能力（tm.requestResize）在宿主侧
+  // **一律拒绝**：节点尺寸只有两个合法来源 —— 用户拖四角 resize（NodeResizer）与
+  // 画布格子。卡片内容变化就改节点尺寸，会把用户刚调好的大小顶掉；更糟的是它发生在
+  // 每次重新进房间 / 卡片重挂之后，用户看到的就是「手动调的大小离开房间就丢了」。
+  // 契约层仍保留 resize 出参与限频（存量卡片还在发，不能因此把它们判成非法消息），
+  // 这里只负责**绝不写节点尺寸**，并记审计便于观测模型是否还在请求。
   const dispatchAction = useCallback(async (action: CardActionId, args: CardActionArgs) => {
     switch (action) {
       case 'openDocument': {
@@ -570,7 +590,8 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
           audit('htmlcard.resize_rejected', `频率超限（每分钟 ${HTMLCARD_CONTRACT_LIMITS.maxResizesPerMinute} 次）`)
           return
         }
-        applyRequestedHeight(output.height)
+        // 尺寸恒由用户手动管理：限频照走（防止卡片刷屏），但**绝不**写节点尺寸。
+        audit('htmlcard.resize_rejected', '节点尺寸由用户手动管理，卡片请求一律忽略')
         return
       }
       case 'action': {
@@ -592,7 +613,7 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
       default:
         return
     }
-  }, [applyRequestedHeight, audit, dispatchAction, documentId, frameKey, graph, interactive, pushInput, readOnly, storeApi])
+  }, [audit, dispatchAction, documentId, frameKey, graph, interactive, pushInput, readOnly, storeApi])
 
   // handleOutput 依赖一堆会变的值；监听器只订阅一次，靠 ref 拿最新实现，
   // 否则每次状态变化都重新 add/removeEventListener，卸载时还容易漏掉。
@@ -710,18 +731,8 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
   // 组件卸载（节点滚出视口 / 被删）时必须归还名额，否则整条队列会被这张卡堵到超时。
   useEffect(() => () => { releaseCardMount(storeApi, documentId) }, [documentId, storeApi])
 
-  // ── blob URL：比 srcdoc 快一个数量级（实测 80ms → 11ms）────────────────────
-  //
-  // 安全边界与 srcdoc **完全等价**（实测对照：cookie / parent.document / localStorage 全部
-  // SecurityError、origin 恒 "null"、fetch 被 CSP 拦掉）—— 边界来自 sandbox 的 opaque origin
-  // 与文档内的 CSP meta，与 src 方案无关。
-  // 回收必须**延后**：boot 后立刻 revoke 会和加载收尾竞争（实测出现过 2.5~3.0s 异常值）。
-  useEffect(() => {
-    if (!frameSrc) return undefined
-    return () => {
-      window.setTimeout(() => URL.revokeObjectURL(frameSrc), HTMLCARD_BLOB_REVOKE_DELAY_MS)
-    }
-  }, [frameSrc])
+  // ── 文档 URL 由主进程响应，不需要任何回收 ─────────────────────────────────
+  // （旧实现是 blob URL：必须延后 revoke，否则会和 iframe 加载收尾竞争。现在没有本地对象了。）
   useEffect(() => {
     if (!frameRendered) return undefined
     const previous = lastMountRef.current
@@ -797,28 +808,35 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
       data-tm-htmlcard-interactive={interactive ? 'true' : 'false'}
       aria-label={`${title} 卡片`}
     >
-      {frameSrc !== null ? (
+      {frameSrc !== null && (
         <iframe
           // key 变化 = 内容版本变化或心跳重载：只有这两种情况才重建 iframe。
           key={frameKey}
           ref={iframeRef}
           title={`${title} 卡片内容`}
           sandbox={HTMLCARD_SANDBOX}
-          // blob URL 而不是 srcdoc：实测单张启动 80ms → 11ms。安全边界等价
-          // （sandbox 的 opaque origin + 文档内 CSP meta 与 src 方案无关）。
+          // 主进程真实响应（local-file://tm-card/…）：只有这样卡片文档才**不继承**宿主 CSP，
+          // 内联 runtime 与模型脚本才跑得起来。边界仍来自 sandbox 的 opaque origin + 卡片自己的 CSP。
           src={frameSrc}
           className="block h-full w-full border-0"
           data-tm-htmlcard-frame="true"
           // load 是 boot 消息之外的第二道兜底：卡片脚本抛错 / 根本没跑到 runtime 时，
           // 仍然要把串行队列的名额还回去，否则后面的人会被堵到超时。
-          onLoad={() => { releaseCardMount(storeApi, documentId) }}
+          // 同时它也是撤掉摘要占位的信号：文档已经解析完、画出来了。
+          onLoad={() => {
+            setLoadedFrameKey(frameKey)
+            releaseCardMount(storeApi, documentId)
+          }}
           // 焦点判定统一走宿主 document 级 focusin / focusout（见上方 effect）：
           // 跨源 iframe 拿到焦点时这里的 onFocus 实测不触发，留着只会误导。
         />
-      ) : (
-        // 排队中（一张一张来）：先给摘要，卡片轮到时再换成 iframe。
+      )}
+      {showPending && (
+        // 摘要占位：排队中（一张一张来）**与**文档加载中（iframe 还是空白）都盖着。
+        // 旧实现只在排队时显示，iframe 一挂上就撤掉 —— 协议文档要等主进程响应，
+        // 启动期实测单张可达 2s，用户看到的就是「文字消失 → 空白 → 内容才出来」。
         <div
-          className="flex h-full w-full flex-col justify-center gap-1 overflow-hidden px-3 py-2"
+          className="pointer-events-none absolute inset-0 z-0 flex flex-col justify-center gap-1 overflow-hidden bg-[var(--color-surface)] px-3 py-2"
           data-tm-htmlcard-pending="true"
         >
           <span className="line-clamp-6 text-[length:var(--font-size-sm)] leading-5 text-[color:var(--color-text)]">

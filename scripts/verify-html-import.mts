@@ -160,7 +160,10 @@ await check('IPC 白名单、handler 与 local-file 协议白名单齐备', () =
   assert.match(mainSrc, /parts\[docsIndex \+ 1\] === '_files'/)
   assert.match(mainSrc, /importedPayloadMimeType\(filePath\)/)
   assert.match(mainSrc, /win\.webContents\.on\('will-frame-navigate'/)
+  // frame-src 只放 local-file:（导入型阅读器 + HTML 卡片文档都走它）。
+  // 刻意不放 blob: / data:：本地 scheme 的文档会继承宿主 CSP，卡片内联脚本会被整片拦掉。
   assert.match(viteSrc, /frame-src 'self' local-file:;"/)
+  assert.ok(!/frame-src[^;"]*\bblob:/.test(viteSrc), 'frame-src 不得放开 blob:（卡片文档改走主进程协议）')
 })
 
 await check('阅读器只读隔离：sandbox 只开脚本与表单', async () => {

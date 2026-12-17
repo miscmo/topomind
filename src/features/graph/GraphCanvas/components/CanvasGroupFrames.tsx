@@ -18,11 +18,10 @@ import { DEFAULT_CANVAS_GRID_SIZE } from '../../../../domain/graph/canvasGrid'
 import {
   buildGroupMemberIndex,
   collectGroupLineage,
-  groupFramePixels,
   isGroupHeaderPinned,
-  normalizeNodeGroupFrameStyle,
   resolveGroupParentId,
 } from '../../../../domain/graph/nodeGroups'
+import { resolveGroupAppearance } from '../../../../domain/style/groupStyleTemplate'
 import { toGroupNodes } from '../../../../domain/graph/nodeGroupMembers'
 import { useGroupScopeKey } from '../group/useGroupScopeKey'
 import { useGroupGesture } from '../group/useGroupGesture'
@@ -43,14 +42,15 @@ export default memo(function CanvasGroupFrames({
   const nodes = useGraphStore((state) => state.nodes)
   const graph = useGraphContext()
   const grid = useGraphUiStore((s) => s.roomGrids[roomPath] ?? DEFAULT_CANVAS_GRID_SIZE)
+  const groupStyleTemplate = useGraphUiStore((s) => s.groupStyleTemplate)
   const hasGroups = Object.keys(groups).length > 0
   const controller = useGroupScopeKey(hasGroups)
   const { dispatch, selectedGroupId, scopeHeld } = controller
   const gesture = useGroupGesture({ grid, dispatch, scopeHeld, selectedGroupId })
   const { menu, setMenu, resizePreview, moving, headerPlacements, startResize } = gesture
-  // header 的 hover 命中与徽章派生量（成员数 / 子组数）——零新增落盘字段。
-  const { hoveredGroupId, memberCounts, childGroupCounts } = useGroupHeaderState({
-    groups, nodes, grid, headerPlacements,
+  // header 的 hover 命中面（成员数 / 子组数只在组菜单里算，header 不再派生徽章）。
+  const { hoveredGroupId } = useGroupHeaderState({
+    groups, grid, headerPlacements,
   })
 
   // 层级光标反馈：只在 scoped 态开 / 关时写一次 DOM 属性，不在 pointermove 里做任何命中。
@@ -68,16 +68,10 @@ export default memo(function CanvasGroupFrames({
     if (menu && !groups[menu.groupId]) setMenu(null)
   }, [dispatch, menu, selectedGroupId, setMenu, groups])
 
-  // 蒙版跟着 resize 预览走：拉框时边界与命中范围必须是同一份矩形。
-  const overlayFrame = useMemo(() => {
-    const selected = selectedGroupId ? groups[selectedGroupId] : undefined
-    if (!selected) return null
-    return groupFramePixels(
-      resizePreview?.groupId === selected.id ? resizePreview.frame : selected.frame,
-      grid,
-    )
-  }, [resizePreview, selectedGroupId, grid, groups])
-
+  /**
+   * 选中蒙版的矩形由渲染层自己派生（选中组的显示框，含框内标题区，与边框 / 命中面
+   * 严格同一份），编排层不再重复算一遍。
+   */
   const parentId = useMemo(
     () => (selectedGroupId ? resolveGroupParentId(groups, selectedGroupId) : undefined),
     [selectedGroupId, groups],
@@ -86,15 +80,18 @@ export default memo(function CanvasGroupFrames({
   const menuInfo = useMemo(() => {
     if (!menu || !groups[menu.groupId]) return null
     const parent = resolveGroupParentId(groups, menu.groupId)
+    // 边框样式走模板解析：组表显式值优先，缺省 = 跟随全局「编组样式」模板。
+    const appearance = resolveGroupAppearance(groupStyleTemplate, groups[menu.groupId])
     return {
       name: groups[menu.groupId].name,
       memberCount: buildGroupMemberIndex(groups, toGroupNodes(nodes)).get(menu.groupId)?.length ?? 0,
       childCount: Math.max(0, collectGroupLineage(groups, menu.groupId).length - 1),
       parentName: parent ? groups[parent]?.name : undefined,
-      frameStyle: normalizeNodeGroupFrameStyle(groups[menu.groupId].frameStyle),
+      frameStyle: appearance.frameStyle,
+      frameStyleExplicit: appearance.frameStyleExplicit,
       headerPinned: isGroupHeaderPinned(groups[menu.groupId]),
     }
-  }, [menu, groups, nodes])
+  }, [menu, groups, nodes, groupStyleTemplate])
 
   if (!hasGroups) return null
 
@@ -106,12 +103,9 @@ export default memo(function CanvasGroupFrames({
         grid={grid}
         selectedGroupId={selectedGroupId}
         scopeActive={scopeHeld}
-        overlayFrame={overlayFrame}
         moving={moving}
         resizePreview={resizePreview}
         hoveredGroupId={hoveredGroupId}
-        memberCounts={memberCounts}
-        childGroupCounts={childGroupCounts}
         headerPlacements={headerPlacements}
         onRenameGroup={(groupId, name) => { void graph.renameGroup(groupId, name) }}
         onStartResize={startResize}
@@ -122,6 +116,7 @@ export default memo(function CanvasGroupFrames({
           info={menuInfo}
           onRename={(name) => { void graph.renameGroup(menu.groupId, name) }}
           onStyle={(style) => { void graph.updateGroupFrameStyle(menu.groupId, style) }}
+          onFollowTemplate={() => { void graph.clearGroupFrameStyle(menu.groupId) }}
           onDissolve={() => {
             dispatch({ kind: 'exit' })
             void graph.dissolveGroup(menu.groupId)

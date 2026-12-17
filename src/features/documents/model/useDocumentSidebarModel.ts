@@ -6,6 +6,7 @@ import { MARKDOWN_SMART_IMPORT_ACTION } from '../services/documentImportRegistry
 import { useGraphStore, useGraphStoreApi } from '../../../stores/graphStore'
 import { scrollChildIntoView } from '../SmartDocumentEditor/smartDocumentUtils'
 import { useConfirmStore } from '../../../shared/ui/ConfirmModal/confirmStore'
+import { useDismissableOverlay } from '../../../shared/ui/useDismissableOverlay'
 import type { DocumentMetaPickerState } from '../components/DocumentMetaPicker'
 import {
   flattenVisibleDocumentTree,
@@ -127,6 +128,12 @@ export function useDocumentSidebarModel({
   const inlineInputRef = useRef<HTMLInputElement>(null)
   const cancelInlineEditOnBlurRef = useRef(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  // 右键菜单自己负责外部点击 / Esc 关闭；这里不再维护第二套 mousedown / touchstart 监听。
+  useDismissableOverlay({
+    open: contextMenu !== null,
+    rootRef: menuRef,
+    onDismiss: () => setContextMenu(null),
+  })
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const rowElementsRef = useRef(new Map<string, HTMLDivElement>())
   const rowLayoutsRef = useRef<DocumentTreeRowLayout[]>([])
@@ -316,31 +323,6 @@ export function useDocumentSidebarModel({
   useEffect(() => () => {
     saveDocumentSidebarScrollTop(localStorage, nodeId, lastScrollTopRef.current)
   }, [nodeId])
-
-  useEffect(() => {
-    if (!contextMenu) return
-    const handleClick = (e: MouseEvent | TouchEvent) => {
-      if (menuRef.current && menuRef.current.contains(e.target as Node)) {
-        return
-      }
-      setContextMenu(null)
-    }
-    const blockMenu = (e: MouseEvent) => {
-      if (menuRef.current && menuRef.current.contains(e.target as Node)) {
-        e.preventDefault()
-      } else {
-        setContextMenu(null)
-      }
-    }
-    document.addEventListener('mousedown', handleClick)
-    document.addEventListener('touchstart', handleClick)
-    document.addEventListener('contextmenu', blockMenu)
-    return () => {
-      document.removeEventListener('mousedown', handleClick)
-      document.removeEventListener('touchstart', handleClick)
-      document.removeEventListener('contextmenu', blockMenu)
-    }
-  }, [contextMenu])
 
   const toggleExpand = useCallback((id: string) => {
     setStickyAncestorIds([])

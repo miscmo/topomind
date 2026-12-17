@@ -14,6 +14,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_CDP_PORT || 9252)
@@ -40,6 +42,10 @@ function setupWorkDir() {
     children: { 'focus-node': { name: '焦点测试节点', kind: 'knowledge', x: 60, y: 48 } },
     edges: [], zoom: 1, pan: { x: 0, y: 0 },
   }, null, 2), 'utf8')
+  // 旧档自动迁移已从运行时下线：夹具必须显式把造好的 kbs/ 目录导入 SQLite，
+  // 否则工作区里没有 topomind.db，「进入工作空间」第一步就整体跪。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 async function cdpReachable() {
   try { return (await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(1200) })).ok } catch { return false }

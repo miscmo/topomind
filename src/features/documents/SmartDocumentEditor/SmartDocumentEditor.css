@@ -583,6 +583,10 @@ body.tm-text-selecting .tm-smart-side-menu-hit-area .bn-button {
    .bn-button 定义 hover / 按下 / 展开 状态，项目此前也只给格式化工具栏的
    .bn-button 写了样式，导致点这些按钮时看不出任何反应。
    要点：按钮(26px)必须明显大于图标(20px)，否则背景色被图标填满、hover 看不出变化。 */
+/* 设计取向：中性、克制的「淡层」反馈 —— 不染品牌色、不加描边光环，
+   只靠一层极淡的中性底色 + 图标略微提亮来表达可点；按下再深半档并轻微内收。
+   （旧实现用 accent 20%→38% 底色 + accent 图标 + accent 描边，按下还 scale(0.86)，
+   在浅色纸面上是一整块亮色，喧宾夺主。） */
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button {
   display: inline-flex !important;
   align-items: center !important;
@@ -592,39 +596,42 @@ body.tm-text-selecting .tm-smart-side-menu-hit-area .bn-button {
   min-width: 26px !important;
   min-height: 26px !important;
   padding: 0 !important;
+  border: none !important;
   border-radius: 7px !important;
   color: var(--color-text-muted) !important;
   background: transparent !important;
-  transition: background-color 110ms ease, color 110ms ease, transform 90ms ease, box-shadow 110ms ease !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease, box-shadow 140ms ease !important;
 }
 
 /* 图标小于按钮，让 hover 的底色能在图标周围形成可见的一圈 */
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button svg {
-  width: 20px !important;
-  height: 20px !important;
+  width: 18px !important;
+  height: 18px !important;
 }
 
+/* 悬停：一层淡中性底 + 极淡内描边把边界交代清楚；图标只从 muted 提到 secondary。 */
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button:hover {
-  background: color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
-  color: var(--color-accent) !important;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent) !important;
+  background: var(--color-hover-bg) !important;
+  color: var(--color-text-secondary) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 5%, transparent) !important;
 }
 
-/* 按下：更深底色 + 明显缩放，给出确定的"按到了"手感 */
+/* 按下：比悬停再深半档的中性色 + 轻微内收，给出确定的"按到了"手感。 */
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button:active {
-  background: color-mix(in srgb, var(--color-accent) 38%, transparent) !important;
-  color: var(--color-accent) !important;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 55%, transparent) !important;
-  transform: scale(0.86) !important;
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent) !important;
+  transform: scale(0.94) !important;
 }
 
 /* 菜单已展开：Mantine Menu.Target 会在触发器上写入 aria-expanded / data-expanded，
    给按钮一个持续可见的"已激活"外观，点击后不会毫无痕迹。 */
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button[aria-expanded="true"],
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button[data-expanded] {
-  background: color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
-  color: var(--color-accent) !important;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent) !important;
+  background: color-mix(in srgb, var(--color-text-primary) 8%, transparent) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent) !important;
 }
 
 .tm-smart-side-menu-hit-area .bn-side-menu .bn-button:focus-visible {

@@ -158,6 +158,7 @@ export function useGraph(tabId: string) {
     const noAsync = (): Promise<void> => Promise.resolve()
     const noId = (): Promise<string | null> => Promise.resolve(null)
     const noResult = (): Promise<boolean> => Promise.resolve(false)
+    const noCount = (): Promise<number> => Promise.resolve(0)
     const noIds = (): Promise<string[]> => Promise.resolve([])
     const noBool = (): boolean => false
     // 结束整组拖动时若画布已变只读，仍必须收口事务：beginGroupMove 里暂停的
@@ -221,6 +222,8 @@ export function useGraph(tabId: string) {
     renameGroup: edit(ops.renameGroup, noResult),
     updateGroupFrame: edit(ops.updateGroupFrame, noResult),
     updateGroupFrameStyle: edit(ops.updateGroupFrameStyle, noResult),
+    clearGroupFrameStyle: edit(ops.clearGroupFrameStyle, noResult),
+    resetAllGroupFrameStyles: edit(ops.resetAllGroupFrameStyles, noCount),
     setGroupHeaderVisible: edit(ops.setGroupHeaderVisible, noResult),
     // 拖整组：逐帧位移同样过写闸门（事务中途切到只读时不能继续改内存）。
     // 取消不过闸门，保证任何情况下都能把暂停的历史恢复回来。
@@ -279,6 +282,8 @@ export function useGraph(tabId: string) {
     ops.renameGroup,
     ops.updateGroupFrame,
     ops.updateGroupFrameStyle,
+    ops.clearGroupFrameStyle,
+    ops.resetAllGroupFrameStyles,
     ops.setGroupHeaderVisible,
     ops.beginGroupMove,
     ops.applyGroupMove,

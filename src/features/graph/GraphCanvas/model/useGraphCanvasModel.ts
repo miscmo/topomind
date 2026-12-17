@@ -623,8 +623,13 @@ export function useGraphCanvasModel({
         return
       }
     }
+    // 【指针落点仲裁】右键空白与左键空白是同一语义：放弃一切选中（节点 / 连线 / 格选区）。
+    // 旧实现只 preventDefault + 开菜单，从不碰选中态 —— 于是「选中 A → 右键空白 → 从菜单
+    // 新建节点」会同时选中 A 与新节点。必须放在格选区判定之后：落在框选矩形内是
+    // 「多选菜单」，那份选中必须原样保留。
+    graph.onPaneClick()
     onPaneContextMenu?.(event.clientX, event.clientY)
-  }, [onPaneContextMenu, onSelectionContextMenu, onCloseContextMenu, tabId, reactFlow, roomPath, graphStoreApi])
+  }, [onPaneContextMenu, onSelectionContextMenu, onCloseContextMenu, tabId, reactFlow, roomPath, graphStoreApi, graph])
 
   /**
    * 多选（框选 / 选中子树 / Shift 点选）后，xyflow 会在选中节点包围盒上盖一层
@@ -661,8 +666,13 @@ export function useGraphCanvasModel({
       onCloseContextMenu?.()
       return
     }
+    // 与 pane 右键同一条落点仲裁：落在**空白**（pane / viewport）= 放弃选中
+    // （见 handlePaneContextMenu）。落在节点 / 连线 / 选区层上不清选中 ——
+    // 那些层的菜单由各自回调负责，兜底只是保证「右键有反应」，不该改写选中态。
+    const onBlankLayer = !target.closest('.react-flow__node, .react-flow__edge, .react-flow__nodesselection, .react-flow__selection')
+    if (onBlankLayer) graph.onPaneClick()
     onPaneContextMenu?.(event.clientX, event.clientY)
-  }, [tabId, onPaneContextMenu, onCloseContextMenu])
+  }, [tabId, onPaneContextMenu, onCloseContextMenu, graph])
 
   const flushConnectionTargetSearch = useCallback(() => {
     if (!connectingSourceId || !snapCandidateIndex) return

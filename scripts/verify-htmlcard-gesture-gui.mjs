@@ -230,6 +230,46 @@ const nodeBox = (page) => page.evaluate((sel) => {
   return { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 }
 }, CARD_NODE)
 
+/**
+ * 卡片**内容级**存活探针：宿主发一条契约 `ping`，卡片 runtime 必须回 `pong`。
+ *
+ * 【为什么必须有】只断言 `[data-tm-htmlcard-frame]` 存在 / `elementFromPoint` 命中是不够的：
+ * 文档被宿主 CSP 拦掉（例如 `frame-src` 少了 `blob:`）时，iframe 元素照样挂载、照样能点、
+ * 照样能拿焦点，但里面是白屏。CSP 违规只进 console、不进 `pageerror`，所以「零未捕获异常」
+ * 也照样通过 —— 这个盲区曾经让「卡片不展示内容」在 22/22 全绿的情况下溜过去。
+ */
+const pingCard = (page, timeoutMs = 8000) => page.evaluate((timeout) => new Promise((resolve) => {
+  const frame = document.querySelector('[data-tm-htmlcard-frame]')
+  const win = frame?.contentWindow
+  if (!win) { resolve({ ok: false, reason: 'no-frame' }); return }
+  let retry = 0
+  const onMessage = (event) => {
+    if (event.source !== win) return
+    const data = event.data
+    if (!data || data.__tm !== 1) return
+    if (data.payload?.type !== 'pong') return
+    window.clearTimeout(timer)
+    window.clearInterval(ticker)
+    window.removeEventListener('message', onMessage)
+    resolve({ ok: true, at: data.payload.at, tries: retry })
+  }
+  // 必须**重试**：iframe 元素挂上不等于文档已加载完，第一条 ping 很可能在 runtime
+  // 注册 message 监听之前就发出去了（丢了就永远等不到 pong，会误报成「内容没加载」）。
+  const send = () => {
+    retry += 1
+    // 标记与 runtime 的 HOST_MARK / CARD_MARK 保持一致（htmlCardContract.ts）。
+    win.postMessage({ __tmHost: 1, type: 'ping', at: Date.now() }, '*')
+  }
+  const ticker = window.setInterval(send, 250)
+  const timer = window.setTimeout(() => {
+    window.clearInterval(ticker)
+    window.removeEventListener('message', onMessage)
+    resolve({ ok: false, reason: 'timeout', tries: retry })
+  }, timeout)
+  window.addEventListener('message', onMessage)
+  send()
+}), timeoutMs)
+
 const probe = (page, x, y) => page.evaluate(({ x, y }) => {
   const el = document.elementFromPoint(x, y)
   return {
@@ -271,6 +311,13 @@ async function main() {
   try {
     const page = await findRendererPage(browser)
     page.on('pageerror', (error) => pageErrors.push(String(error.message).slice(0, 200)))
+    // CSP 违规不是异常：Chromium 只在 console 里报一条 "Refused to frame / violates …"，
+    // 不监听就永远看不见（这正是「卡片白屏但门禁全绿」的成因）。
+    const cspViolations = []
+    page.on('console', (msg) => {
+      const text = msg.text()
+      if (/Content Security Policy/i.test(text)) cspViolations.push(text.slice(0, 200))
+    })
 
     check('进入工作空间并渲染普通节点', await enterWorkspace(page))
     check('折叠右栏浮层，保证画布节点可被真实鼠标命中', await setRightPanelCollapsed(page))
@@ -298,6 +345,11 @@ async function main() {
     await collapseLeftDock(page)
     const hasFrame = await waitFor(page, (sel) => !!document.querySelector(sel), 15000, FRAME)
     check('重载后卡片渲染跨源 iframe', hasFrame)
+
+    // 内容级断言：iframe 元素存在 ≠ 文档真的加载了。宿主 CSP 拦掉 blob: 时是白屏，
+    // 而 CSP 违规只进 console、不进 pageerror（见 pingCard 上方注释）。
+    const alive = hasFrame ? await pingCard(page) : { ok: false, reason: 'no-frame' }
+    check('卡片文档真的加载并跑起 runtime（契约 ping → pong）', alive.ok === true, JSON.stringify(alive))
 
     const box = await nodeBox(page)
     if (!box) throw new Error('找不到容器节点')
@@ -462,6 +514,7 @@ async function main() {
     }
 
     check('全流程零未捕获渲染异常', pageErrors.length === 0, JSON.stringify({ pageErrors }))
+    check('全流程零 CSP 违规', cspViolations.length === 0, JSON.stringify({ cspViolations }))
   } finally {
     await browser.disconnect().catch(() => {})
     if (spawned) spawned.kill()

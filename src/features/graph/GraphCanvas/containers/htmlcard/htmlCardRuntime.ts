@@ -1,17 +1,19 @@
 /**
- * HTML 卡片的 srcdoc 模板与 runtime（`window.tm`）源码。
+ * HTML 卡片的文档模板与 runtime（`window.tm`）源码。
  *
  * 本模块是**纯字符串 + 纯 TS**，不 import React：门禁要能逐字断言沙箱属性、CSP
- * 与 runtime 的来源校验，渲染层与门禁必须共用同一份真源。
+ * 与 runtime 的来源校验，**渲染层、门禁与主进程**必须共用同一份真源
+ * （主进程 `electron/main.js` 用 `buildHtmlCardSrcDoc` + `HTMLCARD_CSP` 产出卡片文档响应，
+ * 见 `HTMLCARD_DOC_URL_HOST` 上方关于「为什么不能走 srcdoc / blob: / data:」的说明）。
  *
  * 三条不可动摇的边界（改任何一条都要同步 scripts/verify-critical-regressions.mts）：
  *   1. `sandbox` 逐字等于 `allow-scripts` —— **不给** `allow-same-origin`（opaque origin，
  *      卡片读不到宿主 DOM / storage / cookie）、`allow-top-navigation`、`allow-popups`、`allow-forms`。
  *   2. CSP `default-src 'none'` + `connect-src 'none'` —— 卡片发不出任何网络请求，
  *      也不能外链图片 / 字体 / 脚本。
- *   3. 主题**不拼进 srcdoc**：srcdoc 恒为 `data-theme="light"`，真实主题由 runtime 收到
- *      首个 `input` 后改写 `<html data-theme>`。把主题拼进 srcdoc 意味着每次切主题都要
- *      重写 srcdoc ⇒ iframe 重挂 ⇒ 卡片内部状态全丢。
+ *   3. 主题**不拼进文档**：文档恒为 `data-theme="light"`，真实主题由 runtime 收到
+ *      首个 `input` 后改写 `<html data-theme>`。把主题拼进文档意味着每次切主题都要
+ *      换 URL / 重写文档 ⇒ iframe 重挂 ⇒ 卡片内部状态全丢。
  *
  * 关于 CSP meta 的一个重要事实：文档里出现**多条** CSP 时浏览器取**交集**，
  * 因此模型在自己的 HTML 里再写一条 CSP 只能收紧、绝不可能放宽宿主这一条。
@@ -23,7 +25,7 @@ import { HTMLCARD_CARD_MARK, HTMLCARD_CONTRACT_VERSION, HTMLCARD_HOST_MARK } fro
 /** iframe sandbox 属性值。逐字锁定，门禁会断言它不含 `allow-same-origin` 等。 */
 export const HTMLCARD_SANDBOX = 'allow-scripts'
 
-/** 宿主 CSP。`script-src` / `style-src` 必须带 `'unsafe-inline'`：srcdoc 里的脚本与样式都是内联的。 */
+/** 宿主 CSP。`script-src` / `style-src` 必须带 `'unsafe-inline'`：卡片文档里的脚本与样式都是内联的。 */
 export const HTMLCARD_CSP = [
   "default-src 'none'",
   "script-src 'unsafe-inline'",
@@ -57,7 +59,7 @@ const TOKEN_CSS = [
 ].join('\n')
 
 /**
- * runtime 源码（注入到 srcdoc 的第一个 `<script>`，**先于**模型脚本执行）。
+ * runtime 源码（注入到卡片文档的第一个 `<script>`，**先于**模型脚本执行）。
  *
  * 刻意不用模板字符串 / 反引号：整段源码被包在 TS 的模板字面量里，
  * 出现反引号或 `${` 会让拼装逻辑变得脆弱。消息标记走计算属性，
@@ -103,7 +105,7 @@ export const HTMLCARD_RUNTIME_SOURCE = `(function () {
       if (input) { try { fn(input) } catch (err) { reportError(err) } }
     },
     action: function (action, args) { post({ type: 'action', action: action, args: args || {} }) },
-    /** 只请求高度；宽度由画布网格决定，宿主会钳制并限频。 */
+    /** 保留仅为兼容存量卡片：宿主一律忽略，节点尺寸恒由用户手动调整。 */
     requestResize: function (height) { post({ type: 'resize', height: height }) },
     ready: function () { post({ type: 'ready' }) },
     log: function (level, message) { post({ type: 'log', level: level, message: String(message) }) },
@@ -135,28 +137,33 @@ export const HTMLCARD_RUNTIME_SOURCE = `(function () {
 })()`
 
 /**
- * blob URL 的延迟回收时间。
+ * 卡片文档的 URL 主机名（`local-file://tm-card/<documentId>`）。
  *
- * 【2026-12-16 实测】boot 之后**立刻** `URL.revokeObjectURL` 会和 iframe 的加载收尾竞争，
- * 24 次里出现过 2.5~3.0s 的异常值；延后 1s 再回收则 p50 11ms / max 15ms、零异常。
- * 卡片文档已经加载完，延后回收只是把「什么时候释放这个 URL」推后，不影响内存上界。
+ * 【为什么必须是协议而不是 srcdoc / blob: / data:】
+ * 这三类都是**本地 scheme**，浏览器会让文档**继承父文档（宿主）的 CSP**。宿主的
+ * `script-src 'self' 'wasm-unsafe-eval'` 没有 `'unsafe-inline'`，于是卡片文档里
+ * **所有内联脚本**（宿主注入的 runtime + 模型自己写的）一律被拦：
+ * 实测 `window.tm === undefined`、宿主收不到任何 message、卡片交互全死，
+ * 而静态 HTML/CSS 因为 `style-src` 放行 inline 看起来「正常」。
+ * 只有走**真实响应**（自定义协议）才不继承父 CSP，卡片自己的 CSP（meta + 响应头）才生效。
+ *
+ * 与导入型 HTML 阅读器同一条路（`local-file://tm-db/<docId>/<name>`），主进程侧
+ * 由 `electron/main.js` 的 `local-file` handler 分支提供，响应头带本模块的 `HTMLCARD_CSP`。
  */
-export const HTMLCARD_BLOB_REVOKE_DELAY_MS = 1000
+export const HTMLCARD_DOC_URL_HOST = 'tm-card'
 
 /**
- * 把 srcdoc 交给浏览器的方式。
+ * 卡片 iframe 的 `src`。
  *
- * `srcdoc` 与 blob URL 的安全边界**完全等价**（实测对照：cookie / parent.document /
- * localStorage 全部 SecurityError、origin 恒 "null"、fetch 被 CSP 拦掉），因为边界来自
- * `sandbox="allow-scripts"`（opaque origin）+ 文档内的 CSP meta，与 src 方案无关。
- * 差别只在启动延迟：srcdoc ~80ms、blob ~11ms。
+ * `v` 只是缓存穿透用：内容版本变了就必须拿到新文档（主进程同时发 `cache-control: no-store`，
+ * 这里再叠一层版本号，避免任何中间缓存把旧源码喂给新 iframe）。
  */
-export function createHtmlCardBlobUrl(srcDoc: string): string {
-  return URL.createObjectURL(new Blob([srcDoc], { type: 'text/html' }))
+export function createHtmlCardDocumentUrl(documentId: string, version: number): string {
+  return `local-file://${HTMLCARD_DOC_URL_HOST}/${encodeURIComponent(documentId)}?v=${version}`
 }
 
 /**
- * 组装 srcdoc。
+ * 组装卡片文档（主进程用它产出 `local-file://tm-card/<docId>` 的响应体）。
  *
  * `modelHtml` 原样插入、不做净化：沙箱 + CSP 已经是边界，净化反而会破坏模型写的
  * SVG / 自定义元素 / 模板结构（自由度是这个方案的第一优先级）。

@@ -6,6 +6,7 @@ import type { ZoomMode } from '../../domain/graph/zoomModes'
 import type { KBListItem } from '../../types'
 import type { DefaultEdgeStyle, DefaultEditorStyle } from '../../domain/style/styleTypes'
 import type { NodeStyleTemplateLibrary } from '../../domain/style/nodeStyleTemplate'
+import type { GroupStyleTemplate } from '../../domain/style/groupStyleTemplate'
 import type { DBTrashItem, DBTrashTopoDocumentItem, DBDocumentCandidate, UnifiedTreeLevel, DBRoomNodeTarget, DBNodeMoveOptions } from '../db-backend'
 import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../../domain/graph/linkedDocuments'
 import type { TopoDocumentType, TopoImportableDocumentType } from '../topoDocumentTypes'
@@ -30,6 +31,8 @@ export interface VaultConfig {
   defaultNodeSize?: { width?: number; height?: number }
   /** 全局节点样式模板库（跨房间 / 知识库共用）；节点只存 templateId 引用 */
   nodeStyleTemplates?: NodeStyleTemplateLibrary
+  /** 全局「编组样式」预设（单例，不可删除 / 不可改名，只能编辑）；所有编组默认跟随它 */
+  groupStyleTemplate?: GroupStyleTemplate
   /** 与运行时共享同一份定义：新增编辑器样式字段（如内容宽度比例）时无需再同步这里 */
   defaultEditorStyle?: Partial<DefaultEditorStyle>
   /** 连线关系定义（内置 4 种 + 用户自定义），全局工作区共用 */

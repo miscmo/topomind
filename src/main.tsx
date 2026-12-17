@@ -16,6 +16,8 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { bootstrapCommandRegistry } from './application/commands'
 import { installBlackbox } from './core/blackbox'
+import { enableInputBusDiagnostics, installInputBus } from './shared/input/inputBus'
+import { ensureCardProcessWarmup } from './features/graph/GraphCanvas/containers/htmlcard/htmlCardProcessWarmup'
 import { installInteractionBoundary } from './core/interactionBoundary'
 import { writeEntry } from './core/logger'
 import { PlatformProvider } from './core/platform-context'
@@ -34,7 +36,19 @@ import './styles/tokens.css'
 import './styles/controls.css'
 import './styles/motion.css'
 
+// 输入总线必须最先安装：它是 pointerdown / keydown / contextmenu 等事件上**第一个**
+// window 捕获监听。只有排在最前，才没有任何监听器能用 stopImmediatePropagation 抢在
+// 总线之前掐掉传播（stopPropagation 饿不死同节点监听器，stopImmediatePropagation 会）。
+// 浮层关闭、手势仲裁全部走这里，不再各自 addEventListener。
+installInputBus()
+if (import.meta.env?.DEV) enableInputBusDiagnostics()
+
 const container = document.getElementById('root')!
+// HTML 卡片渲染进程预热：沙箱 + opaque origin 的 iframe 要独占渲染进程，Chromium 在响应
+// 到达之后才创建它，启动期单张要 0.6~2.1s。**必须在应用启动时**就把它拉起来 —— 等到房间
+// 里出现卡片再预热就晚了（实测放在卡片组件里完全无效）。用上次记住的卡片文档 id 预热，
+// 首次使用（没有任何记录）不预热。详见 htmlCardProcessWarmup.ts。
+ensureCardProcessWarmup()
 // 必须早于任何 React 渲染 / lazy chunk 加载：见文件头 import 处的说明。
 ensureExcalidrawAssets()
 const root = createRoot(container)

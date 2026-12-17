@@ -17,6 +17,7 @@ import {
   startInteraction,
   endInteraction,
 } from '../shared/observability/logContract.ts'
+import { subscribeInput } from '../shared/input/inputBus.ts'
 import { newTraceId } from '../shared/observability/session.ts'
 import { syncTraceContext } from './observe.ts'
 
@@ -60,8 +61,14 @@ function handleInput(type: 'pointerdown' | 'keydown'): void {
 export function installInteractionBoundary(): void {
   if (_installed || typeof window === 'undefined') return
   _installed = true
-  window.addEventListener('pointerdown', () => handleInput('pointerdown'), true)
-  window.addEventListener('keydown', () => handleInput('keydown'), true)
+  // 只观测不仲裁：订阅输入总线 observer 档位（永不被消费标记挡住），
+  // 不再自己挂 window 捕获监听。
+  subscribeInput({
+    id: 'interaction-boundary',
+    phase: 'observer',
+    types: ['pointerdown', 'keydown'],
+    handle: (ctx) => handleInput(ctx.type as 'pointerdown' | 'keydown'),
+  })
 }
 
 /** 仅供诊断/测试：读取当前交互状态。 */

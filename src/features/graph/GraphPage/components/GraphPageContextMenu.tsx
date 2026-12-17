@@ -7,6 +7,7 @@ import {
   type ContextMenuViewState,
 } from '../model/contextMenuStore'
 import { useOverlayGeometry } from '@/shared/ui/overlayGeometry'
+import { useDismissableOverlay } from '@/shared/ui/useDismissableOverlay'
 import { Plus, Workflow, LayoutTemplate, Image as ImageIcon, Palette, Trash2, Maximize2, SmilePlus, FolderInput, Link2, ListTree, FileText, X, Pencil, PenTool, ArrowLeftRight, ClipboardPaste, FileMinus2, Group, Code2, PanelTop } from 'lucide-react'
 import { Sparkles } from 'lucide-react'
 import { useOptionalGraphStore } from '@/stores/graphStore'
@@ -37,6 +38,9 @@ interface MenuSeparator {
 }
 
 type MenuEntry = MenuItem | MenuSeparator
+
+/** 表情面板由菜单打开，但 portal 到 body：判定外部点击时必须算作菜单自己的交互范围。 */
+const EMOJI_PICKER_OWNED_SELECTORS = ['[data-tm-emoji-picker]:not([data-tm-exiting])'] as const
 
 /**
  * 菜单本体的 props = 冻结视图状态 + 已注册动作。
@@ -97,6 +101,17 @@ const ContextMenuBody = memo(function ContextMenuBody({
     fallback: { width: 200 },
   })
   const [focusedIndex, setFocusedIndex] = useState(-1)
+  // 统一关闭契约：点外部 / Esc / 滚动 / 缩放都走共享 hook；组件不再各自写监听器。
+  // 键盘导航（方向键 / 回车）仍由下面的 keydown effect 负责，职责互不重叠。
+  useDismissableOverlay({
+    open: visible && !settlement,
+    rootRef: menuRef,
+    onDismiss: onClose,
+    ownedSelectors: EMOJI_PICKER_OWNED_SELECTORS,
+    closeOnScroll: true,
+    closeOnResize: true,
+    ignoreEscapeInEditable: false,
+  })
   // 「让 AI 修改」需要把选中节点 id 原样交给 AI；标题只用于 chip 展示。
   // 用 optional store：画布未在 GraphStoreProvider 内时退化为空集合，不抛错。
   const selectedNodeIds = useOptionalGraphStore((state) => state.selectedNodeIds)
@@ -505,51 +520,7 @@ const ContextMenuBody = memo(function ContextMenuBody({
 
   useEffect(() => {
     if (!visible || settlement) return
-    const handler = (e: MouseEvent) => {
-      // Don't close if clicking inside the unified emoji picker (portal-mounted)
-      const target = e.target as Element
-      if (target.closest('[data-tm-emoji-picker]:not([data-tm-exiting])')) return
-      
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose()
-      }
-    }
-    const blockMenu = (e: MouseEvent) => {
-      if (menuRef.current?.contains(e.target as Node)) {
-        e.preventDefault()
-      } else {
-        onClose()
-      }
-    }
-    // Use capture phase to intercept clicks before they reach the window
-    document.addEventListener('mousedown', handler, true)
-    document.addEventListener('contextmenu', blockMenu)
-    return () => {
-      document.removeEventListener('mousedown', handler, true)
-      document.removeEventListener('contextmenu', blockMenu)
-    }
-  }, [visible, settlement, onClose])
-
-  useEffect(() => {
-    if (!visible || settlement) return
-    const handler = () => onClose()
-    window.addEventListener('scroll', handler, true)
-    window.addEventListener('resize', handler)
-    return () => {
-      window.removeEventListener('scroll', handler, true)
-      window.removeEventListener('resize', handler)
-    }
-  }, [visible, settlement, onClose])
-
-  useEffect(() => {
-    if (!visible || settlement) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onClose()
-        return
-      }
-
       if (e.key === 'ArrowDown') {
         e.preventDefault()
         setFocusedIndex((prev) => (prev < navigableItems.length - 1 ? prev + 1 : 0))
@@ -591,6 +562,7 @@ const ContextMenuBody = memo(function ContextMenuBody({
         ...(settlement ? { opacity: 0, pointerEvents: 'none' as const } : {}),
       }}
       onMouseLeave={() => setFocusedIndex(-1)}
+      onContextMenu={(event) => event.preventDefault()}
     >
       {items.map((item, i) => {
         if ('separator' in item) {
