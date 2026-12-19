@@ -198,6 +198,8 @@ export function useCellRangeSelectionGesture({
     let lastX = 0
     let lastY = 0
     let hasPointer = false
+    /** 【2026-12-19】包围盒一次解析、resize 时失效重测：跟随循环不再每帧读布局。 */
+    let hostRect: DOMRect | null = null
     const extend = () => {
       if (!hasPointer) return
       applyCellRangeSelectionAction(tabId, {
@@ -219,7 +221,8 @@ export function useCellRangeSelectionGesture({
     const step = () => {
       autoRaf = window.requestAnimationFrame(step)
       if (!host || !hasPointer) return
-      const delta = planCanvasAutoScroll({ x: lastX, y: lastY }, host.getBoundingClientRect())
+      if (!hostRect) hostRect = host.getBoundingClientRect()
+      const delta = planCanvasAutoScroll({ x: lastX, y: lastY }, hostRect)
       if (!isAutoScrolling(delta)) return
       host.scrollLeft += delta.dx
       host.scrollTop += delta.dy
@@ -237,13 +240,14 @@ export function useCellRangeSelectionGesture({
       id: 'cell-range-selection:drag',
       phase: 'gesture',
       priority: 40,
-      types: ['pointermove', 'pointerup', 'pointercancel', 'keyup'],
+      types: ['pointermove', 'pointerup', 'pointercancel', 'keyup', 'resize'],
       handle: (ctx) => {
         switch (ctx.type) {
           case 'pointermove': onMove(ctx.event as PointerEvent); break
           case 'pointerup':
           case 'pointercancel': onEnd(); break
           case 'keyup': onKeyUp(ctx.event as KeyboardEvent); break
+          case 'resize': hostRect = null; break
         }
       },
     })

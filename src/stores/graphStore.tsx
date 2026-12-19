@@ -1,6 +1,6 @@
 import { createStore, useStore, type StoreApi } from 'zustand'
 import { temporal, type TemporalState } from 'zundo'
-import { createContext, useContext, useRef, useEffect } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { KnowledgeEdge, KnowledgeNode } from '../types'
 import { createNodeIndexCache } from '../domain/graph/incrementalNodes'
@@ -332,10 +332,15 @@ export const createGraphStore = (): GraphStoreApi => createStore<GraphState>()(t
   applySelectionChanges: (nextNodes, changedNodes) => set((state) => {
     if (nextNodes === state.nodes || changedNodes.length === 0) return state
     selectionOnlyNodeArrays.add(nextNodes)
-    // nodesMap 是 store 内部派生（不参与 React 引用订阅）：只替换真正变化的 K 项，
-    // 省掉 reconcileMap 的「遍历 entries + 遍历旧 Map keys」两次全图扫描。
-    const nodesMap = new Map(state.nodesMap)
-    for (const node of changedNodes) nodesMap.set(node.id, node)
+    // nodesMap 是 store 内部派生（不参与 React 引用订阅）。框选逐帧更新时原地覆盖这 K 项，
+    // 有状态数不一致（外部替换数组）才退回复制，避免每帧 new Map(全图) 的 O(N) 复制。
+    let nodesMap = state.nodesMap
+    if (nodesMap.size === nextNodes.length) {
+      for (const node of changedNodes) nodesMap.set(node.id, node)
+    } else {
+      nodesMap = new Map(nodesMap)
+      for (const node of changedNodes) nodesMap.set(node.id, node)
+    }
     return {
       nodes: nextNodes,
       nodesMap,
@@ -357,10 +362,15 @@ export const createGraphStore = (): GraphStoreApi => createStore<GraphState>()(t
       // 复用 computeIncrementalNodes 登记在同一份数组上的索引（slice 保序），
       // 拖拽 / resize 连续帧不再每帧扫一遍全图重建 Map；外部新数组自动重建。
       const nodeIndexById = graphNodeIndexCache.indexFor(nodes)
-      nodesMap = new Map(state.nodesMap)
-      for (const id of changedIds) {
-        const idx = nodeIndexById.get(id)
-        if (idx !== undefined) nodesMap.set(id, nodes[idx])
+      // 热路径：拖拽 / resize 每帧只改 K 个节点，nodesMap 是内部派生索引（不在任何
+      // 历史快照里），原地更新这 K 个条目即可；只有键集不一致时才复制。
+      if (nodesMap.size === nodes.length && changedIds.every((id) => nodesMap.has(id))) {
+        for (const id of changedIds) {
+          const idx = nodeIndexById.get(id)
+          if (idx !== undefined) nodesMap.set(id, nodes[idx])
+        }
+      } else {
+        nodesMap = reconcileMap(state.nodesMap, nodes)
       }
     } else {
       nodesMap = reconcileMap(state.nodesMap, nodes)
@@ -469,24 +479,11 @@ export const setupTemporalMapSync = (store: StoreApi<GraphState>) => {
 export const GraphStoreContext = createContext<GraphStoreApi | null>(null)
 
 export function GraphStoreProvider({ children }: { children: ReactNode }) {
-  const storeRef = useRef<GraphStoreApi | null>(null)
-  const unsubscribeRef = useRef<(() => void) | null>(null)
+  const [store] = useState(createGraphStore)
 
-  if (!storeRef.current) {
-    storeRef.current = createGraphStore()
-    unsubscribeRef.current = setupTemporalMapSync(storeRef.current)
-  }
+  useEffect(() => setupTemporalMapSync(store), [store])
 
-  useEffect(() => {
-    return () => {
-      if (unsubscribeRef.current) {
-        unsubscribeRef.current()
-        unsubscribeRef.current = null
-      }
-    }
-  }, [])
-
-  return <GraphStoreContext.Provider value={storeRef.current}>{children}</GraphStoreContext.Provider>
+  return <GraphStoreContext.Provider value={store}>{children}</GraphStoreContext.Provider>
 }
 
 export function useGraphStoreApi() {

@@ -93,6 +93,17 @@ export function useCanvasDragAutoPan(
     let lastY = 0
     let lastPointerId = FALLBACK_POINTER_ID
     let pending: SyntheticMove | null = null
+    /** 【2026-12-19 拖节点热帧】宿主与包围盒都只解析一次：以前每帧都 querySelector +
+     *  getBoundingClientRect，普通拖节点（没贴边）也会每帧付一次布局读取成本。
+     *  宿主失联时重取；窗口 / 面板 resize 时清掉缓存重测。 */
+    let cachedHost: HTMLElement | null = null
+    let cachedRect: DOMRect | null = null
+    const resolveHost = (): HTMLElement | null => {
+      if (cachedHost && cachedHost.isConnected) return cachedHost
+      cachedHost = containerRef.current?.querySelector('[data-tm-canvas-scroll-host]') as HTMLElement | null
+      cachedRect = null
+      return cachedHost
+    }
 
     const onPointerMove = (event: PointerEvent) => {
       // 自己补发的合成事件坐标与上一次完全一致，不需要再当「新读数」处理。
@@ -118,13 +129,14 @@ export function useCanvasDragAutoPan(
         dispatchSyntheticMove(move)
       }
       if (!hasPointer) return
-      const host = containerRef.current?.querySelector('[data-tm-canvas-scroll-host]') as HTMLElement | null
+      const host = resolveHost()
       if (!host) return
+      if (!cachedRect) cachedRect = host.getBoundingClientRect()
       // 2) 贴边感应带：指针进入边缘 40px 就开始滚，越靠边越快；四向对称，
       //    左 / 上方向在还有可滚距离时同样往回滚（滚不动时浏览器自己钳住）。
       const delta = planCanvasAutoScroll(
         { x: lastX, y: lastY },
-        host.getBoundingClientRect(),
+        cachedRect,
         { edgeZone: CANVAS_DRAG_AUTOPAN_EDGE_ZONE_PX },
       )
       if (!isAutoScrolling(delta)) return
@@ -142,12 +154,16 @@ export function useCanvasDragAutoPan(
     const unsubscribe = subscribeInput({
       id: 'canvas-drag-autopan',
       phase: 'observer',
-      types: ['pointermove', 'pointerup', 'pointercancel', 'keydown', 'windowblur'],
+      types: ['pointermove', 'pointerup', 'pointercancel', 'keydown', 'windowblur', 'resize'],
       handle: (ctx) => {
         switch (ctx.type) {
           case 'pointermove': onPointerMove(ctx.event as PointerEvent); break
           case 'keydown':
             if ((ctx.event as KeyboardEvent).key === 'Escape') resetCanvasDragSession()
+            break
+          case 'resize':
+            // 宿主尺寸 / 位置变了：下一帧重新测一次包围盒。
+            cachedRect = null
             break
           default: onEnd(); break
         }

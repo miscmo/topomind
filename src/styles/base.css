@@ -96,6 +96,16 @@ body{display:flex;flex-direction:column}
 /* 【固定模式空白拖拽 2026-12-12】手势只写 scrollLeft/Top，不经过 d3-zoom，
    所以 pane 不会自己挂 dragging 类；用滚动宿主上的语义属性补同一套光标反馈。 */
 .tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__pane{cursor:grabbing!important}
+/* 【2026-12-19 平移命中降本】空白拖拽平移期间节点 / 连线 / 覆盖层都不需要命中：
+   指针经过它们时浏览器不必每帧对数百个节点做 HitTest，直接穿透到空白 pane。 */
+.tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__nodes,
+.tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edges,
+.tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edgelabel-renderer,
+.tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__viewport-portal{pointer-events:none}
+/* 批量绘制层把边收进单个 svg 后，子级 `.react-flow__edge{pointer-events:visibleStroke}`
+   会压过父层继承的 pointer-events:none；这里显式关掉，平移期不再对 650 条边的
+   描边做命中测试（与节点同一条降本策略）。 */
+.tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edge{pointer-events:none}
 /* 【组选择层级 2026-12-11】按住 Space 进入组感知态：整块组矩形都是可选 / 可拖的二维面，
    故把 pane 与节点光标统一为 grab，明确「此刻按下作用于组而不是节点」。
    标记只在层级切换时写一次，pointermove 不做任何命中计算，零常驻视觉占用。 */

@@ -97,3 +97,15 @@ function getSnapshot(): CanvasScrollbarSnapshot {
 export function useCanvasScrollbar(): CanvasScrollbarSnapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
+
+/**
+ * 【2026-12-19 滑块几何直写 DOM】滚动条组件不再订阅快照做 React 重渲染：
+ * 它通过这两个入口在 rAF 合并后的通知里直接改滑块样式与 data-* 属性。
+ */
+export function subscribeCanvasScrollbar(listener: () => void): () => void {
+  return subscribe(listener)
+}
+
+export function getCanvasScrollbarSnapshot(): CanvasScrollbarSnapshot {
+  return snapshot
+}

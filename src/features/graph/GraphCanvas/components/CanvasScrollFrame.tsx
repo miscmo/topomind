@@ -75,10 +75,16 @@ import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
 import RoomBreadcrumb from './RoomBreadcrumb'
 
-/** 滚动位置语义属性给 GUI 回归直读，不进 React state。 */
+/** 滚动位置语义属性给 GUI 回归直读，不进 React state。值没变就不重复写，避免每帧无谓的 DOM 标脏。 */
 function publishScrollAttrs(host: HTMLElement): void {
-  host.setAttribute('data-tm-canvas-scroll-left', String(Math.round(host.scrollLeft)))
-  host.setAttribute('data-tm-canvas-scroll-top', String(Math.round(host.scrollTop)))
+  const left = String(Math.round(host.scrollLeft))
+  const top = String(Math.round(host.scrollTop))
+  if (host.getAttribute('data-tm-canvas-scroll-left') !== left) {
+    host.setAttribute('data-tm-canvas-scroll-left', left)
+  }
+  if (host.getAttribute('data-tm-canvas-scroll-top') !== top) {
+    host.setAttribute('data-tm-canvas-scroll-top', top)
+  }
 }
 
 /** 标头刻度只认这五个量；内容区尺寸已扣掉让位厚度，标头条不会被多算一段。 */
@@ -154,6 +160,13 @@ export default function CanvasScrollFrame({
   /** 守卫回写合并到下一帧：不在 d3-zoom 的 zoom 回调里同步再写 transform，避免重入。 */
   const legalViewportRafRef = useRef(0)
   const pendingLegalViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null)
+  /** 上一次写进 spacer / sticky 的尺寸串：值没变就跳过 style 写入（平移每帧都会走到 applySpacerSize）。 */
+  const spacerSizeRef = useRef({
+    contentWidth: '',
+    contentHeight: '',
+    stickyWidth: '',
+    stickyHeight: '',
+  })
   // 同步函数都是稳定引用（useCallback([])），让位量走 ref 读，避免开关切换时
   // 重建订阅、也避免闭包里读到旧的 0。
   const ruler: CanvasRulerThickness = rulersVisible ? CANVAS_RULER_THICKNESS : NO_CANVAS_RULER
@@ -176,10 +189,28 @@ export default function CanvasScrollFrame({
     const size = { width: host.clientWidth, height: host.clientHeight }
     const content = scrollContentSizeForBounds(boundsRef.current, zoom, size, rulerRef.current)
     // 先撑 spacer（浏览器会据此 clamp scrollLeft/Top），再写滚动位置。
-    spacer.style.width = `${content.width}px`
-    spacer.style.height = `${content.height}px`
-    sticky.style.width = `${size.width}px`
-    sticky.style.height = `${size.height}px`
+    // 尺寸串没变就不重复写：平移时 zoom / bounds 都不变，重复写同值 style 仍会标脏样式。
+    const contentWidth = `${content.width}px`
+    const contentHeight = `${content.height}px`
+    const stickyWidth = `${size.width}px`
+    const stickyHeight = `${size.height}px`
+    const cached = spacerSizeRef.current
+    if (cached.contentWidth !== contentWidth) {
+      spacer.style.width = contentWidth
+      cached.contentWidth = contentWidth
+    }
+    if (cached.contentHeight !== contentHeight) {
+      spacer.style.height = contentHeight
+      cached.contentHeight = contentHeight
+    }
+    if (cached.stickyWidth !== stickyWidth) {
+      sticky.style.width = stickyWidth
+      cached.stickyWidth = stickyWidth
+    }
+    if (cached.stickyHeight !== stickyHeight) {
+      sticky.style.height = stickyHeight
+      cached.stickyHeight = stickyHeight
+    }
     return size
   }, [])
 
@@ -242,13 +273,28 @@ export default function CanvasScrollFrame({
     if (Math.abs(host.scrollTop - offset.top) > 0.5) host.scrollTop = offset.top
     const next = viewportForScrollOffset(boundsRef.current, current.zoom, offset)
     if (Math.abs(next.x - current.x) > 0.5 || Math.abs(next.y - current.y) > 0.5) {
-      void reactFlow.setViewport(next, { duration: 0 })
+      /**
+       * 【2026-12-19 平移同步通道】滚动 → transform 改走 d3 的 syncViewport：
+       *  - sync 事件跳过 xyflow 的 onTransformChange setState，由这里显式写一次
+       *    store.transform（同一帧只通知一次）；
+       *  - onMove 仍逐帧派发（标尺 / 比例读数 / 手势头照常，180ms 兜底收尾），
+       *    但 onMoveEnd 收到 { sync: true } 会直接忽略（见 useCanvasViewportGesture），
+       *    滚动平移不再每帧跑落盘比价、也不再多产出 canvasGesture 样本。
+       */
+      const panZoom = store.getState().panZoom
+      if (panZoom) {
+        panZoom.syncViewport(next)
+        const transform: [number, number, number] = [next.x, next.y, next.zoom]
+        store.setState({ transform })
+      } else {
+        void reactFlow.setViewport(next, { duration: 0 })
+      }
     }
     // 语义属性给 GUI 回归直读，不进 React state。
     publishScrollAttrs(host)
     // transform 差小于 0.5 时不会触发 store.subscribe，标头必须在这里自己同步。
     publishFrameState(host, boundsRef.current, current.zoom, rulerRef.current)
-  }, [reactFlow])
+  }, [reactFlow, store])
 
   /**
    * 所有程序化 viewport 写入的唯一出口：撑 spacer → 投影合法域 → 钉 scroll → 写 viewport。
@@ -402,7 +448,7 @@ export default function CanvasScrollFrame({
     if (Math.abs(toZoom - fromZoom) < 0.0005) return
     const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
     applyLegalViewport(next.viewport)
-  }), [applyLegalViewport, store])
+  }, tabId), [applyLegalViewport, store, tabId])
 
   // 程序化定位统一入口：搜索 / 容器跳转 / 返回视野 / 复位只给一个世界点，
   // 由外壳换算成合法 scroll offset 再投影，绝不各自 setCenter / setViewport。

@@ -12,7 +12,7 @@
  * 成员最外侧格线上，圆角会让四角缩回去、与格线错位并露出方角底色。
  */
 import { memo, useMemo, useSyncExternalStore } from 'react'
-import { ViewportPortal } from '@xyflow/react'
+import { CanvasViewportPortal } from '../components/CanvasLayerPortals'
 import {
   getGroupDropTargets,
   subscribeGroupDropTargets,
@@ -120,7 +120,7 @@ export default memo(function GroupFrameVisuals({
     return resolveDisplay(cells, headerRows, grid, headerPlacements?.get(selected.id)).frame
   }, [groups, grid, headerRows, headerPlacements, resizePreview, selectedGroupId])
   return (
-    <ViewportPortal>
+    <CanvasViewportPortal>
       {/*
         整层 pointer-events: none：正常模式下节点点击 / 拖拽零损伤；
         唯一例外是组选中后挂的逻辑蒙版，它自己开 pointer-events: auto。
@@ -293,6 +293,6 @@ export default memo(function GroupFrameVisuals({
           />
         )}
       </div>
-    </ViewportPortal>
+    </CanvasViewportPortal>
   )
 })

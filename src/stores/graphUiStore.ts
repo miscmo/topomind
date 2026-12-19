@@ -32,6 +32,10 @@ import {
   normalizeZoomMode,
   type ZoomMode,
 } from '../domain/graph/zoomModes'
+import {
+  normalizeCanvasDetailTier,
+  type CanvasDetailTier,
+} from '../domain/graph/canvasDetailBudget.ts'
 
 interface GraphUiStore {
   showGrid: boolean
@@ -51,6 +55,12 @@ interface GraphUiStore {
    * 只在"开始缩放/结束缩放"各翻转一次，不是每帧变化。
    */
   isViewportZooming: boolean
+  /**
+   * 画布细节预算档位（0 完整 / 1 低细节 / 2 远景），由镜头 zoom 跨档时写入，
+   * 只在跨越滞回阈值时变化一次，不是每帧变化。L0 与历史逐像素一致；
+   * 详情规则见 domain/graph/canvasDetailBudget.ts。
+   */
+  canvasDetailTier: CanvasDetailTier
   defaultEdgeStyle: DefaultEdgeStyle
   defaultNodeStyle: DefaultNodeStyle
   /** 新建节点默认尺寸，语义是「格数」（columns/rows），不再是像素 */
@@ -86,6 +96,7 @@ interface GraphUiStore {
   setEdgeFormatPainterStyle: (style: EdgeStylePatch | null) => void
   setNodeTemplatePainterId: (id: string | null) => void
   setViewportZooming: (isViewportZooming: boolean) => void
+  setCanvasDetailTier: (tier: CanvasDetailTier) => void
   setDefaultEdgeStyle: (style: Partial<DefaultEdgeStyle>) => void
   replaceDefaultEdgeStyle: (style: DefaultEdgeStyle) => void
   setDefaultNodeStyle: (style: Partial<DefaultNodeStyle>) => void
@@ -109,7 +120,7 @@ interface GraphUiStore {
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'groupStyleTemplate' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'canvasDetailTier' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'groupStyleTemplate' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
@@ -117,6 +128,7 @@ export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEd
   edgeFormatPainterStyle: null,
   nodeTemplatePainterId: null,
   isViewportZooming: false,
+  canvasDetailTier: 0,
   ...STYLE_CONFIG_DEFAULTS,
   nodeStyleTemplates: cloneDefaultTemplateLibrary(),
   groupStyleTemplate: cloneDefaultGroupStyleTemplate(),
@@ -145,6 +157,9 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   setEdgeFormatPainterStyle: (edgeFormatPainterStyle) => set({ edgeFormatPainterStyle }),
   setNodeTemplatePainterId: (nodeTemplatePainterId) => set({ nodeTemplatePainterId }),
   setViewportZooming: (isViewportZooming) => set({ isViewportZooming }),
+  setCanvasDetailTier: (canvasDetailTier) => set({
+    canvasDetailTier: normalizeCanvasDetailTier(canvasDetailTier),
+  }),
   setDefaultEdgeStyle: (style) => set((state) => ({
     defaultEdgeStyle: { ...state.defaultEdgeStyle, ...style },
   })),

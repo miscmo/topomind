@@ -1,7 +1,6 @@
 import { memo, useCallback, useState } from 'react'
 import {
   BaseEdge,
-  EdgeLabelRenderer,
   getSmoothStepPath,
   getStraightPath,
   useInternalNode,
@@ -34,6 +33,7 @@ import EdgeAnchorHandles, { type EdgeAnchorPreview } from './EdgeAnchorHandles'
 import EdgeBendHandle from './EdgeBendHandle'
 import EdgeToolbarAnchor from './EdgeToolbarAnchor'
 import { resolveEdgeMarkerSpec } from './edgeArrowMarkers'
+import { CanvasEdgeLabelPortal } from '../components/CanvasLayerPortals'
 
 /** 从连线数据里取出完整样式快照（缺字段回落到默认样式），供格式刷复制 */
 function readEdgeStyleSnapshot(edgeData: KnowledgeEdge['data'] | undefined): EdgeStylePatch {
@@ -52,13 +52,20 @@ function readEdgeStyleSnapshot(edgeData: KnowledgeEdge['data'] | undefined): Edg
   }
 }
 
+/**
+ * 批量绘制层只传入渲染所需的五个字段（不再由 xyflow 的 EdgeWrapper 逐边注入
+ * 连接点坐标 / label 样式 / 可选中状态等）：几何仍由 xyflow store 的
+ * `useInternalNode` 实时推导，保证与改造前逐像素一致。
+ */
+type FloatingEdgeProps = Pick<EdgeProps, 'id' | 'source' | 'target' | 'style' | 'data'>
+
 function FloatingEdge({
   id,
   source,
   target,
   style,
   data,
-}: EdgeProps) {
+}: FloatingEdgeProps) {
   // EdgeProps 的 data 是宽松类型，这里按 KnowledgeEdge 的数据契约取值
   const edgeData = data as KnowledgeEdge['data'] | undefined
   // 选中态以 data.selected 为唯一来源（setSelectedEdgeInGraph 维护）
@@ -67,6 +74,10 @@ function FloatingEdge({
   const edgeRelations = useGraphUiStore((s) => s.edgeRelations)
   const showRelationLabels = useGraphUiStore((s) => s.showEdgeRelationLabels)
   const isEdgeFormatPainterActive = useGraphUiStore((s) => s.edgeFormatPainterStyle !== null)
+  // 远景 detail 预算档位：L1/L2 不挂中点浮层（关系名标签 / 锚点手柄 / 弯曲手柄 /
+  // 工具栏），只保留一条 BaseEdge —— 远景下边界标签和手柄既看不清也点不准，
+  // 又是每条边额外的 portal DOM。
+  const canvasDetailTier = useGraphUiStore((s) => s.canvasDetailTier)
   // 双击本条边编辑关系名时，中点让位给关系名标签：工具栏 / 手柄不与编辑浮层抢位置。
   const isEditingThisEdge = useEdgeRelationEditorStore((s) => s.editing?.edgeId === id)
   const { updateEdgeStyle, updateEdgeAnchor, updateEdgeRelation, deleteEdge } = useGraphContext()
@@ -251,8 +262,8 @@ function FloatingEdge({
         markerEnd={showEnd ? `url(#${markerId})` : undefined}
         style={style}
       />
-      {(showToolbar || showAnchorHandles || showRelationLabel) && (
-        <EdgeLabelRenderer>
+      {canvasDetailTier === 0 && (showToolbar || showAnchorHandles || showRelationLabel) && (
+        <CanvasEdgeLabelPortal>
           {showRelationLabel && (
             <div
               data-tm-edge-relation-label={relationDefinition.id}
@@ -319,7 +330,7 @@ function FloatingEdge({
               />
             </EdgeToolbarAnchor>
           )}
-        </EdgeLabelRenderer>
+        </CanvasEdgeLabelPortal>
       )}
     </>
   )

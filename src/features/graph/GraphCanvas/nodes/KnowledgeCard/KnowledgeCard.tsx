@@ -21,6 +21,7 @@ import { useDetailPanelStore } from '../../../../../features/right-panel/model/d
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { resolveNodeTitleAlign } from '../../../../../domain/style/nodeTitleAlign'
+import { detailLevelForCanvasTier } from '../../../../../domain/graph/canvasDetailBudget.ts'
 import {
   NodeHeader,
   NodeHeaderLeading,
@@ -94,11 +95,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     horizontalPadding,
   } = state.decorations
 
-  // 昂贵交互部件恒为完整档（2），只在「缩放进行中 + 大房间」临时降到 0，
-  // 避免视口边界反复进出造成的成批 mount/unmount（缩放时每帧挂载十几个 DOM 元素）。
-  // 远景按镜头卸载 resizer / 工具栏 / 手柄的分档已随该模式一起下线：
-  // 节点边框与四角控制点在任何比例下都完整可用。
-  const zoomDetailLevel = 2
+  // 远景 detail 预算（L0 完整 / L1 低细节 / L2 远景）：
+  // 昂贵交互部件（resizer / 标题装饰 / 正文订阅 / 手柄加号）按镜头档位逐级卸载，
+  // 但锚点壳、标题、描边层与 Handle 元素恒保留 —— 拓扑 1:1、选中与命中照旧。
+  // 缩放进行中 + 大房间额外临时降到 0（190ms 内恢复），压住视口边界 mount/unmount 成本。
   const {
     titleEditing,
     showSelectionControls,
@@ -111,6 +111,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     contentInteractionsEnabled,
     isMultiSelected,
     zoomDegradedDuringZoom,
+    canvasDetailTier,
     nodeStyle,
     nodeWidth,
     nodeHeight,
@@ -121,11 +122,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     titleLayout,
   } = state
 
-  // 缩放期间强制降到最低档：缩放会让大批节点在视口边界反复进出
-  // （实测 2~3 秒可达 1600+ 次 mount/unmount），按最低档渲染能把每次挂载的成本
-  // 从 ~12 个 DOM 元素压到 ~2 个。只在"开始/结束缩放"各翻转一次，不是每帧变化；
-  // 且只有大房间才降级，小房间不牺牲缩放时的可读性。
-  const detailLevel = zoomDegradedDuringZoom ? 0 : zoomDetailLevel
+  // L0 完整(2) / L1 低细节(1) / L2 远景(0)；缩放手势期间强制 0。
+  const detailLevel = zoomDegradedDuringZoom ? 0 : detailLevelForCanvasTier(canvasDetailTier)
   const isMinimalDetail = detailLevel === 0
   const isLowDetail = detailLevel < 2
 
@@ -378,23 +376,36 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
             fillHeight={!hasNodeBody}
             editing={titleEditing}
             inputRef={titleInputRef}
-            draftRef={titleDraftRef}
             onDraftChange={(value) => { titleDraftRef.current = value }}
             onStartEdit={contentInteractionsEnabled ? startTitleEdit : undefined}
             editTitleHint={contentInteractionsEnabled ? '双击编辑标题' : undefined}
             onConfirmEdit={(options) => { void confirmTitleEdit(options) }}
             onCancelEdit={(options) => { cancelTitleEdit(options) }}
-            leading={<NodeHeaderLeading {...decorationProps} />}
-            trailing={<NodeHeaderTrailing {...decorationProps} />}
+            leading={isLowDetail ? undefined : <NodeHeaderLeading {...decorationProps} />}
+            trailing={isLowDetail ? undefined : <NodeHeaderTrailing {...decorationProps} />}
           />
         )}
-        {hasNodeBody && primaryDocumentId && (
-          <NodeBodySection
-            cardPath={cardPath}
-            documentId={primaryDocumentId}
-            nodeId={id}
-            showNodeTitle={showNodeTitle}
-          />
+        {hasNodeBody && primaryDocumentId && !isMinimalDetail && (
+          isLowDetail ? (
+            // L1 低细节：正文只留静态占位，不挂 NodeBodySection（3 个订阅 + 2 个 effect）。
+            // L2 远景整块不挂载（上面的 !isMinimalDetail 已剪掉）。
+            <div
+              data-tm-node-body={id}
+              data-tm-node-body-document-id={primaryDocumentId}
+              data-tm-node-body-static="true"
+              className={cn(
+                "relative min-h-0 flex-1 bg-[color:color-mix(in_srgb,var(--color-surface)_86%,var(--color-text-muted))]",
+                showNodeTitle && "border-t border-[var(--color-border-light)]"
+              )}
+            />
+          ) : (
+            <NodeBodySection
+              cardPath={cardPath}
+              documentId={primaryDocumentId}
+              nodeId={id}
+              showNodeTitle={showNodeTitle}
+            />
+          )
         )}
       </div>
         {/* 描边层必须是视觉壳的最后一个子节点：它要盖在标题栏 / 正文之上，

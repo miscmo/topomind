@@ -8,7 +8,7 @@
  * 计划由纯函数现算（与面板显示的命中数同源），节点位置变了预览自动跟着更新。
  */
 import { memo, useMemo } from 'react'
-import { ViewportPortal } from '@xyflow/react'
+import { CanvasViewportPortal } from './CanvasLayerPortals'
 import { useGraphStore } from '../../../../stores/graphStore'
 import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
 import {
@@ -57,7 +57,7 @@ export default memo(function CellRegionShiftPreview({ grid, draft }: CellRegionS
   }, [plan, nodeById, grid])
 
   return (
-    <ViewportPortal>
+    <CanvasViewportPortal>
       <div data-tm-cell-region-shift-preview="" className="pointer-events-none">
         <div
           data-tm-cell-region-shift-preview-region=""
@@ -89,6 +89,6 @@ export default memo(function CellRegionShiftPreview({ grid, draft }: CellRegionS
           />
         ))}
       </div>
-    </ViewportPortal>
+    </CanvasViewportPortal>
   )
 })

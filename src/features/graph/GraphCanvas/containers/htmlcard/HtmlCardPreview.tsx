@@ -35,9 +35,10 @@ import {
   htmlCardContentVersion,
   normalizeHtmlCardDocumentContent,
   type HtmlCardDocumentContent,
-} from '../../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
-import { useDocumentExternalRevision, subscribeDocumentExternalWrites, subscribeDocumentSaves } from '../../../../documents/services/documentExternalWriteBus'
-import { requestOpenDocumentLink } from '../../../../documents/SmartDocumentEditor/docLinkBridge'
+} from '@/features/documents/public'
+import { useDocumentExternalRevision, subscribeDocumentExternalWrites, subscribeDocumentSaves } from '@/features/documents/public'
+import { requestOpenDocumentLink } from '@/features/documents/public'
+import { invokeIpc } from '../../../../../core/ipc.ts'
 import { useStorage } from '../../../../../core/storage'
 import { logAction } from '../../../../../core/log-backend'
 import { recordPerformance } from '../../../../../core/performance-log'
@@ -47,6 +48,7 @@ import { basenameRef } from '../../../../../domain/graph/path-utils'
 import { useConfirmStore } from '../../../../../shared/ui/ConfirmModal/confirmStore'
 import { toast } from '../../../../../shared/ui/Toaster/toastStore'
 import { useGraphStore, useGraphStoreApi } from '../../../../../stores/graphStore'
+import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
 import { isDarkTheme, useThemeStore } from '../../../../../stores/themeStore'
 import {
@@ -205,7 +207,9 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
    * 订阅的是**布尔值**而不是 zoom 数值：selector 每次 store 变化都会跑（一次比较，
    * 极便宜），但组件只在跨越阈值时才重渲染 —— 拖动画布时不会有 N 张卡片逐帧重渲染。
    */
-  const lodDegraded = useStore((state) => state.transform[2] < HTMLCARD_LOD_MIN_ZOOM)
+  const lodDegradedRawZoom = useStore((state) => state.transform[2] < HTMLCARD_LOD_MIN_ZOOM)
+  const canvasDetailTier = useGraphUiStore((state) => state.canvasDetailTier)
+  const lodDegraded = lodDegradedRawZoom || canvasDetailTier >= 2
   const confirm = useConfirmStore((state) => state.open)
   const theme = useThemeStore((state) => state.theme)
   const isDark = isDarkTheme(theme)
@@ -524,8 +528,7 @@ export const HtmlCardPreview = memo(function HtmlCardPreview({
         // 与智能文档的外链同一条路：Electron 下走主进程 shell.openExternal
         // （主进程还会再做一次 sanitizeExternalUrl），web 环境才回退 window.open。
         // 绝不在当前窗口内导航 —— 卡片一个外链就能把整个应用带走。
-        const api = typeof window !== 'undefined' ? window.electronAPI : undefined
-        if (api) void api.invoke('app:openExternal', url)
+        if (typeof window !== 'undefined' && window.electronAPI) void invokeIpc('app:openExternal', url)
         else window.open(url, '_blank', 'noopener,noreferrer')
         return
       }

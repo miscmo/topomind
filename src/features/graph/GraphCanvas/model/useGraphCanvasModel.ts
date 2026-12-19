@@ -1,53 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useReactFlow, useStoreApi, type Viewport, type NodeChange, type Node, type Edge } from '@xyflow/react'
+import { useReactFlow, useStoreApi, type Node, type NodeChange } from '@xyflow/react'
 import { getRoomGrid, useGraphUiStore } from '../../../../stores/graphUiStore'
-import { useRightPanelStore } from '../../../../stores/rightPanelStore'
-import { getActiveCanvasReadOnly, isCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
+import { isCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
 import { useGraphStore, useGraphStoreApi } from '../../../../stores/graphStore'
 import { CANVAS_OPERATIONS } from '../../../../shared/observability/performanceContract'
-import {
-  PERFORMANCE_METRICS,
-  newPerformanceTraceId,
-  recordPerformance,
-} from '../../../../core/performance-log'
-import { readCanvasScale, startCanvasSpan } from '../../../../hooks/useGraph/canvasPerformanceContext'
-import { resolveGestureSampleTiming } from '../../../../shared/observability/gestureTiming'
+import { PERFORMANCE_METRICS } from '../../../../core/performance-log'
+import { startCanvasSpan } from '../../../../hooks/useGraph/canvasPerformanceContext'
 import { useTabStore } from '../../../../stores/tabs/tabStore'
 import { useGraphContext } from '../../../../contexts/GraphContext'
-import { useEdgeRelationEditorStore, useEdgeRelationPickerStore } from '../../../../stores/edgeRelationPickerStore'
 import { useShortcut } from '../../../../hooks/useShortcut'
 import { logAction } from '../../../../core/log-backend'
 import { buildRectSpatialIndex, distanceToRect, getNodeRect, queryRectSpatialIndex } from '../utils/math'
 import { CARD_CONNECT_SNAP_DISTANCE, KEYBOARD_NEW_NODE_HORIZONTAL_GAP, KEYBOARD_NEW_NODE_VERTICAL_GAP } from '../constants'
-import {
-  ZOOM_REFERENCE,
-  quantizeLodZoom,
-  resolveLodStage,
-} from '../../../../domain/graph/zoomScale'
 import {
   normalizeZoomMode,
   rebaseViewportForMode,
 } from '../../../../domain/graph/zoomModes'
 import { planPersistedViewport } from '../../../../domain/graph/canvasViewportPersistence'
 import { applyCanvasGridSnap } from '../../../../domain/graph/canvasGrid'
-import {
-  cellRangeSelectionRegions,
-  flowPointToCell,
-  isCellPointInsideRegions,
-} from '../../../../domain/graph/cellRangeSelection'
-import {
-  dismissCellRangeSelection,
-  getCellRangeSelectionForTab,
-} from '../../../../stores/cellRangeSelectionStore'
-import type { KnowledgeNode } from '../../../../types'
+import { dismissCellRangeSelection } from '../../../../stores/cellRangeSelectionStore'
 import { rememberViewportJump } from './viewportReturnStore'
-import { publishCanvasZoom, resetCanvasZoom } from './canvasZoomRuntime'
+import { resetCanvasZoom } from './canvasZoomRuntime'
 import { applyFixedViewport, applyCanvasRawZoom } from './canvasPanRuntime'
 import {
   beginCanvasDragSession,
   endCanvasDragSession,
   getCanvasDragSessionSnapshot,
 } from './canvasDragSession'
+import { useCanvasViewportGesture } from './useGraphCanvasModel.parts/useCanvasViewportGesture'
+import { useCanvasContextMenus } from './useGraphCanvasModel.parts/useCanvasContextMenus'
 
 export interface UseGraphCanvasModelProps {
   tabId: string
@@ -89,15 +70,6 @@ export function useGraphCanvasModel({
   // 放在模型层算，画布与 LOD / 重定基共用同一份值，不会出现两个房间键口径。
   const roomKey = roomPath || tabId
   const zoomMode = useGraphUiStore((s) => normalizeZoomMode(s.roomZoomModes[roomKey]))
-  // zoomLevel 不再是 React state：镜头每帧变化只写外部运行时通道，
-  // 展示比例的小组件各自订阅，画布主体在整个手势期间零重渲染。
-  const zoomLevelRef = useRef(ZOOM_REFERENCE)
-  // LOD 吃量化后的连续 zoom：滚轮每帧变，但只有跨 2% 显示比台阶才 setState。
-  const [lodZoom, setLodZoom] = useState(() => quantizeLodZoom(ZOOM_REFERENCE))
-  const lodZoomRef = useRef(lodZoom)
-  // 粗档位只用来清空「搜索临时显示」，不参与可见性裁剪。
-  const [lodTier, setLodTier] = useState(() => resolveLodStage(ZOOM_REFERENCE))
-  const lodTierRef = useRef(lodTier)
   // 落盘值不改写：只钳到 30%~200%，绝不重定基（用户手动停在 65% 不该被拉回 100%）。
   const renderViewport = useMemo(
     () => rebaseViewportForMode('normal', storedViewport),
@@ -122,6 +94,36 @@ export function useGraphCanvasModel({
   const reactFlow = useReactFlow()
   const xyflowStore = useStoreApi()
   const graph = useGraphContext()
+  const { lodZoom, lodTier, updateZoomLevel, handleMove, handleMoveEnd } = useCanvasViewportGesture({
+    graphStoreApi,
+    graph,
+    roomPath,
+    storedViewport,
+    setStoredViewport,
+    isCanvasActive: activeTabId === tabId,
+  })
+  const {
+    handlePaneClick,
+    handleNodeContextMenu,
+    handleEdgeClick,
+    handleEdgeDoubleClick,
+    handleEdgeContextMenu,
+    handlePaneContextMenu,
+    handleSelectionContextMenu,
+    handleCanvasContextMenuFallback,
+  } = useCanvasContextMenus({
+    graph,
+    tabId,
+    roomPath,
+    reactFlow,
+    graphStoreApi,
+    setIsSearchOpen,
+    onNodeContextMenu,
+    onEdgeContextMenu,
+    onPaneContextMenu,
+    onSelectionContextMenu,
+    onCloseContextMenu,
+  })
   const snapCandidateIndex = useMemo(() => {
     if (!connectingSourceId) return null
     const candidates = nodes
@@ -232,173 +234,6 @@ export function useGraphCanvasModel({
     graph.onNodesChange(applyCanvasGridSnap(changes, getRoomGrid(roomPath)))
   }, [graph, roomPath, syncResizeDragSession])
 
-  // 只有 React Flow 真正派发的画布点击（带事件对象）才触发右栏自动折叠；
-  // 关系浮层关闭等程序化 onPaneClick 不带事件，不能把用户正在看的面板一起收掉。
-  const handlePaneClick = useCallback((event?: React.MouseEvent) => {
-    onCloseContextMenu?.()
-
-    // 节点模板格式刷：点空白画布即退出。不走 graph.onPaneClick（会清选中 / 切右栏），
-    // 也不触发右栏自动折叠 —— 用户只是在退出格式刷，不是在「点空白放弃选中」。
-    const uiStore = useGraphUiStore.getState()
-    if (uiStore.nodeTemplatePainterId !== null) {
-      uiStore.setNodeTemplatePainterId(null)
-      return
-    }
-
-    // 连线格式刷是「点击即写」模式，点空白画布即退出
-    if (uiStore.edgeFormatPainterStyle !== null) {
-      uiStore.setEdgeFormatPainterStyle(null)
-    }
-    
-    // Close search box if it's open
-    setIsSearchOpen(false)
-    
-    graph.onPaneClick()
-    if (event) useRightPanelStore.getState().applyRightPanelAutoVisibility(false)
-  }, [graph, onCloseContextMenu])
-
-  const updateZoomLevel = useCallback((nextZoom: number) => {
-    const nextLodZoom = quantizeLodZoom(nextZoom)
-    if (Math.abs(nextLodZoom - lodZoomRef.current) > 0.0001) {
-      lodZoomRef.current = nextLodZoom
-      setLodZoom(nextLodZoom)
-    }
-    const nextStage = resolveLodStage(nextZoom)
-    if (nextStage !== lodTierRef.current) {
-      lodTierRef.current = nextStage
-      setLodTier(nextStage)
-    }
-    if (Math.abs(zoomLevelRef.current - nextZoom) <= 0.001) return
-    zoomLevelRef.current = nextZoom
-    publishCanvasZoom(nextZoom)
-  }, [])
-
-  // 区分"缩放"和"平移"：只有缩放会让大批节点进出视口，需要降级渲染。
-  // 这里靠 zoom 是否变化来判断——onMove 对平移和缩放都会触发，但平移时 zoom 恒定。
-  const zoomingRef = useRef(false)
-  const lastMoveZoomRef = useRef<number | null>(null)
-  const zoomEndTimerRef = useRef<number | null>(null)
-  const gestureEndTimerRef = useRef<number | null>(null)
-  const viewportGestureRef = useRef<{
-    operation: 'zoom' | 'pan'
-    traceId: string
-    startedAt: number
-    lastFrameAt: number
-    frameCount: number
-    maxFrameMs: number
-    zoomFrom: number
-    zoomTo: number
-    hiddenBefore: number
-  } | null>(null)
-
-  // 缩放 / 平移按一次手势上报一条样本：每帧只更新 ref，帧内不写日志、不 setState。
-  const finishViewportGesture = useCallback(() => {
-    if (gestureEndTimerRef.current !== null) {
-      window.clearTimeout(gestureEndTimerRef.current)
-      gestureEndTimerRef.current = null
-    }
-    const gesture = viewportGestureRef.current
-    if (!gesture) return
-    viewportGestureRef.current = null
-    const operation = gesture.operation === 'zoom' ? CANVAS_OPERATIONS.zoom : CANVAS_OPERATIONS.pan
-    // durationMs 只取最慢一帧；总时长（含按住不动）另存 elapsedMs，见 gestureTiming.ts。
-    const timing = resolveGestureSampleTiming({
-      frameCount: gesture.frameCount,
-      maxFrameMs: gesture.maxFrameMs,
-      elapsedMs: performance.now() - gesture.startedAt,
-      dropSingleFrame: false,
-    })
-    if (!timing) return
-    recordPerformance(PERFORMANCE_METRICS.canvasGesture, timing.durationMs, {
-      module: 'GraphCanvas',
-      traceId: gesture.traceId,
-      contextKey: roomPath,
-      params: {
-        frameCount: gesture.frameCount,
-        maxFrameMs: timing.maxFrameMs,
-        elapsedMs: timing.elapsedMs,
-        zoomFrom: Number(gesture.zoomFrom.toFixed(3)),
-        zoomTo: Number(gesture.zoomTo.toFixed(3)),
-        hiddenBefore: gesture.hiddenBefore,
-        hiddenAfter: getActiveCanvasReadOnly().hiddenNodeCount,
-        ...readCanvasScale(graphStoreApi, { operation, roomPath }),
-      },
-    })
-  }, [graphStoreApi, roomPath])
-
-  const endZooming = useCallback(() => {
-    if (zoomEndTimerRef.current !== null) {
-      window.clearTimeout(zoomEndTimerRef.current)
-      zoomEndTimerRef.current = null
-    }
-    finishViewportGesture()
-    if (!zoomingRef.current) return
-    zoomingRef.current = false
-    useGraphUiStore.getState().setViewportZooming(false)
-  }, [finishViewportGesture])
-
-  const handleMove = useCallback((_: unknown, viewport: Viewport) => {
-    updateZoomLevel(viewport.zoom)
-    const previousZoom = lastMoveZoomRef.current
-    lastMoveZoomRef.current = viewport.zoom
-    const zoomChanged = previousZoom !== null && Math.abs(viewport.zoom - previousZoom) > 0.0005
-
-    // 手势会话：逐帧只在 ref 里累加，绝不在这里写日志或 setState。
-    const now = performance.now()
-    let gesture = viewportGestureRef.current
-    if (!gesture) {
-      gesture = {
-        operation: zoomChanged ? 'zoom' : 'pan',
-        traceId: newPerformanceTraceId('viewport'),
-        startedAt: now,
-        lastFrameAt: now,
-        frameCount: 0,
-        maxFrameMs: 0,
-        zoomFrom: previousZoom ?? viewport.zoom,
-        zoomTo: viewport.zoom,
-        hiddenBefore: getActiveCanvasReadOnly().hiddenNodeCount,
-      }
-      viewportGestureRef.current = gesture
-    }
-    gesture.frameCount += 1
-    gesture.maxFrameMs = Math.max(gesture.maxFrameMs, now - gesture.lastFrameAt)
-    gesture.lastFrameAt = now
-    gesture.zoomTo = viewport.zoom
-    if (zoomChanged) gesture.operation = 'zoom'
-    if (gestureEndTimerRef.current !== null) window.clearTimeout(gestureEndTimerRef.current)
-    gestureEndTimerRef.current = window.setTimeout(finishViewportGesture, 180)
-
-    if (zoomChanged) {
-      // 只在 false → true 时写 store，避免缩放期间每帧 setState
-      if (!zoomingRef.current) {
-        zoomingRef.current = true
-        useGraphUiStore.getState().setViewportZooming(true)
-      }
-      // 兜底：程序化变换（fitView / setViewport）不一定触发 onMoveEnd，
-      // 没有这个定时器会让所有节点永远停在最低细节档。
-      if (zoomEndTimerRef.current !== null) window.clearTimeout(zoomEndTimerRef.current)
-      zoomEndTimerRef.current = window.setTimeout(endZooming, 180)
-    }
-  }, [endZooming, finishViewportGesture, updateZoomLevel])
-
-  useEffect(() => () => endZooming(), [endZooming])
-
-  const handleMoveEnd = useCallback((_: unknown, viewport: Viewport) => {
-    updateZoomLevel(viewport.zoom)
-    endZooming()
-    /**
-     * 【比例按房间持久化 2026-12-09】画布恒为固定左上角：x/y 由滚动条派生，
-     * 绝不写回落盘视口；只同步 zoom 分量并排一次 debounced 落盘，
-     * 房间各自的 _graph.json 各存各的 zoom，互不串味。
-     */
-    const next = planPersistedViewport(storedViewport, viewport)
-    if (next) {
-      setStoredViewport(next)
-      void graph.scheduleCurrentRoomSave()
-    }
-    finishViewportGesture()
-  }, [endZooming, finishViewportGesture, graph, setStoredViewport, storedViewport, updateZoomLevel])
-
   /**
    * 卸载兜底：切 tab / 关 tab 会整块卸载 GraphCanvas（App.tsx 只渲染活跃 tab 的
    * 画布），若最后一次手势的 onMoveEnd 尚未派发，卸载前按 xyflow 里真实的
@@ -440,14 +275,23 @@ export function useGraphCanvasModel({
   }, [renderViewport.zoom, updateZoomLevel])
 
   /**
-   * 切 tab 会重新挂载 GraphCanvas：全局比例读数通道必须对齐到**本房间**的落盘倍率，
-   * 否则新房间默认 100% 时 updateZoomLevel 的等值短路会让读数残留上一个房间的 140%。
-   * 只在挂载执行一次；后续手势仍由 updateZoomLevel / publishCanvasZoom 常规链路驱动。
+   * 挂载时强制对齐一次（带 notify，顺带刷新所有已绑定的语义宿主）。
+   * 【2026-12-18】画布改为常驻挂载后，切 tab 不会重新挂载，这个 effect 只在首次跑一次；
+   * 读数通道是模块级单例，会被随后激活的其它房间覆盖，所以下面另加「重新激活时重置」。
    */
   const initialRoomZoomRef = useRef(renderViewport.zoom)
   useEffect(() => {
     resetCanvasZoom(initialRoomZoomRef.current)
   }, [])
+
+  /** 只在「本画布重新变为激活」时按本房间当前倍率对齐全局读数通道，防跨 tab 串味。
+   *  用 ref 记住上一次激活态，避免每次 renderViewport.zoom 变化都白 notify 一次。 */
+  const wasActiveRef = useRef(activeTabId === tabId)
+  useEffect(() => {
+    const active = activeTabId === tabId
+    if (active && !wasActiveRef.current) resetCanvasZoom(renderViewport.zoom)
+    wasActiveRef.current = active
+  }, [activeTabId, tabId, renderViewport.zoom])
 
   useShortcut(['Control+z', 'Meta+z'], (event) => {
     if (activeTabId !== tabId) return
@@ -537,142 +381,10 @@ export function useGraphCanvasModel({
     if (Math.abs(currentZoom - renderViewport.zoom) <= 0.001) return
     // applier 由 CanvasScrollFrame 在自己的 effect 里注册；同帧可能还没注册上，
     // 交给下一帧再试一次，仍未接管就放弃。
-    if (applyCanvasRawZoom(renderViewport.zoom)) return
-    const frame = requestAnimationFrame(() => { applyCanvasRawZoom(renderViewport.zoom) })
+    if (applyCanvasRawZoom(renderViewport.zoom, tabId)) return
+    const frame = requestAnimationFrame(() => { applyCanvasRawZoom(renderViewport.zoom, tabId) })
     return () => cancelAnimationFrame(frame)
-  }, [renderViewport.zoom, xyflowStore])
-
-  const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
-    // 右键菜单里全是新建 / 删除 / 样式 / 移动 / 关联等编辑项：只读时干脆不弹出，
-    // 顺手关掉可能残留的旧菜单，避免「菜单可见但点了没反应」。
-    if (isCanvasReadOnly(tabId)) {
-      event.preventDefault()
-      event.stopPropagation()
-      onCloseContextMenu?.()
-      return
-    }
-    graph.onNodeContextMenu(event, node as KnowledgeNode)
-    onNodeContextMenu?.(node.id, event)
-  }, [graph, onNodeContextMenu, onCloseContextMenu, tabId])
-
-  const handleEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
-    // 节点模板格式刷激活时，连线属于「非节点内容」：直接退出，不选中连线、
-    // 也不应用连线格式刷（两者共用同一份光标，叠加会让「点连线」语义错乱）。
-    const ui = useGraphUiStore.getState()
-    if (ui.nodeTemplatePainterId !== null) {
-      ui.setNodeTemplatePainterId(null)
-      return
-    }
-    graph.onEdgeClick(event, edge)
-  }, [graph])
-
-  /**
-   * 双击连线 → 在双击处打开轻量关系编辑器（自定义关系名 / 切换关联·从属）。
-   * 只读时与右键菜单一样干脆不弹；格式刷是「点击即写」模式，双击不抢它的语义。
-   * 写入仍由 useGraph 的唯一写闸门兜底，这里只负责开浮层。
-   */
-  const handleEdgeDoubleClick = useCallback((event: React.MouseEvent, edge: Edge) => {
-    if (isCanvasReadOnly(tabId)) return
-    const ui = useGraphUiStore.getState()
-    if (ui.edgeFormatPainterStyle) return
-    event.stopPropagation()
-    onCloseContextMenu?.()
-    // 与「新建连线必选关系」浮层互斥，避免两个菜单叠在一起。
-    useEdgeRelationPickerStore.getState().close()
-    useEdgeRelationEditorStore.getState().open({
-      edgeId: edge.id,
-      anchor: { x: event.clientX, y: event.clientY },
-    })
-  }, [tabId, onCloseContextMenu])
-
-  const handleEdgeContextMenu = useCallback((event: React.MouseEvent, edge: Edge) => {
-    if (isCanvasReadOnly(tabId)) {
-      event.preventDefault()
-      event.stopPropagation()
-      onCloseContextMenu?.()
-      return
-    }
-    graph.onEdgeClick(event, edge)
-    onEdgeContextMenu?.(edge.id, event)
-  }, [graph, onEdgeContextMenu, onCloseContextMenu, tabId])
-
-  const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (isCanvasReadOnly(tabId)) {
-      onCloseContextMenu?.()
-      return
-    }
-    // 【2026-12-11 全模式统一】选区矩形是 pointer-events:none 的标注层，右键会落到
-    // pane 上。命中任一格区域就走多选菜单，取代已下线的 .react-flow__nodesselection-rect。
-    const regions = cellRangeSelectionRegions(getCellRangeSelectionForTab(tabId))
-    if (regions.length > 0) {
-      // 同一条口径：右键落点判定也必须拿未吸附的连续世界坐标，
-      // 否则格中心右/下半边的右键会被算进相邻格（screenToFlowPosition 默认跟 snapToGrid）。
-      const world = reactFlow.screenToFlowPosition(
-        { x: event.clientX, y: event.clientY },
-        { snapToGrid: false },
-      )
-      const cell = flowPointToCell(world, getRoomGrid(roomPath))
-      if (isCellPointInsideRegions(cell, regions)) {
-        onSelectionContextMenu?.(
-          event.clientX,
-          event.clientY,
-          graphStoreApi.getState().selectedNodeIds,
-        )
-        return
-      }
-    }
-    // 【指针落点仲裁】右键空白与左键空白是同一语义：放弃一切选中（节点 / 连线 / 格选区）。
-    // 旧实现只 preventDefault + 开菜单，从不碰选中态 —— 于是「选中 A → 右键空白 → 从菜单
-    // 新建节点」会同时选中 A 与新节点。必须放在格选区判定之后：落在框选矩形内是
-    // 「多选菜单」，那份选中必须原样保留。
-    graph.onPaneClick()
-    onPaneContextMenu?.(event.clientX, event.clientY)
-  }, [onPaneContextMenu, onSelectionContextMenu, onCloseContextMenu, tabId, reactFlow, roomPath, graphStoreApi, graph])
-
-  /**
-   * 多选（框选 / 选中子树 / Shift 点选）后，xyflow 会在选中节点包围盒上盖一层
-   * .react-flow__nodesselection-rect (pointer-events: all, z-index 3)。右键落在它上面时
-   * 既不是 node、也不是 pane，旧实现两个回调都收不到 → 「右键呼不出任何菜单」。
-   * 这里统一转成和 pane 右键相同的入口，由页面层用冻结的选中快照渲染多选菜单。
-   */
-  const handleSelectionContextMenu = useCallback((event: React.MouseEvent, selectedNodes: Node[]) => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (isCanvasReadOnly(tabId)) {
-      onCloseContextMenu?.()
-      return
-    }
-    onSelectionContextMenu?.(event.clientX, event.clientY, selectedNodes.map((node) => node.id))
-  }, [onSelectionContextMenu, onCloseContextMenu, tabId])
-
-  /**
-   * 容器级兜底：上面三个 xyflow 回调都会 stopPropagation，被它们接住的事件不会冒泡到这里。
-   * 只有「某个 react-flow 内部覆盖层把右键吞了、三个回调都没接到」时才会走到这里 ——
-   * 这正是「框选后右键呼不出任何菜单」这类问题的通用形态。此时仍给画布一个可用菜单，
-   * 而不是让右键毫无反应。工具栏 / 搜索框 / 缩略图等控件不在白名单内，不抢它们的菜单。
-   */
-  const handleCanvasContextMenuFallback = useCallback((event: React.MouseEvent) => {
-    if (event.defaultPrevented) return
-    const target = event.target
-    if (!(target instanceof Element)) return
-    const insideGraphLayer = target.closest(
-      '.react-flow__pane, .react-flow__node, .react-flow__edge, .react-flow__nodesselection, .react-flow__selection, .react-flow__viewport'
-    )
-    if (!insideGraphLayer) return
-    event.preventDefault()
-    if (isCanvasReadOnly(tabId)) {
-      onCloseContextMenu?.()
-      return
-    }
-    // 与 pane 右键同一条落点仲裁：落在**空白**（pane / viewport）= 放弃选中
-    // （见 handlePaneContextMenu）。落在节点 / 连线 / 选区层上不清选中 ——
-    // 那些层的菜单由各自回调负责，兜底只是保证「右键有反应」，不该改写选中态。
-    const onBlankLayer = !target.closest('.react-flow__node, .react-flow__edge, .react-flow__nodesselection, .react-flow__selection')
-    if (onBlankLayer) graph.onPaneClick()
-    onPaneContextMenu?.(event.clientX, event.clientY)
-  }, [tabId, onPaneContextMenu, onCloseContextMenu, graph])
+  }, [renderViewport.zoom, xyflowStore, tabId])
 
   const flushConnectionTargetSearch = useCallback(() => {
     if (!connectingSourceId || !snapCandidateIndex) return

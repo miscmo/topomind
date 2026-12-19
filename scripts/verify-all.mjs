@@ -35,6 +35,8 @@ const STEPS = [
   ['npm', ['run', 'verify:canvas:zoom:persistence']],
   ['npm', ['run', 'verify:canvas:ruler']],
   ['npm', ['run', 'verify:canvas:scrollbar']],
+  ['npm', ['run', 'verify:canvas:detail-budget']],
+  ['npm', ['run', 'verify:canvas:edge-batch-layer']],
   ['npm', ['run', 'verify:contracts']],
   // 节点样式模板化 P0~P4 专项（纯函数 + 静态契约，GUI 冒烟另跑，不进全量清单）。
   ['npm', ['run', 'verify:node:decoration:scale']],

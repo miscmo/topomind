@@ -14,6 +14,7 @@ import { resolveNodeAppearanceForNode } from '../../../../../../domain/style/nod
 import { useConfirmStore } from '../../../../../../shared/ui/ConfirmModal/confirmStore'
 import { rememberViewportJump } from '../../../model/viewportReturnStore'
 import { applyFixedViewport } from '../../../model/canvasPanRuntime'
+import { logger } from '../../../../../../core/logger'
 
 const activeResizePointerListeners = new Set<() => void>()
 let resizePointerEventsAttached = false
@@ -63,6 +64,9 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   // 享受不到降级。缩放是瞬态（松手即恢复），120 个节点以上开始降级是划算的取舍。
   const isLargeRoom = useGraphStore((state) => state.nodes.length > 120)
   const zoomDegradedDuringZoom = isViewportZooming && isLargeRoom
+  // 远景 detail 预算档位（0 完整 / 1 低细节 / 2 远景）：只在镜头跨滞回阈值时变化，
+  // 不是每帧变化。L0 时与历史逐像素一致，L1/L2 按档减少每节点 DOM / 订阅 / 控件。
+  const canvasDetailTier = useGraphUiStore((state) => state.canvasDetailTier)
   
   const [titleEditing, setTitleEditing] = useState(false)
   const [resizePreviewSize, setResizePreviewSize] = useState<{ width: number; height: number } | null>(null)
@@ -112,6 +116,21 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   const showSelectionControls = !isConnecting && (visuallySelected || isConnectTarget || isConnectSource)
   // 双击标题的入口：只读时置 false，已打开的 input 也会被下方 effect 立刻收起。
   const contentInteractionsEnabled = selected && !canvasReadOnly
+
+  // 「按标志在渲染期调整 state」：外部请求（新建节点 editTitle）进入编辑、
+  // 失去选中 / 进入只读时退出编辑——不再在 effect 里同步 setState。
+  const [titleEditHandled, setTitleEditHandled] = useState(!data.titleEditRequested)
+  const [prevContentInteractionsEnabled, setPrevContentInteractionsEnabled] = useState(contentInteractionsEnabled)
+  if (!titleEditHandled && data.titleEditRequested) {
+    setTitleEditHandled(true)
+    setTitleEditing(true)
+  } else if (titleEditHandled && !data.titleEditRequested) {
+    setTitleEditHandled(false)
+  }
+  if (prevContentInteractionsEnabled !== contentInteractionsEnabled) {
+    setPrevContentInteractionsEnabled(contentInteractionsEnabled)
+    if (!contentInteractionsEnabled) setTitleEditing(false)
+  }
   // 【模板化改造 P3】节点外观唯一真源 = 全局模板库；节点只持有 templateId。
   // 尚未迁移的老档仍按旧的 defaultNodeStyle + nodeStyle 规则解析，外观不跳变。
   // 节点级排版（标题显隐 / 横竖）仍从 data.nodeStyle 读，不进模板。
@@ -146,8 +165,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
 
   useEffect(() => {
     if (!data.titleEditRequested) return
-    titleDraftRef.current = data.label
-    setTitleEditing(true)
+    // 只清 store 里的请求标志（不在这里 setState）；进入编辑由上面的渲染期调整完成。
     storeApi.getState().updateNode(id, (node) => ({
       ...node,
       data: {
@@ -155,7 +173,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
         titleEditRequested: false,
       },
     }))
-  }, [data.label, data.titleEditRequested, id, storeApi])
+  }, [data.titleEditRequested, id, storeApi])
 
   useEffect(() => {
     if (!titleEditing) return
@@ -221,7 +239,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     e.preventDefault()
     e.stopPropagation()
     graph.navigateToChildRoom?.(cardPath, data.label)
-  }, [cardPath, data.label, data.parent, data.cardRef, id, graph])
+  }, [cardPath, data.label, graph])
 
   const confirmTitleEdit = useCallback(async (options?: { restoreFocus?: boolean }) => {
     // 用户可能先双击进入编辑、再缩小镜头；input 的 onBlur / Enter 仍会走到这里，
@@ -295,7 +313,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
           return
         }
       } catch (err) {
-        console.error('Confirm error:', err)
+        void logger.catch('KnowledgeCard', 'confirmTitleEdit', err)
         titleDraftRef.current = data.label
         titleSavingRef.current = false
         if (canvas && options?.restoreFocus !== false) {
@@ -312,7 +330,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     if (canvas && options?.restoreFocus !== false) {
       requestAnimationFrame(() => canvas.focus())
     }
-  }, [data.label, graph, id, storeApi, canvasReadOnly])
+  }, [data.label, graph, id, reactFlow, storeApi, canvasReadOnly])
 
   const cancelTitleEdit = useCallback((options?: { restoreFocus?: boolean }) => {
     const canvas = titleInputRef.current?.closest('[data-shortcut-scope="canvas"]') as HTMLElement | null
@@ -333,11 +351,6 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
     setTitleEditing(true)
   }, [contentInteractionsEnabled, canvasReadOnly, data.label])
 
-  useEffect(() => {
-    if (contentInteractionsEnabled) return
-    setTitleEditing(false)
-  }, [contentInteractionsEnabled])
-
   // 【P4】浮动工具栏 / 节点格式刷整体下线：外观只能由全局模板管理，
   // 节点级排版（显示标题 / 横竖向）统一走画布设置「选中节点」分区的 applyNodeTemplate。
   // 这里不再持有任何样式写入 action，也不再订阅节点格式刷状态。
@@ -355,6 +368,7 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       contentInteractionsEnabled,
       isMultiSelected,
       zoomDegradedDuringZoom,
+      canvasDetailTier,
       nodeStyle,
       nodeWidth,
       nodeHeight,

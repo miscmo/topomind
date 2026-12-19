@@ -15,7 +15,7 @@
  * 【为什么用 ref 存最新组表】拖组逐帧改组表；若订阅 effect 依赖 groups，
  * 每帧都会卸载 / 重装监听器并丢掉 hover 状态。
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
 import {
   groupFramePixels,
@@ -46,15 +46,20 @@ export function useGroupHeaderState(options: {
 }): GroupHeaderState {
   const { groups, grid, headerPlacements } = options
   const reactFlow = useReactFlow()
-  const latestRef = useRef({ groups, grid, reactFlow, headerPlacements })
+  // 房间一个组都没有时，hover 判定恒为 miss：不必每帧做屏幕→世界换算。
+  const hasGroups = useMemo(() => Object.keys(groups).length > 0, [groups])
+  const latestRef = useRef({ groups, grid, reactFlow, headerPlacements, hasGroups })
   useEffect(() => {
-    latestRef.current = { groups, grid, reactFlow, headerPlacements }
-  }, [groups, grid, reactFlow, headerPlacements])
+    latestRef.current = { groups, grid, reactFlow, headerPlacements, hasGroups }
+  }, [groups, grid, reactFlow, headerPlacements, hasGroups])
 
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
   useEffect(() => subscribeGroupHover((point) => {
     if (!point) return null
     const latest = latestRef.current
+    // 【2026-12-19 热帧降本】screenToFlowPosition 每次都要读画布包围盒，而 hover
+    // 跟踪器在拖节点 / 平移期间每帧 rAF 都会调用一次；空组房间直接判不命中。
+    if (!latest.hasGroups) return null
     const flow = latest.reactFlow.screenToFlowPosition(point)
     /**
      * 【2026-12-17 方案 3】主命中面 = **显示框**（落盘 frame 向上扩标题行）：

@@ -5,7 +5,7 @@ import KnowledgeCard from './nodes/KnowledgeCard'
 import ContainerCard from './nodes/ContainerCard'
 // 容器注册表静态装配（副作用）：必须在任何节点渲染前完成注册。
 import './containers/registerContainers'
-import FloatingEdge from './edges/FloatingEdge'
+import CanvasEdgesLayer from './edges/CanvasEdgesLayer'
 import EdgeArrowMarkerDefs from './edges/edgeArrowMarkers'
 import { CardSnappedConnectionLine } from './components/CardSnappedConnectionLine'
 import { NodeSearchBox } from './components/NodeSearchBox'
@@ -13,6 +13,7 @@ import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRe
 import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
 import CanvasScrollFrame from './components/CanvasScrollFrame'
+import { CanvasLayerPortalProvider } from './components/CanvasLayerPortals'
 import CellRegionShiftPreview from './components/CellRegionShiftPreview'
 import CanvasGroupFrames from './components/CanvasGroupFrames'
 import { useCellRegionShiftDraft } from '../../../stores/cellRegionShiftPreviewStore'
@@ -49,13 +50,13 @@ import {
   CANVAS_GRID_LINE_WIDTH,
   DEFAULT_CANVAS_GRID_SIZE,
 } from '../../../domain/graph/canvasGrid'
+import type { KnowledgeNode } from '../../../types'
 
 const nodeTypes = { knowledgeCard: KnowledgeCard, containerCard: ContainerCard }
-const edgeTypes = {
-  smoothstep: FloatingEdge,
-  straight: FloatingEdge,
-  curve: FloatingEdge,
-}
+// 连线不再交给 xyflow EdgeRenderer（每条边一个 svg 包装）：
+// 由 CanvasEdgesLayer 挂进 .react-flow__edges 的单根 svg 批量绘制。
+// 传模块级稳定空数组，避免 StoreUpdater 每帧 setEdges。
+const NO_FLOW_EDGES: Edge[] = []
 
 /**
  * 【缩放热路径 / 2026-12-08】React Flow 12 的 StoreUpdater 对 `snapGrid` 等
@@ -131,21 +132,40 @@ export default memo(function GraphCanvas({
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
   // 行列标头按房间记忆（_config.json 的 roomCanvasRulers），缺省开启。
   const rulersVisible = useGraphUiStore((s) => resolveCanvasRulerVisible(s.roomCanvasRulers, roomPath || tabId))
+  // 远景 detail 预算档位（0 完整 / 1 低细节 / 2 远景）：只在跨滞回阈值时变化，
+  // 这里只把它写到画布宿主供 GUI 回归读取 / CSS 作用域使用。
+  const canvasDetailTier = useGraphUiStore((s) => s.canvasDetailTier)
   // 内容边界：左上角恒为世界原点 (0,0)，右 / 下按节点最大边界 + 留白动态扩展；
   // 节点坐标全局已钳制为非负，老房间负坐标在加载时带备份整体平移归位。
-  const tightContentBounds = useMemo(
-    () => computeScrollContentBounds(nodes as unknown as readonly ScrollNodeRect[], {
-      fallbackWidth: grid.width * 4,
-      fallbackHeight: grid.height * 3,
-    }),
-    [nodes, grid.width, grid.height],
-  )
+  // 【拖拽热帧】会话期间 nodes 每帧新建但只换 K 个节点引用：按引用差异只对
+  // 变化的节点做并集扩展（会话内只增不减），松手后回到全量重算收紧。
+  const dragSessionActive = useCanvasDragSessionActive()
+  const boundsScanRef = useRef<{ nodes: KnowledgeNode[]; bounds: ScrollContentBounds } | null>(null)
+  const tightContentBounds = useMemo(() => {
+    const options = { fallbackWidth: grid.width * 4, fallbackHeight: grid.height * 3 }
+    const scanned = boundsScanRef.current
+    if (dragSessionActive && scanned && scanned.nodes.length === nodes.length) {
+      let next = scanned.bounds
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i]
+        if (node === scanned.nodes[i]) continue
+        next = unionScrollContentBounds(
+          next,
+          computeScrollContentBounds([node] as unknown as readonly ScrollNodeRect[], options),
+        )
+      }
+      boundsScanRef.current = { nodes, bounds: next }
+      return next
+    }
+    const computed = computeScrollContentBounds(nodes as unknown as readonly ScrollNodeRect[], options)
+    boundsScanRef.current = { nodes, bounds: computed }
+    return computed
+  }, [nodes, grid.width, grid.height, dragSessionActive])
   // 【2026-12-16 拖拽期间画布不缩小】拖节点 / 拖组时往回拖会让 tight 包围盒立刻
   // 收缩 ⇒ spacer 变短 ⇒ 浏览器把 scrollLeft/Top 钳回新上界 ⇒ 屏幕内容整体跳一下。
   // 会话期间用一份**只增不减**的 floor 把包围盒托住；松手后 floor 清空，
   // 右下范围内确实没有节点了才自动收紧（用户要的手感）。
   // 写 ref 放在 useMemo 里：union 幂等且单调，StrictMode 双渲染不会漂。
-  const dragSessionActive = useCanvasDragSessionActive()
   const boundsFloorRef = useRef<ScrollContentBounds | null>(null)
   const contentBounds = useMemo(() => {
     if (!dragSessionActive) {
@@ -250,6 +270,7 @@ export default memo(function GraphCanvas({
       data-tm-canvas-compact={compactZoom ? 'true' : 'false'}
       data-tm-canvas-zoom-mode={zoomMode}
       data-tm-canvas-pan-mode="fixed"
+      data-tm-canvas-detail-tier={canvasDetailTier}
       data-tm-canvas-ruler-visible={rulersVisible ? 'true' : 'false'}
       onMouseDown={actions.handleCanvasMouseDown}
       onPointerDownCapture={rangeGesture.handlePointerDownCapture}
@@ -300,6 +321,7 @@ export default memo(function GraphCanvas({
           选择仍保留（只读也要能点节点看右栏），写操作另由 useGraph 闸门硬拦。 */}
       {/* 【固定左上角】原生滚动条 + 尺寸恒等于视口的 sticky 层；
           常驻缩放控件与冻结标头都挂在它的 sticky 层里。 */}
+      <CanvasLayerPortalProvider>
       <CanvasScrollFrame
         tabId={tabId}
         bounds={contentBounds}
@@ -309,13 +331,11 @@ export default memo(function GraphCanvas({
       <ReactFlow
         id={tabId}
         nodes={nodes as Node[]}
-        edges={edges as Edge[]}
+        edges={NO_FLOW_EDGES}
         onlyRenderVisibleElements
         nodeTypes={nodeTypes as NodeTypes}
-        edgeTypes={edgeTypes}
 
         onNodesChange={handleNodesChange}
-        onEdgesChange={graph.onEdgesChange}
 
         onConnect={connectHandlesEnabled ? graph.onConnect : undefined}
         onConnectStart={connectHandlesEnabled ? graph.onConnectStart : undefined}
@@ -332,13 +352,9 @@ export default memo(function GraphCanvas({
         onNodeDragStop={endCanvasDragSession}
         onSelectionDragStart={beginCanvasDragSession}
         onSelectionDragStop={endCanvasDragSession}
-        onEdgeClick={handleEdgeClick}
-        onEdgeDoubleClick={handleEdgeDoubleClick}
         onPaneClick={handlePaneClickWithDeactivate}
         onPaneContextMenu={handlePaneContextMenu}
         onSelectionContextMenu={handleSelectionContextMenu}
-        onEdgeContextMenu={handleEdgeContextMenu}
-
         onMove={handleMove}
         onMoveEnd={handleMoveEnd}
         minZoom={zoomBounds.minRawZoom}
@@ -378,6 +394,14 @@ export default memo(function GraphCanvas({
         elevateNodesOnSelect
         style={FLOW_STYLE}
       >
+        {/* 【连线批量绘制层】所有可见边共享一个 `<svg>`（挂在 .react-flow__edges 内），
+            不再交给 xyflow EdgeRenderer 逐边建 `<svg>` 包装（见 CanvasEdgesLayer 注释）。 */}
+        <CanvasEdgesLayer
+          edges={edges}
+          onEdgeClick={handleEdgeClick}
+          onEdgeDoubleClick={handleEdgeDoubleClick}
+          onEdgeContextMenu={handleEdgeContextMenu}
+        />
         {/* 【画布顶部浮层】唯一一个 top-center Panel 只托管只读提示条。
             「已选 N 个节点」浮层已整体下线：水平镜像翻转收进多选右键菜单，
             选中子树本就在单选右键菜单里，绝不再挂第二个功能入口。
@@ -425,6 +449,7 @@ export default memo(function GraphCanvas({
         )}
       </ReactFlow>
       </CanvasScrollFrame>
+      </CanvasLayerPortalProvider>
     </div>
   )
 })

@@ -9,9 +9,23 @@
  *  - 没有三角按钮、没有轨道底色、没有按钮与滑块之间的空隙。
  *
  * 滑块几何全部来自 domain/graph/canvasScrollbar.ts 的纯函数，组件里不另算一遍；
- * 高频数据走 canvasScrollbarRuntime 外部通道，只有本叶子组件重渲染。
+ * 高频数据走 canvasScrollbarRuntime 外部通道。
+ *
+ * 【2026-12-19 滑块几何直写 DOM】以前组件订阅快照，平移每帧都要重渲染一次 React
+ * 树；现在订阅回调里直接按字段 diff 写滑块 style 与 data-tm-canvas-scrollbar-*
+ * 属性，React 只在「有没有滑块」或「是否正在拖拽」这类低频状态变化时重渲染。
+ * DOM 结构、类名、data-* 与拖动 / 轨道点击反解口径与改造前逐项一致。
  */
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react'
 import {
   computeCanvasScrollbarThumb,
   scrollForCanvasScrollbarPointer,
@@ -19,7 +33,11 @@ import {
   type CanvasScrollbarThumb,
 } from '../../../../domain/graph/canvasScrollbar'
 import { TM_UI } from '../../../../shared/ui/controlStyles'
-import { useCanvasScrollbar } from '../model/canvasScrollbarRuntime'
+import {
+  getCanvasScrollbarSnapshot,
+  subscribeCanvasScrollbar,
+  type CanvasScrollbarSnapshot,
+} from '../model/canvasScrollbarRuntime'
 
 type Axis = 'vertical' | 'horizontal'
 
@@ -33,17 +51,82 @@ interface DragSession {
   thumbLength: number
 }
 
+interface ThumbGeometryCache {
+  length: number
+  offset: number
+  lengthAttr: string
+  offsetAttr: string
+}
+
+const thumbGeometryCache = new WeakMap<HTMLDivElement, ThumbGeometryCache>()
+
+/** 单轴几何：只调用领域层纯函数，不在组件里另算比例。 */
+function computeThumbForAxis(axis: Axis, snap: CanvasScrollbarSnapshot): CanvasScrollbarThumb {
+  return axis === 'vertical'
+    ? computeCanvasScrollbarThumb({
+        scroll: snap.scrollTop,
+        maxScroll: snap.maxScrollTop,
+        trackLength: snap.trackHeight,
+        viewportLength: snap.viewportHeight,
+      })
+    : computeCanvasScrollbarThumb({
+        scroll: snap.scrollLeft,
+        maxScroll: snap.maxScrollLeft,
+        trackLength: snap.trackWidth,
+        viewportLength: snap.viewportWidth,
+      })
+}
+
+/** 索引直写：字段不变就不写属性 / 样式，滑动每帧只更新真正变化的几项。 */
+function applyThumbGeometry(el: HTMLDivElement, axis: Axis, thumb: CanvasScrollbarThumb): void {
+  const lengthAttr = String(Math.round(thumb.length))
+  const offsetAttr = String(Math.round(thumb.offset))
+  const cached = thumbGeometryCache.get(el)
+  if (!cached) {
+    el.setAttribute('data-tm-canvas-scrollbar-length', lengthAttr)
+    el.setAttribute('data-tm-canvas-scrollbar-offset', offsetAttr)
+    if (axis === 'vertical') {
+      el.style.top = `${thumb.offset}px`
+      el.style.height = `${thumb.length}px`
+    } else {
+      el.style.left = `${thumb.offset}px`
+      el.style.width = `${thumb.length}px`
+    }
+    thumbGeometryCache.set(el, { length: thumb.length, offset: thumb.offset, lengthAttr, offsetAttr })
+    return
+  }
+  if (cached.lengthAttr !== lengthAttr) {
+    cached.lengthAttr = lengthAttr
+    el.setAttribute('data-tm-canvas-scrollbar-length', lengthAttr)
+  }
+  if (cached.offsetAttr !== offsetAttr) {
+    cached.offsetAttr = offsetAttr
+    el.setAttribute('data-tm-canvas-scrollbar-offset', offsetAttr)
+  }
+  if (cached.length !== thumb.length || cached.offset !== thumb.offset) {
+    cached.length = thumb.length
+    cached.offset = thumb.offset
+    if (axis === 'vertical') {
+      el.style.top = `${thumb.offset}px`
+      el.style.height = `${thumb.length}px`
+    } else {
+      el.style.left = `${thumb.offset}px`
+      el.style.width = `${thumb.length}px`
+    }
+  }
+}
+
 interface ScrollbarTrackProps {
   axis: Axis
-  thumb: CanvasScrollbarThumb
   dragging: boolean
+  thumbRef: RefObject<HTMLDivElement | null>
   onDragStart: (axis: Axis, thumbLength: number, pointer: number) => void
-  onTrackPress: (axis: Axis, pointerOffset: number, thumb: CanvasScrollbarThumb) => void
+  onTrackPress: (axis: Axis, pointerOffset: number) => void
 }
 
 /** 轨道 = 透明命中区（比滑块宽，方便抓取）；滑块绝对定位在轨道内。 */
 function ScrollbarTrack({
-  axis, thumb, dragging, onDragStart, onTrackPress,
+  axis, dragging, thumbRef, onDragStart, onTrackPress,
 }: ScrollbarTrackProps) {
   const trackRef = useRef<HTMLDivElement | null>(null)
 
@@ -54,19 +137,17 @@ function ScrollbarTrack({
     event.preventDefault()
     event.stopPropagation()
     const box = track.getBoundingClientRect()
-    onTrackPress(axis, axis === 'vertical' ? event.clientY - box.top : event.clientX - box.left, thumb)
-  }, [axis, onTrackPress, thumb])
+    onTrackPress(axis, axis === 'vertical' ? event.clientY - box.top : event.clientX - box.left)
+  }, [axis, onTrackPress])
 
   const handleThumbPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
+    // 几何是直写 DOM 的，React 不持有最新滑块长度：事件当下从快照重新取一次。
+    const thumb = computeThumbForAxis(axis, getCanvasScrollbarSnapshot())
     onDragStart(axis, thumb.length, axis === 'vertical' ? event.clientY : event.clientX)
-  }, [axis, onDragStart, thumb.length])
-
-  const style: CSSProperties = axis === 'vertical'
-    ? { top: `${thumb.offset}px`, height: `${thumb.length}px` }
-    : { left: `${thumb.offset}px`, width: `${thumb.length}px` }
+  }, [axis, onDragStart])
 
   return (
     <div
@@ -77,11 +158,9 @@ function ScrollbarTrack({
       onPointerDown={handleTrackPointerDown}
     >
       <div
+        ref={thumbRef}
         className={TM_UI.canvasScrollbarThumb}
         data-tm-canvas-scrollbar-thumb={axis}
-        data-tm-canvas-scrollbar-length={Math.round(thumb.length)}
-        data-tm-canvas-scrollbar-offset={Math.round(thumb.offset)}
-        style={style}
         onPointerDown={handleThumbPointerDown}
       />
     </div>
@@ -93,26 +172,45 @@ export default memo(function CanvasOverlayScrollbars({
 }: {
   hostRef: RefObject<HTMLDivElement | null>
 }) {
-  const snap = useCanvasScrollbar()
+  const verticalThumbRef = useRef<HTMLDivElement | null>(null)
+  const horizontalThumbRef = useRef<HTMLDivElement | null>(null)
+  const [visible, setVisible] = useState<{ vertical: boolean; horizontal: boolean }>(() => {
+    const snap = getCanvasScrollbarSnapshot()
+    return {
+      vertical: computeThumbForAxis('vertical', snap).visible,
+      horizontal: computeThumbForAxis('horizontal', snap).visible,
+    }
+  })
   const [draggingAxis, setDraggingAxis] = useState<Axis | null>(null)
   const sessionRef = useRef<DragSession | null>(null)
 
-  const vertical = computeCanvasScrollbarThumb({
-    scroll: snap.scrollTop,
-    maxScroll: snap.maxScrollTop,
-    trackLength: snap.trackHeight,
-    viewportLength: snap.viewportHeight,
+  /** 把快照几何直写进当前挂载的滑块节点，并返回本帧的显隐状态。 */
+  const applyGeometry = useCallback(() => {
+    const snap = getCanvasScrollbarSnapshot()
+    const vertical = computeThumbForAxis('vertical', snap)
+    const horizontal = computeThumbForAxis('horizontal', snap)
+    if (verticalThumbRef.current) applyThumbGeometry(verticalThumbRef.current, 'vertical', vertical)
+    if (horizontalThumbRef.current) applyThumbGeometry(horizontalThumbRef.current, 'horizontal', horizontal)
+    return { vertical: vertical.visible, horizontal: horizontal.visible }
+  }, [])
+
+  // 每次 React 提交后同步一次几何：显隐切换后新挂载的滑块能在首帧绘制前拿到尺寸。
+  useLayoutEffect(() => {
+    applyGeometry()
   })
-  const horizontal = computeCanvasScrollbarThumb({
-    scroll: snap.scrollLeft,
-    maxScroll: snap.maxScrollLeft,
-    trackLength: snap.trackWidth,
-    viewportLength: snap.viewportWidth,
-  })
+
+  // 高频通道：rAF 合并后的通知里直写 DOM，只有显隐状态变化才让 React 重渲染。
+  useEffect(() => subscribeCanvasScrollbar(() => {
+    const next = applyGeometry()
+    setVisible((previous) => (
+      previous.vertical === next.vertical && previous.horizontal === next.horizontal ? previous : next
+    ))
+  }), [applyGeometry])
 
   const handleDragStart = useCallback((axis: Axis, thumbLength: number, pointer: number) => {
     const host = hostRef.current
     if (!host) return
+    const snap = getCanvasScrollbarSnapshot()
     sessionRef.current = {
       axis,
       startPointer: pointer,
@@ -122,11 +220,13 @@ export default memo(function CanvasOverlayScrollbars({
       thumbLength,
     }
     setDraggingAxis(axis)
-  }, [hostRef, snap.maxScrollLeft, snap.maxScrollTop, snap.trackHeight, snap.trackWidth])
+  }, [hostRef])
 
-  const handleTrackPress = useCallback((axis: Axis, pointerOffset: number, thumb: CanvasScrollbarThumb) => {
+  const handleTrackPress = useCallback((axis: Axis, pointerOffset: number) => {
     const host = hostRef.current
     if (!host) return
+    const snap = getCanvasScrollbarSnapshot()
+    const thumb = computeThumbForAxis(axis, snap)
     const next = scrollForCanvasScrollbarPointer({
       pointerOffset,
       thumbLength: thumb.length,
@@ -135,7 +235,7 @@ export default memo(function CanvasOverlayScrollbars({
     })
     if (axis === 'vertical') host.scrollTop = next
     else host.scrollLeft = next
-  }, [hostRef, snap.maxScrollLeft, snap.maxScrollTop, snap.trackHeight, snap.trackWidth])
+  }, [hostRef])
 
   // 拖动期间监听 window：指针移出滑块 / 轨道 / 画布也不会丢事件。
   useEffect(() => {
@@ -174,20 +274,20 @@ export default memo(function CanvasOverlayScrollbars({
 
   return (
     <>
-      {vertical.visible && (
+      {visible.vertical && (
         <ScrollbarTrack
           axis="vertical"
-          thumb={vertical}
           dragging={draggingAxis === 'vertical'}
+          thumbRef={verticalThumbRef}
           onDragStart={handleDragStart}
           onTrackPress={handleTrackPress}
         />
       )}
-      {horizontal.visible && (
+      {visible.horizontal && (
         <ScrollbarTrack
           axis="horizontal"
-          thumb={horizontal}
           dragging={draggingAxis === 'horizontal'}
+          thumbRef={horizontalThumbRef}
           onDragStart={handleDragStart}
           onTrackPress={handleTrackPress}
         />

@@ -15,7 +15,7 @@
  * 【单一真源】几何常量与 id 生成规则只在本文件；FloatingEdge 与本组件共用同一个
  * `resolveEdgeMarkerSpec`，杜绝两边各自推导算出不同 id（那会让箭头直接消失）。
  */
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import type { CSSProperties } from 'react'
 import { STYLE_CONFIG_DEFAULTS } from '../../../../domain/style/styleDefaults'
 import { EDGE_ARROW_SIZE_LIMIT, clampNumber } from '../../../../domain/style/styleConstraints'
@@ -82,7 +82,7 @@ export function resolveEdgeMarkerSpec(
  * 放在 GraphCanvas 根节点下（与 ReactFlow 同 document）即可；边只负责引用。
  * edges 为空 / 全部关掉箭头时不渲染任何 DOM。
  */
-export default function EdgeArrowMarkerDefs({ edges }: { edges: readonly KnowledgeEdge[] }) {
+export default memo(function EdgeArrowMarkerDefs({ edges }: { edges: readonly KnowledgeEdge[] }) {
   const specs = useMemo(() => {
     const byId = new Map<string, EdgeMarkerSpec>()
     for (const edge of edges) {
@@ -132,4 +132,4 @@ export default function EdgeArrowMarkerDefs({ edges }: { edges: readonly Knowled
       </defs>
     </svg>
   )
-}
+})

@@ -10,7 +10,7 @@
  * 底色与选中蒙版同为 --color-accent-soft，靠 opacity 由淡到浓，语义连续。
  */
 import { memo } from 'react'
-import { ViewportPortal } from '@xyflow/react'
+import { CanvasViewportPortal } from '../components/CanvasLayerPortals'
 import {
   groupFramePixels,
   NODE_GROUP_FRAME_RADIUS_PX,
@@ -31,7 +31,7 @@ export default memo(function GroupScopeTint({
 }) {
   if (!active) return null
   return (
-    <ViewportPortal>
+    <CanvasViewportPortal>
       <div
         data-tm-group-scope-tint=""
         className="pointer-events-none"
@@ -59,6 +59,6 @@ export default memo(function GroupScopeTint({
           )
         })}
       </div>
-    </ViewportPortal>
+    </CanvasViewportPortal>
   )
 })

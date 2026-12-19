@@ -7,7 +7,7 @@
  * pointer-events: none 是硬约束：选区不能挡住节点点击、右键、拉线。
  */
 import { memo } from 'react'
-import { ViewportPortal } from '@xyflow/react'
+import { CanvasViewportPortal } from './CanvasLayerPortals'
 import { cellRegionsToPixelRects } from '../../../../domain/graph/cellRangeSelection'
 import type { CellRegion } from '../../../../domain/graph/cellRegionShift'
 import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
@@ -21,7 +21,7 @@ export default memo(function CellRangeSelectionOverlay({ regions, grid }: CellRa
   if (regions.length === 0) return null
   const rects = cellRegionsToPixelRects(regions, grid)
   return (
-    <ViewportPortal>
+    <CanvasViewportPortal>
       {rects.map((rect, index) => (
         <div
           key={`${rect.x}-${rect.y}-${rect.width}-${rect.height}-${index}`}
@@ -44,6 +44,6 @@ export default memo(function CellRangeSelectionOverlay({ regions, grid }: CellRa
           }}
         />
       ))}
-    </ViewportPortal>
+    </CanvasViewportPortal>
   )
 })
