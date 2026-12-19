@@ -220,7 +220,7 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     }, graphNodeIndexCache)
 
     // 单一真源顺序：先把位置与归属一起写回 store，再做历史收口 / 手势收口 / 落盘。
-    // captureSaveSnapshot 在 saveLater 调用瞬间就从 store.nodesMap 构建 GraphMeta，
+    // saveLater 在调用瞬间捕获 store 状态引用（序列化延后到写盘前），
     // 若把写回排在 await 之后，落盘的永远是上一帧（上一手势）的旧状态：
     // 表现为「拖入没落盘、下一次手势才落下上次的归属」。
     if (result) {

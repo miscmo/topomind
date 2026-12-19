@@ -42,18 +42,27 @@ export function applyCanvasZoomPercent(displayPercent: number): boolean {
 export type CanvasRawZoomApplier = (rawZoom: number) => void
 
 let rawZoomApplier: CanvasRawZoomApplier | null = null
+/**
+ * 【2026-12-18】画布常驻挂载后多个 tab 同时存活：单例 applier 会被后挂载的画布
+ * 覆盖，A 房间贴回落盘倍率时可能写到 B 的画布上（GUI 实测 A=140% 重开后 transform
+ * 停在 B 的 0.7）。按 tabId 存一份归属表，调用方传自己的 tabId 就只命中自己的 applier。
+ */
+const rawZoomAppliers = new Map<string, CanvasRawZoomApplier>()
 
-export function registerCanvasRawZoomApplier(next: CanvasRawZoomApplier): () => void {
+export function registerCanvasRawZoomApplier(next: CanvasRawZoomApplier, tabId?: string): () => void {
   rawZoomApplier = next
+  if (tabId) rawZoomAppliers.set(tabId, next)
   return () => {
     if (rawZoomApplier === next) rawZoomApplier = null
+    if (tabId && rawZoomAppliers.get(tabId) === next) rawZoomAppliers.delete(tabId)
   }
 }
 
-/** 返回是否由滚动外壳接管；false 表示外壳尚未挂载。 */
-export function applyCanvasRawZoom(rawZoom: number): boolean {
-  if (!rawZoomApplier) return false
-  rawZoomApplier(rawZoom)
+/** 返回是否由滚动外壳接管；false 表示外壳尚未挂载。传 tabId 时只走该画布自己的 applier。 */
+export function applyCanvasRawZoom(rawZoom: number, tabId?: string): boolean {
+  const applier = tabId ? rawZoomAppliers.get(tabId) : rawZoomApplier
+  if (!applier) return false
+  applier(rawZoom)
   return true
 }
 

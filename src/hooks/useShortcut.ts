@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 export type KeyCombo = string
 
@@ -65,10 +65,12 @@ export function useShortcut(
   } = options
 
   const callbackRef = useRef(callback)
-  callbackRef.current = callback
-
   const keysRef = useRef(keys)
-  keysRef.current = keys
+
+  useLayoutEffect(() => {
+    callbackRef.current = callback
+    keysRef.current = keys
+  }, [callback, keys])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { getPluginManager } from '../bootstrap'
@@ -36,7 +36,10 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
   const manager = useMemo(() => getPluginManager(), [])
   const registry = manager.getRegistry()
   const [retryNonce, setRetryNonce] = useState(0)
-  const [state, setState] = useState<PluginViewState>(() => {
+  const attemptKey = `${viewId}|${retryNonce}`
+
+  // 当前渲染期状态直接由注册表派生：已绑定渲染器 / 未知视图 / 有兜底渲染都不需要 effect 参与。
+  const deriveState = (): PluginViewState => {
     const staticRecord = registry.getStaticView(viewId)
     const runtimeRenderer = registry.getViewRenderer(viewId)
     const diagnostics = staticRecord ? manager.getPluginDiagnostics(staticRecord.pluginId) : undefined
@@ -65,81 +68,57 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
       lastFailedAt: diagnostics?.lastFailedAt,
       errorMessage: staticRecord ? undefined : `Unknown secondary view: ${viewId}`,
     }
-  })
+  }
 
-  const retryActivation = useCallback(() => {
+  // 异步激活结果按「viewId + retryNonce」归属：换视图 / 重试自动回落到当前注册表派生的状态。
+  const [asyncState, setAsyncState] = useState<{ key: string; state: PluginViewState } | null>(null)
+  const derivedState = deriveState()
+  const state = asyncState && asyncState.key === attemptKey ? asyncState.state : derivedState
+
+  const retryActivation = () => {
     setRetryNonce((value) => value + 1)
-  }, [])
+  }
 
   useEffect(() => {
     let disposed = false
     const staticRecord = registry.getStaticView(viewId)
-    const runtimeRenderer = registry.getViewRenderer(viewId)
-    const diagnostics = staticRecord ? manager.getPluginDiagnostics(staticRecord.pluginId) : undefined
-
-    if (!staticRecord) {
-      if (fallbackRender) {
-        setState({
-          status: 'ready',
-          pluginId: 'host.legacy',
-        })
-      } else {
-        setState({
-          status: 'error',
-          errorMessage: `Unknown secondary view: ${viewId}`,
-        })
-      }
-      return () => {
-        disposed = true
-      }
-    }
-
-    if (runtimeRenderer) {
-      setState({
-        status: 'ready',
-        pluginId: staticRecord.pluginId,
-        pluginState: diagnostics?.state,
-        renderer: runtimeRenderer,
-      })
-      return () => {
-        disposed = true
-      }
-    }
-
-    setState({
-      status: 'loading',
-      pluginId: staticRecord.pluginId,
-      pluginState: diagnostics?.state,
-      lastErrorMessage: diagnostics?.lastErrorMessage,
-      lastFailedAt: diagnostics?.lastFailedAt,
-    })
+    // 已存在渲染器或视图未注册时无需激活（状态已由 deriveState 给出）。
+    if (!staticRecord || registry.getViewRenderer(viewId)) return undefined
+    const key = attemptKey
+    const pluginId = staticRecord.pluginId
 
     void manager
-      .ensureActivated(staticRecord.pluginId, { type: 'view', viewId })
+      .ensureActivated(pluginId, { type: 'view', viewId })
       .then(() => {
         if (disposed) {
           return
         }
 
         const boundRenderer = registry.getViewRenderer(viewId)
-        const pluginDiagnostics = manager.getPluginDiagnostics(staticRecord.pluginId)
+        const pluginDiagnostics = manager.getPluginDiagnostics(pluginId)
         if (!boundRenderer) {
-          setState({
-            status: 'error',
-            pluginId: staticRecord.pluginId,
-            pluginState: pluginDiagnostics?.state,
-            lastErrorMessage: pluginDiagnostics?.lastErrorMessage,
-            lastFailedAt: pluginDiagnostics?.lastFailedAt,
-            errorMessage: 'Plugin activated but no runtime renderer was registered for this view.',
+          setAsyncState({
+            key,
+            state: {
+              status: 'error',
+              pluginId,
+              pluginState: pluginDiagnostics?.state,
+              lastErrorMessage: pluginDiagnostics?.lastErrorMessage,
+              lastFailedAt: pluginDiagnostics?.lastFailedAt,
+              errorMessage: 'Plugin activated but no runtime renderer was registered for this view.',
+            },
           })
           return
         }
 
-        setState({
-          status: 'ready',
-          pluginId: staticRecord.pluginId,
-          pluginState: pluginDiagnostics?.state,
-          renderer: boundRenderer,
+        setAsyncState({
+          key,
+          state: {
+            status: 'ready',
+            pluginId,
+            pluginState: pluginDiagnostics?.state,
+            renderer: boundRenderer,
+          },
         })
       })
       .catch((error) => {
@@ -147,21 +126,24 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
           return
         }
 
-        const pluginDiagnostics = manager.getPluginDiagnostics(staticRecord.pluginId)
-        setState({
-          status: 'error',
-          pluginId: staticRecord.pluginId,
-          pluginState: pluginDiagnostics?.state,
-          lastErrorMessage: pluginDiagnostics?.lastErrorMessage,
-          lastFailedAt: pluginDiagnostics?.lastFailedAt,
-          errorMessage: error instanceof Error ? error.message : String(error),
+        const pluginDiagnostics = manager.getPluginDiagnostics(pluginId)
+        setAsyncState({
+          key,
+          state: {
+            status: 'error',
+            pluginId,
+            pluginState: pluginDiagnostics?.state,
+            lastErrorMessage: pluginDiagnostics?.lastErrorMessage,
+            lastFailedAt: pluginDiagnostics?.lastFailedAt,
+            errorMessage: error instanceof Error ? error.message : String(error),
+          },
         })
       })
 
     return () => {
       disposed = true
     }
-  }, [fallbackRender, manager, registry, retryNonce, viewId])
+  }, [attemptKey, manager, registry, viewId])
 
   if (state.status === 'loading') {
     return (

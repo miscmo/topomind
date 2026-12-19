@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { lightDefaultTheme, darkDefaultTheme } from '@blocknote/mantine'
 import { useCreateBlockNote } from '@blocknote/react'
 import { zh as defaultEditorDictionary } from '@blocknote/core/locales'
@@ -23,6 +23,7 @@ import type { SmartDocumentDerivedBlockCache } from '../smartDocumentUtils'
 import { resolveEditorFontFamily } from '../../../../domain/style/styleDefaults'
 import type { DefaultEditorStyle } from '../../../../domain/style/styleTypes'
 import { useStorage } from '../../../../core/storage'
+import { logger } from '../../../../core/logger'
 import { normalizeEditorLayout, type EditorLayout } from '../editorLayout'
 import {
   computeHeadingNumbers,
@@ -127,7 +128,6 @@ export function useSmartDocumentEditorModel({
   // 文档级编号配置。旧文档没有该字段时归一化成「关闭」，不影响既有内容。
   const headingNumbering = useMemo(() => normalizeHeadingNumbering(value.numbering), [value.numbering])
   const headingNumberingRef = useRef(headingNumbering)
-  headingNumberingRef.current = headingNumbering
   const valueRef = useRef(value)
   const onChangeRef = useRef(onChange)
   const onTocChangeRef = useRef(onTocChange)
@@ -137,20 +137,34 @@ export function useSmartDocumentEditorModel({
   const onTocItemClickReadyRef = useRef(onTocItemClickReady)
   const editorSessionActiveRef = useRef(true)
 
+  // 回调读取的最新 props 镜像：在提交后的 layout 阶段同步（早于任何用户事件与 passive effect）。
+  useLayoutEffect(() => {
+    headingNumberingRef.current = headingNumbering
+  }, [headingNumbering])
+  useLayoutEffect(() => {
+    valueRef.current = value
+    onChangeRef.current = onChange
+    onTocChangeRef.current = onTocChange
+    onWordCountChangeRef.current = onWordCountChange
+    onBlockLastModifiedChangeRef.current = onBlockLastModifiedChange
+    onSelectionChangeRef.current = onSelectionChange
+    onTocItemClickReadyRef.current = onTocItemClickReady
+  }, [
+    value,
+    onChange,
+    onTocChange,
+    onWordCountChange,
+    onBlockLastModifiedChange,
+    onSelectionChange,
+    onTocItemClickReady,
+  ])
+
   useEffect(() => {
     editorSessionActiveRef.current = true
     return () => {
       editorSessionActiveRef.current = false
     }
   }, [])
-
-  valueRef.current = value
-  onChangeRef.current = onChange
-  onTocChangeRef.current = onTocChange
-  onWordCountChangeRef.current = onWordCountChange
-  onBlockLastModifiedChangeRef.current = onBlockLastModifiedChange
-  onSelectionChangeRef.current = onSelectionChange
-  onTocItemClickReadyRef.current = onTocItemClickReady
 
   const initialContent = useMemo(() => {
     // If the document has no blocks at all (new document), let BlockNote use its default empty paragraph
@@ -306,7 +320,7 @@ export function useSmartDocumentEditorModel({
           })
           .catch((error) => {
             if (!editorSessionActiveRef.current) return
-            console.error('Failed to paste remote clipboard image', error)
+            logger.warn('SmartDocumentEditor', 'Failed to paste remote clipboard image', error)
             // Do not insert the CSP-blocked external URL on failure. Preserve
             // the source as visible text so the user can retry or save it.
             editor.pasteText(plainText)
@@ -601,7 +615,7 @@ export function useSmartDocumentEditorModel({
     const current = useGraphUiStore.getState().defaultEditorStyle
     useGraphUiStore.getState().setDefaultEditorStyle(patch)
     void storage.writeConfig({ defaultEditorStyle: { ...current, ...patch } })
-      .catch((e) => { console.error('[editor-layout] 保存版面配置失败', e) })
+      .catch((e) => { logger.warn('SmartDocumentEditor', '[editor-layout] 保存版面配置失败', e) })
     setLayoutPreview(null)
   }, [storage])
 
@@ -615,7 +629,7 @@ export function useSmartDocumentEditorModel({
     const current = useGraphUiStore.getState().defaultEditorStyle
     useGraphUiStore.getState().setDefaultEditorStyle(patch)
     void storage.writeConfig({ defaultEditorStyle: { ...current, ...patch } })
-      .catch((e) => { console.error('[editor-style] 保存编辑器样式失败', e) })
+      .catch((e) => { logger.warn('SmartDocumentEditor', '[editor-style] 保存编辑器样式失败', e) })
     setLayoutPreview(null)
   }, [storage])
 

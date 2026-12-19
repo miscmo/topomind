@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useEffect, useState, useCallback, useId, type CSSProperties, type WheelEvent as ReactWheelEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { TextSelection } from '@tiptap/pm/state'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, ChevronUp, Copy, Link2, Paperclip, WrapText, X } from 'lucide-react'
 import { BlockNoteView } from '@blocknote/mantine'
@@ -41,149 +42,40 @@ import {
 import { EXCALIDRAW_BLOCK_TITLE } from './excalidrawBlockSupport'
 import { publishTopoDocumentListChange } from '../services/topoDocumentListChangeBus'
 import { useStorage } from '../../../core/storage'
+import { logger } from '../../../core/logger'
 import { topoDocumentIdFromPath } from '../types/documentTypes'
 import type { DBDocumentCandidate } from '../../../core/db-backend'
 import { getEditorTopInset } from './smartDocumentUtils'
 import { buildHeadingNumberStyles, isSameHeadingNumbering } from './headingNumbering'
 import { buildEditorLayoutVars, normalizeEditorLayout } from './editorLayout'
 import { getAttachmentRefFromBlockProps } from './attachmentPath'
+import {
+  getCodeBlockContainer,
+  getCodeBlockId,
+  getCodeBlockLanguage,
+  getCodeBlockText,
+} from './editorDomHelpers'
+import { normalizeSlashMenuItems } from './slashMenuGrouping'
+import { openExternalLink } from './openExternalLink'
 
 import 'katex/dist/katex.min.css'
 import '@blocknote/mantine/style.css'
 import './SmartDocumentEditor.css'
 
-type HoveredCodeBlockState = {
-  blockId: string
-  element: HTMLElement
-}
-
-type CodeToolbarPosition = {
-  top: number
-  left: number
-  width: number
-}
-
-type ImagePreviewState = {
-  src: string
-  alt: string
-}
-
-/**
- * 附件地址 tooltip：hover 图片/附件块停稳后锚定显示，纯信息、不可交互，
- * portal 到 body 不进 ProseMirror DOM。展示的是云端对象的规范 https 地址
- * （已去掉签名参数，避免把 q-ak 等密钥标识显示在界面上）；拿不到时降级为
- * 文档里持久化的相对引用。
- */
-type AttachmentPathMenuState = {
-  blockId: string
-  url: string
-  top: number
-  left: number
-}
-
-/** BlockNote 块的宽松形状（只用到 id / props / children，避免依赖第三方泛型）。 */
-type AttachmentBlockNode = {
-  id: string
-  props?: Record<string, unknown>
-  children?: AttachmentBlockNode[]
-}
-
-/**
- * 斜杠菜单分组归一化：默认项（中文词典）、多列扩展、mermaid 与自定义项来自不同数据源，
- * group 名混杂中英文（「基本块 / 基础 / 基础区块 / Other / Media」会同时出现），且直接
- * 拼接时同名分组交替出现——菜单按「相邻项 group 变化」插入分组标题并以 group 为 key，
- * 重复出现会报 React duplicate key、同一分组显示多次。
- * 这里把所有项归到一套固定的中文分组，按固定顺序稳定排列（组内保持原顺序），
- * 既解决 key 冲突，也让菜单结构清爽一致。filterSuggestionItems 只过滤不改序，过滤后依然成立。
- */
-const SLASH_MENU_GROUP_ORDER = ['标题', '列表', '基础', '媒体', '布局', '高级'] as const
-type SlashMenuGroup = (typeof SLASH_MENU_GROUP_ORDER)[number]
-
-const SLASH_MENU_GROUP_BY_KEY: Record<string, SlashMenuGroup> = {
-  heading: '标题', heading_2: '标题', heading_3: '标题',
-  heading_4: '标题', heading_5: '标题', heading_6: '标题',
-  toggle_heading: '标题', toggle_heading_2: '标题', toggle_heading_3: '标题',
-  bullet_list: '列表', numbered_list: '列表', check_list: '列表', toggle_list: '列表',
-  paragraph: '基础', quote: '基础', divider: '基础', code_block: '基础', table: '基础',
-  image: '媒体', video: '媒体', audio: '媒体', file: '媒体', emoji: '媒体',
-}
-
-function normalizeSlashMenuItems(items: DefaultReactSuggestionItem[]): DefaultReactSuggestionItem[] {
-  const rankOf = (group: string | undefined) => {
-    const index = SLASH_MENU_GROUP_ORDER.indexOf(group as SlashMenuGroup)
-    return index === -1 ? SLASH_MENU_GROUP_ORDER.length : index
-  }
-  return items
-    .map((item) => {
-      const key = (item as { key?: string }).key
-      const group = (key && SLASH_MENU_GROUP_BY_KEY[key]) || item.group
-      return { ...item, group }
-    })
-    .sort((a, b) => rankOf(a.group) - rankOf(b.group))
-}
-
-const SUPPORTED_CODE_LANGUAGES = Object.entries(customCodeBlockOptions.supportedLanguages ?? {}).map(([value, config]) => ({
-  value,
-  label: config.name,
-}))
-const SUPPORTED_CODE_LANGUAGES_MAP = customCodeBlockOptions.supportedLanguages as Record<string, { name: string }>
-
-/**
- * 小于这个值的「记住的阅读位置」不予恢复。
- * 编辑器顶部留白 24px，再加一个块的高度余量；这么小的滚动量本来就不是有效的阅读
- * 位置，恢复它只会把 .bn-editor 的顶部留白滚掉，让首块 H1 看起来被上沿裁掉。
- */
-const MIN_RESTORE_SCROLL_TOP = 48
-
-const ATTACHMENT_BLOCK_SELECTOR = '.bn-block-content[data-content-type="image"], .bn-block-content[data-content-type="file"]'
-
-function getAttachmentBlockContainer(target: EventTarget | null): HTMLElement | null {
-  if (!(target instanceof Element)) return null
-  return target.closest(ATTACHMENT_BLOCK_SELECTOR) as HTMLElement | null
-}
-
-function getAttachmentBlockId(element: HTMLElement): string | null {
-  return element.closest('[data-node-type="blockContainer"][data-id], [data-node-type="blockOuter"][data-id]')?.getAttribute('data-id') ?? null
-}
-
-function findAttachmentBlock(blocks: readonly AttachmentBlockNode[], id: string): AttachmentBlockNode | null {
-  for (const block of blocks) {
-    if (block.id === id) return block
-    const found = block.children ? findAttachmentBlock(block.children, id) : null
-    if (found) return found
-  }
-  return null
-}
-
-function getCodeBlockContainer(target: EventTarget | null): HTMLElement | null {
-  if (!(target instanceof Element)) return null
-  return target.closest('.bn-block-content[data-content-type="codeBlock"]')
-}
-
-function getCodeBlockId(element: HTMLElement): string | null {
-  return element.closest('[data-node-type="blockContainer"][data-id], [data-node-type="blockOuter"][data-id]')?.getAttribute('data-id') ?? null
-}
-
-function getCodeBlockLanguage(element: HTMLElement): string {
-  const select = element.querySelector('select')
-  return select instanceof HTMLSelectElement ? select.value : (customCodeBlockOptions.defaultLanguage ?? 'text')
-}
-
-function getCodeBlockText(element: HTMLElement): string {
-  const code = element.querySelector('code')
-  return code?.textContent ?? ''
-}
-
-// 在 Electron 中通过主进程安全打开外部链接（shell.openExternal），
-// 非 Electron（web）环境回退到 window.open，避免直接在当前页面内导航
-function openExternalLink(href: string) {
-  const api = typeof window !== 'undefined' ? window.electronAPI : undefined
-  if (api) {
-    void api.invoke('app:openExternal', href)
-  } else {
-    window.open(href, '_blank', 'noopener,noreferrer')
-  }
-}
+import {
+  EDITOR_FOCUS_OVERLAY_SELECTOR,
+  MIN_RESTORE_SCROLL_TOP,
+  SUPPORTED_CODE_LANGUAGES,
+  SUPPORTED_CODE_LANGUAGES_MAP,
+  findAttachmentBlock,
+  getAttachmentBlockContainer,
+  getAttachmentBlockId,
+  type AttachmentBlockNode,
+  type AttachmentPathMenuState,
+  type CodeToolbarPosition,
+  type HoveredCodeBlockState,
+  type ImagePreviewState,
+} from './SmartDocumentEditor.parts/editorDomState'
 
 export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: SmartDocumentEditorProps) {
   const {
@@ -316,7 +208,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       publishTopoDocumentListChange(attachmentCardPath)
       return { documentId: String(created.id), title: String(created.title || title) }
     } catch (error) {
-      console.error('[TopoMind] 创建流程图文档失败，已取消插入', error)
+      void logger.catch('SmartDocumentEditor', 'createExcalidrawDocument', error)
       return null
     }
   }, [attachmentCardPath, currentDocId, storage])
@@ -748,6 +640,44 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     }
   }, [editor])
 
+  /**
+   * 【2026-12-18】焦点移出编辑器时把 ProseMirror 选区与 DOM 选区一起收成一致。
+   * 右栏固定+锁定时编辑器常驻挂载，点画布只让 contenteditable 失焦、不卸载编辑器；
+   * Chromium 失焦不清 window.getSelection() 的 range，ProseMirror 又会在下次
+   * mousedown 的 forceDOMFlush 里读回旧 DOM 选区，mouseup 时与点击位置合成
+   * 「点击位置 → 旧选区末尾」的混合选区。这里只做 selection-only transaction 与
+   * removeAllRanges：不折叠右栏、不动文档内容，因此不会丢 debounce 里未落盘的正文。
+   */
+  useEffect(() => {
+    const editorRoot = editorRootRef.current
+    if (!editorRoot) return
+
+    const ownerDocument = editorRoot.ownerDocument
+    const onFocusOut = (event: FocusEvent) => {
+      const from = event.target
+      if (!(from instanceof Node) || !editorRoot.contains(from)) return
+      const next = event.relatedTarget
+      // 焦点仍在编辑器内（块间切换）/ 落到 BlockNote 浮层（工具条、菜单、对话框）→ 不动。
+      if (next instanceof Node && editorRoot.contains(next)) return
+      if (next instanceof Element && next.closest(EDITOR_FOCUS_OVERLAY_SELECTOR)) return
+      // relatedTarget === null 正是「点不可聚焦的画布区域」这一主场景，必须清理。
+      const view = editor._tiptapEditor?.view
+      if (!view) return
+      const { selection } = view.state
+      if (!selection.empty) {
+        // selection-only：docChanged=false，不会触发 onChange / 落盘。
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, selection.from)))
+      }
+      const domSelection = ownerDocument.getSelection?.() ?? null
+      if (domSelection && domSelection.rangeCount > 0) {
+        const anchor = domSelection.anchorNode
+        if (!anchor || editorRoot.contains(anchor)) domSelection.removeAllRanges()
+      }
+    }
+    ownerDocument.addEventListener('focusout', onFocusOut, true)
+    return () => ownerDocument.removeEventListener('focusout', onFocusOut, true)
+  }, [editor])
+
   useEffect(() => {
     const editorRoot = editorRootRef.current
     if (!editorRoot) return
@@ -1147,7 +1077,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       // 不吞掉这个 rejection 会冒出未处理的 Promise 错误，按钮状态也永远停在复制中。
       await navigator.clipboard.writeText(text)
     } catch (error) {
-      console.error('Failed to copy code block', error)
+      void logger.warn('SmartDocumentEditor', 'Failed to copy code block', error)
       return
     }
     setCopiedCodeBlockId(hoveredCodeBlock.blockId)

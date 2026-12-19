@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 
-import type { LearningApi, LearningDailyRecord, WorkspaceApi } from '../../public'
+import type { LearningApi, LearningDailyRecord, LoggingApi, WorkspaceApi } from '../../public'
 import { LearningDetailPanel } from './LearningDetailPanel.tsx'
 import { LearningOverviewPanel } from './LearningOverviewPanel.tsx'
 import {
@@ -35,10 +35,12 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
   learning,
   workspace,
   onBackHome,
+  log,
 }: {
   learning: LearningApi
   workspace: WorkspaceApi
   onBackHome: () => void | Promise<void>
+  log?: LoggingApi
 }) {
   const { todayDuration, meta, isActive, currentSession } = useLearningRuntimeState(learning)
 
@@ -111,7 +113,9 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
         setSummaryByDate(summary)
         setRangeRecords(records)
       } catch (error) {
-        console.error(error)
+        log?.warn('loadLearningStatisticsData failed', {
+          error: error instanceof Error ? error.message : String(error),
+        })
         if (!cancelled) {
           setSummaryByDate({})
           setRangeRecords({})
@@ -128,7 +132,7 @@ export const LearningStatisticsPage = memo(function LearningStatisticsPage({
     return () => {
       cancelled = true
     }
-  }, [learning, loadedRecordDates, refreshKey, workspaceVersion])
+  }, [learning, loadedRecordDates, refreshKey, workspaceVersion, log])
 
   const durationByDate = useMemo(
     () => ({ ...summaryByDate, [todayStr]: todayDuration }),

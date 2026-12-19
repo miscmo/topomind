@@ -94,9 +94,13 @@ export function useDocumentSidebarModel({
   // childrenMap / rootItems 放进依赖数组。否则一次样式局部更新产生的新数组
   // 会让整条 actions 链换引用，DocumentNode 的 memo 全部失效。
   const topoDocumentsRef = useRef(topoDocuments)
-  topoDocumentsRef.current = topoDocuments
   const treeRef = useRef({ rootItems, childrenMap })
-  treeRef.current = { rootItems, childrenMap }
+  useLayoutEffect(() => {
+    topoDocumentsRef.current = topoDocuments
+  }, [topoDocuments])
+  useLayoutEffect(() => {
+    treeRef.current = { rootItems, childrenMap }
+  }, [rootItems, childrenMap])
   const [contextMenu, setContextMenu] = useState<DocumentContextMenuState | null>(null)
   const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null)
   const [inlineEdit, setInlineEdit] = useState<DocumentInlineEditState | null>(null)
@@ -243,9 +247,13 @@ export function useDocumentSidebarModel({
     if (scrollbarHideTimerRef.current !== null) clearTimeout(scrollbarHideTimerRef.current)
   }, [])
 
+  const inlineEditMode = inlineEdit?.mode
+  const inlineEditTargetId = inlineEdit?.targetId
+  const inlineEditParentId = inlineEdit?.parentId
+  const hasInlineEdit = inlineEdit !== null
   useEffect(() => {
     let focusTimer: ReturnType<typeof setTimeout> | null = null
-    if (inlineEdit) {
+    if (hasInlineEdit) {
       focusTimer = setTimeout(() => {
         const input = inlineInputRef.current
         if (!input) return
@@ -260,11 +268,16 @@ export function useDocumentSidebarModel({
     return () => {
       if (focusTimer) clearTimeout(focusTimer)
     }
-  }, [inlineEdit?.mode, inlineEdit?.targetId, inlineEdit?.parentId])
+  }, [hasInlineEdit, inlineEditMode, inlineEditTargetId, inlineEditParentId])
 
-  useEffect(() => {
+  // 切换节点时重建展开态与吸顶状态：按 key 在渲染期调整 state，避免 effect 内同步 setState。
+  const [expandedStateNodeId, setExpandedStateNodeId] = useState(nodeId)
+  if (expandedStateNodeId !== nodeId) {
+    setExpandedStateNodeId(nodeId)
     setExpandedNodes(loadExpandedDocumentNodeIds(localStorage, nodeId))
     setStickyAncestorIds([])
+  }
+  useEffect(() => {
     rowElementsRef.current.clear()
     rowLayoutsRef.current = []
     rowLayoutByIdRef.current.clear()
@@ -291,7 +304,7 @@ export function useDocumentSidebarModel({
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [nodeId, rootItems.length, syncStickyAncestors])
+  }, [nodeId, rootItems.length, syncStickyAncestors, updateScrollMetrics])
 
   const handleSidebarScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const scrollTop = event.currentTarget.scrollTop
@@ -416,7 +429,7 @@ export function useDocumentSidebarModel({
         updateExpandedNodes(prev => new Set(prev).add(targetId))
       }
     }
-  }, [contextMenu, onDeleteDocument, onExportTopoDocument, onMoveDocumentToCard, onImportDocuments, onImportMarkdownDocuments, nodeId, startRename, updateExpandedNodes])
+  }, [contextMenu, onDeleteDocument, onExportTopoDocument, onMoveDocumentToCard, onImportDocuments, onImportMarkdownDocuments, nodeId, startRename, updateExpandedNodes, graphStoreApi])
 
   const openIconPicker = useCallback((targetId: string, x: number, y: number) => {
     if (isBusy || !onUpdateDocumentMeta) return
@@ -493,7 +506,9 @@ export function useDocumentSidebarModel({
   }, [onUpdateDocumentMeta])
 
   const inlineEditRef = useRef(inlineEdit)
-  inlineEditRef.current = inlineEdit
+  useLayoutEffect(() => {
+    inlineEditRef.current = inlineEdit
+  }, [inlineEdit])
 
   const commitInlineEdit = useCallback(async () => {
     const currentInlineEdit = inlineEditRef.current

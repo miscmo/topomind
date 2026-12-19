@@ -31,10 +31,13 @@
  * 不再是纯静态文本检查；D7 要求新增能力必须带可执行行为用例。
  * 用法：npm run verify:logging（已接入 scripts/verify-all.mjs）。
  */
+import { isGalaxyPart, readGalaxyText } from './lib/source-galaxy.mjs'
 import { readFile, readdir, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { buildGeneratedTs, buildGeneratedJs } from './gen-event-types.mts'
 import { buildCoverageReport } from './gen-event-coverage.mts'
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
+import { IPC_INVOKE_CHANNELS, IPC_SEND_CHANNELS, IPC_RECEIVE_CHANNELS } from '../electron/ipc/channels.generated.js'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -42,7 +45,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
 const rel = (file: string) => path.relative(root, file).split(path.sep).join('/')
-const read = (file: string) => readFile(path.join(root, file), 'utf8')
+const read = (file: string) => readGalaxyText(path.join(root, file))
 const norm = (value: string) => value.replace(/\s+/g, '')
 
 /**
@@ -89,10 +92,15 @@ async function filesUnder(dir: string, exts: string[]): Promise<string[]> {
 }
 
 const CONTRACT = 'src/shared/observability/logContract.ts'
+/** 契约本体 = 入口 + 伴生 parts（logContract.parts/*）：唯一性/中文登记表豁免须覆盖整组。 */
+const CONTRACT_ABS = path.join(root, CONTRACT)
+const isContractFile = (file: string) => file === CONTRACT_ABS || isGalaxyPart(CONTRACT_ABS, file)
 const contract = await read(CONTRACT)
 const service = await read('electron/log-service.js')
-const main = await read('electron/main.js')
-const preload = await read('electron/preload.js')
+// 主进程已按域拆分到 electron/app/* 与 electron/ipc/*，断言读聚合源码（scripts/lib/electron-sources.mjs）。
+const main = readMainProcessSource()
+// 白名单已收口到 src/shared/ipc/contract.ts（生成物供 preload 消费），断言读聚合源码。
+const preload = readPreloadContractSource()
 const backend = await read('src/core/log-backend.ts')
 const sourceFiles = await filesUnder(path.join(root, 'src'), ['.ts', '.tsx'])
 const electronFiles = await filesUnder(path.join(root, 'electron'), ['.js', '.cjs'])
@@ -110,7 +118,7 @@ const FORBIDDEN_DECLARATIONS: Array<[RegExp, string]> = [
   [/const\s+LOG_MODULES\s*=/, 'const LOG_MODULES'],
 ]
 for (const file of sourceFiles) {
-  if (rel(file) === CONTRACT) continue
+  if (isContractFile(file)) continue
   const text = await readFile(file, 'utf8')
   for (const [pattern, name] of FORBIDDEN_DECLARATIONS) {
     expect('C1', !pattern.test(text), `${rel(file)} 重复声明 ${name}（必须 re-export ${CONTRACT}）`)
@@ -212,9 +220,10 @@ expect('C4', service.includes("from './log-categories.generated.js'"), 'log-serv
 // C5 IPC 通道三处同步
 // ------------------------------------------------------------
 const collectChannels = (text: string) => new Set([...text.matchAll(/'(log:[^']+)'/g)].map((m) => m[1]))
-const invokeAllowed = collectChannels(block(preload, 'const ALLOWED_CHANNELS = new Set([', ']);'))
-const sendAllowed = collectChannels(block(preload, 'const ALLOWED_SEND_CHANNELS = new Set([', ']);'))
-const receiveAllowed = collectChannels(block(preload, 'const ALLOWED_RECEIVE_CHANNELS = new Set([', ']);'))
+const logChannelsOf = (source: readonly string[]) => new Set(source.filter((channel) => channel.startsWith('log:')))
+const invokeAllowed = logChannelsOf(IPC_INVOKE_CHANNELS)
+const sendAllowed = logChannelsOf(IPC_SEND_CHANNELS)
+const receiveAllowed = logChannelsOf(IPC_RECEIVE_CHANNELS)
 const mainHandles = new Set([...main.matchAll(/ipcMain\.handle\(\s*'(log:[^']+)'/g)].map((m) => m[1]))
 const backendCalls = new Set([...backend.matchAll(/_call\(\s*'(log:[^']+)'/g)].map((m) => m[1]))
 const backendOn = new Set([...backend.matchAll(/api\.(?:on|off)\(\s*'(log:[^']+)'/g)].map((m) => m[1]))
@@ -274,7 +283,9 @@ const consoleCount = async (files: string[]) => {
   for (const file of files) total += (await readFile(file, 'utf8')).match(CONSOLE_PATTERN)?.length ?? 0
   return total
 }
-const CONSOLE_BASELINE = { src: 37, electron: 18 }
+// src 仅剩日志基础设施自身的 console 兜底（logger dev 镜像 4 + log-backend 失败兜底 1）
+// 与 inputBus 的 dev-only 传播仲裁诊断 1 处（shared 层不反向依赖 core/logger）。
+const CONSOLE_BASELINE = { src: 6, electron: 18 }
 const srcConsole = await consoleCount(sourceFiles)
 const electronConsole = await consoleCount(electronFiles)
 expect('C6', srcConsole <= CONSOLE_BASELINE.src, `src 裸 console 从 ${CONSOLE_BASELINE.src} 增至 ${srcConsole}`)
@@ -289,7 +300,14 @@ const redactSource = await read('electron/log-redact.js')
 const redactUrl = `data:text/javascript;base64,${Buffer.from(redactSource).toString('base64')}`
 const categoriesSource = await read('electron/log-categories.generated.js')
 const categoriesUrl = `data:text/javascript;base64,${Buffer.from(categoriesSource).toString('base64')}`
-const patched = service
+// 纯工具已拆到伴生模块（electron/log-service.parts/helpers.js）；data: 模块无法解析
+// 相对 import，运行期同样把它编码注入。文本断言继续用聚合后的 service（入口 + parts）。
+const serviceHelpersSource = await read('electron/log-service.parts/helpers.js')
+const serviceHelpersUrl = `data:text/javascript;base64,${Buffer.from(
+  serviceHelpersSource.replace(/from '(path|fs|fs\/promises|readline)'/g, "from 'node:$1'"),
+).toString('base64')}`
+const serviceEntrySource = await readFile(path.join(root, 'electron/log-service.js'), 'utf8')
+const patched = serviceEntrySource
   .replace(
     "import { ipcMain, BrowserWindow } from 'electron';",
     'const ipcMain = { handle() {}, on() {} };\nconst BrowserWindow = { getAllWindows: () => [] };',
@@ -297,6 +315,7 @@ const patched = service
   .replace(/from '(path|fs|fs\/promises|readline)'/g, "from 'node:$1'")
   .replace("from './log-redact.js'", `from '${redactUrl}'`)
   .replace("from './log-categories.generated.js'", `from '${categoriesUrl}'`)
+  .replace("from './log-service.parts/helpers.js'", `from '${serviceHelpersUrl}'`)
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(patched).toString('base64')}`
 try {
   const svc = (await import(moduleUrl)).default
@@ -604,7 +623,7 @@ expect('C10', pluginLifecycle.includes('recordInternal(') && pluginLifecycle.inc
 for (const file of [
   'src/features/layout/TabBar/TabBar.tsx',
   'src/features/learning-tracker/model/learningTrackerStore.ts',
-  'src/domain/persistence/saveCoordinator.ts',
+  'src/core/storage/saveCoordinator.ts',
 ]) {
   expect('C10', (await read(file)).includes('auditInterval('), `${file} 的高频定时任务未聚合`)
 }
@@ -622,7 +641,7 @@ expect('C10', tabActions.includes('LOG_ACTIONS.userViewOpen'), '视图切换事�
 const legacyChinese = [...legacyRaws].filter((raw) => /[\u4e00-\u9fff]/.test(raw))
 const leftoverChinese: string[] = []
 for (const file of sourceFiles) {
-  if (rel(file) === CONTRACT) continue // 登记表与兼容映射本身必须保留中文
+  if (isContractFile(file)) continue // 登记表与兼容映射本身必须保留中文
   const text = await readFile(file, 'utf8')
   for (const match of text.matchAll(/logAction\(\s*['"]([^'"]+)['"]/g)) {
     if (/[\u4e00-\u9fff]/.test(match[1])) leftoverChinese.push(`${rel(file)} logAction("${match[1]}")`)
@@ -725,7 +744,13 @@ const ipcRenderer = {
 };
 globalThis.__tmPreloadWrites = __writes;
 `
-  const preloadPatched = preload.replace("import { contextBridge, ipcRenderer } from 'electron';", mockPrelude)
+  const rawPreload = await read('electron/preload.js')
+  const inlineChannels = `const IPC_INVOKE_CHANNELS = ${JSON.stringify(IPC_INVOKE_CHANNELS)};\n`
+    + `const IPC_SEND_CHANNELS = ${JSON.stringify(IPC_SEND_CHANNELS)};\n`
+    + `const IPC_RECEIVE_CHANNELS = ${JSON.stringify(IPC_RECEIVE_CHANNELS)};\n`
+  const preloadPatched = rawPreload
+    .replace("import { contextBridge, ipcRenderer } from 'electron';", mockPrelude)
+    .replace(/import\s*\{[\s\S]*?\}\s*from\s*'\.\/ipc\/channels\.generated\.js';?\s*/, inlineChannels)
   const preloadUrl = `data:text/javascript;base64,${Buffer.from(preloadPatched).toString('base64')}`
   const c10Any = globalThis as unknown as Record<string, unknown>
   const realNow = Date.now
@@ -1221,7 +1246,7 @@ try {
   const c14Store = await read('src/features/debug/debugStore.ts')
   const c14BufferSrc = await read('src/features/debug/debugLogBuffer.ts')
   const c14Tokens = await read('src/styles/tokens.css')
-  const c14Preload = await read('electron/preload.js')
+  const c14Preload = readPreloadContractSource()
   const c14Service = await read('electron/log-service.js')
   const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
   const c14HudCode = stripComments(c14Hud)

@@ -6,17 +6,7 @@ declare module '*.module.css' {
   export default classes
 }
 
-// Electron preload API — provided by preload.ts at runtime
-declare global {
-  interface Window {
-    electronAPI?: {
-      invoke(channel: string, ...args: unknown[]): Promise<unknown>
-      send(channel: string, data?: unknown): void
-      on(channel: string, handler: (...args: unknown[]) => void): void
-      off(channel: string, handler: (...args: unknown[]) => void): void
-    }
-  }
-}
+// Electron preload API 类型统一在 src/types/electron-api.ts（契约真源 src/shared/ipc/contract.ts）
 
 import 'react'
 declare module 'react' {

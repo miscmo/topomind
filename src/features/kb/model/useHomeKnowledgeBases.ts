@@ -157,7 +157,14 @@ export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
   const storage = useStorage()
   // 方案 B：存储配置变更后重跑加载，且不复用配置前的在途封面解析结果。
   const epoch = useAssetEpoch()
-  const [loading, setLoading] = useState(false)
+  // 首屏必然走一次 loadKBList，因此初始就是 loading；换目录 / 换 epoch 时在渲染期重置。
+  const [loading, setLoading] = useState(true)
+  const loadKey = `${epoch}:${currentWorkDir ?? ''}`
+  const [prevLoadKey, setPrevLoadKey] = useState(loadKey)
+  if (prevLoadKey !== loadKey) {
+    setPrevLoadKey(loadKey)
+    setLoading(true)
+  }
   const [kbs, setKbs] = useState<KBItem[]>([])
   const requestSeqRef = useRef(0)
   const latestKbsRef = useRef<KBItem[]>([])
@@ -174,7 +181,6 @@ export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
       params: { workDir: currentWorkDir },
     })
     let perfError: unknown = null
-    setLoading(true)
     try {
       const { initial, covers, counts } = await getHomeKBLoadData(`${epoch}:${currentWorkDir ?? ''}`, storage, currentWorkDir)
       if (!isCurrentRequest()) return
@@ -229,7 +235,13 @@ export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
   }, [currentWorkDir, setMessage, setMessageError, storage, epoch])
 
   useEffect(() => {
-    loadKBList()
+    // 首屏加载延后一个微任务再发起：effect 只做调度，避免把异步链路里的 setLoading/setKbs
+    // 在同步阶段计入级联渲染；StrictMode 双挂载时只有第二次真正触发。
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadKBList()
+    })
+    return () => { cancelled = true }
   }, [loadKBList])
 
   const openKB = useCallback(async (kb: KBItem) => {
@@ -239,6 +251,7 @@ export function useHomeKnowledgeBases(options: UseHomeKnowledgeBasesOptions) {
   }, [])
 
   const refreshKBList = useCallback(async () => {
+    setLoading(true)
     await loadKBList()
   }, [loadKBList])
 

@@ -9,7 +9,7 @@
  * 新增快捷键时需要同步本表（由 verify-critical 的存在性断言提醒）。
  */
 import { memo, useEffect, useRef } from 'react'
-import { useShortcutsDialogStore } from './shortcutsDialogStore'
+import { useShortcutsDialogStore } from '../../stores/shortcutsDialogStore'
 import { Button } from '../../shared/ui/button'
 import { modalOverlayBaseClassName, modalOverlayEnterClassName, modalPanelEnterClassName } from '../../shared/ui/modal'
 import { TM_UI, tmUI } from '../../shared/ui/controlStyles'

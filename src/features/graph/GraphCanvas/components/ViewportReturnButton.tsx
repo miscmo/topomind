@@ -39,15 +39,20 @@ export default function ViewportReturnButton({ tabId }: { tabId: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [rendered, setRendered] = useState<ViewportReturnEntry | null>(entry)
   const [hovered, setHovered] = useState(false)
-  const [remainingMs, setRemainingMs] = useState(VIEWPORT_RETURN_TTL_MS)
+  const [remainingState, setRemainingState] = useState<{ entry: ViewportReturnEntry | null; remaining: number }>({
+    entry: null,
+    remaining: VIEWPORT_RETURN_TTL_MS,
+  })
+  // 倒计时按 entry 对象归属：新跳转（新 entry）自动从完整时长开始。
+  const remainingMs = remainingState.entry === entry ? remainingState.remaining : VIEWPORT_RETURN_TTL_MS
 
+  // entry 在场时同步记下用于淡出的副本（渲染期调整，paint 前生效）；
   // 卸载时留 200ms 做淡出，避免按钮「啪」地一下消失。
+  if (entry && rendered !== entry) {
+    setRendered(entry)
+  }
   useEffect(() => {
-    if (entry) {
-      setRendered(entry)
-      setRemainingMs(VIEWPORT_RETURN_TTL_MS)
-      return
-    }
+    if (entry) return
     const timer = window.setTimeout(() => setRendered(null), 200)
     return () => window.clearTimeout(timer)
   }, [entry])
@@ -57,7 +62,10 @@ export default function ViewportReturnButton({ tabId }: { tabId: string }) {
   useEffect(() => {
     if (!entry || hovered) return
     const timer = window.setInterval(() => {
-      setRemainingMs((value) => Math.max(0, value - 100))
+      setRemainingState((prev) => {
+        const current = prev.entry === entry ? prev.remaining : VIEWPORT_RETURN_TTL_MS
+        return { entry, remaining: Math.max(0, current - 100) }
+      })
     }, 100)
     return () => window.clearInterval(timer)
   }, [entry, hovered])

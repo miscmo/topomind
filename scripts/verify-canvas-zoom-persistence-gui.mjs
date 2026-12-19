@@ -193,7 +193,11 @@ async function readZoom(page) {
  */
 async function readRealZoom(page) {
   return page.evaluate(() => {
-    const vp = document.querySelector('.react-flow__viewport')
+    // 【2026-12-18】画布常驻挂载后 DOM 里同时存在多个 .react-flow__viewport，
+    // 取第一个会读到非活跃 tab（B 库）的 transform；App 用 inert 标出非活跃页。
+    const activeRoot = [...document.querySelectorAll('[data-tm-app-view="kb"]')]
+      .find((el) => !el.hasAttribute('inert'))
+    const vp = (activeRoot ?? document).querySelector('.react-flow__viewport')
     const transform = vp?.style.transform ?? ''
     const m = transform.match(/scale\(\s*([0-9.eE+-]+)\s*\)/)
     const scale = m ? Number(m[1]) : null

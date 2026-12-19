@@ -10,7 +10,13 @@
 import { StorageErrorCode, storageError } from './storage-error.js';
 
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f]/;
+function hasUnsafeChars(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function invalidKey(message, value) {
   return storageError(StorageErrorCode.INVALID_KEY, `${message}: ${String(value)}`);
@@ -22,7 +28,7 @@ function normalizeSegment(segment) {
   if (!value) throw invalidKey('key 含空路径段', segment);
   if (value === '.' || value === '..') throw invalidKey('key 含越界路径段', value);
   if (value.includes('/') || value.includes('\\')) throw invalidKey('key 路径段含分隔符', value);
-  if (UNSAFE_CHARS.test(value)) throw invalidKey('key 含控制字符', value);
+  if (hasUnsafeChars(value)) throw invalidKey('key 含控制字符', value);
   return value;
 }
 

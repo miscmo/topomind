@@ -8,7 +8,7 @@ import { useStorage } from '@/core/storage'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import { executeCommand } from '@/application/commands'
-import { HOST_VIEW_IDS } from '@/features/layout/NavRail/navModel'
+import { HOST_VIEW_IDS } from '@/features/layout/public'
 
 const SECTION = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
 const BTN = 'h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)]'

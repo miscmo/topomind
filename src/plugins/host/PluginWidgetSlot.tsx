@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { getPluginManager } from '../bootstrap'
 import type { StaticContributionRecord } from './pluginTypes'
 import { chooseWidgetActivationReason } from './widgetActivation'
+import { logger } from '../../core/logger'
 
 interface WidgetSlotState {
   widgets: Array<{
@@ -74,6 +75,7 @@ export function PluginWidgetSlot({ placement }: PluginWidgetSlotProps) {
         (widgetId) => registry.getWidgetRenderer(widgetId),
       )
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 补读一次注册表快照，填补 render→subscribe 之间插件激活写入的空窗；之后由订阅回调驱动
     setState(readState())
     const subscription = registry.subscribe(() => {
       setState(readState())
@@ -123,7 +125,7 @@ export function PluginWidgetSlot({ placement }: PluginWidgetSlotProps) {
         }
 
         const error = result.reason
-        console.error(`Failed to activate widget plugin for placement ${placement}`, error)
+        void logger.error('plugin', `Failed to activate widget plugin for placement ${placement}`, error)
       }
     })
 

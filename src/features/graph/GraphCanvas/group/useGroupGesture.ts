@@ -9,7 +9,7 @@
  * 所以选组、切层级、拖组逐帧改组表都不会重建监听器，也不会打断正在进行的手势。
  * 组感知态的 pointermove 不做任何命中计算（淡色面由层级变化渲染一次）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
 import { subscribeInput, type InputContext } from '../../../../shared/input/inputBus.ts'
 import { useGraphStoreApi } from '../../../../stores/graphStore'
@@ -183,7 +183,9 @@ export function useGroupGesture(options: {
   // 菜单是否打开只给 Esc 分流用：菜单打开时 Esc 先由浮层契约关闭菜单，
   // 不连带退出组选中态。手势 effect 不依赖 menu，监听器不会因开关菜单重建。
   const menuOpenRef = useRef(false)
-  menuOpenRef.current = menu !== null
+  useLayoutEffect(() => {
+    menuOpenRef.current = menu !== null
+  }, [menu])
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
   // 只在会话开始 / 结束时变一次：拖拽逐帧不触发任何重渲染。
   const [headerPlacements, setHeaderPlacements] =

@@ -93,9 +93,9 @@ function decryptPortable(record, passphrase) {
 }
 
 /**
- * @param {{ getWorkDir: () => string, getUserDataDir?: () => string,
+ * @param {{ getWorkDir?: () => string, getUserDataDir?: () => string,
  *           cipher?: { encryptString: (s:string)=>string, decryptString:(s:string)=>string|null },
- *           env?: object }} options
+ *           env?: object }} [options]
  */
 export function createStorageCredentialStore(options = {}) {
   const getWorkDir = typeof options.getWorkDir === 'function' ? options.getWorkDir : () => process.cwd();

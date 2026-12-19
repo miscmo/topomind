@@ -13,12 +13,13 @@
  *  - 选区矩形 / 行列标头高亮只在 dragging 期间可见，松手即收（状态与选中集合不回滚）；
  *  - 旧的三套多选分支（selectNode 的 multiSelect、onNodeClick 的 shift、卡片的 shift）不得复活。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 
-const readSrc = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+const readSrc = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
 
 async function loadBundled(relative: string): Promise<Record<string, any>> {
   const bundled = await build({

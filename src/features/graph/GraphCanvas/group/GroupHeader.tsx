@@ -266,7 +266,6 @@ function GroupHeader({
           height={bodyHeight}
           editing={editing}
           inputRef={inputRef}
-          draftRef={draftRef}
           onDraftChange={(value) => { draftRef.current = value }}
           onStartEdit={startEdit}
           editTitleHint="双击重命名"

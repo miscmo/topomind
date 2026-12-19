@@ -19,7 +19,7 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { TM_UI } from '@/shared/ui/controlStyles'
 import { useResizePanel } from '@/hooks/useResizePanel'
-import { applyGeometryPatch, resolveWorkspaceContainer } from '@/features/layout/useWorkspaceGeometry'
+import { applyGeometryPatch, resolveWorkspaceContainer } from '@/features/layout/public'
 import type { WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
 import AgentPlaceholder from './AgentPlaceholder'
 import CanvasSettingsPanel from './CanvasSettingsPanel'
@@ -37,6 +37,13 @@ interface LeftDockPanelProps {
 
 export default memo(function NodeTreePanel({ tabId, isActive, geometry }: LeftDockPanelProps) {
   const collapsed = useNodeTreePanelStore((state) => state.collapsed)
+  const leftDockOpacity = useNodeTreePanelStore((state) => state.leftDockOpacity)
+
+  // 背板透明度只写一根全局 CSS 变量，由 controls.css 的 color-mix 消费；
+  // 不把 opacity 施加到整个面板，否则文字 / 控件也会跟着变淡。
+  useEffect(() => {
+    document.documentElement.style.setProperty('--tm-left-dock-alpha', `${leftDockOpacity}%`)
+  }, [leftDockOpacity])
 
   // 只有激活标签页写这个变量；非激活页连清理都不做，避免多标签互相覆盖。
   // 值统一取 B（导航栏 + 左栏）；#app-layout 上由 useWorkspaceGeometry 写的同名

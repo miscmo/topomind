@@ -104,8 +104,11 @@ for (const relative of [
 
 const cardSource = await readSource('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
 assert.ok(!cardSource.includes('nodeBadgeSize'), '节点渲染不得再读徽章尺寸配置')
+// 【2026-12-16】统一两段式 header 后表情渲染收口到 nodes/shared/nodeHeader.tsx，
+// 断言跟着真源走，不再盯 KnowledgeCard 的旧位置（不是删断言）。
+const headerSource = await readSource('../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx')
 assert.ok(
-  cardSource.includes("fontSize: '1.08em'") && cardSource.includes('size="1.08em"'),
+  headerSource.includes("fontSize: '1.08em'") && headerSource.includes('size="1.08em"'),
   '表情渲染仍是容器 1.08em × 字形 1.08em（与 EMOJI_WIDTH_EM 同源）',
 )
 const scaleSource = await readSource('../src/domain/style/nodeDecorationScale.ts')

@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useStorage } from '../../../../../core/storage'
 import { usePromptStore } from '../../../../../shared/ui/PromptModal/promptStore'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
@@ -16,29 +16,22 @@ export function useKBSettingsDialogModel({ visible, kb, onClose, refreshKBList }
   const storage = useStorage()
   const prompt = usePromptStore((s) => s.open)
 
+  const syncingOpen = Boolean(visible && kb)
   const [dialogKb, setDialogKb] = useState<KBItem | null>(kb)
-  const [name, setName] = useState('')
-  const [coverUrl, setCoverUrl] = useState('')
+  const [name, setName] = useState(syncingOpen ? kb!.name : '')
+  const [coverUrl, setCoverUrl] = useState(syncingOpen ? kb!.coverUrl || '' : '')
   const [coverRef, setCoverRef] = useState('') // the ref path saved to config
-  const [coverOffset, setCoverOffset] = useState(50) // Percentage offset for object-position (0-100)
-  const [initialCoverOffset, setInitialCoverOffset] = useState(50)
+  const [coverOffset, setCoverOffset] = useState(syncingOpen ? kb!.coverOffset ?? 50 : 50) // Percentage offset for object-position (0-100)
+  const [initialCoverOffset, setInitialCoverOffset] = useState(syncingOpen ? kb!.coverOffset ?? 50 : 50)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  
-  const imageRef = useRef<HTMLImageElement>(null)
-  const isDragging = useRef(false)
-  const startY = useRef(0)
-  const startOffset = useRef(50)
-  const currentKb = kb ?? dialogKb
+  const [syncKey, setSyncKey] = useState<{ visible: boolean; kb: KBItem | null }>({ visible, kb })
 
-  useEffect(() => {
+  // 每次「打开 / 换一个知识库」重置表单（渲染期调整，等价旧的 visible/kb 变化 effect）。
+  if (syncKey.visible !== visible || (visible && syncKey.kb !== kb)) {
+    setSyncKey({ visible, kb })
     if (visible && kb) {
       setDialogKb(kb)
-    }
-  }, [visible, kb])
-
-  useEffect(() => {
-    if (visible && kb) {
       setName(kb.name)
       setCoverUrl(kb.coverUrl || '')
       setCoverRef('')
@@ -46,7 +39,13 @@ export function useKBSettingsDialogModel({ visible, kb, onClose, refreshKBList }
       setInitialCoverOffset(kb.coverOffset ?? 50)
       setError('')
     }
-  }, [visible, kb])
+  }
+  
+  const imageRef = useRef<HTMLImageElement>(null)
+  const isDragging = useRef(false)
+  const startY = useRef(0)
+  const startOffset = useRef(50)
+  const currentKb = kb ?? dialogKb
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (!coverUrl) return

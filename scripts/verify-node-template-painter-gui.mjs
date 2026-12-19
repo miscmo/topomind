@@ -161,6 +161,12 @@ async function openCanvasSettings(page) {
       document.querySelector('[data-tm-left-dock-tab="canvasSettings"]')?.click()
     }
   })
+  // 画布设置页已拆为 画布 / 节点 / 连线 三个常驻分组（非当前分组 display:none），
+  // 格式刷按钮在「节点」分组里，先切过去再等它可点击。
+  await waitFor(page, () => !!document.querySelector('[data-tm-canvas-settings-tab="nodes"]'), 8000)
+  await page.evaluate(() => {
+    document.querySelector('[data-tm-canvas-settings-tab="nodes"]')?.click()
+  })
   return waitFor(page, () => !!document.querySelector('[data-tm-node-template-painter]'), 8000)
 }
 

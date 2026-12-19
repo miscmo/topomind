@@ -9,7 +9,7 @@
  * - 交互区域挂 nodrag/nowheel，避免拖动画布或缩放误伤。
  */
 import { memo, useState } from 'react'
-import type { CardComponent } from '../../../../documents/CardSpecDocument/cardSpecTypes'
+import type { CardComponent } from '@/features/documents/public'
 import { useCardAssetUrl } from './useCardAssetUrl'
 
 export interface CardComponentViewProps {

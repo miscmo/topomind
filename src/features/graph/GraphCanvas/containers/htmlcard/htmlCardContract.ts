@@ -270,8 +270,10 @@ export type CardActionValidation =
   | { ok: true; action: CardActionId; args: CardActionArgs }
   | { ok: false; reason: string }
 
-const ACTION_ID_SET: ReadonlySet<string> = new Set(HTMLCARD_ACTION_IDS)
-const CREATE_DOC_TYPE_SET: ReadonlySet<string> = new Set(HTMLCARD_CREATE_DOC_TYPES)
+// @__PURE__：这两个 Set 构造无副作用，允许 esbuild 在主进程生成物里 tree-shake 掉
+// 未被 buildHtmlCardSrcDoc 引用的声明，避免产物出现 no-unused-vars 死代码。
+const ACTION_ID_SET: ReadonlySet<string> = /* @__PURE__ */ new Set(HTMLCARD_ACTION_IDS)
+const CREATE_DOC_TYPE_SET: ReadonlySet<string> = /* @__PURE__ */ new Set(HTMLCARD_CREATE_DOC_TYPES)
 
 /**
  * action 白名单 + 参数 schema。

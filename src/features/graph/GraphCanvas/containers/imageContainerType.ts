@@ -15,7 +15,7 @@ import {
   normalizeImageDocumentContent,
   serializeImageDocumentContent,
   type ImageDocumentContent,
-} from '../../../documents/ImageDocument/imageDocumentTypes'
+} from '@/features/documents/public'
 
 export const IMAGE_CONTAINER_SPEC = {
   id: IMAGE_CONTAINER_TYPE,

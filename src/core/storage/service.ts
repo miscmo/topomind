@@ -7,13 +7,13 @@ import { PERFORMANCE_METRICS, startPerformanceSpan } from '../performance-log'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import type { KBListItem } from '../../types'
 import type { GraphMeta } from '../../domain/graph/model'
-import { SaveCoordinator } from '../../domain/persistence/saveCoordinator'
+import { SaveCoordinator } from './saveCoordinator'
 import { normalizeGraphMeta } from '../../domain/graph/normalizeGraphMeta'
 import { normalizeLinkedDocuments } from '../../domain/graph/linkedDocuments'
 import { isImportableDocumentType, isTopoDocumentType, type TopoDocumentType } from '../topoDocumentTypes'
 import { normalizeConfig } from './normalizeConfig'
 import type { DBNodeMoveOptions } from '../db-backend'
-import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, LocalMarkdownFileSelection, ReadLocalMarkdownFilesInput, VaultConfig } from './types'
+import type { StorageBackend, TopoDocumentContent, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, LocalMarkdownFileSelection, ReadLocalMarkdownFilesInput, VaultConfig } from './types'
 export type {
   AttachmentItem,
   AttachmentStorageBackend,
@@ -55,6 +55,11 @@ function ensureValidTopoDocumentType(type: unknown): TopoDocumentType {
 }
 
 
+export interface RoomViewportPatch {
+  zoom: number
+  pan: { x: number; y: number }
+}
+
 export function createStore(backend: StorageBackend) {
   const layoutSaveCoordinator = new SaveCoordinator<GraphMeta>({
     delayMs: 300,
@@ -84,6 +89,36 @@ export function createStore(backend: StorageBackend) {
     },
     onError: (error, kbPath) => {
       logger.catch('Store.saveCoordinator', `保存布局失败: ${kbPath}`, error)
+    },
+  })
+  // 仅视口队列（缩放结束）：与全量队列分开排队，避免轻量载荷覆盖尚未落盘的节点/边改动；
+  // 全量写盘总带最新视口，两者最终一致。
+  const viewportSaveCoordinator = new SaveCoordinator<RoomViewportPatch>({
+    delayMs: 300,
+    save: async (kbPath, viewport) => {
+      if (typeof backend.writeRoomViewport !== 'function') return
+      const span = startPerformanceSpan(PERFORMANCE_METRICS.graphMetaFlush, {
+        module: 'storage',
+        contextKey: kbPath,
+        params: {
+          operation: CANVAS_OPERATIONS.metaFlush,
+          dirPath: kbPath,
+          roomPath: kbPath,
+          nodeCount: 0,
+          edgeCount: 0,
+          viewportOnly: true,
+        },
+      })
+      try {
+        await backend.writeRoomViewport(kbPath, viewport)
+        span.end()
+      } catch (error) {
+        span.fail(error)
+        throw error
+      }
+    },
+    onError: (error, kbPath) => {
+      logger.catch('Store.viewportSaveCoordinator', `保存视口失败: ${kbPath}`, error)
     },
   })
   let cachedConfig: VaultConfig = normalizeConfig({})
@@ -215,7 +250,7 @@ export function createStore(backend: StorageBackend) {
     async readTopoDocument(cardPath: string, documentId: string) {
       try { return await backend.readTopoDocument(cardPath, documentId) } catch (e) { logger.catch('Store.readTopoDocument', `读取多类型文档失败: ${cardPath}/${documentId}`, e); throw e }
     },
-    async writeTopoDocument(cardPath: string, documentId: string, content: unknown) {
+    async writeTopoDocument(cardPath: string, documentId: string, content: TopoDocumentContent) {
       try { await backend.writeTopoDocument(cardPath, documentId, content) } catch (e) { logger.catch('Store.writeTopoDocument', `写入多类型文档失败: ${cardPath}/${documentId}`, e); throw e }
     },
     async renameTopoDocument(cardPath: string, documentId: string, title: unknown) {
@@ -322,13 +357,34 @@ export function createStore(backend: StorageBackend) {
       if (!kbPath) return Promise.resolve()
       return layoutSaveCoordinator.schedule(kbPath, buildMetaFn, onSaved)
     },
-    flushGraphSave(kbPath: string, buildMetaFn: () => GraphMeta, onSaved?: () => void): Promise<void> {
+    /**
+     * 仅视口 debounced 落盘：缩放结束等只改 zoom/pan 的保存走轻量载荷；
+     * 后端不支持轻量写（测试桩 / 旧后端）时退回全量保存，保证视口不丢。
+     */
+    saveGraphViewportDebounced(
+      kbPath: string,
+      buildViewport: () => RoomViewportPatch,
+      buildMetaFallback: () => GraphMeta,
+      onSaved?: () => void,
+    ): Promise<void> {
       if (!kbPath) return Promise.resolve()
-      return layoutSaveCoordinator.flush(kbPath, buildMetaFn, onSaved)
+      if (typeof backend.writeRoomViewport !== 'function') {
+        return layoutSaveCoordinator.schedule(kbPath, buildMetaFallback, onSaved)
+      }
+      return viewportSaveCoordinator.schedule(kbPath, buildViewport, onSaved)
+    },
+    async flushGraphSave(kbPath: string, buildMetaFn: () => GraphMeta, onSaved?: () => void): Promise<void> {
+      if (!kbPath) return
+      await layoutSaveCoordinator.flush(kbPath, buildMetaFn, onSaved)
+      // 全量写盘已携带最新视口；把可能仍在排队的轻量视口写一并冲刷掉，
+      // 关闭窗口 / 切房间后不残留定时器，也保证视口不落后于全量快照。
+      if (viewportSaveCoordinator.hasPending(kbPath)) {
+        await viewportSaveCoordinator.flushExisting(kbPath)
+      }
     },
     hasPendingGraphSave(kbPath: string): boolean {
       if (!kbPath) return false
-      return layoutSaveCoordinator.hasPending(kbPath)
+      return layoutSaveCoordinator.hasPending(kbPath) || viewportSaveCoordinator.hasPending(kbPath)
     },
     async countChildren(cardPath: string) {
       try {

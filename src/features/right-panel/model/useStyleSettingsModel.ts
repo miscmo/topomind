@@ -56,20 +56,30 @@ export function useStyleSettingsModel(_active = true) {
   // 在面板未挂载/折叠时也能确定性地切到连线 Tab。
   const activeTab = useRightPanelStore((s) => s.stylePanelTab)
   const setActiveTab = useRightPanelStore((s) => s.setStylePanelTab)
-  const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({})
+  const [expandedState, setExpandedState] = useState<{ edgeId: string | null; blocks: Record<string, boolean> }>(() => {
+    const blocks: Record<string, boolean> = selectedEdgeId ? { ownEdge: true, defaultEdge: false } : {}
+    return { edgeId: selectedEdgeId, blocks }
+  })
   const [saveError, setSaveError] = useState('')
 
+  // 选中边切换时：展开「本边」、收起「默认样式」（渲染期调整，等价旧 effect 的 setExpandedBlocks）。
+  if (expandedState.edgeId !== selectedEdgeId) {
+    setExpandedState({
+      edgeId: selectedEdgeId,
+      blocks: selectedEdgeId ? { ...expandedState.blocks, ownEdge: true, defaultEdge: false } : expandedState.blocks,
+    })
+  }
+  const expandedBlocks = expandedState.blocks
+
   useEffect(() => {
-    if (selectedEdgeId) {
-      setActiveTab('edges')
-      setExpandedBlocks(prev => ({ ...prev, ownEdge: true, defaultEdge: false }))
-    }
+    if (!selectedEdgeId) return
+    setActiveTab('edges')
   }, [selectedEdgeId, setActiveTab])
 
   const toggleBlock = useCallback((key: string) => {
-    setExpandedBlocks(prev => {
-      const isCurrentlyExpanded = prev[key] ?? (key === 'defaultEdge' ? false : true)
-      return { ...prev, [key]: !isCurrentlyExpanded }
+    setExpandedState(prev => {
+      const isCurrentlyExpanded = prev.blocks[key] ?? (key === 'defaultEdge' ? false : true)
+      return { ...prev, blocks: { ...prev.blocks, [key]: !isCurrentlyExpanded } }
     })
   }, [])
 

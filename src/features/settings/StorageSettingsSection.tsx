@@ -15,6 +15,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Cloud, HardDrive } from 'lucide-react'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { invokeIpc } from '@/core/ipc.ts'
+import type { StorageConfigView as StorageConfig } from '@/shared/ipc/contract.ts'
 
 const SECTION = 'mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
 const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]'
@@ -33,26 +35,6 @@ const INPUT = 'w-full'
 // 强制云策略下界面不再提供本地驱动入口，本地适配器代码仍完整保留。
 const STORAGE_DRIVER = 'cos'
 
-interface CredentialStatus {
-  mode: 'device' | 'portable'
-  hasCredentials: boolean
-  locked: boolean
-  portableAvailable: boolean
-  source: string
-  envFallback: boolean
-}
-
-interface StorageConfig {
-  driver: string
-  bucket: string
-  region: string
-  keyPrefix: string
-  cacheEnabled: boolean
-  stsUrl: string
-  credentials: CredentialStatus
-  ready: boolean
-}
-
 interface FormState {
   bucket: string
   region: string
@@ -67,10 +49,6 @@ interface FormState {
 const EMPTY_FORM: FormState = {
   bucket: '', region: '', keyPrefix: '', secretId: '', secretKey: '', passphrase: '',
   credentialMode: 'device', cacheEnabled: true,
-}
-
-function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  return window.electronAPI!.invoke(channel, ...args) as Promise<T>
 }
 
 function formFromConfig(config: StorageConfig): FormState {
@@ -97,7 +75,7 @@ export default function StorageSettingsSection() {
 
   const load = useCallback(async () => {
     try {
-      const next = await invoke<StorageConfig>('storage:config:get')
+      const next = await invokeIpc('storage:config:get')
       setConfig(next)
       setForm(formFromConfig(next))
     } catch (error) {
@@ -139,7 +117,7 @@ export default function StorageSettingsSection() {
     }
     setBusy('save')
     try {
-      const next = await invoke<StorageConfig>('storage:config:save', {
+      const next = await invokeIpc('storage:config:save', {
         driver: STORAGE_DRIVER,
         bucket: form.bucket,
         region: form.region,
@@ -171,7 +149,7 @@ export default function StorageSettingsSection() {
     }
     setBusy('test')
     try {
-      const result = await invoke<{ checks: string[] }>('storage:test', {
+      const result = await invokeIpc('storage:test', {
         bucket: form.bucket,
         region: form.region,
         keyPrefix: form.keyPrefix,
@@ -189,7 +167,7 @@ export default function StorageSettingsSection() {
   const clear = async () => {
     setBusy('clear')
     try {
-      const next = await invoke<StorageConfig>('storage:credentials:clear')
+      const next = await invokeIpc('storage:credentials:clear')
       setConfig(next)
       setForm(formFromConfig(next))
       report('密钥已清除，重新配置前无法上传附件')
@@ -203,7 +181,7 @@ export default function StorageSettingsSection() {
   const unlock = async () => {
     setBusy('unlock')
     try {
-      const next = await invoke<StorageConfig>('storage:credentials:unlock', unlockValue)
+      const next = await invokeIpc('storage:credentials:unlock', unlockValue)
       setConfig(next)
       setForm(formFromConfig(next))
       setUnlockValue('')

@@ -108,9 +108,10 @@ const sources: Record<string, string> = {}
 for (const relative of [
   '../src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts',
   '../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx',
-  '../src/features/ai-agent/patch/agentPatchTypes.ts',
-  '../src/features/ai-agent/patch/normalizeAgentPatch.ts',
-  '../src/features/ai-agent/patch/dryRunAgentPatch.ts',
+  '../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx',
+  '../src/application/ai/patch/agentPatchTypes.ts',
+  '../src/application/ai/patch/normalizeAgentPatch.ts',
+  '../src/application/ai/patch/dryRunAgentPatch.ts',
   '../src/features/ai-agent/pi/piToolEndpoint.ts',
   '../src/features/ai-agent/tools/toolHandlers.ts',
   '../src/features/ai-agent/tools/toolSchemas.ts',
@@ -124,9 +125,10 @@ for (const relative of [
 }
 const model = sources['../src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts']
 const card = sources['../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx']
-const types = sources['../src/features/ai-agent/patch/agentPatchTypes.ts']
-const normalize = sources['../src/features/ai-agent/patch/normalizeAgentPatch.ts']
-const dryRun = sources['../src/features/ai-agent/patch/dryRunAgentPatch.ts']
+const header = sources['../src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx']
+const types = sources['../src/application/ai/patch/agentPatchTypes.ts']
+const normalize = sources['../src/application/ai/patch/normalizeAgentPatch.ts']
+const dryRun = sources['../src/application/ai/patch/dryRunAgentPatch.ts']
 const endpoint = sources['../src/features/ai-agent/pi/piToolEndpoint.ts']
 const handlers = sources['../src/features/ai-agent/tools/toolHandlers.ts']
 const schemas = sources['../src/features/ai-agent/tools/toolSchemas.ts']
@@ -150,7 +152,8 @@ assert.ok(!card.includes('data.domainColor ??'), '域色不得再抢边框色优
 // 【2026-12-10】标题文字对齐：默认仍是历史居中，渲染必须走「竖向恒居中」的真源。
 assert.equal(tinted.titleFieldStyle.textAlign, 'center', '标题区默认对齐保持居中，老档零跳变')
 assert.ok(card.includes('resolveNodeTitleAlign(nodeStyle.headerTextAlign'), '渲染层必须走对齐解析真源')
-assert.ok(card.includes('data-tm-node-title-align={titleAlign}'), '对齐结果暴露到 DOM 供回归夹具读取')
+// 【2026-12-16】对齐结果由统一 header 组件暴露到 DOM（KnowledgeCard 只传 titleAlign）。
+assert.ok(header.includes('data-tm-node-title-align={titleAlign}'), '对齐结果暴露到 DOM 供回归夹具读取')
 
 assert.ok(types.includes("'node.template'"), 'AgentPatch op 列表必须含 node.template')
 assert.ok(!types.includes("'node.style'"), 'AgentPatch 不得再开放 node.style')
@@ -164,7 +167,12 @@ assert.ok(endpoint.includes('templateIds'), '渲染层必须注入模板库 id �
 assert.ok(handlers.includes("'node.template'") && !handlers.includes("'node.style'"), '写工具 handler 已切换')
 assert.ok(schemas.includes("'node.template'") && !schemas.includes('STYLE_PATCH'), 'schema 不再下发样式补丁')
 assert.ok(catalog.includes("id: 'node.template'") && !catalog.includes("id: 'node.style'"), '工具目录已切换')
-assert.ok(agentStore.includes("'node.template'") && !agentStore.includes("'node.style'"), '主进程工具白名单已切换')
+// 【12-18】'node.style' 仍存在于 TOOL_ID_ALIASES（老配置迁移别名，由 contracts 门禁验收），
+// 只禁止它回到可分配白名单，不再用全文 includes 误伤别名表。
+const allowedBlock = agentStore.slice(agentStore.indexOf('const ALLOWED_TOOL_IDS'), agentStore.indexOf('const NEVER_TOOL_IDS'))
+assert.ok(agentStore.includes("'node.template'") && !allowedBlock.includes("'node.style'")
+  && agentStore.includes("'node.style': 'node.template'"),
+  '主进程工具白名单已切换（node.style 仅作迁移别名保留）')
 assert.ok(prompt.includes('node_template') && !prompt.includes('node_style'), '选区提示词已切换')
 assert.ok(workspaceApi.includes('result.templateId') && workspaceApi.includes('target.templateId'), 'Workspace API 双向保留模板引用')
 assert.ok(designDoc.includes('| `node.template` |') && !designDoc.includes('| `node.style` |'), '§6.1 工具表已切换')

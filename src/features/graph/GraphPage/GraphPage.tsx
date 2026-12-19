@@ -20,7 +20,7 @@ import { settleStartupLayout } from './model/startupLayoutSettlement'
 import { useShortcut } from '../../../hooks/useShortcut'
 import { useTabStore } from '../../../stores/tabs/tabStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
-import { useWorkspaceGeometry } from '../../layout/useWorkspaceGeometry'
+import { useWorkspaceGeometry } from '@/features/layout/public'
 import AgentSettingsWindow from '@/features/ai-agent/components/AgentSettingsWindow'
 import SessionTreeWindow from '@/features/ai-agent/components/SessionTreeWindow'
 

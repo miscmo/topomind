@@ -8,6 +8,7 @@ import {
 } from '../../../shared/utils/learningAnalytics'
 import { resolveLearningSessionContext } from './learningTrackerContextStore'
 import { auditInterval } from '../../../core/observe'
+import { logger } from '../../../core/logger'
 
 // 学习统计的分析算法已收敛到 shared/utils，供本引擎与学习统计插件共用。
 // 这里转出类型，保持既有引用方（以及本文件内部）不变。
@@ -161,7 +162,7 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
         set((current) => current.meta ? { meta: nextMeta } : {})
       }
     } catch (err) {
-      console.error('Failed to correct learning stats summary', err)
+      void logger.catch('learningTrackerStore', 'correctSummaryInBackground', err)
     }
   }
 
@@ -241,7 +242,7 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
         }
       })
     } catch (err) {
-      console.error("Failed to flush learning stats", err)
+      void logger.catch('learningTrackerStore', 'flushLearningStats', err)
     }
   }
 
@@ -310,7 +311,7 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
         // 统计结果的后台校正（含旧库缺 summary 的兼容），不参与首屏就绪。
         void correctSummaryInBackground(rootDir, meta)
       } catch (err) {
-        console.error("Failed to init learning tracker", err)
+        void logger.catch('learningTrackerStore', 'init', err)
       }
     },
 

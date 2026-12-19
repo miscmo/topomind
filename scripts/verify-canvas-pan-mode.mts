@@ -12,10 +12,12 @@
  *  - 缩放锚点是视口左上角那个世界点，不是 xyflow 默认的朝光标缩放。
  * 这些换算一旦在组件里各写一份就会静默错位，所以全部收在 canvasPan.ts 里真跑断言。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
 
-const readSrc = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+const readSrc = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
 
 const { build } = await import('esbuild')
 const { fileURLToPath } = await import('node:url')
@@ -280,7 +282,7 @@ assert.ok(modelSrc.includes('planPersistedViewport(storedViewport, viewport)')
 assert.ok(!persistSrc.includes('panMode')
   && persistSrc.includes('return zoomChanged ? { ...stored, zoom: current.zoom } : null'),
   '滚动派生的 x/y 绝不覆盖落盘视口，只同步 zoom')
-assert.ok(!modelSrc.includes('panMode') && modelSrc.includes('applyCanvasRawZoom(renderViewport.zoom)'),
+assert.ok(!modelSrc.includes('panMode') && modelSrc.includes('applyCanvasRawZoom(renderViewport.zoom, tabId)'),
   '镜头完全交给滚动外壳；落盘倍率经统一 applier 贴回真实画布')
 assert.ok(!frameSrc.includes('return <>{children}</>') && !frameSrc.includes('enabled'),
   '滚动外壳不再有自由画布的 Fragment 回落 / 模式开关')
@@ -293,24 +295,30 @@ assert.ok(frameSrc.includes("host.addEventListener('wheel', onWheel, { capture: 
   'Ctrl/⌘+滚轮必须在非 passive 捕获阶段拦下，否则浏览器会缩放整页')
 assert.ok(frameSrc.includes('registerCanvasZoomApplier('), '左下角控件与 GUI 桥必须共用同一缩放入口')
 assert.ok(controlSrc.includes('data-tm-canvas-zoom-control')
-  && controlSrc.includes('data-tm-canvas-zoom-slider')
+  && controlSrc.includes('data-tm-canvas-zoom-presets')
   && controlSrc.includes('data-tm-canvas-zoom-reset'), '常驻控件必须有稳定语义选择器')
 assert.ok(controlSrc.includes('nodrag nowheel nopan'), '控件必须让 xyflow 手势层放行')
-// 【2026-12-09】左下角比例尺改为「默认只显示比例、悬停才出拖动条」：
-// 三态（hover / 键盘焦点 / 拖动）合成唯一展开态，工具区 DOM 常驻但视觉折叠。
+// 【2026-12-18】拖动条下线：hover / 键盘焦点让 − / + 左右长出，点击读数浮出预设列表；
+// 步进 5%、预设 25% 粒度，关闭走统一浮层栈（不自己挂第二套 window 监听）。
 assert.ok(controlSrc.includes("data-tm-canvas-zoom-control-expanded={expanded ? 'true' : 'false'}")
-  && controlSrc.includes('const expanded = hovered || focused || dragging')
-  && controlSrc.includes('data-tm-canvas-zoom-actions')
+  && controlSrc.includes('const expanded = hovered || focused || listOpen')
+  && controlSrc.includes('STEP_PERCENT = 5')
+  && controlSrc.includes('PRESET_PERCENTS')
+  && controlSrc.includes('data-tm-canvas-zoom-preset')
+  && controlSrc.includes('useDismissableOverlay')
   && controlSrc.includes('onPointerEnter=') && controlSrc.includes('onPointerLeave=')
-  && controlSrc.includes('setDragging(true)') && controlSrc.includes('pointerFocus'),
-  '展开态必须由 hover / 键盘焦点 / 拖动合成，并暴露语义属性供回归直读')
-assert.match(cssSrc, /\.tm-canvas-zoom-actions\s*\{[^}]*max-width:\s*0/,
-  '工具区默认零宽，拖动条不能常显')
-assert.match(cssSrc, /\.tm-canvas-zoom-actions\s*\{[^}]*visibility:\s*hidden/,
-  '工具区默认不可见 / 不拦画布手势')
+  && controlSrc.includes('pointerFocus')
+  && !controlSrc.includes('type="range"'),
+  '展开态由 hover / 键盘焦点 / 预设列表合成，拖动条必须下线且预设走统一浮层栈')
+assert.match(cssSrc, /\.tm-canvas-zoom-btn\.tm-canvas-zoom-step\s*\{[^}]*width:\s*0/,
+  '− / + 默认零宽，不常显')
+assert.match(cssSrc, /\.tm-canvas-zoom-btn\.tm-canvas-zoom-step\s*\{[^}]*visibility:\s*hidden/,
+  '− / + 默认不可见 / 不拦画布手势')
 assert.match(cssSrc,
-  /\.tm-canvas-zoom-control\[data-tm-canvas-zoom-control-expanded="true"\]\s*\.tm-canvas-zoom-actions\s*\{[^}]*visibility:\s*visible/,
-  '只有展开态才放行工具区')
+  /\[data-tm-canvas-zoom-control-expanded="true"\]\s*\.tm-canvas-zoom-step\s*\{[^}]*visibility:\s*visible/,
+  '只有展开态才放行 − / +')
+assert.match(cssSrc, /\.tm-canvas-zoom-presets\s*\{[^}]*bottom:\s*calc\(100%/,
+  '预设列表必须浮在控件上方')
 assert.match(cssSrc, /\.tm-canvas-zoom-control\s*\{[^}]*border:\s*1px solid transparent/,
   '默认态必须无边框（沉浸式：只留一行比例读数）')
 assert.ok(bridgeSrc.includes('if (applyCanvasZoomPercent(percent)) return')
@@ -320,8 +328,8 @@ assert.ok(bridgeSrc.includes('if (applyCanvasZoomPercent(percent)) return')
 // 新增 .tm-* 类必须 controls.css + controlStyles.ts 两边同步（verify:design 也会查，这里再钉一次）
 for (const cls of [
   'tm-canvas-scroll-host', 'tm-canvas-scroll-spacer', 'tm-canvas-scroll-sticky',
-  'tm-canvas-zoom-control', 'tm-canvas-zoom-actions', 'tm-canvas-zoom-btn',
-  'tm-canvas-zoom-slider', 'tm-canvas-zoom-value',
+  'tm-canvas-zoom-control', 'tm-canvas-zoom-btn', 'tm-canvas-zoom-step',
+  'tm-canvas-zoom-value', 'tm-canvas-zoom-presets', 'tm-canvas-zoom-preset',
   'tm-canvas-ruler-content', 'tm-canvas-ruler-corner', 'tm-canvas-ruler-column',
   'tm-canvas-ruler-row', 'tm-canvas-ruler-band',
 ]) {
@@ -416,13 +424,13 @@ const [gridSrc, nodeChangeSrc, roomLoaderSrc, loaderSrc, gridOpsSrc,
   readSrc('src/hooks/useGraph/roomLoader.ts'),
   readSrc('src/hooks/useGraph/useGraphRoomLoader.ts'),
   readSrc('src/hooks/useGraph/gridOperations.ts'),
-  readSrc('src/features/ai-agent/patch/normalizeAgentPatch.ts'),
-  readSrc('src/features/ai-agent/patch/dryRunAgentPatch.ts'),
-  readSrc('src/features/ai-agent/patch/commitAgentPatch.ts'),
+  readSrc('src/application/ai/patch/normalizeAgentPatch.ts'),
+  readSrc('src/application/ai/patch/dryRunAgentPatch.ts'),
+  readSrc('src/application/ai/patch/commitAgentPatch.ts'),
   readSrc('src/features/ai-agent/tools/toolHandlers.ts'),
-  readSrc('electron/main.js'),
+  readMainProcessSource(),
   readSrc('scripts/legacy-fixtures/electron/file-service.js'),
-  readSrc('electron/preload.js'),
+  readPreloadContractSource(),
   readSrc('src/core/db-backend.ts'),
   readSrc('src/core/storage/types.ts'),
   readSrc('src/core/storage/db.ts'),

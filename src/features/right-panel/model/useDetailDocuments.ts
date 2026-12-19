@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
 import { useStorage } from '../../../core/storage'
 import { useConfirmStore } from '../../../shared/ui/ConfirmModal/confirmStore'
 import { useDraftStore } from './draftStore'
@@ -14,7 +14,6 @@ import { useDetailPanelStore } from './detailPanelStore'
 import { toast } from '../../../shared/ui/Toaster/toastStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { subscribeTopoDocumentListChanges } from '../../documents/services/topoDocumentListChangeBus'
-import { convertMarkdownToSmartBlocks } from '../../documents/services/markdownToSmartBlocks'
 import {
   collectFatalIssues,
   formatMarkdownImportIssues,
@@ -22,6 +21,7 @@ import {
   validateMarkdownSource,
 } from '../../documents/services/markdownImportValidation'
 import { MARKDOWN_SMART_IMPORT_ACTION } from '../../documents/services/documentImportRegistry'
+import '../../documents/services/markdownImportProbeLoader'
 import { normalizeSmartDocumentContent } from '../../documents/SmartDocumentEditor/smartDocumentTypes'
 import type { TopoDocumentManifestItem, TopoDocumentMetaPatch, TopoDocumentType } from '../../../core/storage'
 import type { TopoImportableDocumentType } from '../../../core/topoDocumentTypes'
@@ -84,13 +84,21 @@ export function useDetailDocuments({
   // 列表数据的实时镜像：让文档操作回调不必把 topoDocuments 放进依赖数组。
   // 否则一次局部样式更新会让整条回调链全部换引用、进而击穿列表的 memo。
   const topoDocumentsRef = useRef(topoDocuments)
-  topoDocumentsRef.current = topoDocuments
   const activeDocumentPathRef = useRef(activeDocumentPath)
-  activeDocumentPathRef.current = activeDocumentPath
   const nodePathRef = useRef(nodePath)
-  nodePathRef.current = nodePath
   const flushDocumentSaveRef = useRef(flushDocumentSave)
-  flushDocumentSaveRef.current = flushDocumentSave
+  useLayoutEffect(() => {
+    topoDocumentsRef.current = topoDocuments
+  }, [topoDocuments])
+  useLayoutEffect(() => {
+    activeDocumentPathRef.current = activeDocumentPath
+  }, [activeDocumentPath])
+  useLayoutEffect(() => {
+    nodePathRef.current = nodePath
+  }, [nodePath])
+  useLayoutEffect(() => {
+    flushDocumentSaveRef.current = flushDocumentSave
+  }, [flushDocumentSave])
   // 元数据写盘串行队列：取色器 onChange / 连续点击会产生并发写，排队执行可避免
   // 后写覆盖先写，以及后一次变更检测读到上一次尚未落盘的状态。
   const metaWriteQueueRef = useRef<Promise<void>>(Promise.resolve())
@@ -111,19 +119,27 @@ export function useDetailDocuments({
     if (temporalState) temporalState.resume()
   }, [storeApi])
 
-  useEffect(() => {
+  // 切换节点时同步本地列表缓存：在渲染期按 key 调整 state（React 官方模式），
+  // 避免 effect 内同步 setState 触发级联渲染。
+  const [listCacheNodePath, setListCacheNodePath] = useState(nodePath)
+  if (listCacheNodePath !== nodePath) {
+    setListCacheNodePath(nodePath)
     if (!nodePath) {
       setTopoDocuments([])
       setTopoDocumentsCardPath('')
-      return
+    } else {
+      const cachedDocuments = useDetailPanelStore.getState().documentListsByNodePath[nodePath] ?? []
+      setTopoDocuments(cachedDocuments)
+      setTopoDocumentsCardPath(nodePath)
     }
+  }
+
+  useEffect(() => {
+    if (!nodePath || !syncHasDetail) return
     const state = useDetailPanelStore.getState()
+    if (!Object.prototype.hasOwnProperty.call(state.documentListsByNodePath, nodePath)) return
     const cachedDocuments = state.documentListsByNodePath[nodePath] ?? []
-    setTopoDocuments(cachedDocuments)
-    setTopoDocumentsCardPath(nodePath)
-    if (syncHasDetail && Object.prototype.hasOwnProperty.call(state.documentListsByNodePath, nodePath)) {
-      syncNodeHasDetail(selectedNodeId, cachedDocuments.length > 0)
-    }
+    syncNodeHasDetail(selectedNodeId, cachedDocuments.length > 0)
   }, [nodePath, selectedNodeId, syncNodeHasDetail, syncHasDetail])
 
   const loadDocuments = useCallback(async (cardPath: string, requestSeq?: number, targetNodeId?: string | null) => {
@@ -309,6 +325,9 @@ export function useDetailDocuments({
       }
 
       // ---- 2. 转换：与「新建智能文档后粘贴 md 源码」走同一套解析器 ----
+      // 动态 import：转换器依赖完整 smartDocumentSchema（katex / mermaid / excalidraw / shiki），
+      // 静态引入会把这一整套重依赖拖进 GraphPage chunk；改为真正导入时才按需加载。
+      const { convertMarkdownToSmartBlocks } = await import('../../documents/services/markdownToSmartBlocks')
       const converted = validations.map((validation, index) => ({
         title: files[index].title,
         blocks: convertMarkdownToSmartBlocks(validation.markdown, validation.fileName),
@@ -497,7 +516,7 @@ export function useDetailDocuments({
           const trashItem = trash.find((t) => t.documentId === documentId)
           if (trashItem) {
             const restored = await storage.restoreTrashTopoDocument(nodePath, trashItem.trashName)
-            setActiveDocumentPath(topoDocumentPath(restored.id))
+            if (restored) setActiveDocumentPath(topoDocumentPath(restored.id))
           }
           await loadDocuments(nodePath)
           logAction('document.move', 'DetailPanel', { nodePath, documentId, targetCardPath })
@@ -521,7 +540,7 @@ export function useDetailDocuments({
     } finally {
       setIsDocumentBusy(false)
     }
-  }, [activeDocumentPath, flushDocumentSave, nodePath, storage, loadDocuments, storeApi])
+  }, [activeDocumentPath, flushDocumentSave, nodePath, setActiveDocumentPath, storage, loadDocuments, storeApi])
 
   /**
    * 文档列表项样式（图标 / 颜色 / 字号 / 字形）。
@@ -577,7 +596,6 @@ export function useDetailDocuments({
       } catch (e) {
         // 排查提示：若主进程未重启（旧 IPC 处理器缺失），此处会捕获
         // "No handler registered for 'db:updateTopoDocumentMeta'" 之类的错误。
-        console.warn('[DocumentMeta] 更新文档图标/颜色失败（请确认应用已完全重启，主进程需加载最新代码）', e)
         logger.catch('DetailPanel', 'handleUpdateDocumentMeta', e)
       }
     }

@@ -296,7 +296,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
         setActiveDocumentPathSafe('')
       }
     })
-  }, [isActive, selectedNodeId, documentCardPath, detailView, loadDocuments, setTopoDocuments, setTopoDocumentsCardPath, setActiveDocumentPathSafe, linkedDocuments])
+  }, [isActive, selectedNodeId, documentCardPath, detailView, loadDocuments, setTopoDocuments, setTopoDocumentsCardPath, setActiveDocumentPathSafe, linkedDocuments, documentListRequestSeqRef])
 
   const handleDetailSidebarCollapsedChange = useCallback((collapsed: boolean) => {
     setDetailSidebarCollapsed(collapsed)

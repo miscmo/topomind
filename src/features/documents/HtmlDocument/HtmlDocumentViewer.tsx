@@ -23,30 +23,26 @@ interface HtmlDocumentViewerProps {
  */
 export function HtmlDocumentViewer({ cardPath, documentId, title }: HtmlDocumentViewerProps) {
   const storage = useStorage()
-  const [view, setView] = useState<ImportedDocumentView | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState<{ key: string; view: ImportedDocumentView | null; error: string } | null>(null)
+  const hasTarget = Boolean(cardPath && documentId)
+  const docKey = hasTarget ? `${cardPath}::${documentId}` : ''
+  const current = loaded && loaded.key === docKey ? loaded : null
+  const loading = hasTarget && current === null
+  const error = !hasTarget ? '文档所在节点或文档 id 缺失' : (current?.error ?? '')
+  const view = current?.view ?? null
 
   useEffect(() => {
+    if (!cardPath || !documentId) return
+    const key = `${cardPath}::${documentId}`
     let cancelled = false
-    setLoading(true)
-    setError('')
-    setView(null)
-    if (!cardPath || !documentId) {
-      setLoading(false)
-      setError('文档所在节点或文档 id 缺失')
-      return
-    }
     storage.readImportedDocument(cardPath, documentId)
       .then((next) => {
         if (cancelled) return
-        setView(next)
-        setLoading(false)
+        setLoaded({ key, view: next, error: '' })
       })
       .catch((e: unknown) => {
         if (cancelled) return
-        setError(e instanceof Error ? e.message : String(e))
-        setLoading(false)
+        setLoaded({ key, view: null, error: e instanceof Error ? e.message : String(e) })
       })
     return () => { cancelled = true }
   }, [storage, cardPath, documentId])

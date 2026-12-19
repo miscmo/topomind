@@ -14,7 +14,7 @@ import type { ContainerPreviewProps } from '../containerRenderers'
 import {
   normalizeImageDocumentContent,
   type ImageDocumentContent,
-} from '../../../../documents/ImageDocument/imageDocumentTypes'
+} from '@/features/documents/public'
 import { useCardAssetUrl } from '../cardspec/useCardAssetUrl'
 
 function Placeholder({ text }: { text: string }) {

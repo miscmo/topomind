@@ -24,9 +24,8 @@
  */
 import { BlockNoteEditor } from '@blocknote/core'
 import { zh as defaultEditorDictionary } from '@blocknote/core/locales'
-import { locales as multiColumnLocales } from '@blocknote/xl-multi-column'
 import DOMPurify from 'dompurify'
-import { smartDocumentSchema } from './smartDocumentSchema'
+import { smartDocumentStaticSchema } from './smartDocumentStaticSchema'
 
 /** 只暴露本模块真正用到的能力，避开 BlockNote 三层 schema 泛型外泄。 */
 interface StaticHtmlSerializer {
@@ -156,14 +155,11 @@ let sharedSerializer: StaticHtmlSerializer | null = null
 
 function getSerializer(): StaticHtmlSerializer {
   if (!sharedSerializer) {
-    // dictionary 必须与右栏编辑器一致：withMultiColumn 会读 multi_column 词条，
-    // 缺失会在创建时抛 "Multi-column dictionary not found"。
+    // 轻量 schema：只含标准块 + 代码块语言注册表（见 smartDocumentStaticSchema.ts），
+    // 避免 katex / mermaid / excalidraw / shiki 被拖进 GraphPage chunk。
     const editor = BlockNoteEditor.create({
-      schema: smartDocumentSchema,
-      dictionary: {
-        ...defaultEditorDictionary,
-        multi_column: multiColumnLocales.zh,
-      },
+      schema: smartDocumentStaticSchema,
+      dictionary: defaultEditorDictionary,
     })
     sharedSerializer = editor as unknown as StaticHtmlSerializer
   }
@@ -189,7 +185,7 @@ export function renderBlocksToEditorHtml(blocks: unknown): string {
     const safe = list.map(safeBlock)
     html = sanitizeEditorHtml(getSerializer().blocksToFullHTML(safe))
   } catch {
-    html = ''
+    // 异常时保持空串，由下方缓存并返回
   }
   htmlCache.set(cacheKey, html)
   return html

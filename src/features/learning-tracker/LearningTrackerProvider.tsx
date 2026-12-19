@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useLearningTrackerStore } from './model/learningTrackerStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { isHomeKBListReady, onHomeKBListReady } from '../kb/model/homeKBListReady'
+import { onIpc } from '../../core/ipc.ts'
+import { logger } from '../../core/logger'
 
 export function LearningTrackerProvider({ children }: { children: React.ReactNode }) {
   const { init, recordActivity, setIdle, shutdown } = useLearningTrackerStore()
@@ -12,7 +14,7 @@ export function LearningTrackerProvider({ children }: { children: React.ReactNod
     if (!workspacePath) return
     return () => {
       shutdown(workspacePath).catch((error) => {
-        console.error('Failed to shutdown learning tracker:', error)
+        void logger.catch('LearningTracker', 'shutdown', error)
       })
     }
   }, [workspacePath, shutdown])
@@ -35,7 +37,7 @@ export function LearningTrackerProvider({ children }: { children: React.ReactNod
     const start = () => {
       if (cancelled) return
       void init().catch((error) => {
-        console.error('Failed to init learning tracker:', error)
+        void logger.catch('LearningTracker', 'init', error)
       })
     }
     if (typeof win.requestIdleCallback === 'function') {
@@ -86,7 +88,7 @@ export function LearningTrackerProvider({ children }: { children: React.ReactNod
     window.addEventListener('scroll', handleScrollActivity, true)
     window.addEventListener('blur', handleWindowBlur)
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    window.electronAPI?.on('app:window-state-change', handleWindowStateChange)
+    const offWindowState = onIpc('app:window-state-change', handleWindowStateChange)
 
     return () => {
       window.removeEventListener('mousemove', handleActivity)
@@ -95,7 +97,7 @@ export function LearningTrackerProvider({ children }: { children: React.ReactNod
       window.removeEventListener('scroll', handleScrollActivity, true)
       window.removeEventListener('blur', handleWindowBlur)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
-      window.electronAPI?.off('app:window-state-change', handleWindowStateChange)
+      offWindowState()
       if (throttleTimer) clearTimeout(throttleTimer)
     }
   }, [workspacePath, recordActivity, setIdle])

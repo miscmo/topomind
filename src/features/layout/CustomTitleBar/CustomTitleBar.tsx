@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeCommand } from '../../../application/commands'
+import { logger } from '../../../core/logger'
 import { useThemeStore, DARK_THEME, LIGHT_THEME } from '../../../stores/themeStore'
 import { useLayoutStore } from '../../../stores/layoutStore'
 import { useRightPanelStore } from '../../../stores/rightPanelStore'
@@ -10,6 +11,7 @@ import { TM_UI, tmUI } from '../../../shared/ui/controlStyles'
 import TabBar from '../TabBar/TabBar'
 import { useDebugHudStore } from '../../debug/debugStore'
 import type { WindowControlsState } from '../../../types/electron-api'
+import { invokeIpc, onIpc } from '../../../core/ipc.ts'
 
 type TitleBarMode = 'setup' | 'workspace'
 
@@ -66,11 +68,10 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
   const activeTabType = useTabStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId)?.type)
 
   useEffect(() => {
-    const api = window.electronAPI
-    if (!api) return
+    if (!window.electronAPI) return
 
     let disposed = false
-    void api.invoke('app:window:getState').then((state) => {
+    void invokeIpc('app:window:getState').then((state) => {
       if (!disposed && isWindowControlsState(state)) setWindowState(state)
     })
 
@@ -79,10 +80,10 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
       if (isWindowControlsState(state)) setWindowState(state)
     }
 
-    api.on('app:window-state-change', handleWindowStateChange)
+    const offWindowState = onIpc('app:window-state-change', handleWindowStateChange)
     return () => {
       disposed = true
-      api.off('app:window-state-change', handleWindowStateChange)
+      offWindowState()
     }
   }, [])
 
@@ -137,7 +138,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
 
   const runCommand = useCallback((commandId: string, args?: unknown) => {
     void executeCommand(commandId, args).catch((error) => {
-      console.error(`Failed to execute title bar command: ${commandId}`, error)
+      void logger.catch('CustomTitleBar', 'executeCommand', error, { commandId })
     })
   }, [])
 

@@ -7,6 +7,10 @@ import type { Node, Edge } from '@xyflow/react'
 import type { EdgeAnchor } from '../domain/graph/edgeAnchors'
 import type { CurveControl } from '../domain/graph/edgeCurve'
 import type { LinkedDocumentRef } from '../domain/graph/linkedDocuments'
+import type { ContainerRef, EdgeRelation, EdgeWeight, GraphNodeKind } from '../shared/ipc/db-types'
+
+// 图模型基础类型单一真源在 shared/ipc/db-types.ts（IPC 契约共用）；这里原样重导出。
+export type { ContainerRef, EdgeRelation, EdgeWeight, GraphNodeKind } from '../shared/ipc/db-types'
 
 // ============== 视图状态 ==============
 
@@ -14,27 +18,6 @@ import type { LinkedDocumentRef } from '../domain/graph/linkedDocuments'
 export type AppView = 'setup' | 'workspace'
 
 // ============== 图谱元数据 ==============
-
-/**
- * 节点种类（P1 schema 预留）。
- * 'knowledge' = 知识卡片（可下钻成房间、可挂文档）；
- * 'shape' = 纯画布图形节点（永不物化目录、永不下钻）；
- * 'container' = 可选容器节点（仍是关系树普通节点，内部挂载一个组件载荷）。
- * 缺省一律按 'knowledge' 处理，旧档零迁移。具体容器能力由 container.type 查注册表，
- * 新增容器类型无需再改这里或任何格式白名单。
- */
-export type GraphNodeKind = 'knowledge' | 'shape' | 'container'
-
-/**
- * 容器载荷指针。documentId 指向本节点 `_docs/tree.json` 中的文档条目，
- * 不含任何路径，因此跨房间移动 / 导入导出 / 撤销都能靠目录搬运自动跟随。
- */
-export interface ContainerRef {
-  /** 容器类型 id（v1 = 'excalidraw'），按容器注册表查渲染器 */
-  type: string
-  /** doc_<32hex>，指向本节点文档清单中的条目 */
-  documentId: string
-}
 
 /**
  * _graph.json 中的 children 条目
@@ -129,21 +112,6 @@ export interface GraphMeta {
   pan?: { x: number; y: number } | null
   canvasBounds?: object | null
 }
-
-// ============== 边类型 ==============
-
-/**
- * 连线关系的稳定 id（唯一规则源 domain/graph/edgeRelations.ts）。
- * 【用户决策 2026-11-08】语义收敛为两类并做物理磁盘迁移，落盘恒为这两值：
- *   related     关联（弱，不参与树）
- *   subordinate 从属（强，source=父 → target=子）
- * 旧的中文值 / 四种内置 id / 自定义 rel_* 只在读取侧经
- * LEGACY_EDGE_RELATION_MAP 映射，绝不再落到磁盘上。
- */
-export type EdgeRelation = 'related' | 'subordinate'
-
-/** 边权重（决定主线/次线） */
-export type EdgeWeight = 'main' | 'minor'
 
 // ============== React Flow 节点/边 ==============
 

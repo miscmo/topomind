@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStorage } from '../../../core/storage'
 import { PERFORMANCE_METRICS, measurePerformance } from '../../../core/performance-log'
+import { logger } from '../../../core/logger'
 import type { DocumentRelations } from '../../../domain/graph/linkedDocuments'
 
 interface RelationResult {
@@ -47,7 +48,7 @@ export function useDocumentRelations(docId: string | null, enabled: boolean) {
       .then((next) => { if (!cancelled) setResult({ key, relations: next }) })
       .catch((error) => {
         if (cancelled) return
-        console.error('[document-relations] 查询引用关系失败', error)
+        void logger.warn('document-relations', '查询引用关系失败', error)
         setResult({ key, relations: EMPTY_RELATIONS })
       })
     return () => { cancelled = true }

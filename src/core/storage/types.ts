@@ -7,9 +7,63 @@ import type { KBListItem } from '../../types'
 import type { DefaultEdgeStyle, DefaultEditorStyle } from '../../domain/style/styleTypes'
 import type { NodeStyleTemplateLibrary } from '../../domain/style/nodeStyleTemplate'
 import type { GroupStyleTemplate } from '../../domain/style/groupStyleTemplate'
-import type { DBTrashItem, DBTrashTopoDocumentItem, DBDocumentCandidate, UnifiedTreeLevel, DBRoomNodeTarget, DBNodeMoveOptions } from '../db-backend'
-import type { LinkedDocumentRef, DocumentResolution, DocumentBacklink, DocumentRelations } from '../../domain/graph/linkedDocuments'
-import type { TopoDocumentType, TopoImportableDocumentType } from '../topoDocumentTypes'
+import type {
+  AppConfigRecord,
+  AttachmentItem,
+  DBNodeMoveOptions,
+  DBDocumentCandidate,
+  DBRoomNodeTarget,
+  DBTrashItem,
+  DBTrashTopoDocumentItem,
+  DocumentBacklink,
+  DocumentRelations,
+  DocumentResolution,
+  ImportedDocumentView,
+  LinkedDocumentRef,
+  LocalMarkdownFileSelection,
+  MoveTopoDocumentToCardResult,
+  MoveTopoNodesToRoomResult,
+  ReadLocalMarkdownFilesInput,
+  TopoDocumentContent,
+  TopoDocumentCreateInput,
+  TopoDocumentExportPayload,
+  TopoDocumentImportInput,
+  TopoDocumentManifestItem,
+  TopoDocumentMetaPatch,
+  TopoDocumentRepairResult,
+  UnifiedTreeLevel,
+} from '../../shared/ipc/db-types'
+
+// DTO 单一真源在 shared/ipc/db-types.ts；既有 import 路径保持不变，原样重导出。
+export type {
+  AppConfigRecord,
+  AttachmentItem,
+  DBNodeMoveOptions,
+  DBDocumentCandidate,
+  DBRoomNodeTarget,
+  DBTrashItem,
+  DBTrashTopoDocumentItem,
+  DocumentBacklink,
+  DocumentRelations,
+  DocumentResolution,
+  ImportedDocumentView,
+  LinkedDocumentRef,
+  LocalMarkdownFile,
+  LocalMarkdownFileSelection,
+  MoveTopoDocumentToCardResult,
+  MoveTopoNodesToRoomResult,
+  ReadLocalMarkdownFilesInput,
+  TopoDocumentContent,
+  TopoDocumentCreateInput,
+  TopoDocumentExportPayload,
+  TopoDocumentImportInput,
+  TopoDocumentManifestItem,
+  TopoDocumentMetaPatch,
+  TopoDocumentRepairResult,
+  TopoDocumentType,
+  TopoImportableDocumentType,
+  UnifiedTreeLevel,
+} from '../../shared/ipc/db-types'
 
 export interface VaultConfig {
   edgeDefaultsVersion?: number
@@ -57,145 +111,9 @@ export interface VaultConfig {
   [key: string]: unknown
 }
 
-export interface TopoDocumentManifestItem {
-  id: string
-  type: TopoDocumentType
-  title: string
-  path: string
-  parentId: string | null
-  originalParentId?: string
-  originalDocumentId?: string
-  sortOrder: number
-  createdAt: number
-  updatedAt: number
-  version: number
-  /** 自定义文档图标（emoji 字符），未设置时按 type 显示默认图标 */
-  icon?: string
-  /** 自定义文档列表标题颜色（hex，如 #e74c3c），未设置时跟随主题 */
-  color?: string
-  /** 列表标题字号（px），未设置时跟随主题 12px；由统一「编辑样式」面板写入 */
-  fontSize?: number
-  /** 列表标题字重 */
-  fontWeight?: 'normal' | 'bold'
-  /** 列表标题字形 */
-  fontStyle?: 'normal' | 'italic'
-}
-
 export interface TopoDocumentManifest {
   version: 2
   documents: Record<string, TopoDocumentManifestItem>
-}
-
-export interface TopoDocumentCreateInput {
-  type: TopoDocumentType
-  title: string
-  parentId?: string | null
-}
-
-/** 文档元数据可更新字段（图标/标题颜色），支持置空（'' 清除自定义值） */
-export interface TopoDocumentMetaPatch {
-  icon?: string | null
-  color?: string | null
-  /** 传 null 表示清除自定义值、恢复默认 */
-  fontSize?: number | null
-  fontWeight?: 'normal' | 'bold' | null
-  fontStyle?: 'normal' | 'italic' | null
-}
-
-export interface TopoDocumentRepairResult {
-  repaired: boolean
-  corrupted: boolean
-  added: number
-  removed: number
-  documents: TopoDocumentManifestItem[]
-}
-
-export interface TopoDocumentExportPayload {
-  fileName: string
-  type: TopoDocumentType
-  mimeType: string
-  content: string
-  /** 导入型文档：载荷原始字节（base64），用于 PDF / 非 UTF-8 内容的字节级保真导出。 */
-  contentBase64?: string
-}
-
-/** 导入本地文档：类型 + 落位父文档（null 表示根部）；源文件由主进程对话框选择。 */
-export interface TopoDocumentImportInput {
-  type: TopoImportableDocumentType
-  parentId?: string | null
-}
-
-/**
- * Markdown → 智能文档导入：主进程只读源文件文本，不落盘、不建清单项。
- * 渲染层负责校验、转 BlockNote blocks，再创建 smart 文档并写入。
- */
-export interface LocalMarkdownFile {
-  fileName: string
-  title: string
-  text: string
-  sizeBytes: number
-}
-
-export interface ReadLocalMarkdownFilesInput {
-  /** 自动化夹具显式指定源文件路径；不传则弹原生文件选择框。 */
-  sourcePaths?: string[]
-  parentId?: string | null
-}
-
-export interface LocalMarkdownFileSelection {
-  /** 取消选择时为空数组。 */
-  files: LocalMarkdownFile[]
-}
-
-/** 只读阅读器视图数据：主进程校验后返回的 local-file:// URL 与元数据，绝不含正文。 */
-export interface ImportedDocumentView {
-  documentId: string
-  type: TopoImportableDocumentType
-  kind: string
-  title: string
-  sourceName: string
-  size: number
-  mimeType: string
-  importedAt: number
-  /** 引用 JSON 损坏或载荷文件缺失时显示占位，不删清单条目 */
-  missing: boolean
-  url: string
-}
-
-/** 跨节点移动文档的返回结果（含子文档与附件统计）。 */
-export interface MoveTopoDocumentToCardResult {
-  moved: TopoDocumentManifestItem[]
-  targetCardPath: string
-  movedCount: number
-  attachmentCount: number
-  /** 源节点中被清理的孤儿附件数量（被移动文档引用、且其他活动文档不再引用） */
-  attachmentCleaned: number
-}
-
-/** 跨房间移动节点的返回结果。 */
-export interface MoveTopoNodesToRoomResult {
-  /** 移动后在目标房间中的节点 basename 列表（含自动改名后的新名） */
-  moved: string[]
-  /** 随节点保留并迁入目标房间的内部连线数量（两端都在被移动集合中） */
-  keptEdges: number
-  /** 因跨越边界被丢弃的连线数量（一端在被移动集合、一端在源房间其余节点） */
-  droppedEdges: number
-  targetRoomPath: string
-  sourceRoomPath: string
-  /** 旧 basename → 新 basename 的改名映射（目标房间同名冲突时产生） */
-  renamed: Record<string, string>
-  /** 移动前的原始坐标（键为移动后的 basename），撤销时原样写回 */
-  positions: Record<string, { x: number; y: number } | null>
-  /** 随节点一起迁到目标房间的组 id（整组移动；未传 groupIds 时为空数组） */
-  movedGroups: string[]
-}
-
-export interface AttachmentItem {
-  name: string
-  path: string
-  isImage: boolean
-  size: number
-  mtime: number
 }
 
 export interface VaultStorageBackend {
@@ -231,13 +149,13 @@ export interface TopoDocumentStorageBackend {
   readImportedDocument: (cardPath: string, documentId: string) => Promise<ImportedDocumentView>
   /** Markdown 导入取文件：返回源文本，落盘由渲染层转换后完成。 */
   readLocalMarkdownFiles: (cardPath: string, input: ReadLocalMarkdownFilesInput) => Promise<LocalMarkdownFileSelection>
-  readTopoDocument: (cardPath: string, documentId: string) => Promise<unknown>
-  writeTopoDocument: (cardPath: string, documentId: string, content: unknown) => Promise<void>
+  readTopoDocument: (cardPath: string, documentId: string) => Promise<TopoDocumentContent>
+  writeTopoDocument: (cardPath: string, documentId: string, content: TopoDocumentContent) => Promise<void>
   renameTopoDocument: (cardPath: string, documentId: string, title: string) => Promise<TopoDocumentManifestItem>
   updateTopoDocumentMeta: (cardPath: string, documentId: string, patch: TopoDocumentMetaPatch) => Promise<TopoDocumentManifestItem>
   deleteTopoDocument: (cardPath: string, documentId: string) => Promise<void>
   listTrashTopoDocuments: (cardPath: string) => Promise<DBTrashTopoDocumentItem[]>
-  restoreTrashTopoDocument: (cardPath: string, trashName: string) => Promise<TopoDocumentManifestItem>
+  restoreTrashTopoDocument: (cardPath: string, trashName: string) => Promise<TopoDocumentManifestItem | null>
   /** CardSpec 媒体资源：返回 file:// URL（不存在/非法返回 null） */
   resolveCardAssetUrl: (cardPath: string, relPath: string) => Promise<string | null>
   /** CardSpec 媒体资源：弹窗选择并导入 _docs/assets/，取消返回 null */
@@ -294,6 +212,11 @@ export interface GraphLayoutStorageBackend {
   readLayout: (roomPath: string) => Promise<GraphMeta>
   readRoomNodeSummaries: (roomPaths: string[]) => Promise<Record<string, RoomNodeSummary>>
   writeLayout: (roomPath: string, meta: GraphMeta) => Promise<void>
+  /**
+   * 仅落盘房间视口（缩放结束等只改 zoom/pan 的场景）：后端走轻量通道，
+   * 不重传节点/边，也不触发主进程全图差量比对。缺席时调用方退回 writeLayout。
+   */
+  writeRoomViewport?: (roomPath: string, viewport: { zoom: number; pan: { x: number; y: number } }) => Promise<void>
   /** 画布原点迁移前的文件级备份；失败必须抛错，调用方据此中止迁移。 */
   backupRoomGraph: (roomPath: string) => Promise<string>
 }
@@ -311,9 +234,9 @@ export interface NodeMoveStorageBackend {
 }
 
 export interface ConfigStorageBackend {
-  readConfig: () => Promise<unknown>
+  readConfig: () => Promise<AppConfigRecord>
   /** 只按字段合并写入：_config.json 里还有主进程独占的 storage / windowState 段，禁止整文件覆盖。 */
-  writeConfig: (content: unknown) => Promise<void>
+  writeConfig: (content: AppConfigRecord) => Promise<void>
 }
 
 export interface StorageBackend extends

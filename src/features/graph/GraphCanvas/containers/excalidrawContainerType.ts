@@ -14,7 +14,7 @@ import {
   normalizeExcalidrawDocumentContent,
   serializeExcalidrawDocumentContent,
   type ExcalidrawDocumentContent,
-} from '../../../documents/ExcalidrawDocument/excalidrawDocumentTypes'
+} from '@/features/documents/public'
 
 export const EXCALIDRAW_CONTAINER_SPEC = {
   id: EXCALIDRAW_CONTAINER_TYPE,

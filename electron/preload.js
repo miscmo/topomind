@@ -1,89 +1,50 @@
+// @ts-check
 /**
  * Electron 预加载脚本
  * 暴露统一的 IPC invoke 接口给渲染进程
  */
 import { contextBridge, ipcRenderer } from 'electron';
+import {
+  IPC_INVOKE_CHANNELS,
+  IPC_SEND_CHANNELS,
+  IPC_RECEIVE_CHANNELS,
+} from './ipc/channels.generated.js';
 
-// IPC 通道白名单，只允许渲染进程调用这些通道
-const ALLOWED_CHANNELS = new Set([
-  // db（SQLite 唯一真源能力；无 fs / 目录语义）
-  'db:listKBs', 'db:listTrashKBs', 'db:restoreTrashKB', 'db:clearTrashKBs', 'db:readCardChildren', 'db:createKbsDir', 'db:deleteKbsDir',
-  'db:readGraphMeta', 'db:readRoomNodeSummaries', 'db:writeGraphMeta', 'db:backupRoomGraph',
-  'db:renameKB',
-  'db:listAllTrashItems', 'db:restoreGlobalTrashItem', 'db:clearAllTrashItems',
-  'db:listTopoDocuments', 'db:createTopoDocument', 'db:importLocalDocuments', 'db:readLocalMarkdownFiles', 'db:readImportedDocument', 'db:readTopoDocument', 'db:writeTopoDocument', 'db:renameTopoDocument', 'db:updateTopoDocumentMeta', 'db:deleteTopoDocument', 'db:listTrashTopoDocuments', 'db:restoreTrashTopoDocument', 'db:clearTrashTopoDocuments', 'db:repairTopoDocuments', 'db:exportTopoDocument', 'db:openTopoDocumentFolder', 'db:moveTopoDocument', 'db:moveTopoDocumentToCard', 'db:moveTopoNodesToRoom', 'db:listDocumentCandidates', 'db:resolveDocumentById', 'db:updateNodeLinkedDocuments', 'db:listDocumentBacklinks', 'db:listDocumentRelations',
-  'db:listRoomNodeTargets',
-  // CardSpec 容器媒体资源（assetScope 校验后返回 COS 稳定地址 / 导入 assets 引用）
-  'db:resolveCardAssetUrl', 'db:importCardAsset', 'db:importImageAsset',
-  'db:listUnifiedTreeLevel', 'db:searchUnifiedDocuments', 'db:resolveUnifiedDocumentPath',
-  'db:writeAttachmentBase64', 'db:downloadAttachment', 'db:readAttachmentDataUrl', 'db:listAttachments', 'db:importAttachment', 'db:deleteAttachment', 'db:listTrashAttachments', 'db:restoreTrashAttachment', 'db:clearTrashAttachments', 'db:openAttachment', 'db:showAttachmentInFolder', 'db:getAttachmentAbsoluteUrl',
-  'db:readAppConfig', 'db:writeAppConfig', 'db:patchAppConfig', 'db:readLearningStatsData', 'db:readAllLearningStatsData', 'db:writeLearningStatsData', 'db:readLearningStatsSummary',
-  'db:isValidWorkDir', 'db:selectDirectory', 'db:createWorkDir',
-  // app
-  'app:openExternal',
-  'app:navigateHome',
-  'app:enterWorkDir',
-  'app:switchWorkDir',
-  'app:openFileDialog',
-  'app:window:getState',
-  'app:window:minimize',
-  'app:window:toggleMaximize',
-  'app:window:toggleDevTools',
-  'app:window:close',
-  // log
-  'log:write', 'log:getBuffer', 'log:query', 'log:setLevel', 'log:getLevel',
-  'log:clearBuffer', 'log:getAvailableDates', 'log:getLogDir', 'log:export',
-  // P3：一键诊断包（主进程二次脱敏 + 双目录汇总后返回 JSON 字符串）
-  'log:exportBundle',
-  // 可插拔存储：非敏感配置 / 主进程凭证库；密钥只单向写入主进程
-  'storage:config:get', 'storage:config:save', 'storage:credentials:unlock',
-  'storage:credentials:clear', 'storage:test',
-  // AI（P0）：配置 / 密钥；密钥只在主进程解密
-  'ai:config:get', 'ai:config:save',
-  // AI（S1）：智能体定义读 / 写，独立 agents.json，不含任何连接配置
-  'ai:agents:get', 'ai:agents:set',
-  // AI（P1-5）：跨会话记忆读 / 写，独立 memory.json；只存用户手动维护的一句话事实
-  'ai:memory:get', 'ai:memory:set',
-  // AI（P2-1）：回答反馈读 / 写，独立 feedback.json；只存问题与评分，不存回答正文
-  'ai:feedback:get', 'ai:feedback:set',
-  // AI（P3 / D）：本地简版 RAG 检索；只走主进程本地磁盘，不发起外部网络请求
-  'ai:index:query',
-  // 阶段 2B：pi 是唯一引擎。会话正文只走结构化小载荷，不进日志。
-  'pi:agent:probe', 'pi:agent:status', 'pi:agent:test',
-  'pi:agent:start', 'pi:agent:abort', 'pi:agent:steer', 'pi:agent:queue:clear', 'pi:delegate:run',
-  // 上下文占用检视（只读）与手动压缩（pi 官方 compact）
-  'pi:context:inspect', 'pi:context:compact',
-  // 模型真实上下文窗口探测（只读，不写配置）
-  'pi:model:probe-window',
-  'pi:tool:response', 'pi:patch:decision',
-  // 历史会话唯一真源：pi JSONL（旧 sessions.json 只读归档，不再写入）
-  'pi:sessions:list', 'pi:sessions:get', 'pi:sessions:upsert', 'pi:sessions:delete',
-  // 历史回溯：列出当前分支的提问点 / 回到某个提问点重新提问（pi 官方 navigateTree）
-  'pi:session:fork:points', 'pi:session:fork',
-  // 会话树可视化（只读）：主进程 SessionManager 的树快照 + 单条 entry 原文
-  'pi:session:tree:get', 'pi:session:entry:get',
-]);
+// IPC 通道白名单，只允许渲染进程调用这些通道。
+// 清单唯一真源是 src/shared/ipc/contract.ts，经 `npm run gen:ipc` 生成通道 JS 产物；
+// 禁止在此手写第二份副本（verify:ipc:contracts 会校验契约 / 生成物 / 主进程 handler 三方一致）。
+/** @type {Set<string>} */
+const ALLOWED_CHANNELS = new Set(IPC_INVOKE_CHANNELS);
+/** @type {Set<string>} */
+const ALLOWED_SEND_CHANNELS = new Set(IPC_SEND_CHANNELS);
+/** @type {Set<string>} */
+const ALLOWED_RECEIVE_CHANNELS = new Set(IPC_RECEIVE_CHANNELS);
 
-const ALLOWED_SEND_CHANNELS = new Set([
-  'app:close-guard:response',
-  'log:subscribe',
-  'log:unsubscribe',
-  // P3：原始输入黑匣子的内存镜像，主进程只进内存缓冲、绝不落盘
-  'log:breadcrumbs',
-]);
+/**
+ * @typedef {Object} AuditChannelStat
+ * @property {string} channel
+ * @property {number} calls
+ * @property {number} totalMs
+ * @property {number} maxMs
+ * @property {number} failures
+ */
 
-const ALLOWED_RECEIVE_CHANNELS = new Set([
-  'app:close-guard:request',
-  'app:menu-action',
-  'app:reset-session',
-  'app:window-state-change',
-  'log:entry',
-  'log:level',
-  // 存储配置 / 凭证变更广播：渲染层据此作废图片 URL 缓存与封面重试态（方案 B）
-  'storage:config-changed',
-  // 阶段 2B：pi 引擎的流式事件 / 工具反向请求 / 写闸门变更建议
-  'pi:agent:event', 'pi:tool:request', 'pi:patch:request',
-]);
+/**
+ * @typedef {Object} AuditEntry
+ * @property {number} v
+ * @property {string} level
+ * @property {string} category
+ * @property {string} module
+ * @property {string} action
+ * @property {string} label
+ * @property {string} message
+ * @property {string} source
+ * @property {string} outcome
+ * @property {string} result
+ * @property {number} durationMs
+ * @property {Record<string, unknown>} params
+ * @property {string} [traceId]
+ */
 
 // preload loaded — intentionally silent (no console output in production)
 
@@ -104,9 +65,11 @@ var AUDIT_MAX_CHANNELS = 30;
 
 var auditSession = 'ipc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 var auditSeq = 0;
+/** @type {string | null} */
 var rendererTraceId = null;
 var auditWindowStart = Date.now();
 var auditTotals = { calls: 0, failures: 0 };
+/** @type {Map<string, AuditChannelStat>} */
 var auditByChannel = new Map();
 
 function nextAuditTraceId() {
@@ -114,10 +77,20 @@ function nextAuditTraceId() {
   return auditSession + ':' + auditSeq;
 }
 
+/**
+ * @param {string} action
+ * @param {string} level
+ * @param {Record<string, unknown>} params
+ * @param {number} durationMs
+ * @param {string} outcome
+ * @param {string | null} traceId
+ * @returns {AuditEntry}
+ */
 function auditEntry(action, level, params, durationMs, outcome, traceId) {
   // P5：traceId === null 表示「显式独立」。60s 聚合汇总横跨几十次用户操作，
   // 强行挂到最近一次点击的链路上会伪造因果，因此不写 traceId 字段。
   var resolvedTrace = traceId === null ? null : (traceId || rendererTraceId || nextAuditTraceId());
+  /** @type {AuditEntry} */
   var entry = {
     v: 3,
     level: level,
@@ -137,6 +110,7 @@ function auditEntry(action, level, params, durationMs, outcome, traceId) {
 }
 
 /** 审计写入失败绝不影响业务调用，也不允许再触发一次审计。 */
+/** @param {AuditEntry} entry */
 function auditWrite(entry) {
   try {
     var pending = ipcRenderer.invoke('log:write', entry);
@@ -146,6 +120,7 @@ function auditWrite(entry) {
   }
 }
 
+/** @param {number} now */
 function auditFlush(now) {
   var elapsed = now - auditWindowStart;
   auditWindowStart = now;
@@ -160,6 +135,7 @@ function auditFlush(now) {
       failures: stat.failures,
     };
   });
+  /** @type {Record<string, unknown>} */
   var params = {
     windowMs: elapsed,
     totalCalls: auditTotals.calls,
@@ -178,6 +154,12 @@ function auditFlush(now) {
   auditTotals.failures = 0;
 }
 
+/**
+ * @param {string} channel
+ * @param {number} durationMs
+ * @param {boolean} failed
+ * @param {string | null} traceId
+ */
 function auditRecord(channel, durationMs, failed, traceId) {
   var now = Date.now();
   var stat = auditByChannel.get(channel);
@@ -202,8 +184,10 @@ function auditRecord(channel, durationMs, failed, traceId) {
   if (now - auditWindowStart >= AUDIT_WINDOW_MS) auditFlush(now);
 }
 
+/** @type {Map<string, WeakMap<Function, (...args: any[]) => void>>} */
 const listenerMap = new Map();
 
+/** @param {string} channel @returns {WeakMap<Function, (...args: any[]) => void>} */
 function getChannelListenerMap(channel) {
   var channelMap = listenerMap.get(channel);
   if (!channelMap) {
@@ -219,9 +203,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * 渲染侧当前操作的 traceId 镜像。只改 preload 闭包变量，不发起 IPC，
    * 因此不会触发本文件的审计逻辑（P2 因果链跨进程透传）。
    */
+  /** @param {string | null} traceId */
   setTraceContext: function(traceId) {
     rendererTraceId = typeof traceId === 'string' && traceId ? traceId : null;
   },
+  /** @param {string} channel */
   invoke: function(channel) {
     if (!ALLOWED_CHANNELS.has(channel)) {
       return Promise.reject(new Error('IPC 通道不在白名单中: ' + channel));
@@ -230,33 +216,40 @@ contextBridge.exposeInMainWorld('electronAPI', {
     var audited = !channel.startsWith(AUDIT_LOG_PREFIX);
     var startedAt = audited ? Date.now() : 0;
     var traceId = audited ? (rendererTraceId || nextAuditTraceId()) : null;
-    var promise = ipcRenderer.invoke.apply(ipcRenderer, [channel].concat(args));
+    var promise = /** @type {any} */ (ipcRenderer).invoke.apply(ipcRenderer, [channel].concat(args));
     if (!audited) return promise;
     return promise.then(
+      /** @param {any} value */
       function(value) {
         auditRecord(channel, Date.now() - startedAt, false, traceId);
         return value;
       },
+      /** @param {any} err */
       function(err) {
         auditRecord(channel, Date.now() - startedAt, true, traceId);
         throw err;
       }
     );
   },
+  /** @param {string} channel */
   send: function(channel) {
     if (!ALLOWED_SEND_CHANNELS.has(channel)) {
+      // eslint-disable-next-line no-console -- preload 安全告警（未授权通道）必须直接输出，不依赖渲染进程日志桥
       console.error('[preload] send 通道不在白名单中:', channel);
       return;
     }
     var args = Array.prototype.slice.call(arguments, 1);
-    ipcRenderer.send.apply(ipcRenderer, [channel].concat(args));
+    /** @type {any} */ (ipcRenderer).send.apply(ipcRenderer, [channel].concat(args));
   },
+  /** @param {string} channel @param {unknown} fn */
   on: function(channel, fn) {
     if (!ALLOWED_RECEIVE_CHANNELS.has(channel)) {
+      // eslint-disable-next-line no-console -- preload 安全告警（未授权通道）必须直接输出，不依赖渲染进程日志桥
       console.warn('[preload] 忽略未授权的监听通道:', channel);
       return;
     }
     if (typeof fn !== 'function') {
+      // eslint-disable-next-line no-console -- preload 安全告警（未授权通道）必须直接输出，不依赖渲染进程日志桥
       console.warn('[preload] on 需要函数回调:', channel);
       return;
     }
@@ -264,6 +257,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     if (channelMap.has(fn)) {
       return;
     }
+    /** @type {(...args: any[]) => void} */
     var wrapped = function() {
       var args = Array.prototype.slice.call(arguments, 1);
       fn.apply(null, args);
@@ -271,8 +265,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     channelMap.set(fn, wrapped);
     ipcRenderer.on(channel, wrapped);
   },
+  /** @param {string} channel @param {unknown} fn */
   off: function(channel, fn) {
     if (!ALLOWED_RECEIVE_CHANNELS.has(channel)) {
+      // eslint-disable-next-line no-console -- preload 安全告警（未授权通道）必须直接输出，不依赖渲染进程日志桥
       console.warn('[preload] 忽略未授权的移除通道:', channel);
       return;
     }

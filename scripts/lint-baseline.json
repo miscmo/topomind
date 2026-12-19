@@ -1,4 +1,8 @@
 {
   "total": 0,
-  "byFile": {}
+  "byFile": {},
+  "warnings": {
+    "total": 0,
+    "byFile": {}
+  }
 }

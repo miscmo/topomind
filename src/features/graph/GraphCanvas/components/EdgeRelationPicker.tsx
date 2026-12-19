@@ -8,7 +8,7 @@ import {
 } from '../../../../stores/edgeRelationPickerStore'
 import { orderEdgeRelationOptions } from '../../../../domain/graph/graphProfiles'
 import { useGraphUiStore } from '../../../../stores/graphUiStore'
-import { useGraphStore, useGraphStoreApi } from '../../../../stores/graphStore'
+import { useGraphStore } from '../../../../stores/graphStore'
 import { useGraphContext } from '../../../../contexts/GraphContext'
 import {
   DEFAULT_EDGE_RELATION_ID,
@@ -127,7 +127,10 @@ export function EdgeRelationPicker({
   const pending = useEdgeRelationPickerStore((s) => s.pending)
   const close = useEdgeRelationPickerStore((s) => s.close)
   const configured = useGraphUiStore((s) => s.edgeRelations)
-  const [focused, setFocused] = useState(0)
+  const [focusState, setFocusState] = useState<{ pending: unknown; index: number }>({ pending: null, index: 0 })
+  // 焦点项按「当前 pending 会话」归属：换一次连线菜单自动回到第一项，无需 effect 里 reset。
+  const focused = focusState.pending === pending ? focusState.index : 0
+  const setFocused = (index: number) => setFocusState({ pending, index })
 
   const definitions = useMemo(
     () => normalizeEdgeRelationDefinitions(configured),
@@ -136,8 +139,6 @@ export function EdgeRelationPicker({
   const nameOf = useCallback((id: EdgeRelation) => (
     definitions.find((item) => item.id === id)?.name ?? id
   ), [definitions])
-
-  useEffect(() => { setFocused(0) }, [pending])
 
   if (!pending) return null
 
@@ -269,24 +270,30 @@ export function EdgeRelationQuickEditor() {
   const edge = useGraphStore((s) => (
     editing ? s.edges.find((item) => item.id === editing.edgeId) ?? null : null
   ))
-  const graphStoreApi = useGraphStoreApi()
   const { updateEdgeRelationLabel, updateEdgeRelation, onPaneClick } = useGraphContext()
-  const [draft, setDraft] = useState('')
-  const [error, setError] = useState('')
+  // 草稿 / 错误按「本次编辑会话（editing 对象）」归属：重新打开或换一条边自动回落真实值，
+  // 输入过程中 store 变化不会覆盖正在打的字。
+  const [draftState, setDraftState] = useState<{ editing: typeof editing; draft: string; error: string } | null>(null)
+  const activeDraft = editing && draftState && draftState.editing === editing ? draftState : null
+  const initialDraft = edge?.data?.relationLabel ?? ''
+  const draft = activeDraft ? activeDraft.draft : initialDraft
+  const error = activeDraft ? activeDraft.error : ''
+  const setDraft = (value: string) => {
+    setDraftState({ editing, draft: value, error: activeDraft ? activeDraft.error : '' })
+  }
+  const setError = (message: string) => {
+    setDraftState({ editing, draft: activeDraft ? activeDraft.draft : initialDraft, error: message })
+  }
   const inputRef = useRef<HTMLInputElement | null>(null)
 
-  // 只在「打开 / 换一条边」时重置草稿；输入过程中 store 变化不覆盖正在打的字。
   useEffect(() => {
     if (!editing) return
-    const current = graphStoreApi.getState().edges.find((item) => item.id === editing.edgeId)
-    setDraft(current?.data?.relationLabel ?? '')
-    setError('')
     const timer = window.setTimeout(() => {
       inputRef.current?.focus()
       inputRef.current?.select()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [editing, graphStoreApi])
+  }, [editing])
 
   if (!editing) return null
 

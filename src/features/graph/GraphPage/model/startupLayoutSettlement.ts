@@ -92,7 +92,7 @@ async function runSettlement(
     y: -100000,
     settlement: true,
   })
-  let timedOut = false
+  let timedOut: boolean
   try {
     timedOut = (await Promise.race([twoFrames(), timeoutGuard()])) === 'timeout'
   } finally {

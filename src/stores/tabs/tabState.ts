@@ -1,5 +1,5 @@
 import type { ClosableTabInfo, GraphSession, RoomState, RoomSnapshot, Tab } from './tabTypes'
-import { getDefaultSecondaryViewTabId } from '@/plugins/secondaryViews'
+import { getDefaultSecondaryViewTabId } from '@/shared/ui/secondaryViews'
 
 type KBTab = Extract<Tab, { type: 'kb' }>
 

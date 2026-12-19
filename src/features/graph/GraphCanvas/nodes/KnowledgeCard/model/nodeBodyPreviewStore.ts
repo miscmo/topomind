@@ -20,8 +20,8 @@
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import { useStorage } from '../../../../../../core/storage'
-import { subscribeDocumentSaves, useDocumentExternalRevision } from '../../../../../../features/documents/services/documentExternalWriteBus'
-import type { BlockNoteBlock } from '../../../../../../features/documents/SmartDocumentEditor/smartDocumentTypes'
+import { subscribeDocumentSaves, useDocumentExternalRevision } from '@/features/documents/public'
+import type { BlockNoteBlock } from '@/features/documents/public'
 
 /** 节点 DOM 里最多投影的块数：大文档不能把画布拖垮。 */
 const MAX_PREVIEW_BLOCKS = 40

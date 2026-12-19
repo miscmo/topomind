@@ -11,7 +11,7 @@
 import { useEffect } from 'react'
 import { TM_UI } from '@/shared/ui/controlStyles'
 import { recordUser } from '@/core/observe'
-import type { PatchPlan, PatchPreviewItem, PatchRisk } from '../patch/agentPatchTypes'
+import type { PatchPlan, PatchPreviewItem, PatchRisk } from '@/application/ai/patch/agentPatchTypes'
 
 export interface PatchPreviewProps {
   plan: PatchPlan

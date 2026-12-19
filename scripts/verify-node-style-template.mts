@@ -4,6 +4,7 @@
  *
  * 运行：npm run verify:node:template
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -22,7 +23,7 @@ const loadBundled = async (relative: string) => {
   return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`) as Promise<Record<string, any>>
 }
 
-const readSource = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+const readSource = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
 
 const tpl = await loadBundled('../src/domain/style/nodeStyleTemplate.ts')
 const normalizeConfigMod = await loadBundled('../src/core/storage/normalizeConfig.ts')

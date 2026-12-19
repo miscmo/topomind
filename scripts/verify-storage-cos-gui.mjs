@@ -10,6 +10,9 @@
  * 用真实 COS 私有读桶验证：文档内图片经统一抽象回源到稳定 local-file:// 并真实
  * 加载、断源后缓存仍可读、附件写入与地址解析的完整 IPC 链路。
  * 所有对象都写在独立前缀 `topomind-gui-smoke` 下，结束时清理。
+ *
+ * 凭证门控：无 TOPOMIND_COS_* 时显式 SKIPPED 并退出 0（不是通过）；
+ * 设置 TOPOMIND_REQUIRE_COS_GATES=1 可要求凭证缺失时硬失败（CI / 发布）。
  */
 import puppeteer from 'puppeteer'
 import fs from './lib/db-gui-fs.mjs'
@@ -20,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { createStorageFacade } from '../electron/services/storage/storage-facade.js'
 import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
 import { closeAllDatabases } from '../electron/db/connection.js'
+import { requireCosGateEnv } from './lib/cos-gate-env.mjs'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_COS_CDP_PORT || 9253)
@@ -42,15 +46,7 @@ const IMAGE_REF = `_attach/${IMAGE_NAME}`
 const STORAGE_KEY = `${CARD_PATH}/${IMAGE_REF}`
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8"><rect width="8" height="8" fill="#d33"/></svg>'
 
-const env = process.env
-const secretId = env.TOPOMIND_COS_SECRET_ID || ''
-const secretKey = env.TOPOMIND_COS_SECRET_KEY || ''
-const bucket = env.TOPOMIND_COS_BUCKET || ''
-const region = env.TOPOMIND_COS_REGION || ''
-if (!bucket || !region || !secretId || !secretKey) {
-  console.error('缺少 TOPOMIND_COS_SECRET_ID / TOPOMIND_COS_SECRET_KEY / TOPOMIND_COS_BUCKET / TOPOMIND_COS_REGION')
-  process.exit(2)
-}
+const { secretId, secretKey, bucket, region } = requireCosGateEnv({ gateName: 'verify:storage:cos:gui' })
 
 const config = {
   driver: 'cos',

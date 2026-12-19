@@ -37,6 +37,7 @@ export function usePluginNavItems(): NavItemDescriptor[] {
     const subscription = registry.subscribe(() => {
       setRecords(registry.listStaticNavItems())
     })
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 补读一次注册表快照，填补 render→subscribe 之间插件激活写入的空窗；之后由订阅回调驱动
     setRecords(registry.listStaticNavItems())
     return () => subscription.dispose()
   }, [registry])

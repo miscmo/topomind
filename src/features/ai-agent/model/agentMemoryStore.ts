@@ -58,7 +58,7 @@ function newEntryId(): string {
 
 async function persist(entries: MemoryEntry[]): Promise<MemoryEntry[]> {
   const file: MemoryFile = { schema: MEMORY_SCHEMA, version: MEMORY_VERSION, entries }
-  const saved = await saveAiMemory<MemoryFile>(file)
+  const saved = await saveAiMemory(file)
   return normalizeMemoryList(saved?.entries ?? entries)
 }
 
@@ -70,7 +70,7 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     if (get().loaded) return
     const startedAt = generation
     try {
-      const file = await getAiMemory<MemoryFile>()
+      const file = await getAiMemory()
       if (startedAt !== generation) return
       set({ entries: normalizeMemoryList(file?.entries), loaded: true })
     } catch {

@@ -14,11 +14,11 @@
  * 【DOM 稳定性】data-tm-node-title / -layout / -align / -group / -leading / -label /
  * -trailing / -emojis 与改造前逐字一致：GUI 门禁与模板渲染断言都绑在这些属性上。
  */
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { EmojiGlyph } from '@/shared/ui/emoji/EmojiGlyph'
-import { EmojiPickerPanel } from '@/shared/ui/emoji/EmojiPickerPanel'
+import { LazyEmojiPickerPanel as EmojiPickerPanel } from '@/shared/ui/emoji/LazyEmojiPickerPanel'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 
 // ===== 右键「添加表情」事件总线（模块级单例，按 nodeId 分发） =====
@@ -294,7 +294,6 @@ export interface NodeHeaderProps {
   fillHeight?: boolean
   editing: boolean
   inputRef: RefObject<HTMLInputElement | null>
-  draftRef: MutableRefObject<string>
   onDraftChange: (value: string) => void
   onStartEdit?: (event: React.MouseEvent) => void
   editTitleHint?: string
@@ -322,7 +321,6 @@ export function NodeHeader({
   fillHeight = false,
   editing,
   inputRef,
-  draftRef,
   onDraftChange,
   onStartEdit,
   editTitleHint,
@@ -406,7 +404,7 @@ export function NodeHeader({
             ref={inputRef}
             className="w-full px-[3px] py-[1px] border-none rounded-none bg-transparent text-inherit font-inherit leading-inherit outline-none box-border pointer-events-auto shadow-none caret-current transition-colors duration-75 nodrag nowheel"
             style={{ flex: '0 1 auto', minHeight: 0, textAlign: titleAlign }}
-            defaultValue={draftRef.current}
+            defaultValue={label}
             onChange={(event) => { onDraftChange(event.target.value) }}
             onBlur={() => onConfirmEdit({ restoreFocus: false })}
             onPointerDown={(event) => event.stopPropagation()}

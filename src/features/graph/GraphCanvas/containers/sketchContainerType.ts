@@ -14,7 +14,7 @@ import {
   serializeSketchDocumentContent,
   sketchSceneVersion,
   type SketchDocumentContent,
-} from '../../../documents/SketchDocument/sketchDocumentTypes'
+} from '@/features/documents/public'
 
 export const SKETCH_CONTAINER_SPEC = {
   id: SKETCH_CONTAINER_TYPE,

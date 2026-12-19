@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.electron.json",
+  "compilerOptions": {
+    "strict": false,
+    "strictNullChecks": true,
+    "noImplicitAny": false,
+    "checkJs": true
+  },
+  "include": [
+    "electron/db-service.js",
+    "electron/dialog-service.js",
+    "electron/log-service.js",
+    "electron/log-service.parts/**/*.js",
+    "electron/main-log.js",
+    "electron/log-redact.js",
+    "electron/db/**/*.js",
+    "electron/services/**/*.js"
+  ]
+}

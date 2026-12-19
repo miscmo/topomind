@@ -10,17 +10,21 @@ const EMPTY_LEARNING_STATE: LearningStateSnapshot = {
 }
 
 export function useLearningRuntimeState(learning: LearningApi): LearningStateSnapshot {
-  const [state, setState] = useState<LearningStateSnapshot>(() => learning.getState())
+  const [entry, setEntry] = useState<{ learning: LearningApi; state: LearningStateSnapshot }>(() => ({
+    learning,
+    state: learning.getState(),
+  }))
+  // learning 实例变化时在渲染期取新快照，不等 effect 里同步补读。
+  const current = entry.learning === learning ? entry.state : learning.getState()
 
   useEffect(() => {
-    setState(learning.getState())
     const subscription = learning.subscribeState((nextState) => {
-      setState(nextState)
+      setEntry({ learning, state: nextState })
     })
     return () => {
       subscription.dispose()
     }
   }, [learning])
 
-  return state ?? EMPTY_LEARNING_STATE
+  return current ?? EMPTY_LEARNING_STATE
 }

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStorage } from '../../../core/storage'
 import {
   getDocumentExternalRevision,
   getDocumentExternalWrite,
   markDocumentDirty,
   publishDocumentSaved,
-  useDocumentExternalRevision,
+  subscribeDocumentExternalWrites,
 } from '../../../features/documents/services/documentExternalWriteBus'
 import { hasPendingFlush, registerTabSaver, startPendingFlush } from '../../../core/close-guard'
 import { logger } from '../../../core/logger'
@@ -77,13 +77,27 @@ export function useDetailDocumentSession({
   const setDraftContent = useDraftStore((s) => s.setDetailDraft)
   const detailEntry = useCardContentStore((s) => currentDocumentKey ? s.detailEntries[currentDocumentKey] : undefined)
   const setDetailContent = useCardContentStore((s) => s.setDetailContent)
-  const [savedContentState, setSavedContentState] = useState<{ key: string; content: unknown }>(() => ({
-    key: currentDocumentKey,
-    content: detailEntry?.content ?? ''
+  // 磁盘基线直接派生自 detailEntries 缓存（读盘 / 保存 / AI 认领都会写入它），
+  // 不再维护第二份本地 state，避免切文档后两份基线短暂不一致。
+  const savedContent = detailEntry?.content ?? ''
+  // 缓存命中时若草稿尚未落到 store（例如只清了 draft 或别的会话刚写入缓存），
+  // 必须先等草稿就绪再挂载编辑器：SmartDocumentEditor 的 initialContent 只在
+  // mount 时读一次，先挂空编辑器会把空白内容当成编辑起点。
+  const [loadedDocumentKey, setLoadedDocumentKey] = useState(() => (
+    detailEntry && (hasDraft || isReadOnlyDocument) ? currentDocumentKey : ''
+  ))
+  // dirty 状态绑定它所属的 documentKey：切文档后旧 key 的 dirty 不会污染新文档，
+  // 旧文档迟到的保存完成回调也只会改回它自己 key 的状态。切到新 key 后、读盘
+  // 结果回来之前，直接按「缓存草稿 vs 缓存基线」派生，避免在 effect 里同步写 state。
+  const [dirtyState, setDirtyState] = useState<{ key: string; dirty: boolean }>(() => ({
+    key: '',
+    dirty: false,
   }))
-  const savedContent = savedContentState.key === currentDocumentKey ? savedContentState.content : ''
-  const [loadedDocumentKey, setLoadedDocumentKey] = useState(() => (detailEntry ? currentDocumentKey : ''))
-  const [isDocumentDirty, setIsDocumentDirty] = useState(false)
+  const isDocumentDirty = dirtyState.key === currentDocumentKey
+    ? dirtyState.dirty
+    : (hasDraft && detailEntry !== undefined
+      ? !areDocumentContentsEqual(draftContent, detailEntry.content)
+      : false)
   /** 只读文档恒为干净：即使残留旧草稿，也不显示脏状态、不触发 close-guard。 */
   const effectiveDirty = isReadOnlyDocument ? false : isDocumentDirty
   const contentRequestSeqRef = useRef(0)
@@ -91,10 +105,20 @@ export function useDetailDocumentSession({
   const draftVersionRef = useRef(0)
   const savedDraftVersionRef = useRef(0)
   const selectionPerfRef = useRef<{ nodeId: string; startedAt: number; logged: boolean } | null>(null)
-  const externalRevision = useDocumentExternalRevision(activeTopoDocumentId)
   const adoptedExternalRevisionRef = useRef<{ docId: string | null; revision: number }>({
     docId: null, revision: -1,
   })
+  // 异步写盘完成 / 外部写入事件到来时，用它确认会话是否仍停留在同一文档：
+  // 旧文档迟到的保存结果绝不能改写新文档的 dirty / 版本基线（写盘很快，但切
+  // 节点后立刻在新文档输入时旧保存可能恰好回来）。
+  const currentDocumentKeyRef = useRef(currentDocumentKey)
+  const activeTopoDocumentIdRef = useRef(activeTopoDocumentId)
+  const isReadOnlyDocumentRef = useRef(isReadOnlyDocument)
+  useLayoutEffect(() => {
+    currentDocumentKeyRef.current = currentDocumentKey
+    activeTopoDocumentIdRef.current = activeTopoDocumentId
+    isReadOnlyDocumentRef.current = isReadOnlyDocument
+  }, [currentDocumentKey, activeTopoDocumentId, isReadOnlyDocument])
 
   const handleSave = useCallback(async () => {
     if (isReadOnlyDocument) return
@@ -115,7 +139,7 @@ export function useDetailDocumentSession({
 
     try {
       if (activeTopoDocumentId) {
-        let contentToWrite: unknown
+        let contentToWrite: Record<string, unknown> | null
         try {
           contentToWrite = prepareStructuredDocumentContentForSave(contentSnapshot)
         } catch (parseError) {
@@ -135,23 +159,28 @@ export function useDetailDocumentSession({
         // 变化把右栏自己正在输入的编辑器重挂载。
         publishDocumentSaved({ documentId: activeTopoDocumentId, cardPath: nodePath, content: contentToWrite })
 
-        if (saveRequestSeqRef.current !== saveSeq || draftVersionRef.current !== saveVersion || currentDocumentKey !== saveKey) {
+        // 会话可能已切到别的文档：key 切换 effect 会递增 saveRequestSeqRef，
+        // 这里再用 currentDocumentKeyRef 兜底确认「当前仍是 saveKey」。
+        // 旧文档迟到的保存结果绝不能改写新文档的 dirty / 版本基线。
+        if (saveRequestSeqRef.current !== saveSeq
+          || currentDocumentKeyRef.current !== saveKey
+          || draftVersionRef.current !== saveVersion) {
           return
         }
         setDetailContent(saveKey, contentToWrite)
         setDraftContent(saveKey, contentToWrite)
-        setSavedContentState({ key: saveKey, content: contentToWrite })
         savedDraftVersionRef.current = draftVersionRef.current
-        setIsDocumentDirty(false)
+        setDirtyState({ key: saveKey, dirty: false })
         savedContentLength = getDocumentContentLength(contentToWrite)
       } else {
-        if (saveRequestSeqRef.current !== saveSeq || draftVersionRef.current !== saveVersion || currentDocumentKey !== saveKey) {
+        if (saveRequestSeqRef.current !== saveSeq
+          || currentDocumentKeyRef.current !== saveKey
+          || draftVersionRef.current !== saveVersion) {
           return
         }
         setDetailContent(saveKey, contentSnapshot)
-        setSavedContentState({ key: saveKey, content: contentSnapshot })
         savedDraftVersionRef.current = draftVersionRef.current
-        setIsDocumentDirty(false)
+        setDirtyState({ key: saveKey, dirty: false })
         savedContentLength = getDocumentContentLength(contentSnapshot)
       }
 
@@ -180,14 +209,25 @@ export function useDetailDocumentSession({
   const flushDocumentSave = useCallback(async () => {
     if (isReadOnlyDocument) return
     if (!selectedNodeId || !nodePath || !currentDocumentKey) return
+    // 这个闭包可能是旧文档的（cleanup 时调用）：只有会话仍停留在同一文档时
+    // 才允许改动共享的版本基线 / dirty 状态，否则只做写盘。
+    const isCurrentDocument = currentDocumentKeyRef.current === currentDocumentKey
+    const markClean = () => {
+      if (!isCurrentDocument) return
+      setDirtyState((prev) => (
+        prev.key === currentDocumentKey && prev.dirty
+          ? { key: currentDocumentKey, dirty: false }
+          : prev
+      ))
+    }
     if (draftVersionRef.current === savedDraftVersionRef.current) {
-      setIsDocumentDirty(false)
+      markClean()
       return
     }
     const latestDraft = readLatestDocumentDraft(currentDocumentKey, draftContent)
     if (areDocumentContentsEqual(latestDraft, savedContent)) {
-      setIsDocumentDirty(false)
-      savedDraftVersionRef.current = draftVersionRef.current
+      markClean()
+      if (isCurrentDocument) savedDraftVersionRef.current = draftVersionRef.current
       return
     }
     try {
@@ -212,15 +252,20 @@ export function useDetailDocumentSession({
 
   const isContentLoaded = useMemo(() => {
     if (!currentDocumentKey) return false
-    return loadedDocumentKey === currentDocumentKey || detailEntry !== undefined
-  }, [currentDocumentKey, detailEntry, loadedDocumentKey])
+    // 导入型文档不读正文、不挂草稿，标记 loaded 反而要多一次渲染：直接视为就绪。
+    if (isReadOnlyDocument) return true
+    if (loadedDocumentKey === currentDocumentKey) return true
+    // 缓存命中时还必须等草稿就位：否则 SmartDocumentEditor 会先以空 value 挂载，
+    // 而它的 initialContent 只在 mount 时读一次，之后写入 store 的草稿无法回填。
+    return detailEntry !== undefined && hasDraft
+  }, [currentDocumentKey, detailEntry, hasDraft, isReadOnlyDocument, loadedDocumentKey])
 
+  // key 变化只重置版本基线（ref，不触发渲染）；dirty / savedContent 都按
+  // documentKey 派生，旧文档的状态天然不会泄漏到新文档。
   useEffect(() => {
     saveRequestSeqRef.current += 1
     draftVersionRef.current = 0
     savedDraftVersionRef.current = 0
-    setSavedContentState({ key: currentDocumentKey, content: '' })
-    setIsDocumentDirty(false)
   }, [selectedNodeId, nodePath, currentDocumentKey])
 
   useEffect(() => {
@@ -238,12 +283,10 @@ export function useDetailDocumentSession({
 
   useEffect(() => {
     const requestSeq = ++contentRequestSeqRef.current
-    setLoadedDocumentKey('')
     if (isReadOnlyDocument) {
       // 导入型文档连 readTopoDocument 都不调：正文只由 iframe 从 local-file://
-      // 按字节加载，这里只标记「内容已就绪」，避免草稿 / 保存 / AI 上下文碰它。
-      setIsDocumentDirty(false)
-      setLoadedDocumentKey(currentDocumentKey)
+      // 按字节加载，isContentLoaded 对只读文档恒为 true，避免草稿 / 保存 /
+      // AI 上下文碰它。
       return
     }
     if (!isActive || !selectedNodeId || !nodePath || !currentDocumentKey) return
@@ -251,17 +294,20 @@ export function useDetailDocumentSession({
 
     const cachedContent = useCardContentStore.getState().detailEntries[currentDocumentKey]?.content
     if (cachedContent !== undefined) {
-      setSavedContentState({ key: currentDocumentKey, content: cachedContent })
-      setLoadedDocumentKey(currentDocumentKey)
       const cachedDrafts = useDraftStore.getState().detailDrafts
       const cachedDraft = cachedDrafts[currentDocumentKey]
       const cachedHasDraft = Object.prototype.hasOwnProperty.call(cachedDrafts, currentDocumentKey)
       if (!cachedHasDraft) {
         setDraftContent(currentDocumentKey, cachedContent)
         savedDraftVersionRef.current = draftVersionRef.current
-        setIsDocumentDirty(false)
       } else {
-        setIsDocumentDirty(!areDocumentContentsEqual(cachedDraft, cachedContent))
+        const dirty = !areDocumentContentsEqual(cachedDraft, cachedContent)
+        // 现存草稿与基线有差异时，必须让版本号不再相等：否则 flush 的
+        // `draftVersion === savedDraftVersion` 快路径会把它误判为干净并清掉 dirty，
+        // 草稿永远不会落盘。dirty 本身由 isDocumentDirty 按缓存派生。
+        if (dirty && draftVersionRef.current === savedDraftVersionRef.current) {
+          draftVersionRef.current += 1
+        }
       }
       const selectionPerf = selectionPerfRef.current
       if (selectionPerf && selectionPerf.nodeId === selectedNodeId && !selectionPerf.logged) {
@@ -291,7 +337,6 @@ export function useDetailDocumentSession({
         contentLength,
       }, 'DetailPanel')
       setDetailContent(currentDocumentKey, content)
-      setSavedContentState({ key: currentDocumentKey, content })
       setLoadedDocumentKey(currentDocumentKey)
 
       const currentDraft = useDraftStore.getState().detailDrafts[currentDocumentKey]
@@ -300,9 +345,13 @@ export function useDetailDocumentSession({
       if (!hasCurrentDraft || (!draftChangedDuringRead && areDocumentContentsEqual(currentDraft, cachedContent))) {
         setDraftContent(currentDocumentKey, content)
         savedDraftVersionRef.current = draftVersionRef.current
-        setIsDocumentDirty(false)
+        setDirtyState({ key: currentDocumentKey, dirty: false })
       } else {
-        setIsDocumentDirty(!areDocumentContentsEqual(currentDraft, content))
+        const dirty = !areDocumentContentsEqual(currentDraft, content)
+        if (dirty && draftVersionRef.current === savedDraftVersionRef.current) {
+          draftVersionRef.current += 1
+        }
+        setDirtyState({ key: currentDocumentKey, dirty })
       }
       const selectionPerf = selectionPerfRef.current
       if (selectionPerf && selectionPerf.nodeId === selectedNodeId && !selectionPerf.logged) {
@@ -328,8 +377,14 @@ export function useDetailDocumentSession({
 
       // Keep a local draft visible and dirty when the remote read fails. Clearing the
       // saved baseline here would make a failed read look like a successful empty load.
-      if (!hasDraft) {
-        setIsDocumentDirty(false)
+      // 用 store 实时状态判断（不能依赖 effect 闭包里的 hasDraft：读盘期间草稿
+      // 可能刚写入，旧闭包会把带草稿的文档误标为干净）。
+      const hasStoredDraft = Object.prototype.hasOwnProperty.call(
+        useDraftStore.getState().detailDrafts,
+        currentDocumentKey,
+      )
+      if (!hasStoredDraft) {
+        setDirtyState({ key: currentDocumentKey, dirty: false })
       }
 
       const selectionPerf = selectionPerfRef.current
@@ -345,12 +400,6 @@ export function useDetailDocumentSession({
     })
   }, [isReadOnlyDocument, isActive, selectedNodeId, nodePath, activeDocumentPath, currentDocumentKey, activeTopoDocumentId, storage, setDraftContent, setDetailContent])
 
-  useEffect(() => {
-    if (currentDocumentKey && detailEntry) {
-      setSavedContentState({ key: currentDocumentKey, content: detailEntry.content })
-    }
-  }, [detailEntry, currentDocumentKey])
-
   // The previous session's cleanup closes over its own document key and draft
   // snapshot. Register it as a pending flush so a failure is not masked by the
   // new document's dirty=false and close-guard can retry the old document.
@@ -365,14 +414,14 @@ export function useDetailDocumentSession({
     }
   }, [currentDocumentKey])
 
-  const flushDocumentSaveRef = useRef(flushDocumentSave)
-  flushDocumentSaveRef.current = flushDocumentSave
   const isDocumentDirtyRef = useRef(effectiveDirty)
-  isDocumentDirtyRef.current = effectiveDirty
+  useLayoutEffect(() => {
+    isDocumentDirtyRef.current = effectiveDirty
+  }, [effectiveDirty])
 
   useEffect(() => {
     return registerTabSaver(tabId, async () => {
-      await flushDocumentSaveRef.current()
+      await latestFlushRef.current()
     }, () => isDocumentDirtyRef.current || hasPendingFlush())
   }, [tabId])
 
@@ -380,7 +429,7 @@ export function useDetailDocumentSession({
     if (isReadOnlyDocument || !currentDocumentKey) return
     draftVersionRef.current += 1
     setDraftContent(currentDocumentKey, value)
-    setIsDocumentDirty(true)
+    setDirtyState({ key: currentDocumentKey, dirty: true })
   }, [isReadOnlyDocument, currentDocumentKey, setDraftContent])
 
   // AI 写入闸：把「当前文档是否正有未保存草稿」按会话实例（tabId）登记到外部写入总线。
@@ -397,6 +446,8 @@ export function useDetailDocumentSession({
 
   // AI 写盘成功后认领全新基线：draft / saved / detail cache 同步换成新内容，
   // 编辑器宿主按同一 revision 重挂载，于是下一次 autosave 拿到的已是新正文。
+  // 基线 effect 只写 ref（不触发渲染）：切到某文档时记下当时的 revision，
+  // 之后只有更大的 revision 才需要认领。
   useEffect(() => {
     if (isReadOnlyDocument) return
     if (!activeTopoDocumentId) {
@@ -405,19 +456,37 @@ export function useDetailDocumentSession({
     }
     if (adoptedExternalRevisionRef.current.docId !== activeTopoDocumentId) {
       // 首次见到这份文档只记基线；历史内容由正常的读盘链路负责加载。
-      adoptedExternalRevisionRef.current = { docId: activeTopoDocumentId, revision: externalRevision }
-      return
+      adoptedExternalRevisionRef.current = {
+        docId: activeTopoDocumentId,
+        revision: getDocumentExternalRevision(activeTopoDocumentId),
+      }
     }
-    if (externalRevision <= adoptedExternalRevisionRef.current.revision) return
-    adoptedExternalRevisionRef.current.revision = externalRevision
-    const event = getDocumentExternalWrite(activeTopoDocumentId)
-    if (!event || !currentDocumentKey) return
-    setDetailContent(currentDocumentKey, event.content)
-    setDraftContent(currentDocumentKey, event.content)
-    setSavedContentState({ key: currentDocumentKey, content: event.content })
-    setIsDocumentDirty(false)
-    savedDraftVersionRef.current = draftVersionRef.current
-  }, [isReadOnlyDocument, externalRevision, activeTopoDocumentId, currentDocumentKey, setDetailContent, setDraftContent])
+  }, [isReadOnlyDocument, activeTopoDocumentId])
+
+  // 外部写入是事件而不是渲染派生：直接订阅总线，在回调里认领新基线，
+  // 避免在 effect 函数体里同步 setState。
+  useEffect(() => {
+    return subscribeDocumentExternalWrites(() => {
+      if (isReadOnlyDocumentRef.current) return
+      const docId = activeTopoDocumentIdRef.current
+      const key = currentDocumentKeyRef.current
+      if (!docId || !key) return
+      const revision = getDocumentExternalRevision(docId)
+      const adopted = adoptedExternalRevisionRef.current
+      if (adopted.docId !== docId) {
+        adoptedExternalRevisionRef.current = { docId, revision }
+        return
+      }
+      if (revision <= adopted.revision) return
+      adopted.revision = revision
+      const event = getDocumentExternalWrite(docId)
+      if (!event) return
+      setDetailContent(key, event.content)
+      setDraftContent(key, event.content)
+      savedDraftVersionRef.current = draftVersionRef.current
+      setDirtyState({ key, dirty: false })
+    })
+  }, [setDetailContent, setDraftContent])
 
   return {
     draftContent,

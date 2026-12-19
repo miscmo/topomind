@@ -12,13 +12,14 @@
  *     saveNow / saveLater 顺带写入，纯缩放手势从不触发 ⇒ 关闭重开复位。
  * 这里把纯函数真跑 + 全链路静态契约一起锁死，防止任何一边被改回去。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
-const read = (rel: string) => readFileSync(path.join(ROOT, rel), 'utf8')
+const read = (rel: string) => readGalaxyText(path.join(ROOT, rel))
 
 let checks = 0
 function check(name: string, condition: unknown, detail = ''): void {
@@ -90,8 +91,16 @@ check('卸载兜底依赖只含稳定 store，避免缩放重渲染中途误触�
 const persistence = read('src/hooks/useGraph/useGraphPersistence.ts')
 check('scheduleCurrentRoomSave 取 tab 会话自己的 roomPath',
   persistence.includes('getActiveGraphSession().roomPath'))
-check('scheduleCurrentRoomSave 走 debounced saveLater（不是全量同步 saveNow）',
-  persistence.includes('await saveLater(dirPath)') && persistence.includes('saveLater: (dirPath: string) => Promise<void>'))
+check('scheduleCurrentRoomSave 走 debounced 视口轻量落盘（不是全量同步 saveNow）',
+  persistence.includes('await saveViewport(dirPath)')
+  && persistence.includes('saveViewport: (dirPath: string) => Promise<void>'))
+check('视口落盘走独立轻量链路（不整图 buildMeta / 不重传节点边）',
+  read('src/hooks/useGraph.ts').includes('saveViewport: ops.saveViewportLater')
+  && read('src/hooks/useGraph/graphOperations.ts').includes('saveViewportLater')
+  && read('src/hooks/useGraph/graphOperations.ts').includes('saveGraphViewportDebounced')
+  && read('src/core/storage/service.ts').includes('saveGraphViewportDebounced')
+  && read('src/core/storage/service.ts').includes('writeRoomViewport')
+  && read('electron/db/util.js').includes('ROOM_VIEWPORT_UPSERT_SQL'))
 check('保存失败只记日志，不产生未处理 rejection',
   persistence.includes("logger.catch('useGraphPersistence'"))
 
@@ -125,9 +134,12 @@ check('左下角比例控件仍走单一缩放入口',
 const app = read('src/App.tsx')
 check('多 tab 常驻挂载、每个 tab 独立 GraphStoreProvider',
   app.includes('tabs.filter(t => t.type === \'kb\').map(tab =>') && app.includes('<GraphStoreProvider>'))
-check('GraphPage 只渲染活跃 tab 的画布（所以比例必须落盘才能在切回后恢复）',
-  read('src/features/graph/GraphPage/GraphPage.tsx').includes('{isActive ? ('))
-// 读数通道是模块级单例：切 tab 重新挂载时必须按本房间倍率重置，否则会显示上一个房间的比例。
+const graphPage = read('src/features/graph/GraphPage/GraphPage.tsx')
+// 【2026-12-16】画布改为常驻挂载（不再按 isActive 卸载）：切 tab 不重挂载，
+// 比例必须靠每房间落盘 + 读数通道按房间重置来恢复，旧的「只渲染活跃 tab」口径已下线。
+check('GraphPage 画布常驻挂载（切 tab 不卸载，比例靠落盘 + 读数通道重置恢复）',
+  graphPage.includes('<GraphCanvas tabId={tabId}') && !graphPage.includes('{isActive ? ('))
+// 读数通道是模块级单例：画布常驻挂载后切 tab 不重挂载，必须按激活态对齐本房间倍率。
 const zoomRuntime = read('src/features/graph/GraphCanvas/model/canvasZoomRuntime.ts')
 check('比例读数通道提供按房间重置入口',
   zoomRuntime.includes('export function resetCanvasZoom(')
@@ -135,6 +147,8 @@ check('比例读数通道提供按房间重置入口',
 check('画布挂载时按本房间落盘倍率对齐读数（防跨 tab 串味）',
   model.includes('const initialRoomZoomRef = useRef(renderViewport.zoom)')
   && model.includes('resetCanvasZoom(initialRoomZoomRef.current)'))
+check('画布常驻挂载时按激活态重置读数（切 tab 不重挂载也不串味）',
+  model.includes('wasActiveRef') && model.includes('resetCanvasZoom(renderViewport.zoom)'))
 
 // ---- 3.5) 【第二轮根因】读数对了不等于画布对了：fixed 必须把落盘倍率贴回真实 transform ----
 // 第一轮只修了「写回 + 落盘」，漏了「重开时把落盘值应用到真实画布」：
@@ -152,13 +166,15 @@ check('固定外壳注册 raw zoom applier，且同样经统一合法视口投�
   frameSrc.includes('registerCanvasRawZoomApplier(')
   && /registerCanvasRawZoomApplier\([\s\S]{0,600}applyLegalViewport\(next\.viewport\)/.test(frameSrc))
 check('落盘倍率与真实 transform 不一致时必须贴回画布',
-  /useEffect\(\(\) => \{[\s\S]{0,400}applyCanvasRawZoom\(renderViewport\.zoom\)/.test(model),
+  /useEffect\(\(\) => \{[\s\S]{0,400}applyCanvasRawZoom\(renderViewport\.zoom, tabId\)/.test(model),
   '只对齐读数、不贴回真实 transform = 画布仍是 100%')
 check('贴回前先比对真实 transform，差值在阈值内不重复写（幂等，防与手势打架）',
   model.includes('xyflowStore.getState().transform[2]')
   && model.includes('Math.abs(currentZoom - renderViewport.zoom) <= 0.001'))
 check('applier 未注册时下一帧重试一次，仍未接管就放弃',
-  /applyCanvasRawZoom\(renderViewport\.zoom\)\) return[\s\S]{0,200}requestAnimationFrame/.test(model))
+  /applyCanvasRawZoom\(renderViewport\.zoom, tabId\)\) return[\s\S]{0,200}requestAnimationFrame/.test(model))
+check('raw zoom applier 按 tab 归属，多 tab 常驻时不互相覆盖',
+  panRuntime.includes('rawZoomAppliers') && frameSrc.includes('}, tabId), [applyLegalViewport, store, tabId])'))
 
 // ---- 4) 门禁自身接入全量链 ----
 check('新门禁登记进 package.json', read('package.json').includes('verify:canvas:zoom:persistence'))

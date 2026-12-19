@@ -3,11 +3,11 @@
  *
  * 位置说明：这是「主应用 ↔ 内置 monitor 插件」共享的 UI 状态契约，放在
  * `plugins/public`（插件允许访问的公共层）而不是 `stores`：插件边界规则禁止
- * builtin 插件引用 `@/stores/*`。`core/session-reset.ts` 也直接引用本文件。
+ * builtin 插件引用 `@/stores/*`。`application/session/resetClientSession.ts` 也直接引用本文件。
  *
  * ⚠️ 历史背景：本 store 曾同时存在两份完全相同的拷贝——
  * `features/monitor/model/monitorStore.ts` 与 `plugins/builtin/monitor/model/monitorStore.ts`，
- * 两者状态与 action 逐行一致，但只有 features 那份被 `core/session-reset.ts` 引用，
+ * 两者状态与 action 逐行一致，但只有 features 那份被会话重置逻辑引用，
  * 造成 core 反向依赖 features 的分层倒置，且两份拷贝需要同步修改。
  * 现在只保留这一份，`features/monitor/`（1452 行死代码）已删除。
  */

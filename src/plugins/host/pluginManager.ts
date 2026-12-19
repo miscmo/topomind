@@ -11,6 +11,7 @@ import { createPluginContext, type PluginHostServices } from './pluginContext.ts
 import { PluginLifecycle } from './pluginLifecycle.ts'
 import { PluginRegistry } from './pluginRegistry.ts'
 import type { BuiltinPluginDescriptor, PluginDiagnostics, PluginSnapshot } from './pluginTypes'
+import { logger } from '../../core/logger.ts'
 
 interface LoadedPlugin {
   descriptor: BuiltinPluginDescriptor
@@ -149,7 +150,7 @@ export class PluginManager {
           // Isolate activation failures: one plugin throwing must not abort the
           // whole batch or leave the rest unactivated. The failed plugin is
           // already recorded in lifecycle state by activateOnce.
-          console.error(`[plugin] activation failed for "${pluginId}" (${activationEvent}):`, error)
+          void logger.error('plugin', `activation failed for "${pluginId}" (${activationEvent}):`, error)
         }),
       ),
     )

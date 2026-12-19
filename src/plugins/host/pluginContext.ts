@@ -28,6 +28,7 @@ import {
   requirePluginPermission,
 } from './pluginPermissions.ts'
 import { freezePluginManifest } from './pluginManifest.ts'
+import { logger } from '../../core/logger.ts'
 
 export interface PluginHostServices {
   getCurrentWorkspaceId(): string | null
@@ -145,18 +146,19 @@ const defaultHostServices: PluginHostServices = {
   },
   log(level, pluginId, message, details) {
     const prefix = `[plugin:${pluginId}] ${message}`
+    const args = details === undefined ? [prefix] : [prefix, details]
 
     if (level === 'error') {
-      console.error(prefix, details)
+      void logger.error('plugin', ...args)
       return
     }
 
     if (level === 'warn') {
-      console.warn(prefix, details)
+      void logger.warn('plugin', ...args)
       return
     }
 
-    console.info(prefix, details)
+    void logger.info('plugin', ...args)
   },
 }
 

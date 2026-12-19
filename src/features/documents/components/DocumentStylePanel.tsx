@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Ban, Bold, Check, FileText, Italic, Palette, Plus, RotateCcw, Smile, Trash2, X } from 'lucide-react'
 import type { TopoDocumentMetaPatch } from '../../../core/storage'
 import { PANEL_LIST } from '@/shared/ui/panelList'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { SegmentedControl } from '@/shared/ui/SegmentedControl'
 import { EmojiGlyph } from '@/shared/ui/emoji/EmojiGlyph'
-import { EmojiPickerPanel } from '@/shared/ui/emoji/EmojiPickerPanel'
+import { LazyEmojiPickerPanel as EmojiPickerPanel } from '@/shared/ui/emoji/LazyEmojiPickerPanel'
 import { DOCUMENT_COLOR_INPUT_FALLBACK, DOCUMENT_COLOR_PRESETS, isValidHexColor } from './documentMeta'
 
 /**
@@ -71,7 +71,9 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
   // 写入合并成一次。用 ref 持有最新 onApply，定时器既不会被父级重渲染重置，
   // 也不会捕获到过期的回调。
   const onApplyRef = useRef(onApply)
-  onApplyRef.current = onApply
+  useLayoutEffect(() => {
+    onApplyRef.current = onApply
+  }, [onApply])
   const colorApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingColorRef = useRef<string | null>(null)
 

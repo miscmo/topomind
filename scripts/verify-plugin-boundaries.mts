@@ -12,7 +12,9 @@ const officialRoot = path.resolve(repoRoot, 'src/plugins/official')
 const publicRoot = path.resolve(repoRoot, 'src/plugins/public')
 const extensionPointsRoot = path.resolve(repoRoot, 'src/plugins/extension-points')
 const sharedRoot = path.resolve(repoRoot, 'src/shared')
-const ALLOWED_SHARED_DOMAINS = ['observability', 'ui', 'utils', 'input'] as const
+// ipc：跨层通道契约（src/shared/ipc/contract.ts）；插件不得直接访问 window.electronAPI，
+// 放行的是「共享类型/常量」这一层，不是 IPC 调用能力。
+const ALLOWED_SHARED_DOMAINS = ['observability', 'ui', 'utils', 'input', 'ipc'] as const
 
 const FORBIDDEN_ALIAS_PREFIXES = [
   '@/core/',
@@ -21,7 +23,6 @@ const FORBIDDEN_ALIAS_PREFIXES = [
   '@/application/',
   '@/plugins/host/',
   '@/plugins/bootstrap',
-  '@/plugins/secondaryViews',
 ] as const
 
 const ALLOWED_PLUGIN_SHARED_ALIAS_PREFIXES = ALLOWED_SHARED_DOMAINS.map((domain) => `@/shared/${domain}`) as readonly string[]

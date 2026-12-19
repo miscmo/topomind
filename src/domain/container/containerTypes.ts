@@ -5,7 +5,7 @@
  * 具体能力全部由这里查表。新增一种容器 = 一个 spec + 一个渲染注册项，
  * 不改节点类型、图谱映射、LOD、选中、保存链路。
  */
-import type { TopoDocumentType } from '../../core/topoDocumentTypes'
+import type { TopoDocumentType } from '../../shared/ipc/db-types'
 
 export interface ContainerNodeSizeLimits {
   minWidth: number

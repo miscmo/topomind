@@ -9,10 +9,11 @@
  * 纯几何等比缩放，30%~200%，不隐藏节点、不做字形补偿、任意比例可编辑。
  * 旧 `_config.json` 里存过 `far` 的房间经归一化收敛为 normal，无需磁盘迁移。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-const readSrc = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+const readSrc = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
 
 const { build } = await import('esbuild')
 const { fileURLToPath } = await import('node:url')

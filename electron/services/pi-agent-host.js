@@ -26,11 +26,13 @@ import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { buildPiModelOverrides, resolveOutputBudget } from './pi-request-builder.js'
 import { estimateContextUsage } from './pi-context-usage.js'
+import { resolveContextWindow } from './pi-context-window.js'
 import {
-  parseModelsResponse,
-  parseOllamaShowResponse,
-  resolveContextWindow,
-} from './pi-context-window.js'
+  errorMessage,
+  probeGatewayContextWindow,
+  resolveWindowForConfig,
+  shortText,
+} from './pi-agent-host.parts/context-probe.js'
 import { createPiSessionStore } from './pi-session-store.js'
 import { parseImageAttachments } from './pi-image-input.js'
 
@@ -59,11 +61,6 @@ const PI_MIN_CONTEXT_WINDOW = 32768
 const WINDOW_PROBE_TIMEOUT_MS = 15000
 /** 装配会话时的探测超时更短：探测失败不该把用户的第一句话拖成「卡住」。 */
 const WINDOW_PROBE_INLINE_TIMEOUT_MS = 5000
-/**
- * 探测结果缓存（进程内）：key = baseURL|model。
- * 窗口是模型的静态属性，同一次运行里反复探测纯属浪费；用户改配置后 key 变化自动失效。
- */
-const windowProbeCache = new Map()
 
 /**
  * 阶段 2B：旧 self-built 链路已物理删除，pi 是唯一引擎。
@@ -82,14 +79,6 @@ function getAgentDir() {
 
 function newId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function shortText(value, max) {
-  return typeof value === 'string' ? value.slice(0, max) : ''
-}
-
-function errorMessage(error) {
-  return error instanceof Error ? `${error.name}: ${error.message}` : String(error)
 }
 
 /** providerId 必须是 pi 可接受的标识：只用字母数字与连字符。 */
@@ -233,90 +222,6 @@ export function resolvePatchDecision(payload) {
   return { ok: true, requestId: shortText(data.requestId, 120) }
 }
 
-/** 带超时的 JSON 请求；失败一律归一成 { ok:false }，探测绝不能抛给业务流程。 */
-async function fetchJsonWithTimeout(url, init, timeoutMs) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal })
-    if (!response.ok) return { ok: false, status: response.status }
-    return { ok: true, data: await response.json() }
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) }
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * 向网关要模型真实上下文窗口。
- *
- * 依次尝试：
- *   1. GET {baseURL}/models          —— OpenAI 兼容网关的通用入口
- *   2. POST {origin}/api/show        —— 仅 Ollama：它的 /v1/models 兼容层不带窗口，
- *                                        必须走原生接口读 model_info["<arch>.context_length"]
- *
- * 只读、不写日志、不记 Key、不落盘 —— 探测结果只进内存缓存与返回值。
- *
- * @returns {Promise<{ window: number|null, tried: string[] }>}
- */
-async function probeGatewayWindow(config, apiKey, timeoutMs) {
-  const baseUrl = shortText(config.baseURL, 300).replace(/\/+$/, '')
-  const modelName = shortText(config.model, 120) || 'gpt-4o-mini'
-  const tried = []
-  if (!baseUrl) return { window: null, tried }
-
-  tried.push('GET /models')
-  const models = await fetchJsonWithTimeout(`${baseUrl}/models`, {
-    method: 'GET',
-    headers: { authorization: `Bearer ${apiKey}` },
-  }, timeoutMs)
-  if (models.ok) {
-    const value = parseModelsResponse(models.data, modelName)
-    if (value) return { window: value, tried }
-  }
-
-  // Ollama 原生接口挂在 origin 上（baseURL 通常带 /v1 后缀）。
-  const origin = baseUrl.replace(/\/v\d+(?:beta\d*)?$/i, '')
-  tried.push('POST /api/show')
-  const show = await fetchJsonWithTimeout(`${origin}/api/show`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: modelName, name: modelName }),
-  }, timeoutMs)
-  if (show.ok) {
-    const value = parseOllamaShowResponse(show.data)
-    if (value) return { window: value, tried }
-  }
-
-  return { window: null, tried }
-}
-
-/**
- * 解析一次会话真正该用的上下文窗口，并记住来源。
- * 优先级：用户手填 > 网关自报（带缓存）> 内置表 > 兜底。
- *
- * 刻意**不再统一抬到 32k 下限**：那个下限是旧实现拿裁剪预算当窗口时的止血措施。
- * 现在手填 / 网关 / 内置表给出的都是模型的真实上限，如实采用才能让
- * pi 的 clampMaxTokensToContext 与自动压缩阈值对着真实边界工作；
- * 抬到 32k 只会让「用量条显示还很空」而模型早已拒绝请求。
- * 兜底值本身就是 32k，且纯函数已把脏值夹在 [1024, 10_000_000]。
- */
-async function resolveWindowForConfig(config, apiKey, timeoutMs) {
-  const configured = Number(config?.contextWindow)
-  if (Number.isFinite(configured) && configured > 0) {
-    return resolveContextWindow({ configured, modelName: config?.model })
-  }
-  const cacheKey = `${shortText(config?.baseURL, 300)}|${shortText(config?.model, 120)}`
-  if (!windowProbeCache.has(cacheKey)) {
-    // 缓存「探测结果」，不缓存「最终窗口」：内置表可能随版本更新。
-    const { window } = await probeGatewayWindow(config, apiKey, timeoutMs)
-    windowProbeCache.set(cacheKey, window)
-  }
-  const probed = windowProbeCache.get(cacheKey) ?? null
-  return resolveContextWindow({ probed, modelName: config?.model })
-}
-
 /**
  * 用 ai-key-store 的解析结果注册一个 OpenAI-compatible provider。
  * Key 只经 setRuntimeApiKey 进内存；baseURL / model 来自用户配置，不进日志。
@@ -387,10 +292,7 @@ export async function probePiContextWindow(modelId) {
   if (!apiKey) return { ok: false, message: '尚未配置 API Key' }
   if (!shortText(config.baseURL, 300)) return { ok: false, message: '尚未配置服务地址' }
   // 手动探测必须拿最新结果：清掉缓存再探。
-  const cacheKey = `${shortText(config.baseURL, 300)}|${shortText(config.model, 120)}`
-  windowProbeCache.delete(cacheKey)
-  const { window, tried } = await probeGatewayWindow(config, apiKey, WINDOW_PROBE_TIMEOUT_MS)
-  windowProbeCache.set(cacheKey, window)
+  const { window, tried } = await probeGatewayContextWindow(config, apiKey, WINDOW_PROBE_TIMEOUT_MS)
   const final = resolveContextWindow({ configured: config.contextWindow, probed: window, modelName: config.model })
   return {
     ok: true,
@@ -822,6 +724,7 @@ function readSessionStats(session, run) {
  * 留下 JSONL；也不发 pi:agent:event / 不推 Patch，避免污染主会话 UI 状态。
  */
 async function executeRun(run, payload) {
+  /** @type {{ ok: boolean, text: string, rounds: number, toolIds: string[], code: string, message: string }} */
   const result = { ok: false, text: '', rounds: 0, toolIds: [], code: '', message: '' }
   writeRunLog(run, 'start')
   try {
@@ -839,6 +742,12 @@ async function executeRun(run, payload) {
     emit(run, { type: 'started', toolCount: names.length })
     armWatchdog(run)
     const parsed = parseImageAttachments(payload.images)
+    if (!parsed.ok) {
+      result.code = 'invalid_config'
+      result.message = shortText(parsed.message, 500)
+      emitError(run, result.code, result.message)
+      return result
+    }
     await session.prompt(shortText(payload.text, 24000), parsed.images.length ? { images: parsed.images } : undefined)
     await session.waitForIdle()
     const text = shortText(session.getLastAssistantText?.() || run.accumulatedText, MAX_EVENT_TEXT * 8)

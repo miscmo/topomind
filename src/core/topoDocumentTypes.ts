@@ -8,12 +8,17 @@
  * - TOPO_IMPORTABLE_DOCUMENT_TYPES：从本地导入的只读文档（html 起步，后续 pdf 等）。
  *   只走导入链路，不进新建菜单、不能由编辑器写入；树里可见、按普通文档管理。
  *
+ * 联合类型定义在 `src/shared/ipc/db-types.ts`（IPC 契约共用），这里用
+ * `satisfies readonly TopoDocumentType[]` 保持运行时数组与联合的编译期一致。
+ *
  * 旧 `.tflow.json` 只在主进程 electron/file-service.js 保留为「只索引不渲染」的 compat 类型，
  * 不进渲染层枚举，保证 tree.json 条目不被 normalize/reconcile 静默删除。
  */
-export const TOPO_DOCUMENT_TYPES = ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html', 'sketch', 'htmlcard'] as const
+import type { TopoDocumentType, TopoImportableDocumentType } from '../shared/ipc/db-types'
 
-export type TopoDocumentType = typeof TOPO_DOCUMENT_TYPES[number]
+export type { TopoDocumentType, TopoImportableDocumentType } from '../shared/ipc/db-types'
+
+export const TOPO_DOCUMENT_TYPES = ['smart', 'mindmap', 'excalidraw', 'cardspec', 'image', 'html', 'sketch', 'htmlcard'] as const satisfies readonly TopoDocumentType[]
 
 export function isTopoDocumentType(type: unknown): type is TopoDocumentType {
   return typeof type === 'string' && (TOPO_DOCUMENT_TYPES as readonly string[]).includes(type)
@@ -32,9 +37,7 @@ export function isPanelDocumentType(type: unknown): type is TopoPanelDocumentTyp
  * 导入型文档（只读阅读）。这是「文档 = 元数据 + 载荷文件」框架的扩展点：
  * 新增一种格式时在这里登记类型，再补导入定义与阅读器即可，列表 / 菜单 / 管理主链路不动。
  */
-export const TOPO_IMPORTABLE_DOCUMENT_TYPES = ['html'] as const
-
-export type TopoImportableDocumentType = typeof TOPO_IMPORTABLE_DOCUMENT_TYPES[number]
+export const TOPO_IMPORTABLE_DOCUMENT_TYPES = ['html'] as const satisfies readonly TopoImportableDocumentType[]
 
 export function isImportableDocumentType(type: unknown): type is TopoImportableDocumentType {
   return typeof type === 'string' && (TOPO_IMPORTABLE_DOCUMENT_TYPES as readonly string[]).includes(type)

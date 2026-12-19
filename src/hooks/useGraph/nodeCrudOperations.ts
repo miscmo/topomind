@@ -15,7 +15,7 @@ import { nodeCellRect, resolveDropTargetGroup, type NodeGroup } from '../../doma
 import { getRoomGrid, getRoomNewNodeCells, useGraphUiStore } from '../../stores/graphUiStore'
 import { gridCellsToDimensions, snapCanvasGridPosition } from '../../domain/graph/canvasGrid'
 import { createChildCardNode, renameCardNode } from '../../application/graph'
-import type { StorageApi } from './graphOperations'
+import type { StorageApi } from './types'
 import type { GraphStoreApi } from '../../stores/graphStore'
 
 /**

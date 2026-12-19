@@ -157,32 +157,42 @@ async function enterWorkspace(page) {
   return false
 }
 
-/** 左下角比例尺的折叠态读数：语义属性 + 真实 computed style + 几何尺寸。 */
+/** 左下角比例尺的读数 / − / + / 预设列表：语义属性 + 真实 computed style + 几何尺寸。 */
 async function readZoomControlState(page) {
   return page.evaluate(() => {
     const control = document.querySelector('[data-tm-canvas-zoom-control]')
-    const actions = document.querySelector('[data-tm-canvas-zoom-actions]')
-    const slider = document.querySelector('[data-tm-canvas-zoom-slider]')
+    const out = document.querySelector('[data-tm-canvas-zoom-out]')
+    const inBtn = document.querySelector('[data-tm-canvas-zoom-in]')
     const value = document.querySelector('[data-tm-canvas-zoom-reset]')
+    const presets = document.querySelector('[data-tm-canvas-zoom-presets]')
     const rect = (el) => {
       if (!el) return null
       const r = el.getBoundingClientRect()
       return { left: Math.round(r.left), top: Math.round(r.top),
+        right: Math.round(r.right), bottom: Math.round(r.bottom),
         width: Math.round(r.width), height: Math.round(r.height) }
     }
     return {
       expanded: control?.getAttribute('data-tm-canvas-zoom-control-expanded') ?? null,
       percent: control?.getAttribute('data-tm-canvas-zoom-control-percent') ?? null,
-      actionsVisibility: actions ? getComputedStyle(actions).visibility : null,
-      sliderVisibility: slider ? getComputedStyle(slider).visibility : null,
+      presetsOpen: control?.getAttribute('data-tm-canvas-zoom-presets-open') ?? null,
+      stepVisibility: out ? getComputedStyle(out).visibility : null,
+      stepWidths: [out, inBtn].map((el) => el ? Math.round(el.getBoundingClientRect().width) : -1),
       controlRect: rect(control),
       valueRect: rect(value),
-      actionsRect: rect(actions),
+      outRect: rect(out),
+      inRect: rect(inBtn),
+      presetsRect: rect(presets),
+      presetItems: presets
+        ? [...presets.querySelectorAll('[data-tm-canvas-zoom-preset]')]
+          .map((el) => Number(el.getAttribute('data-tm-canvas-zoom-preset')))
+        : [],
     }
   })
 }
 
-/** 鼠标真实移到比例读数中心（触发 pointerenter，pointerType=mouse）。 */
+/** 鼠标真实移到比例读数中心（触发 pointerenter，pointerType=mouse）。
+ *  hover 后 − / + 左右长出会让读数右移，因此返回展开态的读数中心供后续真实点击。 */
 async function hoverZoomValue(page) {
   const box = await page.evaluate(() => {
     const el = document.querySelector('[data-tm-canvas-zoom-reset]')
@@ -193,7 +203,19 @@ async function hoverZoomValue(page) {
   if (!box) return null
   await page.mouse.move(box.x, box.y)
   await sleep(280)
-  return box
+  return page.evaluate(() => {
+    const el = document.querySelector('[data-tm-canvas-zoom-reset]')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+}
+
+/** 新交互：点读数弹出预设列表，再选 100%（等价于旧「点读数回 100%」）。 */
+const resetZoomTo100 = async (page) => {
+  await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+  await sleep(150)
+  await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-preset="100"]')?.click())
 }
 
 /** 幂等打开左栏「画布设置」页：先判断目标页是否已展开再点击。 */
@@ -758,9 +780,9 @@ async function main() {
     await page.mouse.move(800, 300)
     await sleep(260)
     const zoomIdle = await readZoomControlState(page)
-    check('默认收回：只显示一行比例，滑块与 +/− 不占位、不可见',
-      zoomIdle.expanded === 'false' && zoomIdle.actionsVisibility === 'hidden'
-      && zoomIdle.sliderVisibility === 'hidden' && zoomIdle.actionsRect?.width === 0
+    check('默认收回：只显示一行比例，− / + 不占位、不可见',
+      zoomIdle.expanded === 'false' && zoomIdle.stepVisibility === 'hidden'
+      && zoomIdle.stepWidths.every((w) => w === 0)
       && zoomIdle.controlRect?.width < 70,
       JSON.stringify(zoomIdle))
 
@@ -775,50 +797,76 @@ async function main() {
         hit: el ? `${el.tagName.toLowerCase()}${el.className ? '.' + String(el.className).split(' ')[0] : ''}` : null,
       }
     }, zoomValueBox)
-    check('鼠标移到比例上才展开工具条，且比例读数本身不位移',
+    const gapOut = (zoomHover.valueRect?.left ?? 0) - (zoomHover.outRect?.right ?? 0)
+    const gapIn = (zoomHover.inRect?.left ?? 0) - (zoomHover.valueRect?.right ?? 0)
+    check('鼠标移到比例上才左右长出 − / +，且两个按钮与读数等距',
       !!zoomValueBox && zoomHover.expanded === 'true'
-      && zoomHover.actionsVisibility === 'visible' && zoomHover.sliderVisibility === 'visible'
-      && zoomHover.actionsRect?.width > 100
-      && Math.abs((zoomHover.valueRect?.left ?? -1) - (zoomIdle.valueRect?.left ?? 1)) < 2,
-      JSON.stringify({ idle: zoomIdle.valueRect, hover: zoomHover.valueRect,
-        actions: zoomHover.actionsRect, hit: hoverHit }))
+      && zoomHover.stepVisibility === 'visible'
+      && zoomHover.stepWidths.every((w) => w > 0)
+      && zoomHover.outRect?.right <= zoomHover.valueRect?.left
+      && zoomHover.inRect?.left >= zoomHover.valueRect?.right
+      && gapOut >= 0 && gapIn >= 0 && Math.abs(gapOut - gapIn) <= 2 && gapOut <= 8,
+      JSON.stringify({ idle: zoomIdle.controlRect, hover: zoomHover.controlRect,
+        stepWidths: zoomHover.stepWidths, gapOut, gapIn, hit: hoverHit }))
 
-    // 真实拖动：指针跑出控件时不能中途把工具条收回去（dragging 锁定 + pointerup 收口）。
-    const sliderBox = await page.evaluate(() => {
-      const r = document.querySelector('[data-tm-canvas-zoom-slider]')?.getBoundingClientRect()
-      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
-    })
-    if (sliderBox) {
-      await page.mouse.move(sliderBox.x, sliderBox.y)
-      await page.mouse.down()
-      await page.mouse.move(sliderBox.x + 220, sliderBox.y - 140)
-      await sleep(180)
-      const zoomDragging = await readZoomControlState(page)
-      check('拖动滑块时指针跑出控件，工具条保持展开不打断操作',
-        zoomDragging.expanded === 'true' && zoomDragging.actionsVisibility === 'visible',
-        JSON.stringify({ expanded: zoomDragging.expanded,
-          visibility: zoomDragging.actionsVisibility }))
-      await page.mouse.up()
-    }
+    // 离散步进：一次点击只触发一次缩放，快速连点也不会像拖动条那样产生高频请求。
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
+    await sleep(350)
+    const zoomStepped = await readZoomControlState(page)
+    check('点一次 + 精确步进 5%（无拖动条）',
+      zoomStepped.percent === '105' && zoomStepped.stepVisibility === 'visible',
+      JSON.stringify({ percent: zoomStepped.percent }))
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-out]')?.click())
+    await sleep(350)
+    const zoomSteppedBack = await readZoomControlState(page)
+    check('点一次 − 精确回退 5%', zoomSteppedBack.percent === '100',
+      JSON.stringify({ percent: zoomSteppedBack.percent }))
+
     await page.mouse.move(800, 300)
     await sleep(280)
     const zoomLeft = await readZoomControlState(page)
     check('鼠标移开自动收回（不留下常显控件）',
-      zoomLeft.expanded === 'false' && zoomLeft.actionsVisibility === 'hidden'
-      && zoomLeft.actionsRect?.width === 0,
+      zoomLeft.expanded === 'false' && zoomLeft.stepVisibility === 'hidden'
+      && zoomLeft.stepWidths.every((w) => w === 0),
       JSON.stringify(zoomLeft))
 
-    // 鼠标点完「回到 100%」后移开也必须收回：鼠标按出来的 focus 不能把工具条钉住。
-    if (zoomValueBox) {
-      await hoverZoomValue(page)
-      await page.mouse.click(zoomValueBox.x, zoomValueBox.y)
-      await page.mouse.move(800, 300)
-      await sleep(280)
-      const zoomAfterClick = await readZoomControlState(page)
-      check('点击比例回到 100% 后移开即收回，工具条不被焦点钉住',
-        zoomAfterClick.expanded === 'false' && zoomAfterClick.percent === '100',
-        JSON.stringify({ expanded: zoomAfterClick.expanded, percent: zoomAfterClick.percent }))
-    }
+    // 点击读数 → 上方浮出固定比例列表；选一项即精确落点。
+    const valueBoxForMenu = await hoverZoomValue(page)
+    if (valueBoxForMenu) await page.mouse.click(valueBoxForMenu.x, valueBoxForMenu.y)
+    await sleep(250)
+    const zoomMenu = await readZoomControlState(page)
+    check('点击比例读数在上方弹出固定比例列表（25%..200%，步进 25%）',
+      !!valueBoxForMenu && zoomMenu.presetsOpen === 'true'
+      && zoomMenu.presetItems.length === 8
+      && zoomMenu.presetItems.every((p, i) => p === 25 + i * 25)
+      && zoomMenu.presetsRect?.bottom <= zoomMenu.controlRect?.top + 1,
+      JSON.stringify({ items: zoomMenu.presetItems, presets: zoomMenu.presetsRect,
+        control: zoomMenu.controlRect }))
+    // 选 150% → 读数 / 画布倍率同步，列表关闭。
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-preset="150"]')?.click())
+    await sleep(450)
+    const afterPreset = await readZoomControlState(page)
+    check('选固定比例后列表关闭且读数精确落点',
+      afterPreset.presetsOpen === 'false' && afterPreset.percent === '150'
+      && !afterPreset.presetsRect,
+      JSON.stringify({ percent: afterPreset.percent, open: afterPreset.presetsOpen }))
+    // Esc 只关栈顶浮层：再开列表按 Esc 应关掉而不改动比例。
+    await hoverZoomValue(page)
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await sleep(200)
+    await page.keyboard.press('Escape')
+    await sleep(250)
+    const afterEsc = await readZoomControlState(page)
+    check('Esc 关闭预设列表且比例不变',
+      afterEsc.presetsOpen === 'false' && afterEsc.percent === '150',
+      JSON.stringify({ percent: afterEsc.percent, open: afterEsc.presetsOpen }))
+    await resetZoomTo100(page)
+    await page.mouse.move(800, 300)
+    await sleep(280)
+    const zoomAfterClick = await readZoomControlState(page)
+    check('选 100% 后移开即收回，工具条不被焦点钉住',
+      zoomAfterClick.expanded === 'false' && zoomAfterClick.percent === '100',
+      JSON.stringify({ expanded: zoomAfterClick.expanded, percent: zoomAfterClick.percent }))
 
     // 还原左栏：后续「行列标头」开关与模式切换都在「画布设置」页里点。
     await openCanvasSettings(page)
@@ -828,10 +876,10 @@ async function main() {
     await sleep(350)
     const zoomProgrammatic = await readCanvasState(page)
     check('折叠态下 +/− 仍可被程序化驱动（语义契约不回退）',
-      zoomProgrammatic.zoomPercent === '110%' && zoomProgrammatic.controlPercent === '110',
+      zoomProgrammatic.zoomPercent === '105%' && zoomProgrammatic.controlPercent === '105',
       JSON.stringify({ percent: zoomProgrammatic.zoomPercent,
         control: zoomProgrammatic.controlPercent }))
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await resetZoomTo100(page)
     await sleep(350)
 
     // ---- 左下角控件缩放：左上角锚定 + 读数 + 回 100% ----
@@ -839,9 +887,9 @@ async function main() {
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
     await sleep(500)
     const afterZoom = await readCanvasState(page)
-    check('左下角控件可调缩放（+10%），读数与常驻控件同步',
-      afterZoom.zoomPercent === '110%' && afterZoom.controlPercent === '110'
-      && !!afterZoom.viewport && Math.abs(afterZoom.viewport.zoom - 1.1) < 0.02,
+    check('左下角控件可调缩放（+5%），读数与常驻控件同步',
+      afterZoom.zoomPercent === '105%' && afterZoom.controlPercent === '105'
+      && !!afterZoom.viewport && Math.abs(afterZoom.viewport.zoom - 1.05) < 0.02,
       JSON.stringify({ percent: afterZoom.zoomPercent, control: afterZoom.controlPercent,
         viewport: afterZoom.viewport }))
     check('缩放锚定视口左上角：同一个世界点仍在屏幕 0 位',
@@ -853,20 +901,20 @@ async function main() {
     check('缩放会重算滚动范围（内容按新倍率投影）',
       afterZoom.host.scrollHeight > beforeZoom.host.scrollHeight,
       JSON.stringify({ before: beforeZoom.host?.scrollHeight, after: afterZoom.host?.scrollHeight }))
-    // 【2026-12-10 回归】标尺刻度必须与画布格线同倍率。+10% 这种小步进以前会被
+    // 【2026-12-10 回归】标尺刻度必须与画布格线同倍率。+5% 这种小步进以前会被
     // 高频通道统一的 0.25 阈值吞掉（对无量纲的 zoom 而言等于 25 个百分点），
     // 标尺于是停在旧倍率上：调整过程中与格线错位，调整完也不同步。
-    check('缩放后标尺格距与画布格线同倍率（+10% 小步进也必须跟上）',
+    check('缩放后标尺格距与画布格线同倍率（+5% 小步进也必须跟上）',
       !!beforeZoom.rulers && !!afterZoom.rulers && !!afterZoom.viewport
       && Math.abs(afterZoom.rulers.columnCell - beforeZoom.rulers.columnCell * afterZoom.viewport.zoom) < 0.01
       && Math.abs(afterZoom.rulers.rowCell - beforeZoom.rulers.rowCell * afterZoom.viewport.zoom) < 0.01,
       JSON.stringify({ zoom: afterZoom.viewport?.zoom,
         columnCell: [beforeZoom.rulers?.columnCell, afterZoom.rulers?.columnCell],
         rowCell: [beforeZoom.rulers?.rowCell, afterZoom.rulers?.rowCell] }))
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await resetZoomTo100(page)
     await sleep(500)
     const reset = await readCanvasState(page)
-    check('点击比例读数回到 100%', reset.zoomPercent === '100%', JSON.stringify(reset.zoomPercent))
+    check('选 100% 预设回到 100%', reset.zoomPercent === '100%', JSON.stringify(reset.zoomPercent))
     check('回到 100% 后标尺格距回到基准值（与格线重新对齐）',
       !!reset.rulers && !!beforeZoom.rulers
       && Math.abs(reset.rulers.columnCell - beforeZoom.rulers.columnCell) < 0.01
@@ -874,9 +922,9 @@ async function main() {
       JSON.stringify({ columnCell: [beforeZoom.rulers?.columnCell, reset.rulers?.columnCell],
         rowCell: [beforeZoom.rulers?.rowCell, reset.rulers?.rowCell] }))
 
-    // ---- 【2026-12-10 收紧】非零滚动位置下 100%→110%→100% 往返：左上角世界点零漂移 ----
+    // ---- 【2026-12-10 收紧】非零滚动位置下 100%→105%→100% 往返：左上角世界点零漂移 ----
     // 旧实现把 DOM 的 scrollLeft/Top 当缩放锚点，而浏览器会把它量化到设备像素
-    // （dpr=1 时就是取整）：100% 滚到 137 → +10% 写出 150.7 → DOM 读回 151 →
+    // （dpr=1 时就是取整）：100% 滚到 137 → +5% 写出 150.7 → DOM 读回 151 →
     // 回 100% 时按 151 反解世界点 = 137.2727，漂 0.27px 且逐次累积。
     // 现在锚点取 transform（精确浮点），往返必须逐像素还原。
     await page.evaluate(() => {
@@ -888,13 +936,13 @@ async function main() {
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-in]')?.click())
     await sleep(500)
     const roundMid = await readCanvasState(page)
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await resetZoomTo100(page)
     await sleep(500)
     const roundEnd = await readCanvasState(page)
-    check('非零滚动位置 100%→110%→100% 往返：左上角锚定的世界点零漂移（锚点取 transform 而非被量化的 DOM scroll）',
+    check('非零滚动位置 100%→105%→100% 往返：左上角锚定的世界点零漂移（锚点取 transform 而非被量化的 DOM scroll）',
       !!roundStart.viewport && !!roundMid.viewport && !!roundEnd.viewport
       && roundStart.host.scrollLeft > 0 && roundStart.host.scrollTop > 0
-      && roundStart.zoomPercent === '100%' && roundMid.zoomPercent === '110%' && roundEnd.zoomPercent === '100%'
+      && roundStart.zoomPercent === '100%' && roundMid.zoomPercent === '105%' && roundEnd.zoomPercent === '100%'
       && Math.abs((-roundStart.viewport.x / roundStart.viewport.zoom)
         - (-roundEnd.viewport.x / roundEnd.viewport.zoom)) < 0.01
       && Math.abs((-roundStart.viewport.y / roundStart.viewport.zoom)
@@ -938,7 +986,7 @@ async function main() {
       JSON.stringify({ zoom: sparse.viewport?.zoom,
         columnCell: [beforeZoom.rulers?.columnCell, sparse.rulers?.columnCell],
         rowCell: [beforeZoom.rulers?.rowCell, sparse.rulers?.rowCell] }))
-    await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-reset]')?.click())
+    await resetZoomTo100(page)
     await sleep(500)
 
     // ---- 房间级「行列标头」开关：隐藏 → 内容区回位 → 恢复 ----

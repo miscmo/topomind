@@ -27,6 +27,11 @@ import {
   type LogWriteResult,
 } from '../shared/observability/logContract.ts'
 import type { ElectronAPI } from '../types/electron-api.ts'
+import type {
+  IpcInvokeArgs,
+  IpcInvokeChannel,
+  IpcInvokeResult,
+} from '../shared/ipc/contract.ts'
 import { stepCount, dumpSteps } from './traceBuffer.ts'
 
 export type { LogEntry, LogQueryInput, LogQueryResult, LogWriteResult, LogLevel }
@@ -38,10 +43,14 @@ const _api = (): ElectronAPI | null => {
   return (window as Window).electronAPI ?? null
 }
 
-const _call = (channel: string, ...args: unknown[]) => {
+const _call = <C extends IpcInvokeChannel>(
+  channel: C,
+  ...args: IpcInvokeArgs<C>
+): Promise<IpcInvokeResult<C>> => {
   const api = _api()
   if (!api) return Promise.reject(new Error('IPC API 未就绪'))
-  return api.invoke(channel, ...args)
+  const invoke = api.invoke as (channel: IpcInvokeChannel, ...invokeArgs: unknown[]) => Promise<unknown>
+  return invoke(channel, ...(args as unknown[])) as Promise<IpcInvokeResult<C>>
 }
 
 // ------------------------------------------------------------
@@ -142,8 +151,7 @@ export async function logWrite(raw: LogEntryInput): Promise<boolean> {
     return false
   }
   try {
-    const result = (await _call('log:write', entry)) as LogWriteResult | boolean | null
-    if (typeof result === 'boolean') return result
+    const result = await _call('log:write', entry)
     return Boolean(result?.accepted)
   } catch (error) {
     // 不再静默吞掉：一次性告警，且调用方能通过 false 感知写入失败。
@@ -155,7 +163,7 @@ export async function logWrite(raw: LogEntryInput): Promise<boolean> {
 export async function logGetBuffer(): Promise<LogEntry[]> {
   try {
     const result = await _call('log:getBuffer')
-    return Array.isArray(result) ? (result as LogEntry[]) : []
+    return Array.isArray(result) ? result : []
   } catch (error) {
     _warnFailure('log:getBuffer failed', error)
     return []
@@ -170,7 +178,7 @@ export async function logQuery(opts: LogQueryInput = {}): Promise<LogEntry[]> {
 
 export async function logQueryPage(opts: LogQueryInput = {}): Promise<LogQueryResult> {
   try {
-    const result = (await _call('log:query', {
+    const result = await _call('log:query', {
       date: opts.date,
       keyword: opts.keyword,
       levels: opts.levels,
@@ -184,7 +192,7 @@ export async function logQueryPage(opts: LogQueryInput = {}): Promise<LogQueryRe
       endTime: opts.endTime,
       limit: opts.limit,
       offset: opts.offset,
-    })) as LogQueryResult | LogEntry[] | null
+    })
     if (Array.isArray(result)) return { entries: result, total: result.length }
     return {
       entries: Array.isArray(result?.entries) ? result.entries : [],
@@ -210,7 +218,7 @@ export async function logClear(): Promise<boolean> {
 export async function logGetAvailableDates(): Promise<string[]> {
   try {
     const result = await _call('log:getAvailableDates')
-    return Array.isArray(result) ? (result as string[]) : []
+    return Array.isArray(result) ? result : []
   } catch (error) {
     _warnFailure('log:getAvailableDates failed', error)
     return []
@@ -219,7 +227,7 @@ export async function logGetAvailableDates(): Promise<string[]> {
 
 export async function logGetLevel(): Promise<LogLevel> {
   try {
-    const level = (await _call('log:getLevel')) as LogLevel
+    const level = await _call('log:getLevel')
     return (LOG_LEVELS as readonly string[]).includes(level) ? level : 'INFO'
   } catch {
     return 'INFO'
@@ -229,7 +237,7 @@ export async function logGetLevel(): Promise<LogLevel> {
 /** 唯一等级入口：阈值只存在于主进程，设置后由 log:level 广播给所有窗口。 */
 export async function logSetLevel(level: LogLevel): Promise<LogLevel> {
   try {
-    const next = (await _call('log:setLevel', level)) as LogLevel
+    const next = await _call('log:setLevel', level)
     return (LOG_LEVELS as readonly string[]).includes(next) ? next : level
   } catch (error) {
     _warnFailure('log:setLevel failed', error)
@@ -252,7 +260,7 @@ export function logSubscribeLevel(callback: (level: LogLevel) => void): () => vo
 
 export async function logGetDir(): Promise<string | null> {
   try {
-    return (await _call('log:getLogDir')) as string | null
+    return await _call('log:getLogDir')
   } catch {
     return null
   }
@@ -333,7 +341,10 @@ function _ensureSubscription() {
     return
   }
   if (!_ipcRegistered) {
-    _ipcHandler = (entry: unknown) => _dispatchToListeners(entry as LogEntry)
+    _ipcHandler = (entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return
+      _dispatchToListeners(entry as LogEntry)
+    }
     _levelHandler = (value: unknown) => _dispatchLevel(value)
     api.on('log:entry', _ipcHandler)
     api.on('log:level', _levelHandler)

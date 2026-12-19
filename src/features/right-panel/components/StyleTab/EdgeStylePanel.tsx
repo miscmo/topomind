@@ -354,18 +354,20 @@ function CurveControlFields({
   control: CurveControl
   onChange: (control: CurveControl) => void
 }) {
-  const [draft, setDraft] = useState<CurveControl>(control)
-  const draftRef = useRef<CurveControl>(control)
-  const committedRef = useRef<CurveControl>(control)
+  const { u: controlU, v: controlV } = control
+  const [draft, setDraft] = useState<CurveControl>(() => ({ u: controlU, v: controlV }))
+  const draftRef = useRef<CurveControl>({ u: controlU, v: controlV })
+  const committedRef = useRef<CurveControl>({ u: controlU, v: controlV })
   const dirtyRef = useRef(false)
 
   // 外部值变化（复位弯曲 / 切换选中边）时才回灌草稿；拖动中不覆盖用户手上的值。
   useEffect(() => {
     if (dirtyRef.current) return
-    setDraft(control)
-    draftRef.current = control
-    committedRef.current = control
-  }, [control.u, control.v])
+    const next = { u: controlU, v: controlV }
+    setDraft(next)
+    draftRef.current = next
+    committedRef.current = next
+  }, [controlU, controlV])
 
   const updateDraft = (patch: Partial<CurveControl>) => {
     const next = { ...draftRef.current, ...patch }

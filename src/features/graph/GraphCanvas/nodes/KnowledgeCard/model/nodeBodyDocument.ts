@@ -9,7 +9,7 @@
  * 懒创建：节点第一次从右键菜单选择「编辑节点正文」时才确定主文档。已有顶层 smart 文档就复用第一篇，
  * 避免给历史节点凭空造空文档；一篇都没有才新建。
  */
-import { publishTopoDocumentListChange } from '../../../../../../features/documents/services/topoDocumentListChangeBus'
+import { publishTopoDocumentListChange } from '@/features/documents/public'
 import type { TopoDocumentManifestItem } from '../../../../../../core/storage'
 import { resolveRoomChildRef } from '../../../../../../domain/graph/path-utils'
 import { refreshNodeBodyPreview } from './nodeBodyPreviewStore'
@@ -36,7 +36,7 @@ export async function ensureNodeBodyDocumentId(options: EnsureNodeBodyOptions): 
   const { cardPath, title, currentDocumentId, storage, onResolved } = options
   if (!cardPath) return null
 
-  let documents: TopoDocumentManifestItem[] = []
+  let documents: TopoDocumentManifestItem[]
   try {
     documents = await storage.listTopoDocuments(cardPath)
   } catch {

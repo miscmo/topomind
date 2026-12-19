@@ -130,7 +130,7 @@ export function parseModelsResponse(payload, modelName) {
  */
 export function parseOllamaShowResponse(payload) {
   if (!payload || typeof payload !== 'object') return null
-  const info = payload.model_info
+  const info = /** @type {Record<string, unknown>} */ (payload).model_info
   if (info && typeof info === 'object') {
     for (const [key, value] of Object.entries(info)) {
       if (!key.endsWith('.context_length') && key !== 'context_length') continue
@@ -149,6 +149,7 @@ export function parseOllamaShowResponse(payload) {
  * 匹配规则：去掉厂商前缀（openai/、qwen/）后做前缀匹配，
  * 这样 gpt-4o-2024-08-06、qwen3-32b-instruct-q4 都能落到同一档。
  */
+/** @type {Array<[string, number]>} */
 const KNOWN_CONTEXT_WINDOWS = [
   // OpenAI
   ['gpt-3.5-turbo', 16385],
@@ -206,7 +207,7 @@ const KNOWN_CONTEXT_WINDOWS = [
 /**
  * 按模型名查内置表。
  *
- * @param {string} modelName 模型名（可带厂商前缀 / 版本后缀）
+ * @param {unknown} modelName 模型名（可带厂商前缀 / 版本后缀）
  * @returns {number | null}
  */
 export function lookupKnownContextWindow(modelName) {

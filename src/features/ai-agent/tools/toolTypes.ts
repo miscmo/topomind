@@ -13,7 +13,7 @@
  */
 
 import type { AiIndexQuery, AiIndexResult, AiReference, AiToolDefinition, AiToolCall } from '@/core/ai-types'
-import type { AgentDocumentState, AgentPatchOp, WorkspaceSnapshot } from '../patch/agentPatchTypes'
+import type { AgentDocumentState, AgentPatchOp, WorkspaceSnapshot } from '@/application/ai/patch/agentPatchTypes'
 import type { TaskPlanStep } from '../plan/taskPlan'
 
 export type ToolKind = 'read' | 'write'

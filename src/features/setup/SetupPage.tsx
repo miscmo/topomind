@@ -6,7 +6,7 @@ import { memo, useState, useEffect } from 'react'
 import { useStorage } from '../../core/storage'
 import { usePlatform } from '../../hooks/usePlatform'
 import { logAction } from '../../core/log-backend'
-import { enterHome } from '../../core/app-flow'
+import { enterHome } from '../../application/workspace/appFlow'
 import { getRecentWorkspaces, getLastWorkspace, RecentWorkspace } from '../../core/workspace-cache'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { History } from 'lucide-react'
@@ -51,7 +51,7 @@ export default memo(function SetupPage() {
       setRecentWorkspaces(getRecentWorkspaces())
     }
     autoLoad()
-  }, [storage])
+  }, [storage, skipAutoLoad])
 
   async function openWorkspace(path: string) {
     setMessage('')

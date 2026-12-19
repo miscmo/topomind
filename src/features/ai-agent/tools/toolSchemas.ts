@@ -9,9 +9,9 @@
  * 纯数据模块，不 import React / window / IO，供门禁 esbuild 打包真跑。
  */
 
-import { DOCUMENT_BLOCK_TYPES } from '../patch/agentPatchTypes'
-import { CARDSPEC_LAYOUTS } from '../../documents/CardSpecDocument/cardSpecTypes'
-import { SKETCH_ELEMENT_TYPES } from '../../documents/SketchDocument/sketchDocumentTypes'
+import { DOCUMENT_BLOCK_TYPES } from '@/application/ai/patch/agentPatchTypes'
+import { CARDSPEC_LAYOUTS } from '@/features/documents/public'
+import { SKETCH_ELEMENT_TYPES } from '@/features/documents/public'
 
 type Schema = Record<string, unknown>
 

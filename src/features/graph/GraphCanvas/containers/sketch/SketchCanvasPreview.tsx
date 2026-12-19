@@ -26,7 +26,7 @@ import {
   normalizeSketchDocumentContent,
   sketchSceneVersion,
   type SketchDocumentContent,
-} from '../../../../documents/SketchDocument/sketchDocumentTypes'
+} from '@/features/documents/public'
 import { buildSketchRenderPlan, drawSketchPlan, resolveSketchViewTransform } from './sketchRenderer'
 import {
   acquireSketchBackingStore,
@@ -38,7 +38,7 @@ import {
   sketchBackingStoreBytes,
 } from './sketchRenderQueue'
 import { useStorage } from '../../../../../core/storage'
-import { useDocumentExternalRevision } from '../../../../documents/services/documentExternalWriteBus'
+import { useDocumentExternalRevision } from '@/features/documents/public'
 import { PERFORMANCE_METRICS } from '../../../../../shared/observability/performanceContract'
 import { recordPerformance } from '../../../../../core/performance-log'
 
@@ -76,26 +76,28 @@ export const SketchCanvasPreview = memo(function SketchCanvasPreview({
   const lastCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const [cssSize, setCssSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
   const [loaded, setLoaded] = useState<{ key: string; value: SketchDocumentContent } | null>(null)
-  const [loadError, setLoadError] = useState(false)
+  const [loadErrorKey, setLoadErrorKey] = useState<string | null>(null)
   // 按 docId 订阅：别的文档写盘不会让本组件重读。
   const revision = useDocumentExternalRevision(documentId)
 
   const docKey = `${cardPath}:${documentId}`
   const content = loaded?.key === docKey ? loaded.value : undefined
+  // 失败态按 docKey 归属：版本 / 文档变化自动失效，无需在 effect 里同步清空。
+  const loadError = loadErrorKey === docKey
 
   useEffect(() => {
     if (!visible || !documentId) return undefined
     let cancelled = false
-    setLoadError(false)
     void storage.readTopoDocument(cardPath, documentId).then((raw) => {
       if (cancelled) return
       try {
         setLoaded({ key: docKey, value: normalizeSketchDocumentContent(raw, title) })
+        setLoadErrorKey((current) => (current === docKey ? null : current))
       } catch {
         // 未知 version：显示「版本不受支持」，绝不回写覆盖原始数据。
-        setLoadError(true)
+        setLoadErrorKey(docKey)
       }
-    }).catch(() => { if (!cancelled) setLoadError(true) })
+    }).catch(() => { if (!cancelled) setLoadErrorKey(docKey) })
     return () => { cancelled = true }
   }, [cardPath, documentId, docKey, revision, storage, title, visible])
 

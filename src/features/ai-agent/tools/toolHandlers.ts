@@ -9,13 +9,13 @@
  * 不解析自然语言指令、不生成 HTML、不执行任意代码。
  */
 
-import type { CardSpecContent } from '../../documents/CardSpecDocument/cardSpecTypes'
-import type { SketchDocumentContent } from '../../documents/SketchDocument/sketchDocumentTypes'
-import type { HtmlCardDocumentContent } from '../../documents/HtmlCardDocument/htmlCardDocumentTypes'
+import type { CardSpecContent } from '@/features/documents/public'
+import type { SketchDocumentContent } from '@/features/documents/public'
+import type { HtmlCardDocumentContent } from '@/features/documents/public'
 import type { AiIndexScope } from '@/core/ai-types'
 import { buildRetrievalEnvelope } from '../model/contextBuilder'
-import type { AgentPatchOp, DocumentBlock } from '../patch/agentPatchTypes'
-import { resolveHtmlCardDocumentId } from '../patch/htmlCardTarget'
+import type { AgentPatchOp, DocumentBlock } from '@/application/ai/patch/agentPatchTypes'
+import { resolveHtmlCardDocumentId } from '@/application/ai/patch/htmlCardTarget'
 import type { AgentDelegateResult, ToolHandler, ToolOutcome, ToolRuntime } from './toolTypes'
 import { normalizeTaskPlan, planAckText } from '../plan/taskPlan'
 

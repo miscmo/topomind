@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { DOCUMENT_COLOR_PRESETS, isValidHexColor } from './documentMeta'
-import { EmojiPickerPanel } from '@/shared/ui/emoji/EmojiPickerPanel'
+import { LazyEmojiPickerPanel as EmojiPickerPanel } from '@/shared/ui/emoji/LazyEmojiPickerPanel'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { TM_MOTION } from '@/shared/ui/motion'
 import { DocumentStylePanel } from './DocumentStylePanel'
@@ -59,15 +59,19 @@ function clampPickerPosition(picker: DocumentMetaPickerState): { x: number; y: n
 }
 
 export const DocumentMetaPicker: React.FC<DocumentMetaPickerProps> = ({ picker, onClose, onApply, onApplyPatch }) => {
-  const [hexInput, setHexInput] = useState('')
+  const colorSyncKey = picker && (picker.mode === 'color' || picker.mode === 'style')
+    ? `${picker.mode}:${picker.targetId}:${picker.currentColor ?? ''}`
+    : ''
+  const [hexInput, setHexInput] = useState(() => (picker && (picker.mode === 'color' || picker.mode === 'style') ? picker.currentColor ?? '' : ''))
+  const [prevColorSyncKey, setPrevColorSyncKey] = useState(colorSyncKey)
   const panelRef = useRef<HTMLDivElement>(null)
 
-  // 仅同步输入框回显。位置不在这里设置：useEffect 在 paint 之后执行，会让动画首帧
-  // 落在上一次的坐标上（详见文件头注释）。
-  useEffect(() => {
-    if (!picker || (picker.mode !== 'color' && picker.mode !== 'style')) return
-    setHexInput(picker.currentColor ?? '')
-  }, [picker])
+  // 仅同步输入框回显：只在颜色面板打开 / 切换目标 / 外部颜色变更时回灌，换一次 key 才重置。
+  // 位置不在这里设置：渲染期同步在 paint 之前完成，不会产生「先旧位置再瞬移」。
+  if (prevColorSyncKey !== colorSyncKey) {
+    setPrevColorSyncKey(colorSyncKey)
+    setHexInput(picker && (picker.mode === 'color' || picker.mode === 'style') ? picker.currentColor ?? '' : '')
+  }
 
   // 表情面板自带外部点击 / Esc 关闭，这里只处理颜色 / 统一样式模式，避免双重监听。
   // style 面板里可能再开一层表情选择器：点到它内部不能把整块样式面板一起关掉。

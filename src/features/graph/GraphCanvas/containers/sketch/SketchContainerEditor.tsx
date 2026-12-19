@@ -28,7 +28,7 @@ import {
   type SketchDocumentContent,
   type SketchElement,
   type SketchElementType,
-} from '../../../../documents/SketchDocument/sketchDocumentTypes'
+} from '@/features/documents/public'
 import {
   drawSketchBlock,
   drawSketchElement,

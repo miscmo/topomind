@@ -130,7 +130,9 @@ const stubPlugin = {
   name: 'stub-use-node-actions',
   setup(b) {
     const stubs = {
-      react: 'const useCallback = (fn) => fn; export { useCallback }; export default { useCallback, createElement: () => {}, useState: (v) => [v, () => {}] };',
+      // 入口经 features/documents/public barrel 拉入更多文档模块（unifiedTree / 总线等），
+      // stub 需覆盖它们用到的 React 导出；行为保持无副作用，不影响被测分支。
+      react: 'const useCallback = (fn) => fn; const useMemo = (fn) => fn(); const useEffect = () => {}; const useLayoutEffect = () => {}; const useRef = (v) => ({ current: v }); const useState = (v) => [typeof v === \'function\' ? v() : v, () => {}]; const useSyncExternalStore = (_s, getSnapshot) => getSnapshot(); const memo = (c) => c; const forwardRef = (c) => c; const createContext = (v) => ({ Provider: ({ children }) => children, _currentValue: v }); const useContext = (c) => c._currentValue; export { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, memo, forwardRef, createContext, useContext }; export default { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, memo, forwardRef, createContext, useContext, createElement: () => {} };',
       confirm: 'export const useConfirmStore = (sel) => sel({ open: globalThis.__TM_TEST__.confirm });',
       log: 'export const logAction = () => {};',
       trace: 'export const recordStep = (s) => globalThis.__TM_TEST__.steps.push(s);',

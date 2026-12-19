@@ -26,6 +26,7 @@ import { StorageProvider } from './core/storage'
 import { bootstrapPlugins } from './plugins'
 import { installOverlayExitTransition } from './shared/ui/overlayPresence'
 import { useThemeStore } from './stores/themeStore'
+import { useWorkspaceStore } from './stores/workspaceStore'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/500.css'
 import '@fontsource/inter/600.css'
@@ -72,12 +73,14 @@ const isResizeObserverNoise = (...args: unknown[]): boolean =>
 
 // 只抑制 ResizeObserver 噪音（浏览器在同一帧内触发的良性告警），
 // 覆写收窄到这一句判断，其余 console 输出原样放行。
+// eslint-disable-next-line no-console -- 唯一例外：ResizeObserver 噪音抑制需要拿到原始实现
 const originalConsoleError = console.error
 // eslint-disable-next-line no-console -- 唯一例外：ResizeObserver 噪音抑制
 console.error = (...args: unknown[]) => {
   if (isResizeObserverNoise(...args)) return
   originalConsoleError.apply(console, args)
 }
+// eslint-disable-next-line no-console -- 唯一例外：ResizeObserver 噪音抑制需要拿到原始实现
 const originalConsoleWarn = console.warn
 // eslint-disable-next-line no-console -- 唯一例外：ResizeObserver 噪音抑制
 console.warn = (...args: unknown[]) => {
@@ -118,10 +121,14 @@ installInteractionBoundary()
 // v3 D2：原始输入只进内存黑匣子，崩溃/异常时由主进程同步 dump（不单独落盘）。
 installBlackbox()
 
+// StorageProvider 的工作目录读取器由入口层注入（组合根）：core 是基础设施层，
+// 不能反向 import stores。读取器保持顶层稳定引用，避免 Provider 每次渲染重建 store。
+const getCurrentWorkDir = () => useWorkspaceStore.getState().currentWorkDir
+
 root.render(
   <StrictMode>
     <PlatformProvider>
-      <StorageProvider>
+      <StorageProvider getWorkDir={getCurrentWorkDir}>
         <App />
       </StorageProvider>
     </PlatformProvider>

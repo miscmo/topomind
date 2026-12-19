@@ -38,12 +38,14 @@ export type {
 export type {
   AnalyticsContribution,
   CommandContribution,
+  ContributionType,
   PluginActivationEvent,
   PluginContributes,
   PluginKind,
   PluginManifest,
   PluginPermission,
   SettingContribution,
+  StaticContributionRecord,
   WidgetContribution,
 } from './manifest'
 export {

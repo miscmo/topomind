@@ -16,313 +16,62 @@
  * 这样既不用在任何写入口挂钩，也不会出现「改了内容但索引没跟上」的静默错误。
  * 本模块不 import electron，回归脚本可以用内存 fs 直接真跑。
  */
-import { randomUUID } from 'crypto'
+import {
+  collectDocsDirs,
+  formatDocumentInNodePath,
+  formatDocumentSource,
+  normalizeCardPath,
+  planDocumentIdRemap,
+  withSelfDescribingDocumentId,
+} from './document-id-service.parts/identity.js'
+import {
+  collectDocumentLinkTargets,
+  mapDocumentLinkIds,
+} from './document-id-service.parts/links.js'
+import {
+  DOCUMENT_EXTENSIONS,
+  DOCUMENT_RELATIONS_DIR,
+  DOCUMENT_RELATIONS_INDEX,
+  DOCUMENT_RELATIONS_VERSION,
+  TOPO_DOCUMENT_DIR,
+  TOPO_DOCUMENT_MANIFEST,
+  isPlainObject,
+} from './document-id-service.parts/constants.js'
 
-export const DOCUMENT_ID_PREFIX = 'doc_'
-export const DOCUMENT_ID_PATTERN = /^doc_[0-9a-f]{32}$/
-export const MAX_LINKED_DOCUMENTS = 8
-export const DOCUMENT_EXTENSIONS = {
-  smart: '.tdoc.json',
-  mindmap: '.tmind.json',
-  excalidraw: '.exdraw.json',
-  cardspec: '.cardspec.json',
-  image: '.timg.json',
-  sketch: '.tsketch.json',
-  htmlcard: '.thtmlcard.json',
-  // compat：旧版 X6 流程图已退场，但必须继续被扫描/归一化/重映射，
-  // 否则 tree.json 条目会被 reconcile 静默删除（磁盘文件仍在，索引却丢了）。
-  flowchart: '.tflow.json',
-}
-export const TOPO_DOCUMENT_DIR = '_docs'
-export const TOPO_DOCUMENT_MANIFEST = 'tree.json'
-/** 文档双链的行内引用类型名，必须与渲染层 docLinkModel.ts 保持一致。 */
-export const DOC_LINK_INLINE_TYPE = 'docLink'
-/** 派生关系索引放在工作区根下，不进 kbs，避免被房间 / _docs 目录扫描误判。 */
-export const DOCUMENT_RELATIONS_DIR = '.topomind'
-export const DOCUMENT_RELATIONS_INDEX = 'doc-relations.json'
-export const DOCUMENT_RELATIONS_VERSION = 1
-/** 单次索引遍历的递归深度上限，与 countDocumentLinks 保持一致。 */
-const LINK_SCAN_MAX_DEPTH = 64
-/** 节点内文档树的上溯深度上限，与渲染层 buildDocumentTree 的环保护同口径。 */
-const DOCUMENT_PATH_MAX_DEPTH = 64
+// 纯函数层（常量 / 身份 / 关联记录 / 路径格式化 / 双链遍历）在 ./document-id-service.parts/，
+// 入口只保留 createDocumentIndexService 闭包工厂，并原样重导出全部公共 API；
+// 门禁读取本文件时经 scripts/lib/source-galaxy.mjs 自动拼接伴生模块。
+export {
+  DOCUMENT_ID_PREFIX,
+  DOCUMENT_ID_PATTERN,
+  MAX_LINKED_DOCUMENTS,
+  DOCUMENT_EXTENSIONS,
+  TOPO_DOCUMENT_DIR,
+  TOPO_DOCUMENT_MANIFEST,
+  DOC_LINK_INLINE_TYPE,
+  DOCUMENT_RELATIONS_DIR,
+  DOCUMENT_RELATIONS_INDEX,
+  DOCUMENT_RELATIONS_VERSION,
+} from './document-id-service.parts/constants.js'
+export {
+  countDocumentLinks,
+  collectDocumentLinkTargets,
+  mapDocumentLinkIds,
+} from './document-id-service.parts/links.js'
+export {
+  newDocumentId,
+  isDocumentId,
+  documentIdFromContentPath,
+  withSelfDescribingDocumentId,
+  planDocumentIdRemap,
+  normalizeLinkedDocuments,
+  createLinkedDocumentWriter,
+  normalizeCardPath,
+  formatDocumentSource,
+  formatDocumentInNodePath,
+  collectDocsDirs,
+} from './document-id-service.parts/identity.js'
 
-const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
-
-/**
- * 统计正文中指向 docId 的 docLink 行内引用数量。
- * 正文是 BlockNote 的 blocks 数组，引用可能嵌在 columnList / 表格 / 列表的任意层级，
- * 因此必须递归遍历而不是只看顶层 content。JSON 无环，仍用深度上限兜住异常档。
- */
-export function countDocumentLinks(content, docId, depth = 0) {
-  if (!content || depth > 64) return 0
-  if (Array.isArray(content)) {
-    return content.reduce((total, item) => total + countDocumentLinks(item, docId, depth + 1), 0)
-  }
-  if (!isPlainObject(content)) return 0
-  let total = 0
-  if (
-    content.type === DOC_LINK_INLINE_TYPE &&
-    isPlainObject(content.props) &&
-    content.props.docId === docId
-  ) {
-    total += 1
-  }
-  for (const child of Object.values(content)) {
-    total += countDocumentLinks(child, docId, depth + 1)
-  }
-  return total
-}
-
-/**
- * 一次遍历提取正文里全部 docLink 目标：{ [docId]: { count, title } }。
- * 关系索引构建用这个而不是对每个目标各跑一次 countDocumentLinks，避免 O(N*M)。
- * title 是 chip 上的显示快照，目标文档被删除后仍能显示「当时引用的是什么」。
- * 与 countDocumentLinks 一样递归到 columnList / column / 表格 / children 任意层级。
- */
-export function collectDocumentLinkTargets(content, depth = 0) {
-  const targets = {}
-  const visit = (node, currentDepth) => {
-    if (!node || currentDepth > LINK_SCAN_MAX_DEPTH) return
-    if (Array.isArray(node)) {
-      for (const item of node) visit(item, currentDepth + 1)
-      return
-    }
-    if (!isPlainObject(node)) return
-    if (
-      node.type === DOC_LINK_INLINE_TYPE &&
-      isPlainObject(node.props) &&
-      typeof node.props.docId === 'string'
-    ) {
-      const id = node.props.docId.trim()
-      if (id) {
-        const previous = targets[id]
-        const rawTitle = node.props.title
-        const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 200) : ''
-        targets[id] = {
-          count: (previous?.count ?? 0) + 1,
-          title: previous?.title || title,
-        }
-      }
-    }
-    for (const child of Object.values(node)) visit(child, currentDepth + 1)
-  }
-  visit(content, depth)
-  return targets
-}
-
-/**
- * 批量改写正文里的 docLink 目标 id（docId 因冲突被重新分配时使用）。
- * 整体展开、只改命中项，绝不按字段白名单重建正文；无改动时返回原对象引用。
- */
-export function mapDocumentLinkIds(content, mapper, depth = 0) {
-  if (!content || depth > 64) return content
-  if (Array.isArray(content)) {
-    let changed = false
-    const next = content.map((item) => {
-      const mapped = mapDocumentLinkIds(item, mapper, depth + 1)
-      if (mapped !== item) changed = true
-      return mapped
-    })
-    return changed ? next : content
-  }
-  if (!isPlainObject(content)) return content
-  let changed = false
-  const next = {}
-  for (const [key, child] of Object.entries(content)) {
-    const mapped = mapDocumentLinkIds(child, mapper, depth + 1)
-    if (mapped !== child) changed = true
-    next[key] = mapped
-  }
-  if (
-    content.type === DOC_LINK_INLINE_TYPE &&
-    isPlainObject(next.props) &&
-    typeof next.props.docId === 'string'
-  ) {
-    const mappedId = mapper(next.props.docId)
-    if (mappedId && mappedId !== next.props.docId) {
-      next.props = { ...next.props, docId: mappedId }
-      changed = true
-    }
-  }
-  return changed ? next : content
-}
-
-export function newDocumentId() {
-  return DOCUMENT_ID_PREFIX + randomUUID().replace(/-/g, '')
-}
-
-export function isDocumentId(value) {
-  return DOCUMENT_ID_PATTERN.test(String(value ?? ''))
-}
-
-/** 从正文文件名反推 docId：`doc_xxx.tdoc.json` → `doc_xxx`。 */
-export function documentIdFromContentPath(filePath, extensions = Object.values(DOCUMENT_EXTENSIONS)) {
-  const base = String(filePath ?? '').split(/[\\/]/).pop() || ''
-  for (const ext of extensions) {
-    if (ext && base.endsWith(ext)) return base.slice(0, -ext.length)
-  }
-  return ''
-}
-
-/**
- * 给结构化正文补顶层自描述 id。已存在但不匹配时以文件名为准（自愈），
- * 读侧不依赖该字段，因此旧档零迁移、外部编辑也不会造成读取失败。
- */
-export function withSelfDescribingDocumentId(content, filePath, extensions) {
-  if (!isPlainObject(content)) return content
-  const id = documentIdFromContentPath(filePath, extensions)
-  if (!id || content.id === id) return content
-  return { ...content, id }
-}
-
-/**
- * 只为「目标已存在同 id」的文档分配新 id；其余一律保留原 id。
- * 历史上跨节点移动无条件 idRemap，导致任何引用该文档的记录一次移动就全部失效。
- * @returns {{ [oldId: string]: string }} 只包含真正被改名的项
- */
-export function planDocumentIdRemap(ids, existingIds, generateId = newDocumentId) {
-  const used = new Set((existingIds ?? []).map(String))
-  const assigned = new Set()
-  const remap = {}
-  for (const rawId of ids ?? []) {
-    const id = String(rawId ?? '')
-    if (!id) continue
-    if (!used.has(id)) {
-      used.add(id)
-      continue
-    }
-    let next
-    do {
-      next = String(generateId())
-    } while (!next || used.has(next) || assigned.has(next))
-    remap[id] = next
-    assigned.add(next)
-    used.add(next)
-  }
-  return remap
-}
-
-/** 关联记录只允许 { docId, cardRef, title } 三项，按 docId 去重并限制数量。 */
-export function normalizeLinkedDocuments(raw, max = MAX_LINKED_DOCUMENTS) {
-  if (!Array.isArray(raw)) return []
-  const seen = new Set()
-  const result = []
-  for (const item of raw) {
-    if (!isPlainObject(item)) continue
-    const docId = String(item.docId ?? '').trim()
-    if (!docId || seen.has(docId)) continue
-    seen.add(docId)
-    result.push({
-      docId,
-      cardRef: typeof item.cardRef === 'string' ? item.cardRef.trim().replace(/\\/g, '/') : '',
-      title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
-    })
-    if (result.length >= max) break
-  }
-  return result
-}
-
-/**
- * 关联记录写库：在主进程内 read-modify-write，避免渲染层「读全图 → 写回」
- * 与画布保存互相覆盖。readGraphMeta/writeGraphMeta 必须由 graphMetaService 注入，
- * 这样 v2 分片房间也不会被误读成空图。
- */
-export function createLinkedDocumentWriter({ readGraphMeta, writeGraphMeta }) {
-  return {
-    updateNodeLinkedDocuments(rootDir, nodePath, links, max = MAX_LINKED_DOCUMENTS) {
-      const normalizedPath = normalizeCardPath(nodePath)
-      if (!normalizedPath || normalizedPath === '__ROOT__') throw new Error('节点路径不合法')
-      const slash = normalizedPath.lastIndexOf('/')
-      const parentPath = slash >= 0 ? normalizedPath.slice(0, slash) : ''
-      const key = slash >= 0 ? normalizedPath.slice(slash + 1) : normalizedPath
-      const meta = readGraphMeta(rootDir, parentPath)
-      const children = (meta && meta.children && typeof meta.children === 'object' && !Array.isArray(meta.children))
-        ? { ...meta.children }
-        : {}
-      if (!children[key]) throw new Error('节点不存在: ' + normalizedPath)
-      const nextLinks = normalizeLinkedDocuments(links, max)
-      const child = { ...children[key] }
-      if (nextLinks.length) child.linkedDocuments = nextLinks
-      else delete child.linkedDocuments
-      children[key] = child
-      writeGraphMeta(rootDir, parentPath, { ...meta, children })
-      return nextLinks
-    },
-  }
-}
-
-export function normalizeCardPath(value) {
-  return String(value ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/')
-}
-
-/**
- * 文档来源的唯一格式化规则：末段是节点 id，必须换成可读节点名。
- * 选择器候选面包屑与右栏「来源」共用本函数，避免两处各写一份 slice(0,-1) 把末段丢掉。
- */
-export function formatDocumentSource(cardPath, nodeName) {
-  const normalized = normalizeCardPath(cardPath)
-  if (!normalized || normalized === '__ROOT__') return '根节点'
-  const parts = normalized.split('/').filter(Boolean)
-  const leaf = String(nodeName ?? '').trim() || parts[parts.length - 1]
-  return [...parts.slice(0, -1), leaf].join(' / ') || '根节点'
-}
-
-/**
- * 节点内文档树路径的唯一格式化规则：沿 tree.json 的 parentId 上溯，
- * 返回「祖先文档标题链」（根 → 直接父级，不含自身），用 ' / ' 连接。
- *
- * 选择器是全库扫描，一份坏档不能拖死整次检索，因此和渲染层 buildDocumentTree /
- * DocumentBreadcrumb 一样做三重保护：父节点缺失、自环/互相成环、超深一律截断。
- * 顶层文档没有节点内路径，返回空串（渲染层据此不显示多余一行）。
- * 不含自身是因为标题已在候选项首行单独展示，避免同名文档再重复一遍标题。
- *
- * @param documents tree.json 的 documents 映射（键为 docId，值含 title / parentId）
- * @param docId 目标文档 id
- */
-export function formatDocumentInNodePath(documents, docId) {
-  if (!isPlainObject(documents)) return ''
-  const startId = String(docId ?? '')
-  if (!startId || !isPlainObject(documents[startId])) return ''
-  const titles = []
-  const visited = new Set([startId])
-  let currentId = startId
-  for (let depth = 0; depth < DOCUMENT_PATH_MAX_DEPTH; depth += 1) {
-    const item = documents[currentId]
-    const parentId = isPlainObject(item) && typeof item.parentId === 'string'
-      ? item.parentId.trim() : ''
-    if (!parentId || visited.has(parentId)) break
-    const parent = documents[parentId]
-    if (!isPlainObject(parent)) break
-    visited.add(parentId)
-    titles.unshift(String(parent.title || '未命名文档').trim() || '未命名文档')
-    currentId = parentId
-  }
-  return titles.join(' / ')
-}
-
-/** 递归找出所有 _docs 目录（含 tree.json 才算有文档）。统一文档树服务也复用本函数。 */
-export function collectDocsDirs(fs, path, startDir, maxDepth = 32) {
-  const found = []
-  const skip = new Set(['.trash', '_graph', '_attach', 'node_modules', '.git'])
-  const walk = (dir, depth) => {
-    if (depth > maxDepth) return
-    let entries
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || skip.has(entry.name)) continue
-      const child = path.join(dir, entry.name)
-      if (entry.name === TOPO_DOCUMENT_DIR) {
-        try {
-          if (fs.existsSync(path.join(child, TOPO_DOCUMENT_MANIFEST))) found.push(child)
-        } catch { /* best-effort：单项探测/修复失败按「不存在」处理，不阻断整次扫描 */ }
-        continue
-      }
-      walk(child, depth + 1)
-    }
-  }
-  walk(startDir, 0)
-  return found
-}
 
 /**
  * @param deps 注入：fs / path / requireValidWorkDir / resolveKbsPath /

@@ -30,6 +30,18 @@ const CONFIG_FILE = 'config.json';
 const KEYRING_FILE = 'keyring.json';
 
 /** 唯一允许的非敏感配置字段；未知字段一律丢弃，避免把密钥写进明文配置。 */
+/**
+ * @type {Readonly<{
+ *   providerType: string,
+ *   baseURL: string,
+ *   model: string,
+ *   temperature: number,
+ *   maxTokens: number,
+ *   timeoutMs: number,
+ *   contextBudget: number,
+ *   contextWindow: number | null,
+ * }>}
+ */
 export const DEFAULT_AI_CONFIG = Object.freeze({
   providerType: 'openai-compatible',
   baseURL: 'https://api.openai.com/v1',
@@ -174,6 +186,7 @@ function decryptCipher(cipher) {
 
 function encryptKey(apiKey) {
   if (!safeStorage.isEncryptionAvailable()) {
+    /** @type {Error & { code?: string }} */
     const error = new Error('当前系统不支持安全存储，无法保存 API Key');
     error.code = 'key_storage_unavailable';
     throw error;

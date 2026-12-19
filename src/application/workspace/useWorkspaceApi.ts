@@ -23,7 +23,7 @@ import { useActiveContainerStore } from '../../features/graph/GraphCanvas/contai
 import { useGraphUiStore } from '../../stores/graphUiStore'
 import { DEFAULT_CANVAS_GRID_SIZE } from '../../domain/graph/canvasGrid'
 import type { KnowledgeEdge, KnowledgeNode } from '../../types/graph'
-import type { SnapshotDocument } from '../../features/ai-agent/patch/agentPatchTypes'
+import type { SnapshotDocument } from '../ai/patch/agentPatchTypes'
 import {
   createWorkspaceApi,
   type GraphEdgeLike,
@@ -145,5 +145,5 @@ export function useWorkspaceApi(options: UseWorkspaceApiOptions): WorkspaceApi {
         })
       },
     })
-  }, [storeApi, tabId, roomPath, roomRev, grid, documents, storage, graphStorage, dirPath, buildMeta])
+  }, [storeApi, roomPath, roomRev, grid, documents, storage, graphStorage, dirPath, buildMeta])
 }

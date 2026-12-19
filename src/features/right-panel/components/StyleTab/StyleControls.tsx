@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import type { EditorPaperBackground } from '../../../../types/uiStoreTypes'
 import { EDGE_COLOR_PRESETS as COLOR_PRESETS } from '../../../../domain/style/styleDefaults'
@@ -77,10 +77,11 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
   const recentColors = useRecentColorsStore(s => s.recentColors)
   const addColor = useRecentColorsStore(s => s.addColor)
   const [textValue, setTextValue] = useState(value || '')
-
-  useEffect(() => {
+  const [prevValue, setPrevValue] = useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
     setTextValue(value || '')
-  }, [value])
+  }
 
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
     const color = e.target.value.trim()

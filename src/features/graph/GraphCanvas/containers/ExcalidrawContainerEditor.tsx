@@ -14,9 +14,9 @@ import type { ContainerEditorProps } from './containerRenderers'
 import {
   normalizeExcalidrawDocumentContent,
   type ExcalidrawDocumentContent,
-} from '../../../documents/ExcalidrawDocument/excalidrawDocumentTypes'
+} from '@/features/documents/public'
 import { ensureExcalidrawAssets } from './excalidrawAssets'
-import { useExcalidrawColorMode } from '../../../documents/ExcalidrawDocument/excalidrawTheme'
+import { useExcalidrawColorMode } from '@/features/documents/public'
 
 interface ExcalidrawApiLike {
   getSceneElements?: () => readonly unknown[]

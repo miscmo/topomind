@@ -13,7 +13,7 @@ import {
   isImageAssetSrc,
   normalizeImageDocumentContent,
   type ImageDocumentContent,
-} from '../../../../documents/ImageDocument/imageDocumentTypes'
+} from '@/features/documents/public'
 import { useCardAssetUrl } from '../cardspec/useCardAssetUrl'
 
 function EditorMessage({ text }: { text: string }) {

@@ -15,10 +15,11 @@
  *    三级状态机，scoped 下任意落点由 resolveGroupAtPoint 解析所属最内层组，
  *    与内容密度、缩放、组外空白无关；组对内容布局和展示零影响。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 
-const readSrc = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+const readSrc = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
 
 const { build } = await import('esbuild')
 const { fileURLToPath } = await import('node:url')
@@ -1011,7 +1012,7 @@ const [
   readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts'),
   readSrc('src/features/graph/GraphPage/GraphPage.tsx'),
   readSrc('src/features/graph/GraphPage/components/NodeMoveToRoomDialog.tsx'),
-  readSrc('src/core/db-backend.ts'),
+  readSrc('src/shared/ipc/db-types.ts'),
 ])
 const dbDocumentsCode = stripComments(dbDocumentsSrc)
 

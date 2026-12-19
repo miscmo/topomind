@@ -3,13 +3,11 @@
  *
  * 真正的词库由 `scripts/build-emoji-assets.mjs` 生成，本文件只做类型收敛与
  * 码点工具：运行时零计算、零网络请求、零远程字体，全部资源来自本地 public 目录。
+ *
+ * 注意：中文词库（`EMOJI_DATA_ZH`，约 480KB）已拆到 `emojiDataset.ts`，只有懒加载
+ * 的选择器引用；本文件只保留字形展示需要的元数据，供 EmojiGlyph 等常驻入口使用。
  */
-import type { EmojiData } from 'emoji-picker-react'
-import rawData from './emojiData.zh.json'
 import meta from './emojiMeta.json'
-
-/** v5 picker 的自定义数据集：中文名 / 中文别名 / 拼音 / 首字母 / 英文关键词。 */
-export const EMOJI_DATA_ZH = rawData as unknown as EmojiData
 
 /** 国内高频表情（unified），作为「常用」区的稳定置顶部分。 */
 export const POPULAR_EMOJI_UNIFIEDS: string[] = meta.popular

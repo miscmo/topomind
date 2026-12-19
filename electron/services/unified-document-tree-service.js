@@ -72,9 +72,23 @@ export const documentTreeKey = (cardPath, docId) =>
 const decodeSegment = (raw) => {
   try { return decodeURIComponent(String(raw ?? '')) } catch { return '' }
 }
+const hasControlChar = (value) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+const hasControlOrSeparator = (value) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f || code === 0x2f || code === 0x5c) return true
+  }
+  return false
+}
 const safeCardPath = (raw) => {
   const value = normalizeCardPath(decodeSegment(raw))
-  if (!value || /[\x00-\x1F\x7F]/.test(value)) return ''
+  if (!value || hasControlChar(value)) return ''
   if (value === '__ROOT__') return value
   const parts = value.split('/')
   if (parts.some((part) => !part || part === '.' || part === '..')) return ''
@@ -82,7 +96,7 @@ const safeCardPath = (raw) => {
 }
 const safeDocId = (raw) => {
   const value = decodeSegment(raw)
-  if (!value || value.length > 256 || /[\x00-\x1F\x7F/\\]/.test(value)) return ''
+  if (!value || value.length > 256 || hasControlOrSeparator(value)) return ''
   return value
 }
 
@@ -204,23 +218,34 @@ export function createUnifiedDocumentTreeService(deps) {
   const documentPresence = (validRoot) => {
     const cached = presenceCache.get(validRoot)
     if (cached && Date.now() - cached.at < PRESENCE_CACHE_TTL_MS) return cached
-    const kbs = safeRead(() => resolveKbsPath(validRoot, ''), '')
-    const dirs = safeRead(() => collectDocsDirs(fs, path, kbs), [])
-    const rootDocs = path.join(validRoot, TOPO_DOCUMENT_DIR)
-    if (safeRead(() => fs.existsSync(path.join(rootDocs, TOPO_DOCUMENT_MANIFEST)), false)) dirs.push(rootDocs)
     const rooms = new Set()
     const prefixes = new Set()
-    for (const docsDir of new Set(dirs)) {
-      const raw = safeRead(() => readJsonFile(path.join(docsDir, TOPO_DOCUMENT_MANIFEST)), null)
-      const documents = isPlainObject(raw) && isPlainObject(raw.documents) ? raw.documents : {}
-      if (Object.keys(documents).length === 0) continue
-      const cardPath = cardPathOfDocsDir(validRoot, kbs, docsDir)
-      if (!cardPath) continue
+    const addCardPath = (cardPath) => {
+      if (!cardPath) return
       rooms.add(cardPath)
       let acc = ''
       for (const part of cardPath.split('/').filter(Boolean)) {
         acc = acc ? `${acc}/${part}` : part
         prefixes.add(acc)
+      }
+    }
+    const kbs = safeRead(() => resolveKbsPath(validRoot, ''), '')
+    // SQLite 虚拟 fs 增量快路：按 documents.scope 一条 SQL 直接给出有文档的节点，
+    // 无需 collectDocsDirs 逐目录遍历 + 逐个 tree.json 判空。
+    const scopes = typeof fs.listDocScopes === 'function'
+      ? safeRead(() => fs.listDocScopes(kbs), null)
+      : null
+    if (Array.isArray(scopes)) {
+      for (const scope of scopes) addCardPath(normalizeCardPath(String(scope ?? '')))
+    } else {
+      const dirs = safeRead(() => collectDocsDirs(fs, path, kbs), [])
+      const rootDocs = path.join(validRoot, TOPO_DOCUMENT_DIR)
+      if (safeRead(() => fs.existsSync(path.join(rootDocs, TOPO_DOCUMENT_MANIFEST)), false)) dirs.push(rootDocs)
+      for (const docsDir of new Set(dirs)) {
+        const raw = safeRead(() => readJsonFile(path.join(docsDir, TOPO_DOCUMENT_MANIFEST)), null)
+        const documents = isPlainObject(raw) && isPlainObject(raw.documents) ? raw.documents : {}
+        if (Object.keys(documents).length === 0) continue
+        addCardPath(cardPathOfDocsDir(validRoot, kbs, docsDir))
       }
     }
     const result = { at: Date.now(), rooms, prefixes }
@@ -537,22 +562,18 @@ export function createUnifiedDocumentTreeService(deps) {
     const validRoot = safeRead(() => requireValidWorkDir(rootDir), '')
     if (!validRoot) return { version: UNIFIED_TREE_INDEX_VERSION, rooms: {} }
     const force = Boolean(options.force)
-    const { kbs, dirs } = scanDocsDirs(validRoot)
+    const kbs = safeRead(() => resolveKbsPath(validRoot, ''), '')
     const index = force ? { version: UNIFIED_TREE_INDEX_VERSION, rooms: {} } : loadIndex(validRoot)
     const nameOf = makeNameResolver(validRoot)
     const nextRooms = {}
     let changed = force
 
-    for (const docsDir of dirs) {
-      const cardPath = cardPathOfDocsDir(validRoot, kbs, docsDir)
-      if (!cardPath) continue
-      const treePath = path.join(docsDir, TOPO_DOCUMENT_MANIFEST)
-      const signature = signatureOf(treePath)
-      if (!signature) continue
+    const applyRoom = (cardPath, signature, treePath) => {
+      if (!cardPath || !signature) return
       const previous = isPlainObject(index.rooms[cardPath]) ? index.rooms[cardPath] : null
       if (!force && previous && previous.signature === signature && isPlainObject(previous.documents)) {
         nextRooms[cardPath] = previous
-        continue
+        return
       }
       const raw = safeRead(() => readJsonFile(treePath), null)
       const documents = isPlainObject(raw) && isPlainObject(raw.documents) ? raw.documents : {}
@@ -574,6 +595,27 @@ export function createUnifiedDocumentTreeService(deps) {
       }
       nextRooms[cardPath] = { signature, documents: nextDocuments }
       changed = true
+    }
+
+    // SQLite 虚拟 fs 增量快路：一次 GROUP BY 取全部作用域的树清单签名（同 statSync(tree.json)
+    // 口径：mtimeMs:size:ctimeMs），免逐目录 statSync；真实 fs 无该方法，仍逐 docsDir 探测。
+    const treeStats = typeof fs.listDocTreeStats === 'function'
+      ? safeRead(() => fs.listDocTreeStats(kbs), null)
+      : null
+    if (Array.isArray(treeStats)) {
+      for (const stat of treeStats) {
+        const cardPath = stat.scope === '__ROOT__' ? '__ROOT__' : normalizeCardPath(stat.scope)
+        if (!cardPath) continue
+        const signature = `${Math.round(Number(stat.mtime) || 0)}:${Number(stat.size) || 0}:0`
+        applyRoom(cardPath, signature, manifestPathOf(validRoot, cardPath))
+      }
+    } else {
+      const { dirs } = scanDocsDirs(validRoot)
+      for (const docsDir of dirs) {
+        const cardPath = cardPathOfDocsDir(validRoot, kbs, docsDir)
+        applyRoom(cardPath, signatureOf(path.join(docsDir, TOPO_DOCUMENT_MANIFEST)),
+          path.join(docsDir, TOPO_DOCUMENT_MANIFEST))
+      }
     }
     if (Object.keys(nextRooms).length !== Object.keys(index.rooms).length) changed = true
     else if (Object.keys(nextRooms).some((room) => !index.rooms[room])) changed = true

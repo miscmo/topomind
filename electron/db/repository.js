@@ -391,33 +391,45 @@ export function createRepository(options = {}) {
 
   function docCandidates(workDir, options = {}) {
     const database = db(workDir)
-    const rows = database.prepare(`SELECT d.*, n.name AS node_name FROM documents d
-      LEFT JOIN nodes n ON n.scope = d.scope WHERE d.deleted_at IS NULL ORDER BY d.scope, d.sort_order`).all()
-    const byId = new Map(rows.map((row) => [row.id, row]))
+    // 只取清单 / 面包屑 / 节点内路径需要的元数据列（不再 SELECT * 拉 content_json）；
+    // 按 scope 单趟分组构造节点内文档映射（原实现每个文档都 filter 一遍整表，O(N²)）。
+    const rows = database.prepare(`SELECT d.id, d.scope, d.type, d.title, d.parent_id, d.sort_order, n.name AS node_name
+      FROM documents d LEFT JOIN nodes n ON n.scope = d.scope
+      WHERE d.deleted_at IS NULL ORDER BY d.scope, d.sort_order`).all()
+    const docsByScope = new Map()
+    for (const row of rows) {
+      let list = docsByScope.get(row.scope)
+      if (!list) { list = []; docsByScope.set(row.scope, list) }
+      list.push(row)
+    }
+    const pathMaps = new Map()
+    for (const [scope, list] of docsByScope) {
+      pathMaps.set(scope, Object.fromEntries(list.map((item) => [item.id, { title: item.title, parentId: item.parent_id }])))
+    }
     const result = rows.map((row) => {
-      const docs = rows.filter((item) => item.scope === row.scope)
-      const byDocId = new Map(docs.map((item) => [item.id, item]))
+      const nodeName = row.node_name || nodeIdFromScope(row.scope)
       return {
         docId: row.id,
         title: row.title,
         type: row.type,
         cardPath: row.scope,
-        nodeName: row.node_name || nodeIdFromScope(row.scope),
-        breadcrumb: formatDocumentSource(row.scope, row.node_name || nodeIdFromScope(row.scope)),
-        documentPathLabel: formatDocumentInNodePath(
-          Object.fromEntries(Array.from(byDocId, ([id, item]) => [id, { title: item.title, parentId: item.parent_id }])), row.id
-        ),
+        nodeName,
+        breadcrumb: formatDocumentSource(row.scope, nodeName),
+        documentPathLabel: formatDocumentInNodePath(pathMaps.get(row.scope) || {}, row.id),
       }
     })
-    void byId
     if (options.query) {
       const q = String(options.query).trim()
       if (!q) return []
-      const matched = database.prepare(`SELECT doc_id FROM doc_fts WHERE doc_fts MATCH ? LIMIT ?`).all(q, options.limit ?? 50)
+      const limit = options.limit ?? 50
+      let matched = []
+      try {
+        matched = database.prepare('SELECT doc_id FROM doc_fts WHERE doc_fts MATCH ? LIMIT ?').all(q, limit)
+      } catch { /* FTS 查询串非法时退化为标题 / 面包屑过滤 */ }
       const ids = new Set(matched.map((row) => row.doc_id))
-      return result.filter((item) => ids.has(item.docId) || item.title.toLowerCase().includes(q.toLowerCase())
-        || item.breadcrumb.toLowerCase().includes(q.toLowerCase())).slice(0, options.limit ?? 50)
-        .concat([])
+      const needle = q.toLowerCase()
+      return result.filter((item) => ids.has(item.docId) || item.title.toLowerCase().includes(needle)
+        || item.breadcrumb.toLowerCase().includes(needle)).slice(0, limit)
     }
     return options.limit ? result.slice(0, options.limit) : result
   }
@@ -431,9 +443,9 @@ export function createRepository(options = {}) {
       .searchDocuments(workDir, q, { limit, force: options?.force })
       .map((candidate) => [candidate.docId, candidate]))
     try {
-      const all = docCandidates(workDir)
+      const allById = new Map(docCandidates(workDir).map((candidate) => [candidate.docId, candidate]))
       for (const row of db(workDir).prepare('SELECT doc_id FROM doc_fts WHERE doc_fts MATCH ? LIMIT ?').all(q, limit)) {
-        const item = all.find((candidate) => candidate.docId === row.doc_id)
+        const item = allById.get(row.doc_id)
         if (item && !byId.has(item.docId)) byId.set(item.docId, item)
       }
     } catch { /* FTS 查询串非法时退化为清单检索，绝不连带失败 */ }
@@ -565,12 +577,19 @@ export function createRepository(options = {}) {
 
   // ---------- 工具 ----------
 
+  function hasAsciiControlChar(value) {
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i)
+      if (code <= 0x1f || code === 0x7f) return true
+    }
+    return false
+  }
   function normalizeScope(value) {
     const raw = String(value ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     if (raw === ROOT_ASSET_SCOPE || raw === '__ROOT__') return ''
     if (!raw) return ''
     const parts = raw.split('/')
-    if (parts.some((part) => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f]/.test(part))) {
+    if (parts.some((part) => !part || part === '.' || part === '..' || hasAsciiControlChar(part))) {
       throw new Error(`节点作用域非法: ${raw}`)
     }
     return parts.join('/')

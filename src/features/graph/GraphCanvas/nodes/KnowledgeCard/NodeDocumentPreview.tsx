@@ -18,10 +18,10 @@ import { resolveEditorFontFamily } from '../../../../../domain/style/styleDefaul
 import {
   buildEditorLayoutVars,
   normalizeEditorLayout,
-} from '../../../../../features/documents/SmartDocumentEditor/editorLayout'
+} from '@/features/documents/public'
 import {
   renderBlocksToEditorHtml,
-} from '../../../../../features/documents/SmartDocumentEditor/smartDocumentStaticHtml'
+} from '@/features/documents/public'
 import type { NodeBodyPreviewEntry } from './model/nodeBodyPreviewStore'
 
 // 画布页也会渲染节点预览，必须让编辑器那份 CSS 随本模块进入静态依赖图，

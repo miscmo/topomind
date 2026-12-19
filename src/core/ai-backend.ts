@@ -11,15 +11,25 @@
  *  - 启动 / 停止 → `startPiRun` / `abortPiRun`。
  *
  * 本文件只保留与引擎无关的 5 类通道：配置、密钥测试、Agent 定义、跨会话记忆、本地 RAG 索引。
+ * 9 个通道的 args / result 单一真源是 `src/shared/ipc/contract.ts` 的 `IpcInvokeSignatures`
+ * （DTO 在 `src/shared/ipc/ai-types.ts` 与 `agent-types.ts`）：`invoke` 泛型按通道名推导，
+ * 不再手写 `invoke<T>(...)` 断言。
  */
 import type { ElectronAPI } from '../types/electron-api'
+import type { IpcInvokeArgs, IpcInvokeChannel, IpcInvokeResult } from '../shared/ipc/contract'
+import type {
+  AgentConfigFile,
+  AgentConfigResult,
+} from '../shared/ipc/agent-types'
 import type {
   AiConfigPatch,
+  AiFeedbackFile,
   AiIndexQuery,
   AiIndexResult,
+  AiMemoryFile,
   AiPublicConfig,
   AiTestResult,
-} from './ai-types'
+} from '../shared/ipc/ai-types'
 
 const getApi = (): ElectronAPI | null => {
   const w = window as Window
@@ -34,58 +44,55 @@ function requireApi(): ElectronAPI {
   return api
 }
 
-function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  return requireApi().invoke(channel, ...args) as Promise<T>
+function invoke<C extends IpcInvokeChannel>(channel: C, ...args: IpcInvokeArgs<C>): Promise<IpcInvokeResult<C>> {
+  const raw = requireApi().invoke as (channel: IpcInvokeChannel, ...invokeArgs: unknown[]) => Promise<unknown>
+  return raw(channel, ...(args as unknown[])) as Promise<IpcInvokeResult<C>>
 }
 
 export function getAiConfig(): Promise<AiPublicConfig> {
-  return invoke<AiPublicConfig>('ai:config:get')
+  return invoke('ai:config:get')
 }
 
 export function saveAiConfig(patch: AiConfigPatch): Promise<AiPublicConfig> {
-  return invoke<AiPublicConfig>('ai:config:save', patch)
+  return invoke('ai:config:save', patch)
 }
 
 /** P5：可指定要测试的模型 id；不传时主进程测全局默认模型。 */
 export function testAiConnection(modelId?: string): Promise<AiTestResult> {
-  return invoke<AiTestResult>('pi:agent:test', modelId ?? '')
+  return invoke('pi:agent:test', modelId ?? '')
 }
 
 /**
  * S1：智能体定义读写，独立 .topomind/ai/agents.json。
- * core 层不能反向依赖 features，因此契约类型由调用方以泛型注入
- * （features/ai-agent 会传 AgentConfigFile）。
+ * 配置本体 + 迁移回报（migration 只在读盘时返回，不落盘）。
  */
-export function getAiAgentConfig<T = unknown>(): Promise<T> {
-  return invoke<T>('ai:agents:get')
+export function getAiAgentConfig(): Promise<AgentConfigResult> {
+  return invoke('ai:agents:get')
 }
 
-export function saveAiAgentConfig<T = unknown>(config: T): Promise<T> {
-  return invoke<T>('ai:agents:set', config)
+export function saveAiAgentConfig(config: AgentConfigFile): Promise<AgentConfigFile> {
+  return invoke('ai:agents:set', config)
 }
 
-/**
- * P1-5：跨会话记忆读 / 写，独立 .topomind/ai/memory.json。
- * 契约类型同样由调用方以泛型注入（features/ai-agent 会传 MemoryFile）。
- */
-export function getAiMemory<T = unknown>(): Promise<T> {
-  return invoke<T>('ai:memory:get')
+/** P1-5：跨会话记忆读 / 写，独立 .topomind/ai/memory.json。 */
+export function getAiMemory(): Promise<AiMemoryFile> {
+  return invoke('ai:memory:get')
 }
 
-export function saveAiMemory<T = unknown>(memory: T): Promise<T> {
-  return invoke<T>('ai:memory:set', memory)
+export function saveAiMemory(memory: AiMemoryFile): Promise<AiMemoryFile> {
+  return invoke('ai:memory:set', memory)
 }
 
 /**
  * P2-1：回答反馈读 / 写，独立 .topomind/ai/feedback.json。
  * 只存问题、评分、工具轨迹与用户备注，**绝不存回答正文**。
  */
-export function getAiFeedback<T = unknown>(): Promise<T> {
-  return invoke<T>('ai:feedback:get')
+export function getAiFeedback(): Promise<AiFeedbackFile> {
+  return invoke('ai:feedback:get')
 }
 
-export function saveAiFeedback<T = unknown>(feedback: T): Promise<T> {
-  return invoke<T>('ai:feedback:set', feedback)
+export function saveAiFeedback(feedback: AiFeedbackFile): Promise<AiFeedbackFile> {
+  return invoke('ai:feedback:set', feedback)
 }
 
 /**
@@ -93,5 +100,5 @@ export function saveAiFeedback<T = unknown>(feedback: T): Promise<T> {
  * `.topomind/ai-index/`；渲染层不直接读盘、不直连外部检索服务。
  */
 export function queryAiIndex(request: AiIndexQuery): Promise<AiIndexResult> {
-  return invoke<AiIndexResult>('ai:index:query', request)
+  return invoke('ai:index:query', request)
 }

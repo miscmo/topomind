@@ -4,11 +4,11 @@
  * 领域注册表（containerTypes.ts）刻意只有 id / schema / normalize 这些机器字段，
  * 不含任何面向用户的文案；显示名单独放这里，新增容器类型时补一行即可。
  */
-import { CARDSPEC_CONTAINER_TYPE } from '../../../documents/CardSpecDocument/cardSpecTypes'
-import { EXCALIDRAW_CONTAINER_TYPE } from '../../../documents/ExcalidrawDocument/excalidrawDocumentTypes'
-import { HTMLCARD_CONTAINER_TYPE } from '../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
-import { IMAGE_CONTAINER_TYPE } from '../../../documents/ImageDocument/imageDocumentTypes'
-import { SKETCH_CONTAINER_TYPE } from '../../../documents/SketchDocument/sketchDocumentTypes'
+import { CARDSPEC_CONTAINER_TYPE } from '@/features/documents/public'
+import { EXCALIDRAW_CONTAINER_TYPE } from '@/features/documents/public'
+import { HTMLCARD_CONTAINER_TYPE } from '@/features/documents/public'
+import { IMAGE_CONTAINER_TYPE } from '@/features/documents/public'
+import { SKETCH_CONTAINER_TYPE } from '@/features/documents/public'
 
 const CONTAINER_TYPE_LABELS: Record<string, string> = {
   [EXCALIDRAW_CONTAINER_TYPE]: '流程图',

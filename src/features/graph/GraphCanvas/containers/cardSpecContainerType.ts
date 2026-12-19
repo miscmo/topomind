@@ -14,7 +14,7 @@ import {
   normalizeCardSpecContent,
   serializeCardSpecContent,
   type CardSpecContent,
-} from '../../../documents/CardSpecDocument/cardSpecTypes'
+} from '@/features/documents/public'
 
 export const CARDSPEC_CONTAINER_SPEC = {
   id: CARDSPEC_CONTAINER_TYPE,

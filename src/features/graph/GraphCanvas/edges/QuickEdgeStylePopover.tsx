@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { SegmentedControl } from '../../../../shared/ui/SegmentedControl'
 import { EDGE_LINE_WIDTH_LIMIT } from '../../../../domain/style/styleConstraints'
 import { EDGE_COLOR_PRESETS } from '../../../../domain/style/styleDefaults'
@@ -27,30 +27,25 @@ interface QuickEdgeStylePopoverProps {
  */
 function WidthSlider({ value, onCommit }: { value: number; onCommit: (next: number) => void }) {
   const [draft, setDraft] = useState(value)
-  const draftRef = useRef(value)
-  const committedRef = useRef(value)
-  const dirtyRef = useRef(false)
+  const [dirty, setDirty] = useState(false)
+  const [prevValue, setPrevValue] = useState(value)
 
-  // 外部值变化（切换选中边、格式刷、右侧面板改动）时重置草稿
-  useEffect(() => {
-    draftRef.current = value
-    committedRef.current = value
-    dirtyRef.current = false
+  // 外部值变化（切换选中边、格式刷、右侧面板改动）时重置草稿（渲染期调整，等价旧 effect 回灌）
+  if (prevValue !== value) {
+    setPrevValue(value)
     setDraft(value)
-  }, [value])
+    if (dirty) setDirty(false)
+  }
 
   const updateDraft = (next: number) => {
-    draftRef.current = next
-    dirtyRef.current = true
+    setDirty(true)
     setDraft(next)
   }
 
   const commit = () => {
-    if (!dirtyRef.current) return
-    dirtyRef.current = false
-    const next = draftRef.current
-    if (Math.abs(next - committedRef.current) > 1e-6) onCommit(next)
-    committedRef.current = next
+    if (!dirty) return
+    setDirty(false)
+    if (Math.abs(draft - value) > 1e-6) onCommit(draft)
   }
 
   return (

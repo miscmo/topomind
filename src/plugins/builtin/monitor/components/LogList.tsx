@@ -1,5 +1,5 @@
 import { FileText, SearchX } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { toDateStr } from '@/shared/observability/logFormatting'
 import { LOG_LIMITS } from '@/shared/observability/logContract'
@@ -21,11 +21,14 @@ export function LogList() {
   const selectedEntry = useMonitorStore((s) => s.selectedEntry)
   const setSelectedEntry = useMonitorStore((s) => s.setSelectedEntry)
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE)
+  const filterKey = `${keyword}\u0000${selectedDate ?? ''}\u0000${selectedLevels.join(',')}\u0000${selectedCategories.join(',')}`
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey)
 
-  // 筛选条件变化时回到第一页；实时流追加条目不重置，避免打断正在浏览的用户。
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE)
-  }, [keyword, selectedDate, selectedLevels, selectedCategories])
+  // 筛选条件变化时回到第一页（渲染期调整，paint 前生效）；实时流追加条目不重置，避免打断正在浏览的用户。
+  if (prevFilterKey !== filterKey) {
+    setPrevFilterKey(filterKey)
+    if (visibleCount !== PAGE_SIZE) setVisibleCount(PAGE_SIZE)
+  }
 
   // 过滤
   const filtered = entries.filter((e) => {

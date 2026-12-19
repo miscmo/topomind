@@ -26,6 +26,7 @@ import { createCosAdapter } from '../electron/services/storage/adapters/cos-adap
 import { createAttachmentService } from '../scripts/legacy-fixtures/electron/services/attachment-service.js';
 import { createStorageCache } from '../electron/services/storage/storage-cache.js';
 import { fileURLToPath } from 'node:url';
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs';
 
 let passed = 0;
 function check(name, fn) {
@@ -92,7 +93,7 @@ async function main() {
     assert.throws(() => assertStorageAdapter({ upload() {}, download() {}, remove() {}, getAccessUrl() {}, exists() {} }), /driver/);
   });
   await check('业务源码不引入云存储 SDK', () => {
-    const roots = ['electron/main.js', 'scripts/legacy-fixtures/electron/services/attachment-service.js', 'scripts/legacy-fixtures/electron/file-service.js', 'src'];
+    const roots = ['electron/main.js', 'electron/app', 'electron/ipc', 'scripts/legacy-fixtures/electron/services/attachment-service.js', 'scripts/legacy-fixtures/electron/file-service.js', 'src'];
     const files = [];
     const walk = (p) => {
       const full = nodePath.join(process.cwd(), p);
@@ -442,8 +443,8 @@ async function main() {
     const read = (p) => nodeFs.readFileSync(nodePath.join(process.cwd(), p), 'utf8');
     const settings = read('src/features/settings/SettingsPage.tsx');
     const section = read('src/features/settings/StorageSettingsSection.tsx');
-    const preload = read('electron/preload.js');
-    const main = read('electron/main.js');
+    const preload = readPreloadContractSource();
+    const main = readMainProcessSource();
     assert.match(settings, /<StorageSettingsSection\s*\/>/, '设置页必须挂载附件存储分区');
     assert.match(section, /data-tm-storage-settings/);
     for (const id of ['storage-bucket', 'storage-region', 'storage-secret-id', 'storage-secret-key']) {

@@ -17,9 +17,9 @@ import {
   excalidrawSceneVersion,
   normalizeExcalidrawDocumentContent,
   type ExcalidrawDocumentContent,
-} from '../../../documents/ExcalidrawDocument/excalidrawDocumentTypes'
+} from '@/features/documents/public'
 import { cloneCachedSvg, enqueueSvgRender, putCachedSvg } from './svgPreviewQueue'
-import { excalidrawPreviewFilter, useExcalidrawColorMode, type ExcalidrawColorMode } from '../../../documents/ExcalidrawDocument/excalidrawTheme'
+import { excalidrawPreviewFilter, useExcalidrawColorMode, type ExcalidrawColorMode } from '@/features/documents/public'
 
 /** 生成可安全重复挂载的 SVG 副本：只改布局，不碰 viewBox / defs / 字体 / 背景。 */
 function prepareSvg(svg: SVGSVGElement): SVGSVGElement {
@@ -68,7 +68,6 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
 }: ContainerPreviewProps) {
   const holderRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
-  const [failed, setFailed] = useState(false)
   const colorMode = useExcalidrawColorMode()
 
   const normalized = useMemo<ExcalidrawDocumentContent | null>(() => {
@@ -78,6 +77,9 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
   const version = normalized ? excalidrawSceneVersion(normalized) : -1
   // 深色由容器 CSS filter 反转，SVG 内容与主题无关，缓存键刻意不带主题。
   const cacheKey = `${nodeId}:${documentId}:${version}`
+  // 失败态按缓存键归属：版本变化自动失效，无需在 effect 开头同步重置。
+  const [failedKey, setFailedKey] = useState<string | null>(null)
+  const failed = failedKey === cacheKey
   const hasElements = (normalized?.scene.elements.length ?? 0) > 0
   const normalizedBackground = normalized?.scene.appState.viewBackgroundColor
   const backgroundColor = normalizedBackground ?? '#ffffff'
@@ -116,7 +118,6 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
   }, [syncSvgSize, visible, normalized, hasElements, failed])
 
   useEffect(() => {
-    setFailed(false)
     if (!visible || !normalized || !hasElements) return
     let cancelled = false
     const cached = cloneCachedSvg(cacheKey)
@@ -142,8 +143,9 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
       if (cancelled) return
       putCachedSvg(cacheKey, svg)
       attachSvg(svg)
+      setFailedKey((current) => (current === cacheKey ? null : current))
     }).catch(() => {
-      if (!cancelled) setFailed(true)
+      if (!cancelled) setFailedKey(cacheKey)
     })
     return () => { cancelled = true }
   }, [cacheKey, visible, normalized, hasElements, attachSvg])

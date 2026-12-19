@@ -21,6 +21,7 @@ import {
   patchAppConfigFile,
   appConfigFilePath,
 } from '../electron/services/workspace-config-io.js';
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs';
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = path.join(os.tmpdir(), 'tm-verify-storage-config-persistence');
@@ -97,8 +98,8 @@ try {
   // ---- 静态契约：渲染层 / 主进程 / preload 三处必须接通 ----
   const fileBackend = source('src/core/storage/db.ts');
   const fsBackend = source('src/core/db-backend.ts');
-  const preload = source('electron/preload.js');
-  const main = source('electron/main.js');
+  const preload = readPreloadContractSource(PROJECT);
+  const main = readMainProcessSource();
   const service = source('scripts/legacy-fixtures/electron/file-service.js');
   const normalize = source('src/core/storage/normalizeConfig.ts');
   check('渲染层 writeConfig 走合并写入', /writeConfig:[\s\S]{0,400}DB\.patchAppConfig\(/.test(fileBackend));
@@ -118,10 +119,11 @@ try {
     const end = main.indexOf('ipcMain.handle(', start + 10);
     return end < 0 ? main.slice(start) : main.slice(start, end);
   };
-  const receiveStart = preload.indexOf('const ALLOWED_RECEIVE_CHANNELS');
+  const contract = source('src/shared/ipc/contract.ts');
+  const receiveStart = contract.indexOf('export const IPC_RECEIVE_CHANNELS');
   const receiveBlock = receiveStart < 0
     ? ''
-    : preload.slice(receiveStart, preload.indexOf(']);', receiveStart));
+    : contract.slice(receiveStart, contract.indexOf('] as const', receiveStart));
   const epochModule = source('src/core/storage/storageConfigEpoch.ts');
   const cardAsset = source('src/features/graph/GraphCanvas/containers/cardspec/useCardAssetUrl.ts');
   const homeKB = source('src/features/kb/model/useHomeKnowledgeBases.ts');
@@ -136,7 +138,7 @@ try {
   check('方案 B：preload RECEIVE 白名单放行广播', receiveBlock.includes("'storage:config-changed'"));
   check('方案 B：渲染层单点订阅且失效先于 epoch 推进',
     epochModule.includes('useSyncExternalStore')
-    && (epochModule.match(/api\.on\('storage:config-changed'/g) || []).length === 1
+    && (epochModule.match(/onIpc\('storage:config-changed'/g) || []).length === 1
     && epochModule.indexOf('invalidate()') < epochModule.indexOf('epoch += 1'));
   check('方案 B：卡片资源缓存可失效并按 epoch 重解析',
     cardAsset.includes('invalidateCardAssetUrlCache')

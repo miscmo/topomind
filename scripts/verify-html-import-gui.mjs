@@ -19,6 +19,8 @@ import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_HTML_IMPORT_CDP_PORT || 9260)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -79,6 +81,9 @@ function setup() {
   fs.writeFileSync(PROBE_PATH, PROBE_HTML, 'utf8')
   fs.writeFileSync(TXT_PATH, 'not html', 'utf8')
   fs.writeFileSync(BIG_PATH, Buffer.alloc(21 * 1024 * 1024, 0x61))
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {

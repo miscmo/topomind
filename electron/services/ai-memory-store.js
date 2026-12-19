@@ -44,6 +44,7 @@ function writeJsonAtomic(filePath, value) {
 }
 
 function memoryError(code, message) {
+  /** @type {Error & { code?: string }} */
   const error = new Error(message);
   error.code = code;
   return error;

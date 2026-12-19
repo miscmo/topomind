@@ -154,7 +154,9 @@ export const PERFORMANCE_METRIC_SPECS: readonly PerformanceMetricSpec[] = [
   },
   {
     id: PERFORMANCE_METRICS.canvasEdit, label: '画布编辑操作', shortLabel: '编辑',
-    category: 'canvas', thresholdMs: 200, sampleRate: 1, minIntervalMs: 0,
+    // 框选每帧都会派发一次 canvas_edit；未超阈值的正常样本按 200ms 合并成一条，
+    // 超过 operation 阈值的慢样本仍由 shouldReport 强制上报，不会被节流吞掉。
+    category: 'canvas', thresholdMs: 200, sampleRate: 1, minIntervalMs: 200,
     description: '画布离散写操作从入口到状态写回完成，具体动作看 params.operation；不含后台落盘',
   },
   {
@@ -164,7 +166,8 @@ export const PERFORMANCE_METRIC_SPECS: readonly PerformanceMetricSpec[] = [
   },
   {
     id: PERFORMANCE_METRICS.graphMetaBuild, label: '图数据全量构建', shortLabel: '构建',
-    category: 'canvas', thresholdMs: 100, sampleRate: 1, minIntervalMs: 0,
+    // 连续保存 / 拖拽收尾会反复触发全量构建；正常样本 200ms 内只报一条，慢样本强制上报。
+    category: 'canvas', thresholdMs: 100, sampleRate: 1, minIntervalMs: 200,
     description: 'saveLater/saveNow 触发的同步 buildMetaFromNodesEdges（O(N+E)），多节点主要瓶颈',
   },
   {

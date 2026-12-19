@@ -10,7 +10,7 @@
  * - React Flow event handlers
  * - room navigation
  */
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGraphUiStore } from '../stores/graphUiStore'
 import { tabStore } from '../stores/tabs/tabStore'
 import { useStorage, type Store } from '../core/storage'
@@ -49,8 +49,11 @@ export function useGraph(tabId: string) {
   const defaultEdgeStyle = useGraphUiStore((s) => s.defaultEdgeStyle)
   const setSelectedEdgeId = useGraphUiStore((s) => s.setSelectedEdgeId)
 
-  const isCreatingRef = useRef(false)
-  const currentLoadedRoomPathRef = useRef('')
+  // 这两个只是跨渲染稳定的可变游标（读写全在事件 / 异步回调里，不参与渲染）：
+  // 用稳定 state 盒子承载而不是 useRef，避免渲染期把 ref 传给 buildGraphOperations
+  // 触发 react-hooks/refs（规则不区分「持有容器」与「读 .current」）。
+  const [isCreatingRef] = useState<{ current: boolean }>(() => ({ current: false }))
+  const [currentLoadedRoomPathRef] = useState<{ current: string }>(() => ({ current: '' }))
   /** roomLoader 先于 ops 创建：惰性对齐的落盘回调在 ops 建好后回填这个 ref。 */
   const gridAlignedSaveRef = useRef<((dirPath: string) => void) | null>(null)
 
@@ -78,7 +81,7 @@ export function useGraph(tabId: string) {
       currentLoadedRoomPathRef,
       storeApi,
     }),
-    [tabId, storageApi, getActiveGraphSession, loadRoom, storeApi]
+    [tabId, storageApi, getActiveGraphSession, loadRoom, storeApi, isCreatingRef, currentLoadedRoomPathRef]
   )
   // 回填必须在 effect 里做：渲染期直接写 ref 会被并发渲染丢弃，也违反
   // react-hooks/refs。loadRoom 由后续 effect / 事件触发，读盘是异步的，
@@ -97,6 +100,19 @@ export function useGraph(tabId: string) {
     setSelectedEdgeId,
     storeApi,
   })
+  const {
+    onNodesChange,
+    onEdgesChange,
+    onConnect,
+    onConnectStart,
+    onConnectEnd,
+    onNodeClick,
+    onEdgeClick,
+    selectEdge,
+    onPaneClick,
+    navigateToChildRoom,
+    onNodeContextMenu,
+  } = graphEvents
 
   // ===== Room navigation =====
 
@@ -116,6 +132,7 @@ export function useGraph(tabId: string) {
     getActiveGraphSession,
     saveNow: ops.saveNow,
     saveLater: ops.saveLater,
+    saveViewport: ops.saveViewportLater,
     hasPendingSave: storageApi.hasPendingGraphSave,
   })
 
@@ -186,19 +203,19 @@ export function useGraph(tabId: string) {
     navigateToRoot: navigation.navigateToRoot,
     // 只读时只放行 select / dimensions（查看态 + xyflow 测量 + auto-size），
     // position / remove / add / replace 一律在进 store 之前被过滤掉。
-    onNodesChange: (changes: Parameters<typeof graphEvents.onNodesChange>[0]) =>
-      graphEvents.onNodesChange(isCanvasReadOnly(tabId) ? filterReadOnlyNodeChanges(changes) : changes),
-    onEdgesChange: (changes: Parameters<typeof graphEvents.onEdgesChange>[0]) =>
-      graphEvents.onEdgesChange(isCanvasReadOnly(tabId) ? filterReadOnlyEdgeChanges(changes) : changes),
-    onConnect: edit(graphEvents.onConnect, noop),
-    onConnectStart: edit(graphEvents.onConnectStart, noop),
-    onConnectEnd: edit(graphEvents.onConnectEnd, noop),
-    onNodeClick: graphEvents.onNodeClick,
-    onEdgeClick: graphEvents.onEdgeClick,
-    selectEdge: graphEvents.selectEdge,
-    onPaneClick: graphEvents.onPaneClick,
-    navigateToChildRoom: graphEvents.navigateToChildRoom,
-    onNodeContextMenu: graphEvents.onNodeContextMenu,
+    onNodesChange: (changes: Parameters<typeof onNodesChange>[0]) =>
+      onNodesChange(isCanvasReadOnly(tabId) ? filterReadOnlyNodeChanges(changes) : changes),
+    onEdgesChange: (changes: Parameters<typeof onEdgesChange>[0]) =>
+      onEdgesChange(isCanvasReadOnly(tabId) ? filterReadOnlyEdgeChanges(changes) : changes),
+    onConnect: edit(onConnect, noop),
+    onConnectStart: edit(onConnectStart, noop),
+    onConnectEnd: edit(onConnectEnd, noop),
+    onNodeClick,
+    onEdgeClick,
+    selectEdge,
+    onPaneClick,
+    navigateToChildRoom,
+    onNodeContextMenu,
     createChildNode: edit(ops.createChildNode, noId),
     deleteChildNode: edit(ops.deleteChildNode, noResult),
     deleteChildNodes: edit(ops.deleteChildNodes, noIds),
@@ -250,53 +267,21 @@ export function useGraph(tabId: string) {
     tabId,
     loadRoom,
     refreshCurrentRoom,
-    navigation.navigateBack,
-    navigation.navigateToRoom,
-    navigation.navigateToRoot,
-    graphEvents.onNodesChange,
-    graphEvents.onEdgesChange,
-    graphEvents.onConnect,
-    graphEvents.onConnectStart,
-    graphEvents.onConnectEnd,
-    graphEvents.onNodeClick,
-    graphEvents.onEdgeClick,
-    graphEvents.selectEdge,
-    graphEvents.onPaneClick,
-    graphEvents.navigateToChildRoom,
-    graphEvents.onNodeContextMenu,
-    ops.createChildNode,
-    ops.deleteChildNode,
-    ops.deleteChildNodes,
-    ops.renameNode,
-    ops.applyNodeTemplate,
-    ops.updateRoomGridSize,
-    ops.updateNodeEmojis,
-    ops.selectNode,
-    ops.deselectNode,
-    ops.selectSubtree,
-    ops.previewCellRegionShift,
-    ops.selectNodesInsideCellRegion,
-    ops.shiftNodesInCellRegion,
-    ops.createGroup,
-    ops.dissolveGroup,
-    ops.renameGroup,
-    ops.updateGroupFrame,
-    ops.updateGroupFrameStyle,
-    ops.clearGroupFrameStyle,
-    ops.resetAllGroupFrameStyles,
-    ops.setGroupHeaderVisible,
-    ops.beginGroupMove,
-    ops.applyGroupMove,
-    ops.endGroupMove,
-    ops.cancelGroupMove,
-    ops.selectNodeIds,
+    navigation,
+    ops,
+    onNodesChange,
+    onEdgesChange,
+    onConnect,
+    onConnectStart,
+    onConnectEnd,
+    onNodeClick,
+    onEdgeClick,
+    selectEdge,
+    onPaneClick,
+    navigateToChildRoom,
+    onNodeContextMenu,
+    isCreatingRef,
     createEdge,
-    ops.flipSelectionHorizontally,
-    ops.updateEdgeRelation,
-    ops.updateEdgeRelationLabel,
-    ops.updateEdgeStyle,
-    ops.updateEdgeAnchor,
-    ops.deleteEdge,
     flushCurrentRoomSave,
     scheduleCurrentRoomSave,
     hasPendingCurrentRoomSave,

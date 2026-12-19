@@ -15,8 +15,8 @@ function requireText(value, label) {
 }
 
 /**
- * @param {{ bucket, region, secretId, secretKey, token?, stsUrl?, keyPrefix?,
- *           workDir? }} options
+ * @param {{ bucket?: any, region?: any, secretId?: any, secretKey?: any, token?: any, stsUrl?: any,
+ *           keyPrefix?: any, workDir?: any }} [options]
  * @returns {Promise<{ok: true, bucket: string, region: string, checks: string[]}>}
  */
 export async function testCosConnection(options = {}) {

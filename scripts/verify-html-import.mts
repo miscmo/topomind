@@ -8,12 +8,14 @@
  *
  * 渲染层与主进程各有一份上限常量（跨层不能互相 import），这里断言两者没有漂移。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
 import {
   TOPO_DOCUMENT_TYPES,
   TOPO_PANEL_DOCUMENT_TYPES,
@@ -29,7 +31,7 @@ import {
 } from '../src/features/documents/services/documentImportRegistry.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const read = (relativePath: string) => readFile(path.join(ROOT, relativePath), 'utf8')
+const read = (relativePath: string) => readGalaxyText(path.join(ROOT, relativePath))
 
 let passed = 0
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -65,8 +67,8 @@ let preloadSrc = ''
 let viteSrc = ''
 await check('主进程与渲染层的导入上限 / 扩展名完全一致', async () => {
   fileServiceSrc = await read('scripts/legacy-fixtures/electron/file-service.js')
-  mainSrc = await read('electron/main.js')
-  preloadSrc = await read('electron/preload.js')
+  mainSrc = readMainProcessSource()
+  preloadSrc = readPreloadContractSource()
   viteSrc = await read('vite.config.js')
 
   const spec = DOCUMENT_IMPORT_REGISTRY.html

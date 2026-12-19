@@ -3,7 +3,7 @@ import type { Tab } from '../../../stores/tabs/tabStore'
 import { useTabStore } from '../../../stores/tabs/tabStore'
 import { useWorkspaceStore } from '../../../stores/workspaceStore'
 import type { RightPanelTab } from '../../../types/uiStoreTypes'
-import { topoDocumentIdFromPath } from '../../documents/types/documentTypes'
+import { topoDocumentIdFromPath } from '@/features/documents/public'
 import { useDetailPanelStore } from '../../right-panel/model/detailPanelStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 

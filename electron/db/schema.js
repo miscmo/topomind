@@ -177,10 +177,13 @@ export function createSchema(database, options = {}) {
   return version || SCHEMA_VERSION
 }
 
+/** 可进全文索引的纯文本键（每次复用同一集合，避免每个对象分支新建 Set）。 */
+const PLAIN_TEXT_KEYS = new Set(['text', 'content', 'title', 'label', 'name', 'plainText', 'summary'])
+
 /** FTS 由正文可随时重建：写入文档时同步维护，不落任何索引文件。 */
-export function reindexDocument(database, doc) {
+export function reindexDocument(database, doc, parsedContent) {
   database.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(doc.id)
-  const body = extractPlainText(doc.content_json)
+  const body = parsedContent === undefined ? extractPlainText(doc.content_json) : collectPlainText(parsedContent)
   database.prepare('INSERT INTO doc_fts(doc_id, scope, title, body) VALUES (?, ?, ?, ?)')
     .run(doc.id, doc.scope ?? '', doc.title ?? '', body)
 }
@@ -196,15 +199,19 @@ export function extractPlainText(contentJson) {
   if (!contentJson) return ''
   let parsed
   try { parsed = typeof contentJson === 'string' ? JSON.parse(contentJson) : contentJson } catch { return '' }
+  return collectPlainText(parsed)
+}
+
+function collectPlainText(parsed) {
+  if (!parsed) return ''
   const parts = []
   const scan = (value, depth) => {
     if (depth > 16 || value == null) return
     if (typeof value === 'string') { parts.push(value); return }
     if (Array.isArray(value)) { value.forEach((item) => scan(item, depth + 1)); return }
     if (typeof value === 'object') {
-      const textKeys = new Set(['text', 'content', 'title', 'label', 'name', 'plainText', 'summary'])
       for (const [key, child] of Object.entries(value)) {
-        if (typeof child === 'string' && textKeys.has(key)) parts.push(child)
+        if (typeof child === 'string' && PLAIN_TEXT_KEYS.has(key)) parts.push(child)
         else if (child && typeof child === 'object') scan(child, depth + 1)
       }
     }

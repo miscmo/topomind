@@ -9,7 +9,7 @@
  * 安全边界不变：全仓唯一写执行点仍是 commitAgentPatch，没有 auto 档。
  */
 import type { WorkspaceApi } from '@/application/workspace/workspaceApi'
-import { commitAgentPatch } from '../patch/commitAgentPatch'
+import { commitAgentPatch } from '@/application/ai/patch/commitAgentPatch'
 import { useAgentSessionStore } from './agentSessionStore'
 
 /**

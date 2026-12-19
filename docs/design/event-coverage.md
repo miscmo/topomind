@@ -25,11 +25,11 @@
 
 | 事件 id | 标签 | 事实类型 | 基数 | 采样率 | 状态 | 产生点 | 静态引用点 / 保留理由 |
 | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
-| `app.crash` | 进程崩溃 | failure | per-event | 1 | 已接入 | 3 | 1 处：`electron/main.js` |
-| `app.error` | 未处理异常 | failure | per-event | 1 | 已接入 | 6 | 3 处：`src/features/layout/ErrorBoundary.tsx`、`src/main.tsx`、`electron/main.js` |
+| `app.crash` | 进程崩溃 | failure | per-event | 1 | 已接入 | 3 | 3 处：`electron/app/startup.js`、`electron/app/window.js`、`electron/main.js` |
+| `app.error` | 未处理异常 | failure | per-event | 1 | 已接入 | 6 | 4 处：`src/features/layout/ErrorBoundary.tsx`、`src/main.tsx`、`electron/app/startup.js` … |
 | `app.crash_recovered` | 异常退出恢复报告 | failure | per-event | 1 | 已接入 | 1 | 1 处：`electron/log-service.js` |
-| `workspace.create_failed` | 创建工作目录失败 | failure | per-event | 1 | 已接入 | 3 | 2 处：`src/features/setup/SetupPage.tsx`、`electron/main.js` |
-| `workspace.open_failed` | 打开工作目录失败 | failure | per-event | 1 | 已接入 | 3 | 2 处：`src/features/setup/SetupPage.tsx`、`electron/main.js` |
+| `workspace.create_failed` | 创建工作目录失败 | failure | per-event | 1 | 已接入 | 3 | 2 处：`src/features/setup/SetupPage.tsx`、`electron/ipc/db.js` |
+| `workspace.open_failed` | 打开工作目录失败 | failure | per-event | 1 | 已接入 | 3 | 3 处：`src/features/setup/SetupPage.tsx`、`electron/ipc/app.js`、`electron/ipc/db.js` |
 | `kb.list_load_failed` | 知识库列表加载失败 | failure | per-event | 1 | 已接入 | 2 | 1 处：`src/features/kb/model/useHomeKnowledgeBases.ts` |
 | `kb.settings_save_failed` | 保存知识库设置失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/KBSettingsDialog/model/useKBSettingsDialogModel.ts` |
 | `kb.delete_failed` | 删除知识库失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/KBSettingsDialog/model/useKBSettingsDialogModel.ts` |
@@ -38,13 +38,13 @@
 | `edge.validation_reject` | 连线校验拒绝 | failure | per-event | 1 | 已接入 | 3 | 1 处：`src/hooks/useGraph/edgeOperations.ts` |
 | `room.canvas_origin_migrate_aborted` | 画布坐标归位中止 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
 | `room.node_template_migrate_aborted` | 节点样式模板迁移中止 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
-| `document.save_failed` | 保存文档失败 | failure | per-event | 1 | 已接入 | 2 | 2 处：`src/domain/persistence/saveCoordinator.ts`、`src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx` |
+| `document.save_failed` | 保存文档失败 | failure | per-event | 1 | 已接入 | 2 | 2 处：`src/core/storage/saveCoordinator.ts`、`src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx` |
 | `ai.chat_failed` | AI 会话失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`electron/services/pi-agent-host.js` |
 | `ai.patch_reject` | AI 变更放弃 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/components/PatchPreview.tsx` |
 | `htmlcard.action_rejected` | 卡片动作被拒 | failure | per-event | 1 | 已接入 | 7 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
 | `htmlcard.action_failed` | 卡片动作失败 | failure | per-event | 1 | 已接入 | 2 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
 | `htmlcard.error` | 卡片运行报错 | failure | per-event | 1 | 已接入 | 2 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
-| `htmlcard.resize_rejected` | 卡片尺寸请求被拒 | failure | per-event | 1 | 已接入 | 3 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
+| `htmlcard.resize_rejected` | 卡片尺寸请求被拒 | failure | per-event | 1 | 已接入 | 4 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
 | `htmlcard.output_rejected` | 卡片出参被拒 | failure | per-event | 1 | 已接入 | 2 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
 | `htmlcard.rollback_failed` | 卡片回滚失败 | failure | per-event | 1 | 已接入 | 1 | 1 处：`src/features/documents/HtmlCardDocument/HtmlCardSourcePanel.tsx` |
 
@@ -54,7 +54,7 @@
 | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
 | `app.startup` | 应用启动 | periodic | per-event | 1 | 已接入 | 2 | 1 处：`electron/log-service.js` |
 | `app.diagnostic_export` | 导出诊断包 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/log-service.js` |
-| `workspace.select` | 选择工作目录 | intent | per-interaction | 1 | 已接入 | 6（多入口需核对） | 2 处：`src/features/setup/SetupPage.tsx`、`electron/main.js` |
+| `workspace.select` | 选择工作目录 | intent | per-interaction | 1 | 已接入 | 6（多入口需核对） | 2 处：`src/features/setup/SetupPage.tsx`、`electron/ipc/db.js` |
 | `workspace.enter` | 进入工作目录 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/log-service.js` |
 | `workspace.leave` | 离开工作目录 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/log-service.js` |
 | `room.load` | 加载房间 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
@@ -69,14 +69,14 @@
 | `plugin.activate` | 插件激活 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/plugins/host/pluginLifecycle.ts` |
 | `plugin.deactivate` | 插件停用 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/plugins/host/pluginLifecycle.ts` |
 | `app.lifecycle` | 应用生命周期 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/main-log.js` |
-| `app.quit` | 应用退出 | periodic | per-event | 1 | 已接入 | 3 | 2 处：`electron/main-log.js`、`electron/main.js` |
+| `app.quit` | 应用退出 | periodic | per-event | 1 | 已接入 | 3 | 2 处：`electron/app/window.js`、`electron/main-log.js` |
 | `timer.aggregate` | 定时任务汇总 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`src/core/observe.ts` |
 | `ai.chat` | AI 会话 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/services/pi-agent-host.js` |
-| `ai.config_save` | AI 配置保存 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/main.js` |
-| `ai.agent_save` | AI 智能体配置保存 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/main.js` |
+| `ai.config_save` | AI 配置保存 | periodic | per-event | 1 | 已接入 | 1 | 1 处：`electron/ipc/ai.js` |
+| `ai.agent_save` | AI 智能体配置保存 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/ipc/ai.js` |
 | `ai.agent_select` | AI 智能体切换 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/model/agentDefinitionStore.ts` |
 | `ai.patch_preview` | AI 变更预览 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/components/PatchPreview.tsx` |
-| `ai.patch_commit` | AI 变更提交 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/patch/commitAgentPatch.ts` |
+| `ai.patch_commit` | AI 变更提交 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/application/ai/patch/commitAgentPatch.ts` |
 | `ai.tool` | AI 工具调用摘要 | intent | per-interaction | 1 | 保留未启用 | 0 | 阶段 2B 删除渲染层 agentToolLoop 后，工具聚合摘要不再单独落盘；pi 链路的工具明细只在内存 toolRounds（C10 / C15），由 `pi:tool:request` / `pi:tool:response` 的 IPC 单点审计覆盖。事件 id 保留仅为归一化历史日志 |
 | `htmlcard.action` | 卡片触发动作 | process | per-event | 1 | 已接入 | 2 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
 | `htmlcard.degraded` | 卡片熔断降级 | state | per-state-change | 1 | 已接入 | 3 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
@@ -105,9 +105,9 @@
 | `perf.document_relations` | 性能 · 引用关系查询 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/right-panel/model/useDocumentRelations.ts` |
 | `perf.long_task` | 性能 · 主线程长任务 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-log.ts`、`src/core/performance-runtime.ts` |
 | `perf.canvas_edit` | 性能 · 画布编辑操作 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/canvasPerformanceContext.ts`、`src/hooks/useGraph/nodeChangeOperations.ts` |
-| `perf.canvas_gesture` | 性能 · 画布连续手势 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts`、`src/hooks/useGraph/nodeChangeOperations.ts` |
+| `perf.canvas_gesture` | 性能 · 画布连续手势 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/features/graph/GraphCanvas/model/useGraphCanvasModel.parts/useCanvasViewportGesture.ts`、`src/hooks/useGraph/nodeChangeOperations.ts` |
 | `perf.graph_meta_build` | 性能 · 图数据全量构建 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/hooks/useGraph/graphOperations.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
-| `perf.graph_meta_flush` | 性能 · 图数据写盘 | metric | per-event | 0.5 | 已接入 | 2 | 2 处：`src/core/storage/service.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
+| `perf.graph_meta_flush` | 性能 · 图数据写盘 | metric | per-event | 0.5 | 已接入 | 3 | 2 处：`src/core/storage/service.ts`、`src/plugins/builtin/monitor/performance/TraceWaterfallPanel.tsx` |
 | `perf.canvas_query` | 性能 · 画布查询与定位 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/features/graph/GraphCanvas/components/NodeSearchBox.tsx`、`src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts` |
 | `perf.sketch_redraw_total` | 性能 · 画板重绘 | metric | per-event | 0.5 | 已接入 | 1 | 1 处：`src/features/graph/GraphCanvas/containers/sketch/SketchCanvasPreview.tsx` |
 | `perf.sketch_active_canvases` | 性能 · 画板活跃 canvas | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphCanvas/containers/sketch/SketchCanvasPreview.tsx` |
@@ -130,16 +130,16 @@
 | `kb.delete` | 删除知识库 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/KBSettingsDialog/model/useKBSettingsDialogModel.ts` |
 | `kb.trash_restore` | 回收站恢复 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/TrashDialog/model/useTrashDialogModel.ts` |
 | `kb.trash_clear` | 回收站清空 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/TrashDialog/model/useTrashDialogModel.ts` |
-| `node.create` | 创建节点 | intent | per-interaction | 1 | 已接入 | 17（多入口需核对） | 13 处：`src/core/log-backend.ts`、`src/core/logger.ts`、`src/features/ai-agent/config/agentTemplates.ts` … |
-| `node.delete` | 删除节点 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 4 处：`src/features/ai-agent/config/toolCatalog.ts`、`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/hooks/useGraph/nodeCrudOperations.ts` … |
-| `node.rename` | 重命名节点 | intent | per-interaction | 1 | 已接入 | 15（多入口需核对） | 8 处：`src/features/ai-agent/config/toolCatalog.ts`、`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts` … |
+| `node.create` | 创建节点 | intent | per-interaction | 1 | 已接入 | 17（多入口需核对） | 13 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
+| `node.delete` | 删除节点 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 4 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/features/ai-agent/config/toolCatalog.ts`、`src/hooks/useGraph/nodeCrudOperations.ts` … |
+| `node.rename` | 重命名节点 | intent | per-interaction | 1 | 已接入 | 15（多入口需核对） | 8 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
 | `node.select` | 选中节点 | state | per-state-change | 1 | 已接入 | 3 | 2 处：`src/hooks/useGraph/selectionOperations.ts`、`src/hooks/useGraph/selectionSubtreeOperations.ts` |
 | `node.enter` | 进入节点 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `node.move` | 跨房间移动节点 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/graph/GraphPage/model/useNodeMoveToRoom.ts` |
 | `node.style_update` | 更新节点样式 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
 | `container.create` | 创建容器 | intent | per-interaction | 1 | 已接入 | 6（多入口需核对） | 2 处：`src/features/documents/services/documentTypeRegistry.ts`、`src/features/graph/GraphPage/model/useNodeActions.ts` |
-| `edge.create` | 创建连线 | intent | per-interaction | 1 | 已接入 | 7（多入口需核对） | 5 处：`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts`、`src/features/ai-agent/patch/normalizeAgentPatch.ts` … |
-| `edge.delete` | 删除连线 | intent | per-interaction | 1 | 已接入 | 8（多入口需核对） | 5 处：`src/features/ai-agent/patch/agentPatchTypes.ts`、`src/features/ai-agent/patch/dryRunAgentPatch.ts`、`src/features/ai-agent/patch/normalizeAgentPatch.ts` … |
+| `edge.create` | 创建连线 | intent | per-interaction | 1 | 已接入 | 7（多入口需核对） | 5 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
+| `edge.delete` | 删除连线 | intent | per-interaction | 1 | 已接入 | 8（多入口需核对） | 5 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
 | `edge.update` | 更新连线 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 2 处：`src/features/graph/GraphPage/model/useEdgeActions.ts`、`src/hooks/useGraph/edgeOperations.ts` |
 | `room.navigate` | 房间导航 | intent | per-interaction | 1 | 已接入 | 2（多入口需核对） | 2 处：`src/features/layout/Breadcrumb/Breadcrumb.tsx`、`src/hooks/useGraph/graphEventHandlers.ts` |
 | `graph.page_enter` | 进入图谱页 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useGraphPageController.ts` |

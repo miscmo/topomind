@@ -73,7 +73,7 @@ export function summarizeValue(value: unknown, sensitive = false): string {
   }
   if (Array.isArray(value)) return `array:${value.length}`
   if (typeof value === 'object') {
-    let serialized = ''
+    let serialized: string
     try {
       serialized = JSON.stringify(value)
     } catch {

@@ -3,9 +3,9 @@ import type { ReactNode } from 'react'
 import type { SecondaryViewRendererProps, WidgetRendererProps } from '../public/api'
 import type { Disposable } from '../public/disposables'
 import type { ActivationReason, TopoMindPluginModule } from '../public/plugin'
-import type { PluginManifest } from '../public/manifest'
+import type { ContributionType, PluginManifest } from '../public/manifest'
 
-export type ContributionType = 'view' | 'command' | 'widget' | 'setting' | 'analytics'
+export type { ContributionType, StaticContributionRecord } from '../public/manifest'
 
 export type PluginState =
   | 'disabled'
@@ -18,14 +18,6 @@ export type PluginState =
   | 'running'
   | 'deactivated'
   | 'failed'
-
-export interface StaticContributionRecord {
-  pluginId: string
-  contributionType: ContributionType
-  contributionId: string
-  activationEvents: string[]
-  manifestData: Record<string, unknown>
-}
 
 export interface RuntimeBindingRecord {
   pluginId: string

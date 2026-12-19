@@ -23,6 +23,7 @@ import { useLayoutStore } from '@/stores/layoutStore'
 import { useNodeTreePanelStore, type LeftDockPanelId } from '@/stores/nodeTreePanelStore'
 import { useShortcut } from '@/hooks/useShortcut'
 import { executeCommand } from '@/application/commands'
+import { logger } from '@/core/logger'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { usePluginNavItems } from './NavRailSlot'
 import { LearningDialIcon, LearningDialTooltip } from './LearningDialIcon'
@@ -181,7 +182,7 @@ export default memo(function NavRail() {
   const handleItemClick = useCallback((item: NavItemDescriptor) => {
     if (item.openCommand) {
       void executeCommand(item.openCommand).catch((error) => {
-        console.error(`Failed to open plugin view from nav: ${item.id}`, error)
+        void logger.catch('NavRail', 'openPluginView', error, { itemId: item.id })
       })
       return
     }

@@ -18,7 +18,7 @@ import { LOG_LIMITS, logDayKey, type LogEntry, type LogQueryInput } from '@/shar
 import { PERFORMANCE_METRIC_DEFINITIONS, extractPerformanceSamples } from '@/shared/observability/performanceMetrics'
 import { PluginManager } from './host/pluginManager'
 import type { PluginDiagnostics as HostPluginDiagnostics, RuntimeBindingRecord } from './host/pluginTypes'
-import { getDefaultSecondaryViewTabId, getLegacySecondaryView } from './secondaryViews'
+import { getDefaultSecondaryViewTabId, getLegacySecondaryView } from '@/shared/ui/secondaryViews'
 import type { LearningDailyRecord, LearningSessionContextSnapshot, LearningSessionSnapshot, LearningStateSnapshot, LearningStatsMetaSnapshot, PerformanceMetricDefinition, PerformanceSample, PluginDiagnosticsSnapshot, PluginRuntimeRecordSnapshot } from './public/api'
 import { normalizeLogEntry } from './public/monitorStore'
 import { useTabStore } from '@/stores/tabs/tabStore'

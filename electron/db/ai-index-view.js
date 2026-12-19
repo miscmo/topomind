@@ -6,6 +6,13 @@
  * 路径的读操作翻译成 SQL 派生视图，让 RAG 的「可索引源文件枚举 / 图元信息 /
  * 正文读取」全部以 SQLite 为真源，且节点改名能在下一次查询立刻反映到引用名。
  *
+ * 性能约定：
+ *  - 描述符惰性求值：清单/签名/探测不构造整棵树、不读正文列（content_json）；
+ *  - 文件清单与前缀目录一律走索引区间（idx_docs_scope / rooms 主键），不用 substr 全表扫；
+ *  - 增量快路 listRoomGraphs / listDocScopes / listDocsDirs / graphFingerprint
+ *    让 AI 索引服务单条 SQL 取全量，不必逐目录 readdir（节点数 = 目录数时会放大到秒级）；
+ *  - prepared statement 按连接缓存：单次扫描 800+ 次小查询，重复 prepare 是主要开销。
+ *
  * 红线：只提供只读派生视图；索引文件本身（.topomind/ai-index/documents.json）
  * 是派生缓存，写入透传真实 fs，绝不产生第二份业务真源。
  */
@@ -15,6 +22,8 @@ import { getActiveDatabase, openDatabase } from './connection.js'
 import { readGraphMeta, rowToDocItem } from './util.js'
 
 const DOC_EXTENSIONS = ['.tdoc.json', '.tmind.json', '.exdraw.json', '.cardspec.json', '.timg.json', '.thtml.json', '.json']
+/** 清单 / 文件名 / 签名只需要元数据列；content_json 只在真正读正文时单独查。 */
+const DOC_META_COLUMNS = 'id, scope, type, title, parent_id, sort_order, icon, color, font_size, font_weight, font_style, version, created_at, updated_at, original_parent_id, original_document_id'
 
 function databaseOf(workDir) {
   const root = String(workDir || '').trim()
@@ -26,6 +35,22 @@ function databaseOf(workDir) {
   }
 }
 
+/** 预编译语句缓存：按连接（WeakMap）缓存，连接关闭后自动回收。 */
+const stmtCache = new WeakMap()
+function stmtOf(database, sql) {
+  let map = stmtCache.get(database)
+  if (!map) {
+    map = new Map()
+    stmtCache.set(database, map)
+  }
+  let stmt = map.get(sql)
+  if (!stmt) {
+    stmt = database.prepare(sql)
+    map.set(sql, stmt)
+  }
+  return stmt
+}
+
 const dirent = (name, isDir) => ({
   name,
   isFile: () => !isDir,
@@ -35,32 +60,54 @@ const dirent = (name, isDir) => ({
 const isFileLike = (name) => name === '_graph.json' || name === 'tree.json'
   || DOC_EXTENSIONS.some((ext) => name.endsWith(ext))
 
+/**
+ * 前缀区间上界：`column >= prefix AND column < upper` 可走索引（idx_docs_scope / rooms 主键），
+ * 替代原来的 `substr(column, 1, ?) = ?` 全表扫描。
+ */
+function prefixUpper(prefix) {
+  for (let i = prefix.length - 1; i >= 0; i -= 1) {
+    const code = prefix.charCodeAt(i)
+    if (code < 0xffff) return prefix.slice(0, i) + String.fromCharCode(code + 1)
+  }
+  return `${prefix}\uffff`
+}
+
 /** 逻辑目录的虚拟子项：节点 / 子房间 / 文档目录 / 房间图。 */
 function dirNames(database, parts) {
   const scope = parts.join('/')
   const names = new Set()
   if (!scope) {
-    for (const row of database.prepare('SELECT id FROM kbs WHERE deleted_at IS NULL').all()) names.add(row.id)
+    for (const row of stmtOf(database, 'SELECT id FROM kbs WHERE deleted_at IS NULL').all()) names.add(row.id)
     // 顶层房间兜底：图先于知识库行落盘时（旧档导入 / 分片房间）仍可被扫描到。
-    for (const row of database.prepare("SELECT room_key FROM rooms WHERE instr(room_key, '/') = 0").all()) names.add(row.room_key)
+    for (const row of stmtOf(database, "SELECT room_key FROM rooms WHERE instr(room_key, '/') = 0").all()) names.add(row.room_key)
     return Array.from(names)
   }
-  for (const row of database.prepare('SELECT node_id FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(scope)) {
+  for (const row of stmtOf(database, 'SELECT node_id FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(scope)) {
     names.add(row.node_id)
   }
   const prefix = `${scope}/`
-  for (const [column, table] of [['scope', 'documents'], ['room_key', 'rooms']]) {
-    for (const row of database.prepare(
-      `SELECT DISTINCT ${column} AS value FROM ${table} WHERE substr(${column}, 1, ?) = ?`
-    ).all(prefix.length, prefix)) names.add(String(row.value).slice(prefix.length).split('/')[0])
+  const upper = prefixUpper(prefix)
+  for (const row of stmtOf(database, 'SELECT DISTINCT scope AS value FROM documents WHERE scope >= ? AND scope < ?').all(prefix, upper)) {
+    names.add(String(row.value).slice(prefix.length).split('/')[0])
   }
-  if (database.prepare('SELECT 1 FROM documents WHERE scope = ? AND deleted_at IS NULL LIMIT 1').get(scope)) names.add('_docs')
-  if (database.prepare('SELECT 1 FROM rooms WHERE room_key = ?').get(scope)) names.add('_graph.json')
+  for (const row of stmtOf(database, 'SELECT DISTINCT room_key AS value FROM rooms WHERE room_key >= ? AND room_key < ?').all(prefix, upper)) {
+    names.add(String(row.value).slice(prefix.length).split('/')[0])
+  }
+  if (stmtOf(database, 'SELECT 1 FROM documents WHERE scope = ? AND deleted_at IS NULL LIMIT 1').get(scope)) names.add('_docs')
+  if (stmtOf(database, 'SELECT 1 FROM rooms WHERE room_key = ?').get(scope)) names.add('_graph.json')
   return Array.from(names)
 }
 
-const docRows = (database, scope) => database
-  .prepare('SELECT * FROM documents WHERE scope = ? AND deleted_at IS NULL ORDER BY sort_order, created_at').all(scope)
+const docMetaRows = (database, scope) => stmtOf(
+  database,
+  `SELECT ${DOC_META_COLUMNS} FROM documents WHERE scope = ? AND deleted_at IS NULL ORDER BY sort_order, created_at`,
+).all(scope)
+const scopeHasDocs = (database, scope) => Boolean(
+  stmtOf(database, 'SELECT 1 FROM documents WHERE scope = ? AND deleted_at IS NULL LIMIT 1').get(scope),
+)
+const treeMtimeOf = (database, scope) => Number(
+  stmtOf(database, 'SELECT MAX(updated_at) AS mtime FROM documents WHERE scope = ? AND deleted_at IS NULL').get(scope)?.mtime,
+) || 0
 const docIdFromName = (name) => {
   for (const ext of DOC_EXTENSIONS) if (name.endsWith(ext)) return name.slice(0, -ext.length)
   return ''
@@ -68,7 +115,8 @@ const docIdFromName = (name) => {
 
 /**
  * 解析虚拟路径；返回 null 表示「不是知识库派生视图」，交给真实 fs。
- * 形状：{ type: 'dir'|'json'|'text'|'missing', names?, value?, size?, mtimeMs? }
+ * 描述符惰性求值：existsSync / statSync 不构造整份树清单或正文，只有真正读值时才查重列。
+ * 形状：{ type: 'dir'|'json'|'text'|'missing', names?, load?, stat?, mtimeMs? }
  */
 function viewOf(root, database, target) {
   const abs = nodePath.resolve(String(target ?? ''))
@@ -81,44 +129,81 @@ function viewOf(root, database, target) {
   const rest = insideKbs ? parts.slice(1) : []
   if (insideKbs && rest.at(-1) === '_graph.json') {
     const room = rest.slice(0, -1).join('/')
-    if (!database.prepare('SELECT 1 FROM rooms WHERE room_key = ?').get(room)) return { type: 'missing' }
-    return { type: 'json', value: readGraphMeta(database, room), mtimeMs: Date.now() }
+    if (!stmtOf(database, 'SELECT 1 FROM rooms WHERE room_key = ?').get(room)) return { type: 'missing' }
+    return { type: 'json', mtimeMs: Date.now(), load: () => readGraphMeta(database, room) }
   }
   const docsAt = insideKbs ? rest.indexOf('_docs') : 0
   if (docsAt >= 0) {
     const scope = insideKbs ? rest.slice(0, docsAt).join('/') || '__ROOT__' : '__ROOT__'
     const tail = insideKbs ? rest.slice(docsAt + 1) : parts.slice(1)
-    const rows = () => docRows(database, scope)
     if (!tail.length) {
-      return { type: 'dir', names: ['tree.json', ...rows().map((row) => rowToDocItem(row).path)] }
+      return {
+        type: 'dir',
+        names: () => ['tree.json', ...docMetaRows(database, scope).map((row) => rowToDocItem(row).path)],
+      }
     }
     if (tail.length === 1 && tail[0] === 'tree.json') {
-      const entries = rows()
-      if (!entries.length) return { type: 'missing' }
+      if (!scopeHasDocs(database, scope)) return { type: 'missing' }
       return {
         type: 'json',
-        value: { version: 2, documents: Object.fromEntries(entries.map((row) => [row.id, rowToDocItem(row)])) },
-        mtimeMs: Math.max(...entries.map((row) => Number(row.updated_at) || 0)),
+        // 树清单 stat 与旧实现同口径：size 记 0（签名只随 mtime 变化），避免已有索引签名漂移。
+        stat: () => ({ size: 0, mtimeMs: treeMtimeOf(database, scope) }),
+        load: () => {
+          const entries = docMetaRows(database, scope)
+          return {
+            version: 2,
+            documents: Object.fromEntries(entries.map((row) => [row.id, rowToDocItem(row)])),
+          }
+        },
       }
     }
     if (tail.length === 1) {
       const id = docIdFromName(tail[0])
-      const row = id ? database.prepare('SELECT * FROM documents WHERE id = ? AND deleted_at IS NULL').get(id) : null
-      if (!row || row.content_json == null) return { type: 'missing' }
-      return { type: 'text', value: row.content_json, size: row.content_json.length, mtimeMs: Number(row.updated_at) || 0 }
+      const row = id
+        ? stmtOf(database, 'SELECT updated_at, LENGTH(content_json) AS len FROM documents WHERE id = ? AND deleted_at IS NULL').get(id)
+        : null
+      if (!row || row.len == null) return { type: 'missing' }
+      return {
+        type: 'text',
+        stat: () => ({ size: Number(row.len) || 0, mtimeMs: Number(row.updated_at) || 0 }),
+        load: () => String(
+          stmtOf(database, 'SELECT content_json FROM documents WHERE id = ? AND deleted_at IS NULL').get(id)?.content_json ?? '',
+        ),
+      }
     }
     return { type: 'missing' }
   }
   if (!insideKbs) return null
-  return { type: 'dir', names: dirNames(database, rest) }
+  return { type: 'dir', names: () => dirNames(database, rest) }
+}
+
+/** FNV-1a 32 位：给图内容指纹做流式哈希。 */
+function mixHash(hash, text) {
+  let h = hash
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h
 }
 
 /** 注入 ai-index-service 的虚拟 fs：业务路径读 SQL，派生缓存路径透传真实 fs。 */
 export function createAiIndexVirtualFs(getWorkDir) {
+  const rootOf = () => String(getWorkDir() || '').trim()
+  const databaseOrNull = () => {
+    const root = rootOf()
+    return root ? databaseOf(root) : null
+  }
   const resolve = (target) => {
-    const root = String(getWorkDir() || '').trim()
-    const database = databaseOf(root)
+    const root = rootOf()
+    const database = root ? databaseOf(root) : null
     return database ? viewOf(root, database, target) : null
+  }
+  const listDocScopes = () => {
+    const database = databaseOrNull()
+    if (!database) return null
+    return stmtOf(database, 'SELECT DISTINCT scope FROM documents WHERE deleted_at IS NULL ORDER BY scope').all()
+      .map((row) => String(row.scope))
   }
   return {
     ...nativeFs,
@@ -129,7 +214,7 @@ export function createAiIndexVirtualFs(getWorkDir) {
     readdirSync(target, options) {
       const view = resolve(target)
       if (view?.type === 'dir') {
-        const names = view.names || []
+        const names = typeof view.names === 'function' ? view.names() : (view.names || [])
         return options?.withFileTypes ? names.map((name) => dirent(name, !isFileLike(name))) : names
       }
       if (view?.type === 'missing') return []
@@ -140,10 +225,11 @@ export function createAiIndexVirtualFs(getWorkDir) {
       if (view?.type === 'missing') {
         throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' })
       }
-      if (view?.type === 'json' || view?.type === 'text') {
-        const value = view.type === 'json' ? JSON.stringify(view.value) : view.value
+      if ((view?.type === 'json' || view?.type === 'text') && typeof view.load === 'function') {
+        const load = view.load
+        const value = view.type === 'json' ? JSON.stringify(load()) : String(load())
         const encoding = typeof options === 'string' ? options : options?.encoding
-        return encoding ? String(value) : Buffer.from(value)
+        return encoding ? value : Buffer.from(value)
       }
       return nativeFs.readFileSync(target, options)
     },
@@ -151,9 +237,58 @@ export function createAiIndexVirtualFs(getWorkDir) {
       const view = resolve(target)
       if (view && view.type !== 'missing') {
         const isDir = view.type === 'dir'
-        return { isDirectory: () => isDir, isFile: () => !isDir, size: view.size ?? 0, mtimeMs: view.mtimeMs ?? 0 }
+        const stat = view.type === 'dir'
+          ? { size: 0, mtimeMs: 0 }
+          : (typeof view.stat === 'function' ? view.stat() : { size: view.size ?? 0, mtimeMs: view.mtimeMs ?? 0 })
+        return { isDirectory: () => isDir, isFile: () => !isDir, size: stat.size ?? 0, mtimeMs: stat.mtimeMs ?? 0 }
       }
       return nativeFs.statSync(target, options)
+    },
+    /**
+     * 增量快路（供 ai-index-service 扫描用）：按 SQL 直接枚举房间图 / 文档目录 / 文档作用域，
+     * 替代逐目录虚拟 readdir 遍历（节点目录量 = 节点数，逐目录多条 SQL 曾把单次查询放大到秒级）。
+     */
+    listRoomGraphs() {
+      const database = databaseOrNull()
+      if (!database) return null
+      return stmtOf(database, 'SELECT room_key FROM rooms ORDER BY room_key').all()
+        .map((row) => ({ roomPath: String(row.room_key), meta: readGraphMeta(database, String(row.room_key)) }))
+    },
+    listDocScopes,
+    listDocsDirs(kbsDir) {
+      const scopes = listDocScopes()
+      if (!Array.isArray(scopes)) return null
+      return scopes
+        .filter((scope) => scope && scope !== '__ROOT__')
+        .map((scope) => nodePath.join(String(kbsDir), ...scope.split('/'), '_docs'))
+    },
+    /**
+     * 图内容指纹：只覆盖影响图元信息（卡片路径 / 节点名 / 一跳邻居名）的数据（rooms / nodes / edges），
+     * 与视口缩放平移、文档正文写入无关。指纹变化才重新采集图信息（collectGraphInfo 在万级节点约 200ms）。
+     */
+    graphFingerprint() {
+      const database = databaseOrNull()
+      if (!database) return null
+      let h1 = 0x811c9dc5
+      let h2 = 0x9e3779b9
+      const feed = (value) => {
+        const text = String(value ?? '')
+        h1 = mixHash(h1, text)
+        h1 = mixHash(h1, '\u0001')
+        h2 = mixHash(h2, text)
+        h2 = mixHash(h2, '\u0002')
+      }
+      for (const row of stmtOf(database, 'SELECT room_key FROM rooms ORDER BY room_key').all()) feed(row.room_key)
+      for (const row of stmtOf(database, 'SELECT scope, name, deleted_at FROM nodes ORDER BY scope').all()) {
+        feed(row.scope)
+        feed(row.name)
+        feed(row.deleted_at == null ? '0' : '1')
+      }
+      for (const row of stmtOf(database, 'SELECT source_id, target_id FROM edges ORDER BY room_id, rowid').all()) {
+        feed(row.source_id)
+        feed(row.target_id)
+      }
+      return `${h1.toString(16)}:${h2.toString(16)}`
     },
   }
 }

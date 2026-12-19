@@ -38,7 +38,12 @@ Object.assign(core, {
   showDialog,
 })
 
-/** 能力名与渲染层契约对齐，语义全部是 SQLite 能力。 */
+/**
+ * 能力名与渲染层契约对齐，语义全部是 SQLite 能力。
+ * 聚合对象由 Object.assign / Object.fromEntries / spread 动态拼装，TS 无法静态推导成员；
+ * 显式声明为字典类型，作为「主进程外壳（@ts-check 严格）↔ 服务层（checkJs + strictNullChecks 增量）」的类型边界。
+ * @type {Record<string, any>}
+ */
 export const dbService = {
   ...Object.fromEntries(Object.entries(core).filter(([, value]) => typeof value === 'function')),
   ...documents,

@@ -1,12 +1,13 @@
 import { createElement, lazy, Suspense } from 'react'
 import type { ComponentType } from 'react'
 
-import type { LearningApi, WorkspaceApi } from '../../public'
+import type { LearningApi, LoggingApi, WorkspaceApi } from '../../public'
 
 type LearningStatisticsPageProps = {
   learning: LearningApi
   workspace: WorkspaceApi
   onBackHome: () => void | Promise<void>
+  log?: LoggingApi
 }
 
 export async function loadLearningStatisticsPageModule() {

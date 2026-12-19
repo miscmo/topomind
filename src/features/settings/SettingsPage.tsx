@@ -13,7 +13,7 @@
  * 2026-11-26：AI 助手 / AI 智能体两块整体迁入画布页的覆盖式「AI 设置」窗口
  * （AI Agent 左栏标题栏齿轮按钮），这样能边改配置边试对话；本页只留一条入口引导。
  */
-import { memo, useEffect, useState } from 'react'
+import { memo, useState } from 'react'
 import { Book, Check, ExternalLink, FolderOpen, Layers3, SlidersHorizontal, Sparkles, SunMoon } from 'lucide-react'
 import { openAgentSettingsWindow } from '@/features/ai-agent/model/agentSettingsWindowStore'
 import { executeCommand } from '@/application/commands'
@@ -29,7 +29,7 @@ import { useThemeStore, LIGHT_THEME, DARK_THEME } from '@/stores/themeStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import StorageSettingsSection from './StorageSettingsSection'
-import { HOST_VIEW_IDS } from '@/features/layout/NavRail/navModel'
+import { HOST_VIEW_IDS } from '@/features/layout/public'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 const SECTION = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
@@ -215,11 +215,13 @@ function AccentColorControl() {
   const setAccentColor = useThemeStore((state) => state.setAccentColor)
   const resetAccentColor = useThemeStore((state) => state.resetAccentColor)
   const [draft, setDraft] = useState(accentColor)
+  const [prevAccent, setPrevAccent] = useState(accentColor)
 
   // 色板 / 取色器 / 命令面板都可能改 store，输入框要跟着同步。
-  useEffect(() => {
+  if (prevAccent !== accentColor) {
+    setPrevAccent(accentColor)
     setDraft(accentColor)
-  }, [accentColor])
+  }
 
   const harmonized = harmonizeAccentColor(accentColor)
   const isDefault = accentColor === DEFAULT_ACCENT_COLOR

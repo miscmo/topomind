@@ -28,6 +28,8 @@ import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_AI_TOOLS_CDP_PORT || 9238)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -427,6 +429,9 @@ function setupWorkDir() {
   }, null, 2), 'utf8')
   writeDocFixtures()
   writeAgentFixtures()
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 /** S3：真实 agents.json —— 1 个 orchestrator + 1 个白名单内的子 Agent。 */

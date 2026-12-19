@@ -1,3 +1,5 @@
+import { logger } from './logger.ts'
+
 /**
  * 视口滚动守卫
  *
@@ -39,8 +41,9 @@ export function installViewportScrollGuard(): () => void {
     if (!scrolled) return
 
     if (import.meta.env.DEV) {
-      console.warn(
-        '[scroll-guard] 根层被滚动，已复位。请检查是否有 scrollIntoView / focus 未走 scrollChildIntoView：',
+      void logger.warn(
+        'scroll-guard',
+        '根层被滚动，已复位。请检查是否有 scrollIntoView / focus 未走 scrollChildIntoView',
         {
           html: { top: de.scrollTop, left: de.scrollLeft, space: de.scrollHeight - de.clientHeight },
           body: { top: document.body.scrollTop, space: document.body.scrollHeight - document.body.clientHeight },

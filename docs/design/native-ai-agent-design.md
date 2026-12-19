@@ -140,10 +140,10 @@ flowchart TB
 | `src/features/ai-agent/llm/types.ts` | `LLMClient` 接口与 Provider 描述 | 不依赖任何厂商 SDK |
 | `src/features/ai-agent/tools/toolRegistry.ts` | 工具注册、JSON Schema 导出、权限校验 | 复用 `commandRegistry` 的注册 / 埋点语义 |
 | `src/features/ai-agent/tools/readTools.ts` / `writeTools.ts` | 只读工具 / 产出 Patch 的写工具 | 写工具**不得**调用任何写入口 |
-| `src/features/ai-agent/patch/agentPatchTypes.ts` | `AgentPatch v1` 类型契约 | 纯类型，无 React / 无 IO，可被主进程与门禁脚本复用 |
-| `src/features/ai-agent/patch/normalizeAgentPatch.ts` | 纯函数校验闸（对齐 `normalizeCardSpecContent` 风格） | 未知 version / op 抛错且不回写 |
-| `src/features/ai-agent/patch/dryRunAgentPatch.ts` | 纯函数：Patch + 状态快照 → `PatchPlan`（含逐项 diff） | 不产生任何副作用 |
-| `src/features/ai-agent/patch/commitAgentPatch.ts` | 按勾选执行，统一走既有写入口 + 合并历史 | 唯一的写执行点 |
+| `src/application/ai/patch/agentPatchTypes.ts` | `AgentPatch v1` 类型契约 | 纯类型，无 React / 无 IO，可被主进程与门禁脚本复用 |
+| `src/application/ai/patch/normalizeAgentPatch.ts` | 纯函数校验闸（对齐 `normalizeCardSpecContent` 风格） | 未知 version / op 抛错且不回写 |
+| `src/application/ai/patch/dryRunAgentPatch.ts` | 纯函数：Patch + 状态快照 → `PatchPlan`（含逐项 diff） | 不产生任何副作用 |
+| `src/application/ai/patch/commitAgentPatch.ts` | 按勾选执行，统一走既有写入口 + 合并历史 | 唯一的写执行点 |
 | `src/features/ai-agent/components/PatchPreview.tsx` | Diff 预览、逐项勾选、影响范围、应用 / 放弃 | 只用 `TM_UI` / `tokens.css` |
 | `src/features/ai-agent/components/MessageList.tsx` / `Composer.tsx` / `ToolCallCard.tsx` | 会话 UI 与工具调用可视化 | 不新增占文档流的横条 |
 | `src/application/workspace/workspaceApi.ts` | headless `Workspace API`：把 `useGraph` / `graphOperations` 从 hook 下沉为可注入 `storeApi + storage` 的模块级服务 | 保留 `guardCanvasEdit` 与 `saveLater` 语义 |
@@ -839,10 +839,10 @@ export interface AgentConfigFile {
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/features/ai-agent/patch/agentPatchTypes.ts` | `AgentPatch v1` / `AgentPatchOp` 12 类 / 限制常量 / 错误码 / `WorkspaceSnapshot` / `PatchPlan` / `PatchPreviewItem`；纯类型 + 编译期常量 |
-| `src/features/ai-agent/patch/normalizeAgentPatch.ts` | 第一段纯函数校验闸：白名单构造、未知 version / op 抛错不回写、破坏性 3 项拒绝、颜色仅 token、CardSpec 二次归一化且拒绝 html、块数 / 文本 / ops 限长 |
-| `src/features/ai-agent/patch/dryRunAgentPatch.ts` | 第二段纯函数：逐项 before / after、影响数、风险级别、阻断原因、`graphDelta`、快照指纹；导出 `computeGraphDelta` 供 commit 复用 |
-| `src/features/ai-agent/patch/commitAgentPatch.ts` | 第三段唯一写执行点：勾选校验、digest 乐观校验、事务合并、一次 `applyGraphDelta`、落盘失败不回滚、只记数量的日志 |
+| `src/application/ai/patch/agentPatchTypes.ts` | `AgentPatch v1` / `AgentPatchOp` 12 类 / 限制常量 / 错误码 / `WorkspaceSnapshot` / `PatchPlan` / `PatchPreviewItem`；纯类型 + 编译期常量 |
+| `src/application/ai/patch/normalizeAgentPatch.ts` | 第一段纯函数校验闸：白名单构造、未知 version / op 抛错不回写、破坏性 3 项拒绝、颜色仅 token、CardSpec 二次归一化且拒绝 html、块数 / 文本 / ops 限长 |
+| `src/application/ai/patch/dryRunAgentPatch.ts` | 第二段纯函数：逐项 before / after、影响数、风险级别、阻断原因、`graphDelta`、快照指纹；导出 `computeGraphDelta` 供 commit 复用 |
+| `src/application/ai/patch/commitAgentPatch.ts` | 第三段唯一写执行点：勾选校验、digest 乐观校验、事务合并、一次 `applyGraphDelta`、落盘失败不回滚、只记数量的日志 |
 | `src/application/workspace/workspaceApi.ts` | headless 可注入服务：`toWorkspaceSnapshot()`（全量 store，不读 `lod.visibleNodes`）、`createWorkspaceApi()`、内建 / 可注入 history、只改变化字段的 `mergeNode`（保 7 处白名单） |
 | `src/application/workspace/useWorkspaceApi.ts` | 渲染层唯一绑定点：注入真实 `graphStore` 的 capture/commit、`guardCanvasEdit` 语义、`recordUser` 日志；storage / buildMeta 留给 P2 |
 | `src/features/ai-agent/components/PatchPreview.tsx` | 受控 Diff 预览：逐项勾选、风险徽章、before / after、warnings、应用 / 放弃；不发任何写操作 |

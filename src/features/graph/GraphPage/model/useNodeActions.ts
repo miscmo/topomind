@@ -19,15 +19,15 @@ import { useStorage } from '../../../../core/storage'
 import { tabStore } from '../../../../stores/tabs/tabStore'
 import { isActiveCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
 import { resolveRoomChildRef } from '../../../../domain/graph/path-utils'
-import { EXCALIDRAW_CONTAINER_TYPE } from '../../../documents/ExcalidrawDocument/excalidrawDocumentTypes'
-import { CARDSPEC_CONTAINER_TYPE } from '../../../documents/CardSpecDocument/cardSpecTypes'
-import { SKETCH_CONTAINER_TYPE } from '../../../documents/SketchDocument/sketchDocumentTypes'
-import { HTMLCARD_CONTAINER_TYPE } from '../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
+import { EXCALIDRAW_CONTAINER_TYPE } from '@/features/documents/public'
+import { CARDSPEC_CONTAINER_TYPE } from '@/features/documents/public'
+import { SKETCH_CONTAINER_TYPE } from '@/features/documents/public'
+import { HTMLCARD_CONTAINER_TYPE } from '@/features/documents/public'
 import {
   IMAGE_CONTAINER_TYPE,
   createEmptyImageDocumentContent,
   isImageAssetSrc,
-} from '../../../documents/ImageDocument/imageDocumentTypes'
+} from '@/features/documents/public'
 import { useActiveContainerStore } from '../../GraphCanvas/containers/activeContainerStore'
 import { useActiveRoomGrid } from '../../../../hooks/useActiveRoomGrid'
 import { toast } from '../../../../shared/ui/Toaster/toastStore'

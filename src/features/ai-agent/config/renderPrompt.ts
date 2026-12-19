@@ -66,10 +66,20 @@ export function validatePromptTemplate(
   return { ok: invalid.length === 0 && undeclared.length === 0, invalid, undeclared }
 }
 
+/** C0 控制字符（保留 \t / \n / \r）与 DEL 需要剔除；用码点判断而非控制字符正则。 */
+function isStrippedControlCode(code: number): boolean {
+  return (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f
+}
+
 function sanitizeValue(value: string): string {
   // 只做「去掉控制字符 + 限长」，不做语义转义：
   // 变量值是工作区数据，转义规则应由 buildContextEnvelope() 决定。
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').slice(0, MAX_VAR_VALUE_LENGTH)
+  let out = ''
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0
+    if (!isStrippedControlCode(code)) out += ch
+  }
+  return out.slice(0, MAX_VAR_VALUE_LENGTH)
 }
 
 /**

@@ -14,6 +14,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (relativePath: string) => readFile(path.join(ROOT, relativePath), 'utf8')
@@ -165,7 +166,7 @@ const [
   detailDocsSrc, detailPanelSrc, converterSrc, topoTypesSrc, validationSrc,
   packageSrc, verifyAllSrc,
 ] = await Promise.all([
-  read('scripts/legacy-fixtures/electron/file-service.js'), read('electron/main.js'), read('electron/preload.js'),
+  read('scripts/legacy-fixtures/electron/file-service.js'), readMainProcessSource(), readPreloadContractSource(),
   read('src/core/db-backend.ts'), read('src/core/storage/service.ts'), read('src/core/storage/types.ts'),
   read('src/features/documents/services/documentImportRegistry.ts'),
   read('src/features/documents/components/DocumentContextMenu.tsx'),

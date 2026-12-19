@@ -2,7 +2,7 @@
  * GraphPage 页面控制器
  * 编排 useGraphSession / useGraph，以及页面级副作用。
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useGraph } from '../../../../hooks/useGraph'
 import { useGraphSession } from '../../../../stores/tabs/tabStore'
 import { registerTabSaver } from '../../../../core/close-guard'
@@ -28,7 +28,14 @@ export function useGraphPageController({ tabId }: UseGraphPageControllerOptions)
   }, [effectiveRoomPath, effectiveKbPath, tabId])
 
   const loadRoomRef = useRef(graph.loadRoom)
-  loadRoomRef.current = graph.loadRoom
+  const flushCurrentRoomSaveRef = useRef(graph.flushCurrentRoomSave)
+  const hasPendingCurrentRoomSaveRef = useRef(graph.hasPendingCurrentRoomSave)
+
+  useLayoutEffect(() => {
+    loadRoomRef.current = graph.loadRoom
+    flushCurrentRoomSaveRef.current = graph.flushCurrentRoomSave
+    hasPendingCurrentRoomSaveRef.current = graph.hasPendingCurrentRoomSave
+  }, [graph.loadRoom, graph.flushCurrentRoomSave, graph.hasPendingCurrentRoomSave])
 
   useEffect(() => {
     const loadPath = effectiveRoomPath || effectiveKbPath || ''
@@ -46,11 +53,6 @@ export function useGraphPageController({ tabId }: UseGraphPageControllerOptions)
       loadRoomRef.current(loadPath)
     })
   }, [effectiveRoomPath, effectiveKbPath, tabId, graph.isCreatingRef])
-
-  const flushCurrentRoomSaveRef = useRef(graph.flushCurrentRoomSave)
-  flushCurrentRoomSaveRef.current = graph.flushCurrentRoomSave
-  const hasPendingCurrentRoomSaveRef = useRef(graph.hasPendingCurrentRoomSave)
-  hasPendingCurrentRoomSaveRef.current = graph.hasPendingCurrentRoomSave
 
   useEffect(() => {
     return registerTabSaver(tabId, async () => {

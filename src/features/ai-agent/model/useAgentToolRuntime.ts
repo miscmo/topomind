@@ -15,7 +15,7 @@ import { tabStore } from '@/stores/tabs/tabStore'
 import { getRoomGrid } from '@/stores/graphUiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDetailPanelStore } from '@/features/right-panel/model/detailPanelStore'
-import { topoDocumentIdFromPath } from '@/features/documents/types/documentTypes'
+import { topoDocumentIdFromPath } from '@/features/documents/public'
 import { useStorage, type GraphMeta } from '@/core/storage'
 import { queryAiIndex } from '@/core/ai-backend'
 import { buildMetaFromNodesEdges } from '@/hooks/useGraph/graphBuilder'
@@ -30,7 +30,7 @@ import type {
 import type { ToolReadPort, ToolRuntime, ToolWorkspaceContext } from '../tools/toolTypes'
 import { createDelegatePort } from './agentDelegation'
 import { buildSelectionSnapshot } from './aiSelectionSnapshot'
-import { ensureStableBlockIds, type BlockNoteBlock } from '@/features/documents/SmartDocumentEditor/smartDocumentTypes'
+import { ensureStableBlockIds, type BlockNoteBlock } from '@/features/documents/public'
 
 const MAX_DOCUMENT_TEXT = 8000
 const MAX_BLOCKS = 200

@@ -14,7 +14,7 @@ import {
   normalizeHtmlCardDocumentContent,
   serializeHtmlCardDocumentContent,
   type HtmlCardDocumentContent,
-} from '../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
+} from '@/features/documents/public'
 
 export const HTMLCARD_CONTAINER_SPEC = {
   id: HTMLCARD_CONTAINER_TYPE,

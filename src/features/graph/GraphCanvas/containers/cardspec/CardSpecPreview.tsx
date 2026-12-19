@@ -10,7 +10,7 @@ import type { ContainerPreviewProps } from '../containerRenderers'
 import {
   normalizeCardSpecContent,
   type CardSpecContent,
-} from '../../../../documents/CardSpecDocument/cardSpecTypes'
+} from '@/features/documents/public'
 import { CardSpecComponentList } from './CardSpecComponentList'
 
 function PreviewPlaceholder({ text }: { text: string }) {

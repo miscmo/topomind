@@ -43,8 +43,8 @@ import { getContainerRenderer } from '../../containers/containerRenderers'
 import { getContainerTypeLabel } from '../../containers/containerTypeLabels'
 import { subscribeNodeHover } from './nodeHoverTracker'
 import { useActiveContainerStore } from '../../containers/activeContainerStore'
-import { useHtmlCardSourcePanelStore } from '../../../../documents/HtmlCardDocument/htmlCardSourcePanelStore'
-import { HTMLCARD_CONTAINER_TYPE } from '../../../../documents/HtmlCardDocument/htmlCardDocumentTypes'
+import { useHtmlCardSourcePanelStore } from '@/features/documents/public'
+import { HTMLCARD_CONTAINER_TYPE } from '@/features/documents/public'
 
 /**
  * 图片首次适配时的内容上限：只用于把超大原图压到可读范围，不是节点的尺寸约束。
@@ -65,6 +65,7 @@ function ContainerMessage({ text }: { text: string }) {
 
 function ContainerCard({ id, data, selected, width, height }: NodeProps<KnowledgeNode>) {
   const containerRef = data.container
+  const containerDocumentId = containerRef?.documentId
   const renderer = containerRef ? getContainerRenderer(containerRef.type) : undefined
   const spec = containerRef ? getContainerType(containerRef.type) : undefined
   const storage = useStorage()
@@ -101,10 +102,12 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
   // 远景模式的「低于 60% 只给静态占位」已随该模式一起下线：容器预览在任何
   // 比例都完整渲染，跟着镜头等比缩放，不再额外排队 / 卸载 SVG。
   const isEditingThis = session?.nodeId === id
-  const docKey = `${cardPath}:${containerRef?.documentId ?? ''}`
+  const docKey = `${cardPath}:${containerDocumentId ?? ''}`
   const content = loaded?.key === docKey ? loaded.value : undefined
 
-  const [loadError, setLoadError] = useState(false)
+  // 读盘失败按 docKey 归属：换文档后旧错误自动失效，无需在 effect 里同步 setState。
+  const [loadErrorFor, setLoadErrorFor] = useState<string | null>(null)
+  const loadError = loadErrorFor === docKey
   // 图片类预览解码后上报原始像素；只作为运行时输入，绝不写进载荷。
   const [intrinsic, setIntrinsic] = useState<{ width: number; height: number } | null>(null)
   const lastFittedKeyRef = useRef('')
@@ -181,15 +184,18 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
     // revision 一起重新 normalize —— 那正是 ownsDataRead 要消除的扇出。
     if (ownsDataRead) return
     let cancelled = false
-    setLoadError(false)
-    if (!containerRef || !spec) return
-    void storage.readTopoDocument(cardPath, containerRef.documentId).then((raw) => {
+    if (!containerDocumentId || !spec) return
+    void storage.readTopoDocument(cardPath, containerDocumentId).then((raw) => {
       if (cancelled) return
-      try { setLoaded({ key: docKey, value: spec.normalize(raw, title) }) }
-      catch { setLoadError(true) }
-    }).catch(() => { if (!cancelled) setLoadError(true) })
+      try {
+        setLoaded({ key: docKey, value: spec.normalize(raw, title) })
+        setLoadErrorFor((prev) => (prev === docKey ? null : prev))
+      } catch {
+        setLoadErrorFor(docKey)
+      }
+    }).catch(() => { if (!cancelled) setLoadErrorFor(docKey) })
     return () => { cancelled = true }
-  }, [docKey, cardPath, containerRef?.documentId, spec, storage, title, revision, isEditingThis, ownsDataRead])
+  }, [docKey, cardPath, containerDocumentId, spec, storage, title, revision, isEditingThis, ownsDataRead])
 
   const Preview = renderer?.Preview
   // 预览即最终形态的容器（HTML 卡片）：双击不 activating 全屏会话，内容区恒归卡片。
@@ -308,7 +314,6 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
       height={headerHeight}
       editing={titleEditing}
       inputRef={titleInputRef}
-      draftRef={titleDraftRef}
       onDraftChange={(value) => { titleDraftRef.current = value }}
       onStartEdit={contentInteractionsEnabled ? startTitleEdit : undefined}
       editTitleHint={contentInteractionsEnabled ? '双击编辑标题' : undefined}

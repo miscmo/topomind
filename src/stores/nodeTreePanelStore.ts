@@ -7,6 +7,9 @@
  *    只在会话内有效、不落盘，刷新后回到 AI Agent 页；
  *  - leftDockWidth：用户拖出来的宽度偏好，两页完全共用一份（切页不跳变），
  *    实际显示宽度仍由 workspaceGeometry 按窗口 / 导航栏 / 右栏下限统一派生。
+ *  - leftDockOpacity：画布设置页滑块调出的背板透明度百分比（40..100），两页共用、
+ *    localStorage 持久化；NodeTreePanel 把它写成 --tm-left-dock-alpha 供 CSS 消费，
+ *    只让背板半透明，内容文字 / 控件保持不透明。
  *
  * 左栏只有一份开合状态：NavRail 的竖 tab（点当前页折叠、点别页换页并展开）与
  * 两页标题栏最右边的折叠按钮共用 `collapsed`，后者只写「折叠」这一个方向，
@@ -30,6 +33,10 @@ export const NODE_TREE_PANEL_WIDTH = 280
 
 const COLLAPSED_KEY = 'topomind_node_tree_panel_v1'
 const LEFT_DOCK_WIDTH_KEY = 'topomind_left_dock_width_v1'
+const LEFT_DOCK_OPACITY_KEY = 'topomind_left_dock_opacity_v1'
+/** 背板透明度下限：再低就会看不清左栏文字（只让背板半透明，内容保持不透明）。 */
+export const LEFT_DOCK_MIN_OPACITY = 40
+export const LEFT_DOCK_DEFAULT_OPACITY = 100
 
 function readCollapsed(): boolean {
   try {
@@ -66,13 +73,40 @@ function writeLeftDockWidth(width: number): void {
   }
 }
 
+/** 左栏背板透明度偏好：40..100，按 5 取整；非法 / 损坏存档一律回落 100%。 */
+function normalizeLeftDockOpacity(raw: unknown): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0) return LEFT_DOCK_DEFAULT_OPACITY
+  return Math.min(LEFT_DOCK_DEFAULT_OPACITY,
+    Math.max(LEFT_DOCK_MIN_OPACITY, Math.round(value / 5) * 5))
+}
+
+function readLeftDockOpacity(): number {
+  try {
+    return normalizeLeftDockOpacity(window.localStorage.getItem(LEFT_DOCK_OPACITY_KEY))
+  } catch {
+    return LEFT_DOCK_DEFAULT_OPACITY
+  }
+}
+
+function writeLeftDockOpacity(opacity: number): void {
+  try {
+    window.localStorage.setItem(LEFT_DOCK_OPACITY_KEY, String(opacity))
+  } catch {
+    // 隐私模式下不可写，保持本次会话状态即可
+  }
+}
+
 interface NodeTreePanelState {
   collapsed: boolean
   /** 当前左栏页面（会话态，不持久化）；同一时刻只有一个页面可见 */
   activePanelId: LeftDockPanelId
   /** 用户拖出来的左栏宽度偏好（两页共用，localStorage 持久化） */
   leftDockWidth: number
+  /** 左栏背板透明度百分比（40..100，两页共用，localStorage 持久化） */
+  leftDockOpacity: number
   setLeftDockWidth: (width: number) => void
+  setLeftDockOpacity: (opacity: number) => void
   /** 双击手柄复位到默认宽度 */
   resetLeftDockWidth: () => void
   /** 点击竖向 tab：点当前页折叠，点其它页换页并展开 */
@@ -85,11 +119,17 @@ export const useNodeTreePanelStore = create<NodeTreePanelState>((set, get) => ({
   collapsed: readCollapsed(),
   activePanelId: LEFT_DOCK_DEFAULT_PANEL,
   leftDockWidth: readLeftDockWidth(),
+  leftDockOpacity: readLeftDockOpacity(),
   setLeftDockWidth: (width) => {
     const next = Math.round(width)
     if (!Number.isFinite(next) || next <= 0) return
     writeLeftDockWidth(next)
     set({ leftDockWidth: next })
+  },
+  setLeftDockOpacity: (opacity) => {
+    const next = normalizeLeftDockOpacity(opacity)
+    writeLeftDockOpacity(next)
+    set({ leftDockOpacity: next })
   },
   resetLeftDockWidth: () => {
     writeLeftDockWidth(NODE_TREE_PANEL_WIDTH)

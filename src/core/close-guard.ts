@@ -1,3 +1,6 @@
+import { onIpc, sendIpc } from './ipc.ts'
+import { logger } from './logger.ts'
+
 type Saver = () => Promise<void>
 type DirtyChecker = () => boolean
 
@@ -124,7 +127,7 @@ export async function flushTabs(tabIds: string[]): Promise<FlushResult> {
       try {
         await entry.saver()
       } catch (e) {
-        console.error(`[close-guard] flush error on tab ${tabId}`, e)
+        void logger.catch('close-guard', 'flushTabs', e, { tabId })
         return { ok: false, failedTabId: tabId, error: e instanceof Error ? e.message : String(e) }
       }
     }
@@ -163,7 +166,7 @@ async function handleCloseGuardRequest(message: CloseGuardRequestMessage) {
 
   try {
     if (message.type === 'get-dirty-state') {
-      window.electronAPI.send('app:close-guard:response', {
+      sendIpc('app:close-guard:response', {
         requestId: message.requestId,
         type: message.type,
         result: getDirtyState(),
@@ -175,13 +178,13 @@ async function handleCloseGuardRequest(message: CloseGuardRequestMessage) {
       ? await flushAllTabs()
       : await flushAllDirtyTabs()
 
-    window.electronAPI.send('app:close-guard:response', {
+    sendIpc('app:close-guard:response', {
       requestId: message.requestId,
       type: message.type,
       result,
     })
   } catch (error) {
-    window.electronAPI.send('app:close-guard:response', {
+    sendIpc('app:close-guard:response', {
       requestId: message.requestId,
       type: message.type,
       result: {
@@ -193,7 +196,7 @@ async function handleCloseGuardRequest(message: CloseGuardRequestMessage) {
 }
 
 if (typeof window !== 'undefined' && window.electronAPI) {
-  window.electronAPI.on('app:close-guard:request', (message: unknown) => {
+  onIpc('app:close-guard:request', (message: unknown) => {
     if (!isCloseGuardRequestMessage(message)) return
     void handleCloseGuardRequest(message)
   })

@@ -2137,12 +2137,12 @@
   cursor: grabbing;
 }
 
-/* 固定模式专用缩放控件：默认只读一行比例，hover / 键盘聚焦 / 拖动才展开工具区（2026-12-09）。
-   常显的滑块 + 两个按钮会一直占据左下角并抢画布操作，改成「按需浮出」：
+/* 固定模式专用缩放控件（2026-12-18）：默认只读一行比例，hover / 键盘聚焦时左右
+   长出 − / +（点击步进 5%），点击读数在上方浮出固定比例列表。拖动条已下线：
+   连续拖动的高频缩放请求会让快速来回拖动卡顿。
    折叠态 = 无边框、无阴影的一行小字；展开态才升成带底的工具条。
-   比例读数固定在最左、工具区向右长出，展开时读数不位移，鼠标不会脱离控件来回闪。
-   工具区 DOM 常驻但 max-width:0 + visibility:hidden，语义选择器与程序化点击都不变；
-   nodrag / nowheel / nopan 由组件加，避免 xyflow 手势层把滑块拖动和滚轮抢走。 */
+   − / + DOM 常驻但零宽 + visibility:hidden，语义选择器与程序化点击都不变；
+   与读数的距离由 --space-xs 统一控制；nodrag / nowheel / nopan 由组件加。 */
 .tm-canvas-zoom-control {
   position: absolute;
   left: var(--space-md);
@@ -2186,27 +2186,31 @@
   border-radius: var(--control-radius-pill);
   box-shadow: var(--shadow-focus-ring);
 }
-/* 折叠区：宽度与可见性一起过渡，松手 / 移开即自动收回。 */
-.tm-canvas-zoom-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  max-width: 0;
-  margin-left: 0;
+/* 折叠态：− / + 零宽、不可见、不拦画布手势；展开态才长出并与读数保持一格间距。 */
+.tm-canvas-zoom-btn.tm-canvas-zoom-step {
+  width: 0;
+  min-width: 0;
+  margin: 0;
   overflow: hidden;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: max-width var(--control-transition) var(--control-easing), margin-left var(--control-transition) var(--control-easing),
+  transition: width var(--control-transition) var(--control-easing), margin var(--control-transition) var(--control-easing),
     opacity var(--control-transition) var(--control-easing), visibility 0s linear var(--control-transition);
 }
-.tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] .tm-canvas-zoom-actions {
-  max-width: 180px;
-  margin-left: var(--space-xs);
+.tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] .tm-canvas-zoom-step {
+  width: var(--control-height-sm);
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: max-width var(--control-transition) var(--control-easing), margin-left var(--control-transition) var(--control-easing), opacity var(--control-transition) var(--control-easing);
+  transition: width var(--control-transition) var(--control-easing), margin var(--control-transition) var(--control-easing),
+    opacity var(--control-transition) var(--control-easing);
+}
+.tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] .tm-canvas-zoom-step[data-tm-canvas-zoom-out] {
+  margin-right: var(--space-xs);
+}
+.tm-canvas-zoom-control[data-tm-canvas-zoom-control-expanded="true"] .tm-canvas-zoom-step[data-tm-canvas-zoom-in] {
+  margin-left: var(--space-xs);
 }
 .tm-canvas-zoom-btn {
   display: inline-flex;
@@ -2227,14 +2231,107 @@
 }
 .tm-canvas-zoom-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
 .tm-canvas-zoom-btn:disabled { opacity: var(--control-disabled-opacity); cursor: default; }
-.tm-canvas-zoom-slider {
-  width: 96px;
-  height: 4px;
+/* 固定比例列表：浮在控件正上方，当前比例高亮，走统一浮层关闭语义。 */
+.tm-canvas-zoom-presets {
+  position: absolute;
+  bottom: calc(100% + var(--space-xs));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 96px;
+  padding: var(--space-xs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-elevated);
+  box-shadow: var(--control-popover-shadow);
+  color: var(--color-text-primary);
+}
+.tm-canvas-zoom-preset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-height-md);
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tm-canvas-zoom-preset:hover { background: var(--color-hover-bg); color: var(--color-text-primary); }
+.tm-canvas-zoom-preset:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.tm-canvas-zoom-preset--active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 500;
+}
+
+/* 左栏浮层背板透明度：只让背板半透明，文字 / 控件保持不透明。
+   --tm-left-dock-alpha 由画布设置页的滑块写入 documentElement，缺省 100% 不透明。
+   双属性选择器提高优先级，覆盖外壳的 bg-[var(--color-surface)] 而无需改外壳 class。 */
+[data-tm-node-tree-panel][data-tm-left-dock-panel] {
+  background-color: color-mix(in srgb, var(--color-surface) var(--tm-left-dock-alpha, 100%), transparent);
+}
+
+/* 画布设置页：固定控制条里的紧凑标签页、滑块与分区卡片。 */
+.tm-settings-section {
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: transparent;
+}
+.tm-settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.tm-settings-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-xs);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--control-transition), color var(--control-transition),
+    border-color var(--control-transition);
+}
+.tm-settings-tab:hover { background: var(--color-hover-bg); color: var(--color-text-primary); }
+.tm-settings-tab:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.tm-settings-tab--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 500;
+}
+.tm-settings-tab-icon {
+  width: var(--control-icon);
+  height: var(--control-icon);
+  flex-shrink: 0;
+  stroke-width: var(--control-icon-stroke);
+}
+.tm-settings-slider {
+  width: 100%;
+  height: var(--control-height-sm);
   margin: 0;
   accent-color: var(--color-accent);
   cursor: pointer;
 }
-.tm-canvas-zoom-slider:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.tm-settings-slider:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
 
 /* 画布设置里的原生取色器：只统一尺寸与边框，颜色仍由用户选取。 */
 .tm-color-input {

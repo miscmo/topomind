@@ -17,8 +17,10 @@ import { useTabStore } from './stores/tabs/tabStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { GraphStoreProvider } from './stores/graphStore'
 import { executeCommand } from './application/commands'
+import { logger } from './core/logger'
+import { onIpc } from './core/ipc.ts'
 import './core/close-guard'
-import { resetClientSession } from './core/session-reset'
+import { resetClientSession } from './application/session/resetClientSession'
 import { PluginViewHost } from './plugins'
 import { useConfigBootstrap } from './application/config'
 import { LearningTrackerProvider } from './features/learning-tracker/LearningTrackerProvider'
@@ -57,17 +59,14 @@ export default memo(function App() {
   const view = useWorkspaceStore((s) => s.view)
   useConfigBootstrap()
 
-  useEffect(() => { initHomeTab() }, [])
+  useEffect(() => { initHomeTab() }, [initHomeTab])
 
   // 窗口不应整体滚动；一旦根层被程序化滚动（scrollIntoView/focus/滚动锚定）立即复位
   useEffect(() => installViewportScrollGuard(), [])
 
   useEffect(() => {
     function onResetSession() { resetClientSession() }
-    window.electronAPI?.on('app:reset-session', onResetSession)
-    return () => {
-      window.electronAPI?.off('app:reset-session', onResetSession)
-    }
+    return onIpc('app:reset-session', onResetSession)
   }, [])
 
   useEffect(() => {
@@ -78,13 +77,10 @@ export default memo(function App() {
       }
 
       void executeCommand(action).catch((error) => {
-        console.error(`Failed to execute menu command: ${action}`, error)
+        void logger.catch('App', 'executeCommand', error, { action })
       })
     }
-    window.electronAPI?.on('app:menu-action', onMenuAction)
-    return () => {
-      window.electronAPI?.off('app:menu-action', onMenuAction)
-    }
+    return onIpc('app:menu-action', onMenuAction)
   }, [])
 
   const activeTab = tabs.find((t) => t.id === activeTabId)

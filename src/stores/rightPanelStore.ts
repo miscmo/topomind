@@ -1,8 +1,8 @@
 /**
  * 右侧面板的全局状态（Zustand）
  *
- * ⚠️ 历史背景：本 store 原先放在 `features/right-panel/model/`，但被 core（session-reset）、
- * application（commandRegistry）以及 documents / graph / layout / learning-tracker 等多个
+ * ⚠️ 历史背景：本 store 原先放在 `features/right-panel/model/`，但被 application（会话重置 /
+ * commandRegistry）以及 documents / graph / layout / learning-tracker 等多个
  * feature 共同引用——它实质是**全局 UI 状态**，而非 right-panel 的内部实现。
  * 放在 features 下会造成 core / application 反向依赖 features 的分层倒置。
  *

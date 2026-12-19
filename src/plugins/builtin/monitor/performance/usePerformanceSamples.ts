@@ -66,15 +66,20 @@ function mergeSamples(entries: SharedPerformanceSample[], incoming: SharedPerfor
   return trimmed.sort((a, b) => a.timestampMs - b.timestampMs)
 }
 
+const EMPTY_SAMPLES: SharedPerformanceSample[] = []
+
 export function usePerformanceSamples() {
   const selectedDate = useMonitorStore((s) => s.selectedDate)
   const streaming = useMonitorStore((s) => s.streaming)
   const setStreaming = useMonitorStore((s) => s.setStreaming)
   const { logs, performance } = useMonitorHost()
 
-  const [samples, setSamples] = useState<SharedPerformanceSample[]>([])
+  // 采样按「日期 + 刷新计数」归属：切日期 / 刷新后旧数据立即不再展示，结果到达前视为加载中，
+  // 不需要在 effect 开头同步清空。
   const [errorCount, setErrorCount] = useState(0)
   const [refreshToken, setRefreshToken] = useState(0)
+  const queryKey = `${selectedDate ?? ''}\u0000${refreshToken}`
+  const [sampleState, setSampleState] = useState<{ key: string; data: SharedPerformanceSample[] } | null>(null)
   const [filters, setFilters] = useState<PerformanceFilters>(DEFAULT_PERFORMANCE_FILTERS)
   const [activeMetric, setActiveMetric] = useState<PerformanceMetricId | null>(null)
 
@@ -85,15 +90,15 @@ export function usePerformanceSamples() {
 
   useEffect(() => {
     let cancelled = false
-    setSamples([])
-
     const load = async () => {
       const results = await performance.querySamples({ date: selectedDate || null })
-      if (!cancelled) setSamples(mergeSamples([], results.map(normalizeSample)))
+      if (!cancelled) {
+        setSampleState({ key: queryKey, data: mergeSamples([], results.map(normalizeSample)) })
+      }
     }
     void load()
     return () => { cancelled = true }
-  }, [performance, selectedDate, refreshToken])
+  }, [performance, selectedDate, refreshToken, queryKey])
 
   useEffect(() => {
     let cancelled = false
@@ -108,11 +113,15 @@ export function usePerformanceSamples() {
   useEffect(() => {
     if (!streaming) return
     const subscription = performance.subscribeSamples((sample) => {
-      setSamples((current) => mergeSamples(current, [normalizeSample(sample)]))
+      setSampleState((current) => {
+        const base = current && current.key === queryKey ? current.data : []
+        return { key: queryKey, data: mergeSamples(base, [normalizeSample(sample)]) }
+      })
     }, { date: selectedDate || null })
     return () => subscription.dispose()
-  }, [performance, selectedDate, streaming])
+  }, [performance, selectedDate, streaming, queryKey])
 
+  const samples = sampleState && sampleState.key === queryKey ? sampleState.data : EMPTY_SAMPLES
   const filteredSamples = useMemo(
     () => filterPerformanceSamples(samples, filters),
     [samples, filters],

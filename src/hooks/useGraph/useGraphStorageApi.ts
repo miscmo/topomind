@@ -1,11 +1,22 @@
 import { useCallback, useMemo } from 'react'
 import type { Store, GraphMeta } from '../../core/storage'
-import type { StorageApi } from './graphOperations'
+import type { StorageApi } from './types'
 
 export function useGraphStorageApi(storage: Store): StorageApi {
   const saveGraphDebounced = useCallback(
     async (dirPath: string, buildMeta: () => GraphMeta, onSaved: (() => void) | undefined) => {
       await storage.saveGraphDebounced(dirPath, buildMeta, onSaved)
+    },
+    [storage]
+  )
+  const saveGraphViewportDebounced = useCallback(
+    async (
+      dirPath: string,
+      buildViewport: () => { zoom: number; pan: { x: number; y: number } },
+      buildMetaFallback: () => GraphMeta,
+      onSaved: (() => void) | undefined,
+    ) => {
+      await storage.saveGraphViewportDebounced(dirPath, buildViewport, buildMetaFallback, onSaved)
     },
     [storage]
   )
@@ -37,6 +48,7 @@ export function useGraphStorageApi(storage: Store): StorageApi {
   return useMemo(
     () => ({
       saveGraphDebounced,
+      saveGraphViewportDebounced,
       hasPendingGraphSave,
       deleteCard,
       renameCard,
@@ -44,6 +56,6 @@ export function useGraphStorageApi(storage: Store): StorageApi {
       readLayout,
       writeLayout,
     }),
-    [saveGraphDebounced, hasPendingGraphSave, deleteCard, renameCard, flushGraphSave, readLayout, writeLayout]
+    [saveGraphDebounced, saveGraphViewportDebounced, hasPendingGraphSave, deleteCard, renameCard, flushGraphSave, readLayout, writeLayout]
   )
 }

@@ -14,6 +14,8 @@ import fs from './lib/db-gui-fs.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
+import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
+import { closeAllDatabases } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_MARKDOWN_IMPORT_CDP_PORT || 9264)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -77,6 +79,9 @@ function setup() {
   fs.writeFileSync(path.join(ROOT, 'broken.md'), BAD_MD, 'utf8')
   fs.writeFileSync(TXT_PATH, 'not markdown', 'utf8')
   fs.writeFileSync(BIG_PATH, Buffer.alloc(9 * 1024 * 1024, 0x61))
+  // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
+  importLegacyWorkspace(WORKDIR)
+  closeAllDatabases()
 }
 
 async function cdpReachable() {
@@ -255,6 +260,12 @@ async function main() {
       JSON.stringify({ badType, oversize }).slice(0, 220))
 
     // ---- 2. 页面内真转换：headless BlockNote editor ----
+    // 转换器已改为按需 chunk（不拖进 GraphPage 主包）：先让页面动态加载模块挂上探针。
+    await page.evaluate(async () => {
+      if (typeof window.__tmLoadMarkdownImportProbe === 'function') {
+        await window.__tmLoadMarkdownImportProbe()
+      }
+    })
     const probeReady = await waitFor(page, () => !!window.__tmMarkdownImportProbe, null, 10000)
     check('校验/转换探针已在页面装载', probeReady)
     if (probeReady) {

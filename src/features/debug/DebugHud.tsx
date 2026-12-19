@@ -103,14 +103,15 @@ export default memo(function DebugHud() {
   const listRef = useRef<HTMLDivElement>(null)
   pausedRef.current = store.paused
 
-  const bounds = dragBounds ?? resolveBounds(store.bounds)
+  const storeBounds = store.bounds
+  const bounds = dragBounds ?? resolveBounds(storeBounds)
 
   // 首次定位后写回一次，后续拖动起点才是真实坐标而不是 -1 哨兵。
   useEffect(() => {
-    if (store.bounds.x >= 0 && store.bounds.y >= 0) return
-    const resolved = resolveBounds(store.bounds)
+    if (storeBounds.x >= 0 && storeBounds.y >= 0) return
+    const resolved = resolveBounds(storeBounds)
     useDebugHudStore.getState().setBounds({ x: resolved.x, y: resolved.y })
-  }, [store.bounds.x, store.bounds.y])
+  }, [storeBounds])
 
   // 只在开启期间订阅：历史缓冲 + 实时推送走同一条合帧队列。
   useEffect(() => {

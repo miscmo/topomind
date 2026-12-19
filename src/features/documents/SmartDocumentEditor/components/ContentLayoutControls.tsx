@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { MoveHorizontal } from 'lucide-react'
 import { EDITOR_STYLE_NUMBER_LIMITS } from '../../../../domain/style/styleConstraints'
 import { normalizeEditorLayout, type EditorLayout } from '../editorLayout'
@@ -36,34 +36,30 @@ export function ContentLayoutControls({
   onCommit,
   disabled = false,
 }: ContentLayoutControlsProps) {
-  const [draft, setDraft] = useState<EditorLayout>(() => normalizeEditorLayout(layout))
-  // range 的 onChange 每帧都来，读 ref 计算比在 setState updater 里回调父组件安全
-  //（后者会在 React 渲染阶段触发另一个组件的 setState，容易告警）。
-  const draftRef = useRef<EditorLayout>(draft)
-  const dirtyRef = useRef(false)
   const { maxWidth, marginRatio } = layout
+  const [draft, setDraft] = useState<EditorLayout>(() => normalizeEditorLayout(layout))
+  const [dirty, setDirty] = useState(false)
+  const [prevInput, setPrevInput] = useState({ maxWidth, marginRatio })
 
   // 外部配置变化（样式预设等）时同步；拖动期间这两个数值不变，不会覆盖草稿 / 清掉脏标记。
-  useEffect(() => {
-    const next = normalizeEditorLayout({ maxWidth, marginRatio })
-    draftRef.current = next
-    dirtyRef.current = false
-    setDraft(next)
-  }, [maxWidth, marginRatio])
+  if (prevInput.maxWidth !== maxWidth || prevInput.marginRatio !== marginRatio) {
+    setPrevInput({ maxWidth, marginRatio })
+    setDraft(normalizeEditorLayout({ maxWidth, marginRatio }))
+    if (dirty) setDirty(false)
+  }
 
-  const handleDraft = useCallback((patch: Partial<EditorLayout>) => {
-    const next = normalizeEditorLayout({ ...draftRef.current, ...patch })
-    draftRef.current = next
-    dirtyRef.current = true
+  const handleDraft = (patch: Partial<EditorLayout>) => {
+    const next = normalizeEditorLayout({ ...draft, ...patch })
     setDraft(next)
+    setDirty(true)
     onPreview(next)
-  }, [onPreview])
+  }
 
-  const commit = useCallback(() => {
-    if (!dirtyRef.current) return
-    dirtyRef.current = false
-    onCommit(normalizeEditorLayout(draftRef.current))
-  }, [onCommit])
+  const commit = () => {
+    if (!dirty) return
+    setDirty(false)
+    onCommit(normalizeEditorLayout(draft))
+  }
 
   const leftPercent = Math.round(draft.marginRatio * 100)
   const rightPercent = 100 - leftPercent

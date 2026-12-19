@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react'
-import { ErrorBoundary } from '../../layout/ErrorBoundary'
+import { ErrorBoundary } from '@/features/layout/public'
 import type { TopoDocumentType } from '../../../core/storage'
 import type { TocItem } from '../types/workspaceTypes'
 import { normalizeSmartDocumentContent } from '../SmartDocumentEditor/smartDocumentTypes'
@@ -7,6 +7,7 @@ import type { BlockNoteBlock, SmartDocumentContent } from '../SmartDocumentEdito
 import { canDeriveAttachmentRefFromUrl, getAttachmentFileNameFromRef, getAttachmentRefFromBlockProps, normalizeAttachmentRef } from '../SmartDocumentEditor/attachmentPath'
 import { normalizeMindMapDocumentContent } from '../MindMapDocumentEditor/mindMapDocumentTypes'
 import { useStorage } from '../../../core/storage'
+import { logger } from '../../../core/logger'
 import { useDocumentExternalRevision } from './documentExternalWriteBus'
 import { topoDocumentIdFromPath } from '../types/documentTypes'
 import { useAiSelectionStore } from '../../ai-agent/model/aiSelectionStore'
@@ -168,17 +169,18 @@ function useStructuredDocumentValue<T>(
   normalize: (value: unknown, fallbackTitle: string) => T,
   onChange: (value: unknown) => void
 ) {
-  const cacheRef = React.useRef<{ sourceValue: unknown; objectValue: T } | null>(null)
+  // 上次由本编辑器上报的值：保留对象引用，避免父级回传同一对象时重新 normalize 破坏内部引用。
+  const [cache, setCache] = React.useState<{ sourceValue: unknown; objectValue: T } | null>(null)
 
   const objectValue = React.useMemo(() => {
-    if (cacheRef.current && cacheRef.current.sourceValue === value) {
-      return cacheRef.current.objectValue
+    if (cache && cache.sourceValue === value) {
+      return cache.objectValue
     }
     return normalize(parseJsonValue(value), title)
-  }, [normalize, title, value])
+  }, [cache, normalize, title, value])
 
   const handleChange = React.useCallback((nextValue: T) => {
-    cacheRef.current = { sourceValue: nextValue, objectValue: nextValue }
+    setCache({ sourceValue: nextValue, objectValue: nextValue })
     onChange(nextValue)
   }, [onChange])
 
@@ -254,7 +256,17 @@ function SmartDocumentAdapter({
   const attachmentUrlCacheRef = React.useRef<Map<string, string>>(new Map())
   const attachmentUrlCachedAtRef = React.useRef<Map<string, number>>(new Map())
   const knownAttachmentNamesRef = React.useRef<Set<string>>(new Set())
-  const [attachmentRuntimeVersion, setAttachmentRuntimeVersion] = React.useState(0)
+  // 渲染用快照：ref 只作回调里的命令式真源；渲染期读 state，避免 render 阶段访问 ref。
+  const [attachmentSnapshot, setAttachmentSnapshot] = React.useState<{
+    urls: Map<string, string>
+    names: Set<string>
+  }>(() => ({ urls: new Map(), names: new Set() }))
+  const publishAttachmentSnapshot = React.useCallback(() => {
+    setAttachmentSnapshot({
+      urls: new Map(attachmentUrlCacheRef.current),
+      names: new Set(knownAttachmentNamesRef.current),
+    })
+  }, [])
   /**
    * 附件绝对地址是异步 IPC 解析的，而 SmartDocumentEditor 的 initialContent 只在
    * mount 时读一次、memo 也刻意跳过 value 引起的重渲染：解析完成后再改 runtimeValue，
@@ -263,11 +275,17 @@ function SmartDocumentAdapter({
    * 刷新仍由 BlockNote 的 resolveFileUrl + TTL 缓存负责，不再依赖 value 更新。
    * key 只含 editorInstanceKey，故 attachmentCardPath 中途变化不会把编辑器重新拆掉。
    */
-  const [bootstrappedEditorKey, setBootstrappedEditorKey] = React.useState<string | null>(null)
-  const attachmentNamesLoadedRef = React.useRef(false)
+  // 1.2s 兜底放行的目标 editorKey；首轮解析正常完成时无需写它，直接由派生条件放行。
+  const [timedOutEditorKey, setTimedOutEditorKey] = React.useState<string | null>(null)
+  const [attachmentNamesLoaded, setAttachmentNamesLoaded] = React.useState(false)
   const attachmentBootstrapTimerRef = React.useRef<number | null>(null)
-  // 引用临时预览实例不等待：AI 引用跳转有自己的超时，不能被附件解析拖住。
-  const attachmentsReady = preview || !attachmentCardPath || bootstrappedEditorKey === editorInstanceKey
+  // 切换附件目录时重建缓存快照：按 key 在渲染期调整 state，避免 effect 内同步 setState。
+  const [cacheCardPath, setCacheCardPath] = React.useState(attachmentCardPath)
+  if (cacheCardPath !== attachmentCardPath) {
+    setCacheCardPath(attachmentCardPath)
+    setAttachmentSnapshot({ urls: new Map(), names: new Set() })
+    setAttachmentNamesLoaded(false)
+  }
 
   // 选中态通道：把「当前打开的文档」与「光标/选区所在块」上报给全局 store，
   // AI 发问时据此冻结 (docId, blockIds)，才能按 id 精确修改而不是靠内容猜。
@@ -295,8 +313,6 @@ function SmartDocumentAdapter({
     attachmentUrlCacheRef.current = new Map()
     attachmentUrlCachedAtRef.current = new Map()
     knownAttachmentNamesRef.current = new Set()
-    attachmentNamesLoadedRef.current = false
-    setAttachmentRuntimeVersion((version) => version + 1)
 
     if (!attachmentCardPath) return
     let cancelled = false
@@ -304,26 +320,26 @@ function SmartDocumentAdapter({
       .then((items) => {
         if (cancelled) return
         knownAttachmentNamesRef.current = new Set(items.map((item) => item.name))
-        attachmentNamesLoadedRef.current = true
-        setAttachmentRuntimeVersion((version) => version + 1)
+        setAttachmentNamesLoaded(true)
+        publishAttachmentSnapshot()
       })
       .catch((error) => {
         if (cancelled) return
         // 名单拉取失败也要放行：附件降级为相对引用，不能让编辑器卡在加载态。
-        attachmentNamesLoadedRef.current = true
-        setAttachmentRuntimeVersion((version) => version + 1)
-        console.error('Failed to preload attachment refs', error)
+        setAttachmentNamesLoaded(true)
+        logger.warn('SmartDocumentEditor', 'Failed to preload attachment refs', error)
+        publishAttachmentSnapshot()
       })
     return () => {
       cancelled = true
     }
-  }, [attachmentCardPath, store])
+  }, [attachmentCardPath, store, publishAttachmentSnapshot])
 
   const expireStaleUrls = React.useCallback(() => {
     if (pruneExpiredAttachmentUrls(attachmentUrlCacheRef.current, attachmentUrlCachedAtRef.current)) {
-      setAttachmentRuntimeVersion((version) => version + 1)
+      publishAttachmentSnapshot()
     }
-  }, [])
+  }, [publishAttachmentSnapshot])
 
   React.useEffect(() => {
     const timer = window.setInterval(expireStaleUrls, URL_REFRESH_CHECK_MS)
@@ -332,20 +348,27 @@ function SmartDocumentAdapter({
 
   React.useEffect(() => {
     expireStaleUrls()
-  }, [attachmentRuntimeVersion, persistedValue, expireStaleUrls])
+  }, [attachmentSnapshot, persistedValue, expireStaleUrls])
 
   const { runtimeValue, missingAttachmentRefs } = React.useMemo(() => {
     return buildSmartDocumentRuntimeValue(
       persistedValue,
-      attachmentUrlCacheRef.current,
-      knownAttachmentNamesRef.current
+      attachmentSnapshot.urls,
+      attachmentSnapshot.names
     )
-  }, [attachmentRuntimeVersion, persistedValue])
+  }, [attachmentSnapshot, persistedValue])
 
   const missingAttachmentRefsKey = React.useMemo(
     () => missingAttachmentRefs.join('|'),
     [missingAttachmentRefs]
   )
+
+  // 引用临时预览实例不等待：AI 引用跳转有自己的超时，不能被附件解析拖住。
+  // 首轮名单与附件 URL 就绪即放行；解析失败/无响应由下方 1.2s 兜底写入 timedOutEditorKey。
+  const attachmentsReady = preview
+    || !attachmentCardPath
+    || timedOutEditorKey === editorInstanceKey
+    || (attachmentNamesLoaded && !missingAttachmentRefsKey)
 
   React.useEffect(() => {
     const refsToResolve = missingAttachmentRefsKey ? missingAttachmentRefsKey.split('|') : []
@@ -362,36 +385,25 @@ function SmartDocumentAdapter({
       })
     ).then((results) => {
       if (cancelled || !results.some(Boolean)) return
-      setAttachmentRuntimeVersion((version) => version + 1)
+      publishAttachmentSnapshot()
     }).catch((error) => {
-      console.error('Failed to resolve attachment URLs', error)
+      logger.warn('SmartDocumentEditor', 'Failed to resolve attachment URLs', error)
     })
     return () => {
       cancelled = true
     }
-  }, [attachmentCardPath, missingAttachmentRefsKey, store])
-
-  // 首轮解析完成即放行：名单已加载、且没有待解析的附件引用。names / URL 解析
-  // 完成都会递增 attachmentRuntimeVersion，从而重跑本 effect。
-  React.useEffect(() => {
-    if (!attachmentCardPath || preview) return
-    if (!attachmentNamesLoadedRef.current || missingAttachmentRefsKey) return
-    if (attachmentBootstrapTimerRef.current !== null) {
-      window.clearTimeout(attachmentBootstrapTimerRef.current)
-      attachmentBootstrapTimerRef.current = null
-    }
-    setBootstrappedEditorKey(editorInstanceKey)
-  }, [attachmentCardPath, preview, editorInstanceKey, missingAttachmentRefsKey, attachmentRuntimeVersion])
+  }, [attachmentCardPath, missingAttachmentRefsKey, store, publishAttachmentSnapshot])
 
   // 兜底：解析失败 / 引用永远无法解析 / IPC 无响应时，最多等 1.2s 也要放行编辑器。
   React.useEffect(() => {
     if (!attachmentCardPath || preview) return undefined
+    if (attachmentNamesLoaded && !missingAttachmentRefsKey) return undefined
     if (attachmentBootstrapTimerRef.current !== null) {
       window.clearTimeout(attachmentBootstrapTimerRef.current)
     }
     attachmentBootstrapTimerRef.current = window.setTimeout(() => {
       attachmentBootstrapTimerRef.current = null
-      setBootstrappedEditorKey(editorInstanceKey)
+      setTimedOutEditorKey(editorInstanceKey)
     }, ATTACHMENT_BOOTSTRAP_TIMEOUT_MS)
     return () => {
       if (attachmentBootstrapTimerRef.current !== null) {
@@ -399,7 +411,7 @@ function SmartDocumentAdapter({
         attachmentBootstrapTimerRef.current = null
       }
     }
-  }, [attachmentCardPath, preview, editorInstanceKey])
+  }, [attachmentCardPath, preview, editorInstanceKey, attachmentNamesLoaded, missingAttachmentRefsKey])
 
   const lastBlockCountRef = React.useRef(persistedValue.blocks.length)
   const handleChange = React.useCallback((nextValue: SmartDocumentContent) => {
@@ -425,7 +437,7 @@ function SmartDocumentAdapter({
     attachmentUrlCacheRef.current.set(attachmentRef, url)
     attachmentUrlCachedAtRef.current.set(attachmentRef, Date.now())
     knownAttachmentNamesRef.current.add(name)
-    setAttachmentRuntimeVersion((version) => version + 1)
+    publishAttachmentSnapshot()
     return {
       props: {
         url: attachmentRef,
@@ -433,7 +445,7 @@ function SmartDocumentAdapter({
         name,
       },
     }
-  }, [attachmentCardPath, store])
+  }, [attachmentCardPath, publishAttachmentSnapshot, store])
 
   const uploadFile = React.useCallback(async (file: File) => {
     if (!attachmentCardPath) {
@@ -450,7 +462,7 @@ function SmartDocumentAdapter({
       const attachmentRef = await store.writeAttachmentBase64(attachmentCardPath, file.name, file.type, base64Data)
       return await cacheAttachmentRef(attachmentRef)
     } catch (e) {
-      console.error('Failed to upload file', e)
+      logger.warn('SmartDocumentEditor', 'Failed to upload file', e)
       throw e
     }
   }, [attachmentCardPath, cacheAttachmentRef, store])
@@ -466,7 +478,7 @@ function SmartDocumentAdapter({
       const attachmentRef = await store.downloadAttachment(attachmentCardPath, url)
       return await cacheAttachmentRef(attachmentRef)
     } catch (e) {
-      console.error('Failed to import remote image', e)
+      logger.warn('SmartDocumentEditor', 'Failed to import remote image', e)
       throw e
     }
   }, [attachmentCardPath, cacheAttachmentRef, store])

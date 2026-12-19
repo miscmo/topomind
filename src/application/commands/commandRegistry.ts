@@ -1,17 +1,19 @@
 import { useRightPanelStore } from '@/stores/rightPanelStore'
-import type { StaticContributionRecord } from '@/plugins'
+import type { StaticContributionRecord } from '@/plugins/public/manifest'
 import { toDisposable } from '@/plugins/public/disposables.ts'
 import type { Disposable } from '@/plugins/public/disposables'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { useThemeStore, type ThemeMode } from '@/stores/themeStore'
-import { HOST_VIEW_IDS } from '@/features/layout/NavRail/navModel'
+import { HOST_VIEW_IDS } from '@/shared/ui/hostViewIds'
 import type { RightPanelTab } from '@/types/uiStoreTypes'
 import { observeOperation } from '@/core/observe.ts'
+import { invokeIpc } from '@/core/ipc.ts'
+import type { IpcInvokeChannel } from '@/shared/ipc/contract.ts'
 import { LOG_ACTIONS } from '@/shared/observability/logContract.ts'
 import { useDebugHudStore } from '../../features/debug/debugStore'
-import { useShortcutsDialogStore } from '../../features/settings/shortcutsDialogStore'
+import { useShortcutsDialogStore } from '@/stores/shortcutsDialogStore'
 
 type CommandSource = 'host' | 'plugin'
 
@@ -64,8 +66,18 @@ function readRightPanelTabArg(args: unknown): RightPanelTab {
   return tab
 }
 
-async function invokeElectron(channel: string): Promise<void> {
-  await (window.electronAPI?.invoke(channel) ?? Promise.resolve(undefined))
+type HostElectronChannel = Extract<
+  IpcInvokeChannel,
+  | 'app:switchWorkDir'
+  | 'app:window:minimize'
+  | 'app:window:toggleMaximize'
+  | 'app:window:close'
+  | 'app:window:toggleDevTools'
+>
+
+async function invokeElectron(channel: HostElectronChannel): Promise<void> {
+  if (!window.electronAPI) return
+  await invokeIpc(channel)
 }
 
 function createDefaultHostCommands(): HostCommandDefinition[] {

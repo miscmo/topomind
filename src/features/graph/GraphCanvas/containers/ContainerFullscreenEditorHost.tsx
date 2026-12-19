@@ -19,7 +19,7 @@ import { registerTabSaver } from '../../../../core/close-guard'
 import { getContainerType } from '../../../../domain/container/containerTypes'
 import { getContainerRenderer } from './containerRenderers'
 import { useActiveContainerStore, type ActiveContainerSession } from './activeContainerStore'
-import { publishDocumentExternalWrite } from '../../../documents/services/documentExternalWriteBus'
+import { publishDocumentExternalWrite } from '@/features/documents/public'
 
 /** 内容保存 debounce：比右栏 1500ms 更短，避免失焦 / 退出时丢笔画。 */
 const CONTAINER_SAVE_DELAY_MS = 400
@@ -78,9 +78,10 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
   const bumpRevision = useActiveContainerStore((state) => state.bumpRevision)
 
   const [loaded, setLoaded] = useState<{ key: string; value: unknown } | null>(null)
-  const [loadError, setLoadError] = useState(false)
+  // 失败态按 docKey 归属：换文档自动失效，无需在 effect 开头同步重置。
+  const [loadErrorKey, setLoadErrorKey] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<SaveState>('idle')
-  const pendingRef = useRef<unknown>(null)
+  const pendingRef = useRef<object | null>(null)
   const dirtyRef = useRef(false)
   const timerRef = useRef<number | null>(null)
   const lastVersionRef = useRef<number | null>(null)
@@ -88,18 +89,18 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
 
   const docKey = `${session.cardPath}:${session.documentId}`
   const content = loaded?.key === docKey ? loaded.value : undefined
+  const loadError = !spec || loadErrorKey === docKey
   const Editor = renderer?.Editor
 
   // 只在会话建立时读盘一次；之后的 onChange 由本组件自己持有，绝不回读覆盖未落盘内容。
   useEffect(() => {
+    if (!spec) return undefined
     let cancelled = false
-    setLoadError(false)
-    if (!spec) { setLoadError(true); return }
     void storage.readTopoDocument(session.cardPath, session.documentId).then((raw) => {
       if (cancelled) return
       try { setLoaded({ key: docKey, value: spec.normalize(raw, session.title) }) }
-      catch { setLoadError(true) }
-    }).catch(() => { if (!cancelled) setLoadError(true) })
+      catch { setLoadErrorKey(docKey) }
+    }).catch(() => { if (!cancelled) setLoadErrorKey(docKey) })
     return () => { cancelled = true }
   }, [docKey, session.cardPath, session.documentId, session.title, spec, storage])
 
@@ -109,9 +110,11 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
       timerRef.current = null
     }
     if (!dirtyRef.current) return
+    const pending = pendingRef.current
+    if (pending === null) return
     setSaveState('pending')
     try {
-      await storage.writeTopoDocument(session.cardPath, session.documentId, pendingRef.current)
+      await storage.writeTopoDocument(session.cardPath, session.documentId, pending)
       dirtyRef.current = false
       // 节点是只读预览，只能靠这个信号知道磁盘变了。
       bumpRevision()
@@ -120,7 +123,7 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
       publishDocumentExternalWrite({
         documentId: session.documentId,
         cardPath: session.cardPath,
-        content: pendingRef.current,
+        content: pending,
       })
       setSaveState('saved')
     } catch {
@@ -130,6 +133,8 @@ function FullscreenSession({ session, tabId }: { session: ActiveContainerSession
   }, [session.cardPath, session.documentId, storage, bumpRevision])
 
   const handleChange = useCallback((next: unknown) => {
+    // 容器载荷必须是对象（writeTopoDocument 的类型契约）：原始值直接丢弃，不覆盖磁盘。
+    if (!next || typeof next !== 'object') return
     const version = spec?.getSceneVersion?.(next) ?? null
     if (version !== null && version === lastVersionRef.current) return
     lastVersionRef.current = version

@@ -7,12 +7,13 @@
  * 一律是整数格；改格子尺寸 = 换单位，格数不变。这里同时守住画布外观的
  * 几条同源契约（格线淡化、瞬时缩放比例、当前画布节点批量外观）。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 
-const readSrc = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+const readSrc = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
 
 async function loadBundled(relative: string): Promise<Record<string, any>> {
   const bundled = await build({

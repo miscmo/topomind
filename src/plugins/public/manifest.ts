@@ -35,6 +35,20 @@ export const PLUGIN_PERMISSIONS = [
 
 export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number]
 
+export type ContributionType = 'view' | 'command' | 'widget' | 'setting' | 'analytics'
+
+/**
+ * 静态贡献记录：宿主扫描 manifest 时生成的纯数据描述。
+ * 属于插件公开契约（application 层可通过 `plugins/public` 读取），故置于 public。
+ */
+export interface StaticContributionRecord {
+  pluginId: string
+  contributionType: ContributionType
+  contributionId: string
+  activationEvents: string[]
+  manifestData: Record<string, unknown>
+}
+
 export interface CommandContribution {
   id: string
   title: string

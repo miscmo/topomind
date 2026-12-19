@@ -181,6 +181,7 @@ function boolOr(value, fallback) {
 }
 
 function agentError(code, message) {
+  /** @type {Error & { code?: string }} */
   const error = new Error(message);
   error.code = code;
   return error;
@@ -322,14 +323,14 @@ export function normalizeAgentConfig(raw, report) {
 }
 
 /**
- * 把已落盘的 Agent 配置迁移到当前内置工具集。
- *
- * 只补「该 Agent 尚未见过的版本」里新增的工具，**绝不重开用户手动关掉的旧工具**；
- * 工具补齐后若 systemPrompt 缺对应规范则插入（不覆盖用户自定义内容）。
- * 迁移是幂等的：补完把 toolIdsVersion 推到当前版本并写盘，之后用户再手动关掉
- * 也不会被下次启动重新打开。
- *
- * @returns {{ config: object, report: object, changed: boolean }}
+ * @typedef {{ from: string, to: string }} MigrationRename
+ * @typedef {{ added: string[], renamed: MigrationRename[], dropped: string[], promptPatched: string[] }} MigrationReport
+ */
+
+/**
+ * 迁移报告去重：added / dropped / promptPatched 去元素重复，renamed 按 from->to 去重。
+ * @param {MigrationReport} report
+ * @returns {MigrationReport}
  */
 export function dedupeMigrationReport(report) {
   const seenRenamed = new Set();
@@ -346,7 +347,18 @@ export function dedupeMigrationReport(report) {
   };
 }
 
+/**
+ * 把已落盘的 Agent 配置迁移到当前内置工具集。
+ *
+ * 只补「该 Agent 尚未见过的版本」里新增的工具，**绝不重开用户手动关掉的旧工具**；
+ * 工具补齐后若 systemPrompt 缺对应规范则插入（不覆盖用户自定义内容）。
+ * 迁移是幂等的：补完把 toolIdsVersion 推到当前版本并写盘，之后用户再手动关掉
+ * 也不会被下次启动重新打开。
+ *
+ * @returns {{ config: object, report: MigrationReport, changed: boolean }}
+ */
 export function migrateAgentConfig(config) {
+  /** @type {MigrationReport} */
   const report = { added: [], renamed: [], dropped: [], promptPatched: [] };
   let changed = false;
   const agents = config.agents.map((agent) => {

@@ -11,13 +11,15 @@
  * 也不让每个 hook 各开一个 IPC 监听。
  */
 import { useSyncExternalStore } from 'react'
+import { onIpc } from '../ipc.ts'
+import type { StorageConfigChangedPayload } from '../../shared/ipc/contract.ts'
 
 let epoch = 0
 const listeners = new Set<() => void>()
 const invalidators = new Set<() => void>()
 let detachIpc: (() => void) | null = null
 
-function onConfigChanged(payload: unknown) {
+function onConfigChanged(payload: StorageConfigChangedPayload) {
   // 主进程载荷是 { workDir, epoch }：单窗口只有一个活动工作区，无需按 workDir 过滤；
   // 外部 epoch 只是分批标识，本模块自己递增版本号，不信任传进来的时间值。
   void payload
@@ -36,9 +38,7 @@ function onConfigChanged(payload: unknown) {
 function attachIpc(): (() => void) | null {
   const api = typeof window === 'undefined' ? null : window.electronAPI
   if (!api || typeof api.on !== 'function' || typeof api.off !== 'function') return null
-  const handler = (...args: unknown[]) => onConfigChanged(args[0])
-  api.on('storage:config-changed', handler)
-  return () => api.off('storage:config-changed', handler)
+  return onIpc('storage:config-changed', onConfigChanged)
 }
 
 function subscribe(listener: () => void): () => void {

@@ -15,7 +15,7 @@ import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { resolveContextMenuGroupScope } from '@/hooks/useGraph/contextMenuSelection'
 import { MIRROR_MIN_SELECTED_NODES } from '@/domain/graph/mirrorSelection'
 import { requestAiEdit, targetForNode, targetForNodes } from '@/features/ai-agent/model/aiSelectionActions'
-import { HTMLCARD_CONTAINER_TYPE } from '@/features/documents/HtmlCardDocument/htmlCardDocumentTypes'
+import { HTMLCARD_CONTAINER_TYPE } from '@/features/documents/public'
 
 interface MenuItem {
   label: string

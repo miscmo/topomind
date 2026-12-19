@@ -326,7 +326,7 @@ export default memo(function TabBar() {
     const nodes = Array.from(stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])
     if (nodes.length === 0) return
     const current = nodes.indexOf(document.activeElement as HTMLElement)
-    let next = current
+    let next: number
     if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = nodes.length - 1
     else next = (current + (event.key === 'ArrowRight' ? 1 : -1) + nodes.length) % nodes.length
@@ -337,6 +337,8 @@ export default memo(function TabBar() {
 
   // 首页 / 系统页没有 kb tab 时也要渲染：尾部「+」是打开知识库的常驻入口，
   // 不能因为 tabs 为空就把整个 tab 栏（连同入口）一起藏掉。
+  // 但空态不渲染任何提示文字、也不为它留占位：strip 里只剩「+」，中段其余宽度
+  // 全交还给标题栏拖拽区（gap / drag gutter 是拖拽安全带，与空态提示无关）。
   return (
     <div
       ref={rootRef}
@@ -355,11 +357,6 @@ export default memo(function TabBar() {
         style={{ '--tab-current-width': `${layout.tabWidth}px` } as CSSProperties}
         onKeyDown={handleStripKeyDown}
       >
-        {kbTabs.length === 0 && (
-          <span className={TM_UI.hint} style={{ whiteSpace: 'nowrap', marginRight: 4 }}>
-            打开一个知识库开始
-          </span>
-        )}
         {visibleTabs.map((tab) => {
           const selected = tab.id === activeTabId
           const dirty = dirtyIds.includes(tab.id)

@@ -23,6 +23,7 @@ export function parseImageAttachments(raw) {
   if (raw === undefined || raw === null) return { ok: true, images: [] }
   if (!Array.isArray(raw)) return { ok: false, message: '图片附件格式不正确' }
   if (raw.length > MAX_IMAGES) return { ok: false, message: `一条消息最多带 ${MAX_IMAGES} 张图片` }
+  /** @type {Array<{ type: 'image', data: string, mimeType: string }>} */
   const images = []
   for (const item of raw) {
     const dataUrl = item && typeof item === 'object' ? item.dataUrl : null

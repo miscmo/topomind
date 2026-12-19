@@ -6,16 +6,6 @@
 var HTMLCARD_CARD_MARK = "__tm";
 var HTMLCARD_HOST_MARK = "__tmHost";
 var HTMLCARD_CONTRACT_VERSION = 1;
-var HTMLCARD_ACTION_IDS = [
-  "openDocument",
-  "openRoom",
-  "focusNode",
-  "openUrl",
-  "createDocument"
-];
-var HTMLCARD_CREATE_DOC_TYPES = ["smart", "mindmap", "sketch"];
-var ACTION_ID_SET = new Set(HTMLCARD_ACTION_IDS);
-var CREATE_DOC_TYPE_SET = new Set(HTMLCARD_CREATE_DOC_TYPES);
 
 // src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRuntime.ts
 var HTMLCARD_SANDBOX = "allow-scripts";

@@ -1,5 +1,12 @@
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import {
+  listAllElectronJsFiles,
+  listMainProcessFiles,
+  readPreloadContractSource,
+  readMainProcessSource,
+} from './lib/electron-sources.mjs'
 
 import { getRemoteImageRequestHeaders } from '../scripts/legacy-fixtures/electron/services/attachment-service.js'
 import { getImagePreviewScale } from '../src/features/documents/SmartDocumentEditor/imagePreview.ts'
@@ -90,7 +97,7 @@ import {
   normalizeMathSource,
   renderMathToHtml,
 } from '../src/features/documents/SmartDocumentEditor/mathRender.ts'
-import { SaveCoordinator } from '../src/domain/persistence/saveCoordinator.ts'
+import { SaveCoordinator } from '../src/core/storage/saveCoordinator.ts'
 import {
   flushTabs,
   getDirtyState,
@@ -181,7 +188,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     treeSource, sidebarSource, packageSource, typeRegistrySource,
   ] = await Promise.all([
     readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8'),
-    readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8'),
+    readGalaxyText(new URL('../electron/services/document-id-service.js', import.meta.url)),
     readFile(new URL('../src/features/documents/DocumentEditorHost.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/services/documentEditorRegistry.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/types/documentTypes.ts', import.meta.url), 'utf-8'),
@@ -426,7 +433,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     readFile(new URL('../src/hooks/useGraph/graphBuilder.ts', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/graph/GraphPage/components/GraphPageContextMenu.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/graph/GraphPage/model/useNodeActions.ts', import.meta.url), 'utf-8'),
-    readFile(new URL('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts', import.meta.url), 'utf-8'),
+    readGalaxyText(new URL('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts', import.meta.url)),
     readFile(new URL('../package.json', import.meta.url), 'utf-8'),
     readFile(new URL('../vite.config.js', import.meta.url), 'utf-8'),
     readFile(new URL('../scripts/sync-excalidraw-assets.mjs', import.meta.url), 'utf-8'),
@@ -522,7 +529,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     readFile(new URL('../src/features/documents/SmartDocumentEditor/smartDocumentSchema.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/SmartDocumentEditor/constants.ts', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/SmartDocumentEditor/components/SmartDocumentBlockMenu.tsx', import.meta.url), 'utf-8'),
-    readFile(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url), 'utf-8'),
+    readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url)),
     readFile(new URL('../src/features/documents/SmartDocumentEditor/excalidrawBlockSupport.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/SmartDocumentEditor/ExcalidrawBlockFullscreenEditor.tsx', import.meta.url), 'utf-8'),
     readFile(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.css', import.meta.url), 'utf-8'),
@@ -1231,7 +1238,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(documentNodeSource.includes("sticky ? 'mb-0 rounded-none"), false, '驻留条目必须保留普通条目的圆角、间距和背景样式')
   assert.equal(documentNodeSource.includes('shadow-[0_1px_0_var(--color-border)]'), false, '不能为每个驻留条目重复绘制分隔线')
 
-  const smartEditorSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url), 'utf-8')
+  const smartEditorSource = readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url))
   assert.ok(smartEditorSource.includes('persistScrollTop()'), '智能文档滚动 debounce 在卸载时必须同步 flush 最后位置')
   assert.ok(sidebarSource.includes('data-document-sidebar-root'), '文档侧栏必须提供稳定 DOM 边界供编辑器隔离鼠标事件')
   assert.ok(smartEditorSource.includes("event.target.closest('[data-document-sidebar-root]')"), '块侧边菜单只能在鼠标明确进入文档侧栏时由项目主动隐藏')
@@ -1273,7 +1280,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const edgeOperationsSource = fsSync.readFileSync(new URL('../src/hooks/useGraph/edgeOperations.ts', import.meta.url), 'utf-8')
   assert.ok(edgeOperationsSource.includes('const alreadyExists = store.edges.some'), '边创建业务层必须包含重复连接幂等保护')
 
-  const canvasModelSource = fsSync.readFileSync(new URL('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts', import.meta.url), 'utf-8')
+  const canvasModelSource = readGalaxyText(new URL('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts', import.meta.url))
   assert.ok(canvasModelSource.includes('if (!connectingSourceId) return null'), '非连线状态不应构建全量吸附空间索引')
 
   // 缩略图组件已整体下线：不再有预览模型派生，也无需可见性短路守卫。
@@ -1294,10 +1301,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(fileServiceSource.includes('updateTopoDocumentMeta: function(rootDir, cardPath, documentId, patch)'), 'fileService 应转发 updateTopoDocumentMeta 到 documentService')
   assert.ok(fileServiceSource.includes('return documentService.updateTopoDocumentMeta(rootDir, cardPath, documentId, patch);'), 'fileService 转发应调用 documentService.updateTopoDocumentMeta')
 
-  const mainSource = fsSync.readFileSync(new URL('../electron/main.js', import.meta.url), 'utf-8')
-  assert.ok(mainSource.includes("ipcMain.handle('db:updateTopoDocumentMeta'"), 'main.js 应注册 db:updateTopoDocumentMeta IPC')
+  // 主进程已按域拆分到 electron/app/* 与 electron/ipc/*，断言读聚合源码。
+  const mainSource = readMainProcessSource()
+  assert.ok(mainSource.includes("ipcMain.handle('db:updateTopoDocumentMeta'"), '主进程应注册 db:updateTopoDocumentMeta IPC')
 
-  const preloadSource = fsSync.readFileSync(new URL('../electron/preload.js', import.meta.url), 'utf-8')
+  const preloadSource = readPreloadContractSource()
   assert.ok(preloadSource.includes("'db:updateTopoDocumentMeta'"), 'preload.js 白名单应包含 db:updateTopoDocumentMeta')
 
   // 2. 前端 hex 颜色校验与图标回退逻辑。
@@ -2471,10 +2479,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 4) 滑杆提交时序：只接已提交值 + 松手才写。
   // 若把预览值回传，拖动中「外部配置变化」的同步 effect 会清掉 dirty 标记 → 松手不保存。
-  const editorComponent = await readFile(
-    new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url),
-    'utf-8',
-  )
+  const editorComponent = await readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url))
   const toolbarCall = editorComponent.match(/<EditorTopToolbar[\s\S]{0,600}?\/>/)?.[0] ?? ''
   assert.ok(toolbarCall, '顶部工具栏调用必须存在')
   assert.ok(toolbarCall.includes('layout={committedLayout}'), '滑杆只能接收已提交配置，不能回传预览值')
@@ -2522,7 +2527,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal((controls.match(/onKeyUp=\{commit\}/g) ?? []).length, 2, '键盘调整结束也要提交')
   assert.equal((controls.match(/onBlur=\{commit\}/g) ?? []).length, 2, '失焦兜底提交')
   assert.equal((controls.match(/onCommit\(/g) ?? []).length, 1, '写盘只能发生在提交函数里，不能每帧调用')
-  assert.ok(controls.includes('dirtyRef'), '必须有脏标记，避免无效写盘')
+  assert.ok(
+    controls.includes('const [dirty, setDirty] = useState(false)') &&
+      controls.includes('if (!dirty) return') &&
+      controls.includes('setDirty(true)'),
+    '必须有脏标记（dirty 状态位：handleDraft 置脏、commit 未脏直接返回），避免无效写盘',
+  )
   assert.ok(controls.includes('aria-label="内容最大宽度"'), '宽度滑杆必须调固定 px 上限')
   assert.ok(controls.includes('{draft.maxWidth}px'), '宽度读数必须是 px')
   assert.equal(controls.includes('widthRatio'), false, '滑杆不得再按比例调宽度')
@@ -2752,7 +2762,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['../src/hooks/useGraph/useGraphStorageApi.ts', ['createCard']],
     ['../src/hooks/useGraph/graphOperations.ts', ['createCard']],
     ['../electron/preload.js', ['db:createCardDir']],
-    ['../electron/main.js', ['db:createCardDir']],
+    ['../electron/ipc/channels.generated.js', ['db:createCardDir']],
     ['../scripts/legacy-fixtures/electron/file-service.js', ['createCardDir', '_fs_createCardDir(', '_fs_deleteKbsDir(', '_fs_listAttachments(',
       '_fs_logsDir(', '_fs_isDirEmpty(', '_fs_isValidWorkDir(', '_fs_kbRelativePath(',
       '_fs_roomRelativePath(', '_fs_restoreTrashAttachment(', '_fs_listTrashAttachments(',
@@ -2764,6 +2774,11 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     for (const token of forbidden) {
       assert.equal(source.includes(token), false, `${rel} 仍残留已退役的 ${token}`)
     }
+  }
+  // 主进程外壳（main.js + app/* + ipc/*）整体不得残留已退役通道。
+  for (const file of listMainProcessFiles()) {
+    const source = await readFile(file, 'utf-8')
+    assert.equal(source.includes('db:createCardDir'), false, `${file} 仍残留已退役的 db:createCardDir`)
   }
   // 保留的入口必须还在：删死链时不能误删 deleteCard / readCardChildren / createKbsDir。
   const liveFileService = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
@@ -3036,7 +3051,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     ['../src/domain/graph/graphMapper.ts', 'container: normalizeContainerRef(', 2],
     ['../src/domain/graph/normalizeGraphMeta.ts', 'container: normalizeContainerRef(', 1],
     ['../src/core/storage/db.ts', 'container: normalizeContainerRef(', 2],
-    ['../src/core/db-backend.ts', 'container?: ContainerRef', 1],
+    ['../src/shared/ipc/db-types.ts', 'container?: ContainerRef', 1],
     ['../src/hooks/useGraph/graphBuilder.ts', 'container: normalizeContainerRef(', 1],
   ] as const
   for (const [rel, needle, expected] of containerWhitelist) {
@@ -3346,8 +3361,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(docFileServiceSource.includes('readGraphMeta: graphMetaService.readGraphMeta'), '关联写库必须走逻辑读（v2 分片）')
   const kbServiceSource = await readFile(new URL('../scripts/legacy-fixtures/electron/services/kb-service.js', import.meta.url), 'utf-8')
   assert.ok(kbServiceSource.includes('remapImportedDocumentIds(rootDir, destKbPath, existingIds)'), '导入 KB 必须重映射冲突 id')
-  const preloadSource = await readFile(new URL('../electron/preload.js', import.meta.url), 'utf-8')
-  const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  const preloadSource = readPreloadContractSource()
+  const mainSource = readMainProcessSource()
   for (const channel of ['db:listDocumentCandidates', 'db:resolveDocumentById', 'db:updateNodeLinkedDocuments']) {
     assert.ok(preloadSource.includes(`'${channel}'`), `${channel} 必须在 preload 白名单里`)
     assert.ok(mainSource.includes(`ipcMain.handle('${channel}'`), `${channel} 必须注册 IPC handler`)
@@ -3463,8 +3478,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(byId.get('doc_leaf1')?.breadcrumb.includes('KB1'), '节点内路径不得顶替所属知识库 / 节点面包屑')
 
   // 接线守卫：字段不落到「展示 + 可检索」上，用户依旧没法区分同名文档。
-  const idServiceSource = await readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8')
-  const fsBackendSource = await readFile(new URL('../src/core/db-backend.ts', import.meta.url), 'utf-8')
+  const idServiceSource = readGalaxyText(new URL('../electron/services/document-id-service.js', import.meta.url))
+  const fsBackendSource = await readFile(new URL('../src/shared/ipc/db-types.ts', import.meta.url), 'utf-8')
   assert.ok(
     idServiceSource.includes('documentPathLabel: formatDocumentInNodePath(documents, id)'),
     '全库扫描必须真算节点内路径，不得只在类型里声明字段'
@@ -3532,7 +3547,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.deepEqual(JSON.parse(JSON.stringify(written)), written, '整体 JSON 往返不得丢字段')
   assert.equal(Object.prototype.hasOwnProperty.call(columnBody, 'id'), false, '补 id 不得就地改写入参')
 
-  const idServiceSrc = await readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8')
+  const idServiceSrc = readGalaxyText(new URL('../electron/services/document-id-service.js', import.meta.url))
   assert.ok(idServiceSrc.includes('return { ...content, id }'), '补 id 必须整体展开，不能按字段白名单重建正文')
   const fsSrc = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   assert.ok(
@@ -3846,8 +3861,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(resilient.incoming.length, 1, '索引写盘失败时查询仍必须返回正确关系')
 
   // 跨进程接线：白名单 / IPC / 存储四层 / 编辑器注册 / 右栏打开 / 引用关系页。
-  const preloadSource = await readFile(new URL('../electron/preload.js', import.meta.url), 'utf-8')
-  const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  const preloadSource = readPreloadContractSource()
+  const mainSource = readMainProcessSource()
   const fsSource = await readFile(new URL('../scripts/legacy-fixtures/electron/file-service.js', import.meta.url), 'utf-8')
   const fsbSource = await readFile(new URL('../src/core/db-backend.ts', import.meta.url), 'utf-8')
   const fileAdapterSource = await readFile(new URL('../src/core/storage/db.ts', import.meta.url), 'utf-8')
@@ -3855,12 +3870,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const typesSource = await readFile(new URL('../src/core/storage/types.ts', import.meta.url), 'utf-8')
   const schemaSource = await readFile(new URL('../src/features/documents/SmartDocumentEditor/smartDocumentSchema.tsx', import.meta.url), 'utf-8')
   const editorModelSource = await readFile(new URL('../src/features/documents/SmartDocumentEditor/model/useSmartDocumentEditorModel.ts', import.meta.url), 'utf-8')
-  const pasteSource = await readFile(new URL('../src/features/documents/SmartDocumentEditor/mathPaste.ts', import.meta.url), 'utf-8')
+  const pasteSource = readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/mathPaste.ts', import.meta.url))
   const registrySource = await readFile(new URL('../src/features/documents/services/documentEditorRegistry.tsx', import.meta.url), 'utf-8')
   const hostSource = await readFile(new URL('../src/features/documents/DocumentEditorHost.tsx', import.meta.url), 'utf-8')
   const workspaceLayoutSource = await readFile(new URL('../src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx', import.meta.url), 'utf-8')
   const detailPanelSource = await readFile(new URL('../src/features/right-panel/components/DetailTab/DetailPanel.tsx', import.meta.url), 'utf-8')
-  const idSource = await readFile(new URL('../electron/services/document-id-service.js', import.meta.url), 'utf-8')
+  const idSource = readGalaxyText(new URL('../electron/services/document-id-service.js', import.meta.url))
   const relationPanelSource = await readFile(new URL('../src/features/right-panel/components/DetailTab/DocumentRelationPanel.tsx', import.meta.url), 'utf-8')
   const relationHookSource = await readFile(new URL('../src/features/right-panel/model/useDocumentRelations.ts', import.meta.url), 'utf-8')
 
@@ -4367,7 +4382,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(vp.isViewportReturnExpired(vpEntry, 1000 + VIEWPORT_RETURN_TTL_MS), true)
 
   // 5) 接线：只在程序化跳转埋点、按钮挂在画布内、策略齐全、不落盘。
-  const modelSource = await readFile(new URL('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts', import.meta.url), 'utf-8')
+  const modelSource = await readGalaxyText(new URL('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts', import.meta.url))
 
   const cardModelSource = await readFile(new URL('../src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts', import.meta.url), 'utf-8')
   const canvasSource = await readFile(new URL('../src/features/graph/GraphCanvas/GraphCanvas.tsx', import.meta.url), 'utf-8')
@@ -4864,7 +4879,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(applyHorizontalMirror(nodes, edges, ['nope', 'nope2']), null, '脏 id 不翻转')
 
   // 源码接线守卫：写闸门 / 单步 undo / 右键唯一入口 / 只读 / 文字保持 / GUI 实测。
-  const readSrc20 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc20 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const graphSource20 = await readSrc20('src/hooks/useGraph.ts')
   assert.ok(graphSource20.includes('flipSelectionHorizontally: edit('),
     '【多选镜像】必须过 useGraph 的唯一写闸门（缩小/有隐藏节点时禁写）')
@@ -4987,7 +5002,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.deepEqual(collectSubtreeNodeIds(dataNodes22, dataEdges22, ['p']), ['p', 'q'],
     '【选中子树】渲染层 data.relation 与顶层 relation 同源')
 
-  const readSrc22 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc22 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const domainSrc22 = await readSrc22('src/domain/graph/selectSubtree.ts')
   assert.ok(domainSrc22.includes('buildHierarchy(') && domainSrc22.includes('readEdgeRelationId(')
     && domainSrc22.includes('isSubordinate('),
@@ -5027,7 +5042,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 删除复述型结论、功能自述、重复指标卡与硬编码色阶。这里是源码级守卫，
 // 防止旧版 20+ 区块 / 40+ 指标卡回灌。
 {
-  const readSrc23 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc23 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const root23 = 'src/plugins/builtin/learning-statistics/'
   const [page23, overview23, detail23, parts23] = await Promise.all([
     readSrc23(root23 + 'LearningStatisticsPage.tsx'),
@@ -5165,7 +5180,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.equal(dirty24[18].duration, 300, '【半小时方块】end < start 按零跨度处理')
   assert.equal(buildDayHalfHourBuckets(null).length, 48, '【半小时方块】非数组输入安全降级')
 
-  const readSrc24 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc24 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const analyticsSrc24 = await readSrc24('src/shared/utils/learningAnalytics.ts')
   assert.ok(analyticsSrc24.includes('export const buildDayHalfHourBuckets')
     && analyticsSrc24.includes('export const HALF_HOUR_SECONDS')
@@ -5200,7 +5215,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 用户要求当天记录「就是跟每日记录一样的热力图」：13px 正方形格、4px 间距、
 // 同一 accent 色阶、悬停读数、点击选中，全部收敛到 HeatCell 唯一原语。
 {
-  const readSrc25 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc25 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const parts25 = await readSrc25('src/plugins/builtin/learning-statistics/LearningStatisticsParts.tsx')
   const overview25 = await readSrc25('src/plugins/builtin/learning-statistics/LearningOverviewPanel.tsx')
   const blocks25 = await readSrc25('src/plugins/builtin/learning-statistics/DayHalfHourBlocks.tsx')
@@ -5265,7 +5280,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     assert.equal(toPct26(fromPct26(p)), p, `【缩放滑动条】${p}% 往返换算无损`)
   }
 
-  const readSrc26 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc26 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const { existsSync: exists26 } = await import('node:fs')
   const { fileURLToPath: toPath26 } = await import('node:url')
   const sliderFile26 = 'src/features/graph/GraphCanvas/components/CanvasZoomSlider.tsx'
@@ -5525,9 +5540,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【统一树】路径穿越 key 必须返回空层')
 
   // 9) 接线守卫：三层 IPC + 存储透传 + 通用 hook/视图 + 两弹窗不再全量加载。
-  const readSrc27 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
-  const preload27 = await readSrc27('electron/preload.js')
-  const main27 = await readSrc27('electron/main.js')
+  const readSrc27 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
+  const preload27 = readPreloadContractSource()
+  const main27 = readMainProcessSource()
   const fileService27 = await readSrc27('scripts/legacy-fixtures/electron/file-service.js')
   const fsBackend27 = await readSrc27('src/core/db-backend.ts')
   const file27 = await readSrc27('src/core/storage/db.ts')
@@ -5607,10 +5622,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.deepEqual(deepForest.topLevel.slice().sort(), ['n0', 'n101'].sort(),
     '【统一树连线】超深降级只影响越界那条边，其余链完整保留')
 
-  const readSrc28 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc28 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const treeSrc28 = await readSrc28('electron/services/unified-document-tree-service.js')
   const viewSrc28 = await readSrc28('src/features/documents/unifiedTree/UnifiedTreeView.tsx')
-  const dtoSrc28 = await readSrc28('src/core/db-backend.ts')
+  const dtoSrc28 = await readSrc28('src/shared/ipc/db-types.ts')
   const guiSrc28 = await readSrc28('scripts/verify-linked-documents-gui.mjs')
   assert.ok(treeSrc28.includes('if (!isRelevant(roomPath, nodeId, forest)) return')
     && treeSrc28.includes('forest.childrenOf(nodeId)')
@@ -5636,7 +5651,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // ===== 第 29 组：右栏是画布浮层，展开/折叠不得挤压任何画布布局（2026-11-12） =====
 {
-  const readSrc29 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc29 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const pageSrc29 = await readSrc29('src/features/graph/GraphPage/GraphPage.tsx')
   const panelSrc29 = await readSrc29('src/features/right-panel/RightPanelContainer.tsx')
   const canvasSrc29 = await readSrc29('src/features/graph/GraphCanvas/GraphCanvas.tsx')
@@ -5670,7 +5685,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 视图、currentWorkDir=null（SetupPage 自动恢复是异步 IPC），requireRootDir() 必抛
 // 「未选择工作目录」，每次启动都往控制台刷一条 Store.listUnifiedTreeLevel error。
 {
-  const readSrc30 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc30 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const dlgSrc30 = await readSrc30('src/features/graph/components/LinkDocumentDialog.tsx')
   const appSrc30 = await readSrc30('src/App.tsx')
   const hookSrc30 = await readSrc30('src/features/documents/unifiedTree/useUnifiedTree.ts')
@@ -5707,7 +5722,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // N 个节点的目录摘要并重建全部节点 → 再全量 map 一遍设标题编辑态。全 O(N)、串行、
 // 完成才更新 UI，节点 >400 时约半秒。新链：同步追加 1 个节点 + 后台合并落盘。
 {
-  const readSrc31 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc31 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const crudSrc31 = await readSrc31('src/hooks/useGraph/nodeCrudOperations.ts')
   const opsSrc31 = await readSrc31('src/hooks/useGraph/graphOperations.ts')
   const builderSrc31 = await readSrc31('src/hooks/useGraph/graphBuilder.ts')
@@ -5783,12 +5798,13 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 旧批量样式：forEach 逐个 updateNode，每次都全量 map + new Map + 全量 selection
 // 扫描，选中 K 个节点就是 O(K·N)。两者都必须换成一次 store 写回。
 {
-  const readSrc32 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc32 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const crudSrc32 = await readSrc32('src/hooks/useGraph/nodeCrudOperations.ts')
   const builderSrc32 = await readSrc32('src/hooks/useGraph/graphBuilder.ts')
   const cardSvcSrc32 = await readSrc32('src/application/graph/cardNodeService.ts')
   const appIndexSrc32 = await readSrc32('src/application/graph/index.ts')
-  const opsSrc32 = await readSrc32('src/hooks/useGraph/graphOperations.ts')
+  // StorageApi 接口真源：为打断 graphOperations ↔ nodeCrudOperations 循环依赖已迁至 types.ts
+  const opsTypesSrc32 = await readSrc32('src/hooks/useGraph/types.ts')
   const storageApiSrc32 = await readSrc32('src/hooks/useGraph/useGraphStorageApi.ts')
   const guiSrc32 = await readSrc32('scripts/verify-linked-documents-gui.mjs')
 
@@ -5832,7 +5848,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(!cardSvcSrc32.includes('nodesById.delete') && !cardSvcSrc32.includes('edgesById.delete')
     && !appIndexSrc32.includes('deleteCardNodeAndPruneGraph'),
     '【删除节点丝滑】应用层不得保留绕过 zustand set 的 Map 直改副作用')
-  assert.ok(opsSrc32.includes('deleteCard: (cardPath: string, label?: string)')
+  assert.ok(opsTypesSrc32.includes('deleteCard: (cardPath: string, label?: string)')
     && storageApiSrc32.includes('storage.deleteCard(cardPath, label)'),
     '【删除节点丝滑】回收站标签必须透传到主进程 .trash.json')
 
@@ -5912,7 +5928,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 铁律：字段必须贯穿 7 处白名单（真跑往返验证，不只查字面量）；浮层必须贴事件坐标
 // 且**没有居中模态遮罩**；双击写操作必须过唯一写闸门；旧「自定义关系 CRUD 已删除」契约不回灌。
 {
-  const read33 = async (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read33 = async (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const [
     relations33, types33, model33, mapper33, normalizeMeta33, file33, fsBackend33, builder33,
     picker33, handlers33, canvasModel33, canvas33, useGraph33, context33, edgeOps33, floating33, panel33,
@@ -5923,7 +5939,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     read33('../src/domain/graph/graphMapper.ts'),
     read33('../src/domain/graph/normalizeGraphMeta.ts'),
     read33('../src/core/storage/db.ts'),
-    read33('../src/core/db-backend.ts'),
+    read33('../src/shared/ipc/db-types.ts'),
     read33('../src/hooks/useGraph/graphBuilder.ts'),
     read33('../src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx'),
     read33('../src/hooks/useGraph/graphEventHandlers.ts'),
@@ -6072,7 +6088,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 铁律：静态层级 10 < 锚点 11 < 弯曲手柄 12 < 菜单展开 20；两个下拉面板仍是
 // 工具栏内部的 absolute 面板，靠**提升父级层叠上下文**解决，而不是面板自己写更大的 z-index。
 {
-  const read34 = async (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read34 = async (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const [anchor34, bend34, toolbar34, quick34, popover34, floating34] = await Promise.all([
     read34('../src/features/graph/GraphCanvas/edges/EdgeAnchorHandles.tsx'),
     read34('../src/features/graph/GraphCanvas/edges/EdgeBendHandle.tsx'),
@@ -6110,7 +6126,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 但 treeOrder 是 _graph.json.children 上的持久化字段（老档兼容、AI 的
 // node.tree_order 补丁仍在读写），7 处字段白名单与写盘往返不许顺手删掉。
 {
-  const read35 = async (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read35 = async (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const [
     types35, model35, mapper35, normalize35, storage35, backend35, builder35,
     treeOrder35, panel35, store35, navModel35, useGraph35, context35, graphOps35,
@@ -6120,7 +6136,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     read35('../src/domain/graph/graphMapper.ts'),
     read35('../src/domain/graph/normalizeGraphMeta.ts'),
     read35('../src/core/storage/db.ts'),
-    read35('../src/core/db-backend.ts'),
+    read35('../src/shared/ipc/db-types.ts'),
     read35('../src/hooks/useGraph/graphBuilder.ts'),
     read35('../src/domain/graph/treeOrder.ts'),
     read35('../src/features/graph/GraphPage/components/NodeTreePanel.tsx'),
@@ -6219,7 +6235,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 37 组：右侧列表统一视觉语言（2026-11-13，与左侧节点树同款） ---
 {
-  const read37 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read37 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const [
     panelList37, sidebar37, linked37, relations37,
     node37, inlineEdit37, layout37, detailPanel37, tokens37,
@@ -6298,7 +6314,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 38 组：性能监控系统（2026-11-14，契约 / 埋点 / 统计 / 页面四层） ---
 {
-  const read38 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read38 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files38 = {
     contract: '../src/shared/observability/performanceContract.ts',
     metrics: '../src/shared/observability/performanceMetrics.ts',
@@ -6575,7 +6591,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 39 组：画布操作性能埋点（规模上下文 / 两段后台成本 / 分桶统计 / 链路追溯） ---
 {
-  const read39 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read39 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files39 = {
     contract: '../src/shared/observability/performanceContract.ts',
     metrics: '../src/shared/observability/performanceMetrics.ts',
@@ -6763,7 +6779,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 41 组：规模阈值标定（纯函数 + 取样脚本 + 慢样本生效阈值） ---
 {
-  const read41 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read41 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files41 = {
     statistics: '../src/shared/observability/performanceStatistics.ts',
     cli: '../scripts/analyze-performance-scale.mts',
@@ -6879,7 +6895,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 42 组：真实样本闭环（日志 JSONL 反解 + 页面导出 + 标定面板） ---
 {
-  const read42 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read42 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files42 = {
     cli: '../scripts/analyze-performance-scale.mts',
     metrics: '../src/shared/observability/performanceMetrics.ts',
@@ -7021,7 +7037,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 44 组：真实标定后的 P2/P3 修复（手势卡顿口径 / 收紧动态阈值 / 保存降采样） ---
 {
-  const read44 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read44 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files44 = {
     timing: '../src/shared/observability/gestureTiming.ts',
     nodeChanges: '../src/hooks/useGraph/nodeChangeOperations.ts',
@@ -7105,7 +7121,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // --- 第 45 组：左栏唯一开关 / 状态抽屉让位不变（2026-11-25 收敛） ---
 {
-  const read45 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read45 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files45 = {
     panel: '../src/features/graph/GraphPage/components/NodeTreePanel.tsx',
     store: '../src/stores/nodeTreePanelStore.ts',
@@ -7498,8 +7514,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     card: '../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx',
   }
   const entries49 = Object.entries(files49) as Array<[keyof typeof files49, string]>
+  // 画布模型已拆分为 useGraphCanvasModel.parts/ 伴生模块，走星系读取器跟随拆分件。
   const src49 = Object.fromEntries(await Promise.all(
-    entries49.map(async ([key, relative]) => [key, await readFile(new URL(relative, import.meta.url), 'utf8')] as const),
+    entries49.map(async ([key, relative]) => [key, readGalaxyText(new URL(relative, import.meta.url))] as const),
   )) as Record<keyof typeof files49, string>
 
   assert.ok(src49.store.includes('rightPanelPinned: boolean')
@@ -7808,9 +7825,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // scrollTop 停在约 30px，恰好滚掉 .bn-editor 的 24px 顶部留白。scrollMargin 与
 // CSS scroll-padding 都拦不住这段对齐，因此在选区变化后一帧内检测伪滚动并归零。
 {
-  const editor53 = await readFile(new URL(
-    '../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url,
-  ), 'utf8')
+  const editor53 = await readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url))
   const effect53 = editor53.slice(
     editor53.indexOf('const unsubscribe = editor.onSelectionChange'),
     editor53.indexOf('const padTop = getEditorTopInset(editorRoot)'),
@@ -7881,9 +7896,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // .bn-menu-item + [data-selected="true"]，高亮/配色从未命中，菜单长期是默认灰。
 // 边界须取滚动容器（state 持有），size 直接给面板限高，保证顶端/底端完整显示。
 {
-  const editor55 = await readFile(new URL(
-    '../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url,
-  ), 'utf8')
+  const editor55 = await readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url))
   const css55 = await readFile(new URL(
     '../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.css', import.meta.url,
   ), 'utf8')
@@ -7934,9 +7947,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // pointer-events:none，绝不进 ProseMirror DOM（历史踩坑：块内 widget 破坏布局），
 // 也不抢鼠标/点击事件。
 {
-  const editor56 = await readFile(new URL(
-    '../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url,
-  ), 'utf8')
+  const editor56 = await readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url))
   const registry56 = await readFile(new URL(
     '../src/features/documents/services/documentEditorRegistry.tsx', import.meta.url,
   ), 'utf8')
@@ -8053,7 +8064,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // ===== 第 58 组：全局导航层（App 单例浮层 / 画布宽度恒定 / 插件可扩展）2026-11-21 =====
 {
-  const readSrc58 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc58 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const app58 = await readSrc58('src/App.tsx')
   const rail58 = await readSrc58('src/features/layout/NavRail/NavRail.tsx')
   const slot58 = await readSrc58('src/features/layout/NavRail/NavRailSlot.tsx')
@@ -8129,7 +8140,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // v2（同日）：修复「两个知识库也折叠成下拉」——宽度测量对象必须是稳定的
 // tab zone 而非自适应宽度的 strip；tab 必须弹性压缩，压到最小宽度仍放不下才溢出。
 {
-  const readSrc60 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc60 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const app60 = await readSrc60('src/App.tsx')
   const tabs60 = await readSrc60('src/features/layout/TabBar/TabBar.tsx')
   const title60 = await readSrc60('src/features/layout/CustomTitleBar/CustomTitleBar.tsx')
@@ -8204,7 +8215,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 学习计时移到 tab 前、右栏删除手动折叠与详情/样式分段控件（改按需展开 + 失焦隐藏）、
 // 样式设置迁入全局设置页。这一组锁住「唯一开关」与「不再有第二套显隐入口」。
 {
-  const readSrc61 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc61 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const store61 = await readSrc61('src/stores/layoutStore.ts')
   const rail61 = await readSrc61('src/features/layout/NavRail/NavRail.tsx')
   const title61 = await readSrc61('src/features/layout/CustomTitleBar/CustomTitleBar.tsx')
@@ -8283,7 +8294,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // ===== 62) 统一表情选择器：中文词库 / 统一字形 / 防 emoji-mart 回灌 =====
 {
-  const read62 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read62 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const panel62 = await read62('src/shared/ui/emoji/EmojiPickerPanel.tsx')
   const glyph62 = await read62('src/shared/ui/emoji/EmojiGlyph.tsx')
   const dataModule62 = await read62('src/shared/ui/emoji/emojiData.ts')
@@ -8346,13 +8357,23 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     && prepare62.includes('sync-excalidraw-assets.mjs')
     && build62.includes('@lobehub/fluent-emoji-flat') && build62.includes('pinyin-pro'),
     '【表情选择器】直接依赖必须移除；词库与本地字形必须由跨平台 prepare-assets 在 predev / prebuild 生成')
+
+  // 【2026-12-19 大 chunk 拆分】选择器引擎（574KB）+ 中文词库（480KB）只在打开面板时需要，
+  // 必须走懒加载门面；否则会被静态拉进画布页 chunk（GraphPage/Sketch 2.6MB → 1.8MB）。
+  const lazyPicker62 = await read62('src/shared/ui/emoji/LazyEmojiPickerPanel.tsx')
+  assert.ok(lazyPicker62.includes("import('./EmojiPickerPanel')")
+    && header62.includes('LazyEmojiPickerPanel')
+    && docPicker62.includes('LazyEmojiPickerPanel')
+    && !header62.includes("from '@/shared/ui/emoji/EmojiPickerPanel'")
+    && !dataModule62.includes("'./emojiData.zh.json'"),
+    '【表情选择器】引擎与中文词库必须走懒加载门面，不得经展示位静态进入画布 chunk')
 }
 
 // ===== 63) 智能参考线 / 对齐吸附已下线：画布对齐唯一真源是房间格子 =====
 // 旧的「中心 / 同侧边对齐打分 + 迟滞 + Alt 忽略 + 动态辅助线」整套机制随格子坐标尺一起移除；
 // 这里改成反向契约，防止有人把 onNodesChangeIntercept 或开关再回灌进来。
 {
-  const read63 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read63 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const readOptional63 = async (p: string) => read63(p).catch(() => null)
   const canvas63 = await read63('src/features/graph/GraphCanvas/GraphCanvas.tsx')
   const model63 = await read63('src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
@@ -8390,7 +8411,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 旧版右栏失焦白名单不认它，点复制时焦点从 contenteditable 移到 body 下的按钮，
 // 被误判为「焦点移出右栏」→ 右栏折叠、工具条卸载、异步剪贴板写入被打断。
 {
-  const read64 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read64 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const container64 = await read64('src/features/right-panel/RightPanelContainer.tsx')
   const editor64 = await read64('src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx')
   const toolbar64 = await read64('src/features/documents/SmartDocumentEditor/components/SmartDocumentFormattingToolbar.tsx')
@@ -8428,13 +8449,13 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 工具显隐只跟随鼠标 hover，与选中态无关：既不能 isActive 常显，也不能用
 // group-focus-within（点击行会把焦点留在行上，鼠标离开后按钮照样常显）。
 {
-  const read65 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read65 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const row65 = await read65('src/features/documents/components/DocumentNode.tsx')
   const sidebar65 = await read65('src/features/documents/DocumentSidebar.tsx')
   const model65 = await read65('src/features/documents/model/useDocumentSidebarModel.ts')
   const style65 = await read65('src/features/documents/components/DocumentStylePanel.tsx')
   const picker65 = await read65('src/features/documents/components/DocumentMetaPicker.tsx')
-  const types65 = await read65('src/core/storage/types.ts')
+  const types65 = await read65('src/shared/ipc/db-types.ts')
   const backend65 = await read65('scripts/legacy-fixtures/electron/file-service.js')
   const detail65 = await read65('src/features/right-panel/model/useDetailDocuments.ts')
   const linked65 = await read65('src/features/right-panel/components/DetailTab/LinkedDocumentList.tsx')
@@ -8494,7 +8515,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 且面板位置在 useEffect 里二次设置 —— 动画首帧跑在上一次坐标上，绘制后才瞬移，
 // 同一个窗口因此有时「从左侧飘出来」、有时原地淡入、有时干脆没有动画。
 {
-  const read66 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read66 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const motionCss66 = await read66('src/styles/motion.css')
   const motionTs66 = await read66('src/shared/ui/motion.ts')
   const main66 = await read66('src/main.tsx')
@@ -8603,7 +8624,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 旧状态：只有入场动画，关闭时 React 直接 removeChild，弹窗 / 浮窗「啪」地消失；
 // 且一批浮层（标题栏菜单、链接菜单、Toast、画布提示条、全屏编辑器等）连入场也没有。
 {
-  const read67 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read67 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const motionCss67 = await read67('src/styles/motion.css')
   const motionTs67 = await read67('src/shared/ui/motion.ts')
   const presence67 = await read67('src/shared/ui/overlayPresence.ts')
@@ -8720,8 +8741,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     preloadP5, mainP5, fsP5, fsbP5, storeP5, typesP5, fileAdapterP5,
     registryP5, cardTypeP5, cardNodeP5, componentP5, previewP5, menuP5,
   ] = await Promise.all([
-    readP5('../electron/preload.js'),
-    readP5('../electron/main.js'),
+    readPreloadContractSource(),
+    readMainProcessSource(),
     readP5('../scripts/legacy-fixtures/electron/file-service.js'),
     readP5('../src/core/db-backend.ts'),
     readP5('../src/core/storage/service.ts'),
@@ -8830,11 +8851,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   assert.ok(!viewSource.includes('dangerouslySetInnerHTML'),
     '【媒体扩展点】卡片组件树不得引入 HTML 注入面')
 
-  // 4) 导入对话框过滤器必须派生自 CARD_ASSET_RULES，不得在 main.js 里留第四份真源。
+  // 4) 导入对话框过滤器必须派生自 CARD_ASSET_RULES，不得在主进程外壳里留第四份真源。
   //    硬编码的漏改不会报错：门禁 1↔2 仍然一致，但用户在文件对话框里根本选不到新格式。
-  const mainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
-  assert.ok(mainSource.includes("from './services/card-asset-path.js'"),
-    '【媒体扩展点】main.js 必须 import CARD_ASSET_RULES，不得自带第四份扩展名真源')
+  //    主进程已拆分，读聚合源码；导入点随 handler 搬到 electron/ipc/db.js（../services/...）。
+  const mainSource = readMainProcessSource()
+  assert.ok(/from\s+['"]\.\.\/services\/card-asset-path\.js['"]/.test(mainSource),
+    '【媒体扩展点】主进程必须 import CARD_ASSET_RULES，不得自带第四份扩展名真源')
   for (const ext of ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'mp4', 'webm', 'mov']) {
     assert.ok(!mainSource.includes(`'${ext}'`),
       `【媒体扩展点】main.js 不得硬编码媒体扩展名 '${ext}'（过滤器须派生自 CARD_ASSET_RULES）`)
@@ -8847,7 +8869,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
 // ===== 第 60 组：2026-11-23 真实日志排查（埋点口径 / 日志体积 / 长任务归因） =====
 {
-  const read60 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read60 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const files60 = {
     edgeOps: '../src/hooks/useGraph/edgeOperations.ts',
     perfLog: '../src/core/performance-log.ts',
@@ -9049,7 +9071,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 的三套主题块里各写死一份字面值，彼此不是派生关系，只改 --color-accent 必然「花」。
 // 新状态：一个用户色 → domain/theme 调和派生 --tm-brand-* → 语义 token 统一引用。
 {
-  const read68 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read68 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const { readdir } = await import('node:fs/promises')
   const { fileURLToPath } = await import('node:url')
   const { join } = await import('node:path')
@@ -9275,7 +9297,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 //（中心整小时 + 当前小时的进度环），标题栏不再有任何计时 widget。
 // 这一组同时锁住「旧 widget 不得回灌」与「新表盘的数据 / 取色 / 尺寸契约」。
 {
-  const readSrc69 = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readSrc69 = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const [dial69, rail69, title69, manifest69, index69, pkg69] = await Promise.all([
     readSrc69('src/features/layout/NavRail/LearningDialIcon.tsx'),
     readSrc69('src/features/layout/NavRail/NavRail.tsx'),
@@ -9323,15 +9345,15 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 载荷只存 assets/ 相对引用；创建后立刻弹图片专用选图框，节点预览 fill 铺满零空隙。
 // 这一组锁住「不放开 Excalidraw 容器插图片」这条既有设计约束，避免绕回去重做附件链路。
 {
-  const read70 = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read70 = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const [
     preload70, main70, fs70, docId70, fsb70, store70, types70, fileAdapter70,
     topoTypes70, docRegistry70, imageTypes70, imageSpec70, containerRegistry70,
     preview70, editor70, nodeActions70, pageActions70, menu70, excalidrawEditor70, gui70,
     attachments70,
   ] = await Promise.all([
-    read70('electron/preload.js'),
-    read70('electron/main.js'),
+    readPreloadContractSource(),
+    readMainProcessSource(),
     read70('scripts/legacy-fixtures/electron/file-service.js'),
     read70('electron/services/document-id-service.js'),
     read70('src/core/db-backend.ts'),
@@ -9461,7 +9483,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 // 空隙，节点 size 和图片始终保持一致」。落点：容器节点 max 放宽到 1600×1200，
 // 普通知识节点不动；图片节点按解码后的原始宽高比纠正尺寸并锁定 resize 比例。
 {
-  const read71 = (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const read71 = (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const [
     card71, knowledge71, specTypes71, imageSpec71, preview71, rendererTypes71, gui71, pkg71raw,
   ] = await Promise.all([
@@ -9827,7 +9849,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     }
   }
 
-  const read75 = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf-8')
+  const read75 = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
   const [container75, page75, panel75, hook75, css75, store75] = await Promise.all([
     read75('../src/features/right-panel/RightPanelContainer.tsx'),
     read75('../src/features/graph/GraphPage/GraphPage.tsx'),
@@ -9928,8 +9950,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
 
   // 创建职责唯一在日志服务：校验放行后由 enterWorkDir 自建 logs，且不可写时降级，
   // 绝不能因为日志目录把工作区挡在门外；path-guard 侧不得有任何写副作用。
-  const logSrc = await readFile(new URL('../electron/log-service.js', import.meta.url), 'utf-8')
-  const mainSrc = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  const logSrc = await readGalaxyText(new URL('../electron/log-service.js', import.meta.url))
+  const mainSrc = readMainProcessSource()
   const guardSrc = await readFile(new URL('../scripts/legacy-fixtures/electron/services/path-guard.js', import.meta.url), 'utf-8')
   assert.ok(!guardSrc.includes('mkdirSync'),
     '【工作目录自愈】path-guard 校验函数不得有任何写副作用')
@@ -9984,9 +10006,7 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const prepareDesktop = await readFile(
     new URL('../scripts/prepare-assets.mjs', import.meta.url), 'utf-8'
   )
-  const mainDesktop = await readFile(
-    new URL('../electron/main.js', import.meta.url), 'utf-8'
-  )
+  const mainDesktop = readMainProcessSource()
 
   // package.json name 就是 Wayland app_id / X11 WM_CLASS 的唯一来源，改名必须同步桌面入口。
   assert.equal(pkgDesktop.name, 'topomind',
@@ -10134,7 +10154,7 @@ const sketchRegisterSource = await readFile(
 const sketchToolSchemaSource = await readFile(
   new URL('../src/features/ai-agent/tools/toolSchemas.ts', import.meta.url), 'utf-8')
 const sketchPatchTypesSource = await readFile(
-  new URL('../src/features/ai-agent/patch/agentPatchTypes.ts', import.meta.url), 'utf-8')
+  new URL('../src/application/ai/patch/agentPatchTypes.ts', import.meta.url), 'utf-8')
 const sketchWorkspaceApiSource = await readFile(
   new URL('../src/application/workspace/useWorkspaceApi.ts', import.meta.url), 'utf-8')
 
@@ -10397,21 +10417,30 @@ const htmlCardTypes = await import('../src/features/documents/HtmlCardDocument/h
 const htmlCardContract = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardContract.ts')
 const htmlCardRuntime = await import('../src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRuntime.ts')
 
-// ── 主进程边界（2026-12-17）：main.js 绝不能 import 渲染层源码 ──
+// ── 主进程边界（2026-12-17）：主进程绝不能 import 渲染层源码 ──
 // electron-builder 的 files 只有 dist/ / dist-electron/ / electron/，`src/` 不进 asar：
 // 主进程一旦 import `../src/**/*.ts`，**安装版一启动就 ERR_MODULE_NOT_FOUND**（dev 下
 // 源码在磁盘上所以看不出来）。卡片文档模板因此走生成物 electron/htmlcard-srcdoc.generated.js。
-const electronMainSource = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+// 主进程拆分为 electron/app/* 与 electron/ipc/* 后，边界扫描覆盖 electron/ 下全部 JS，
+// 并允许任意层级的相对路径（`../src/`、`../../src/` 等）。
+const electronMainSource = readMainProcessSource()
 const htmlCardGeneratedSource = await readFile(
   new URL('../electron/htmlcard-srcdoc.generated.js', import.meta.url), 'utf-8')
 const { buildGeneratedJs } = await import('./gen-htmlcard-srcdoc.mts')
 const htmlCardGenerated = await import(
   new URL('../electron/htmlcard-srcdoc.generated.js', import.meta.url).href)
-assert.ok(!/from\s+['"]\.\.\/src\//.test(electronMainSource)
-  && !/import\(\s*['"]\.\.\/src\//.test(electronMainSource)
-  && !/require\(\s*['"]\.\.\/src\//.test(electronMainSource),
-  '【主进程边界】electron/main.js 不得 import / require ../src/：src/ 不进 asar，安装版启动会 ERR_MODULE_NOT_FOUND')
-assert.ok(electronMainSource.includes("from './htmlcard-srcdoc.generated.js'"),
+const relativeSrcImport = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"](?:\.\.\/)+src\//
+for (const electronFile of listAllElectronJsFiles()) {
+  const source = await readFile(electronFile, 'utf-8')
+  // 先剥注释再扫：壳层用 JSDoc `import('../../src/shared/ipc/contract.ts')` 引类型（给 typecheck:electron 用），
+  // 注释在打包与运行时都不存在，不是运行时依赖；但代码里的真实 import / require 仍必须禁止。
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+  assert.ok(!relativeSrcImport.test(code),
+    `【主进程边界】${electronFile} 不得 import / require ../src/：src/ 不进 asar，安装版启动会 ERR_MODULE_NOT_FOUND`)
+}
+assert.ok(/from\s+['"](?:\.\.\/)+htmlcard-srcdoc\.generated\.js['"]/.test(electronMainSource),
   '主进程必须消费生成物 electron/htmlcard-srcdoc.generated.js（真源仍是渲染层 htmlCardRuntime.ts）')
 assert.equal(htmlCardGeneratedSource, await buildGeneratedJs(),
   'htmlcard-srcdoc.generated.js 已过期，请运行 npm run gen:htmlcard')
@@ -10781,7 +10810,7 @@ assert.ok(htmlCardPreviewCode.includes('useDocumentExternalRevision(documentId)'
   '【htmlcard 定向订阅】预览必须按 documentId 订阅外部写')
 assert.ok(!htmlCardPreviewCode.includes('activeContainerStore'),
   '【htmlcard 定向订阅】预览不得订阅全局 activeContainerStore（任何容器落盘都会唤醒所有卡片）')
-assert.ok(htmlCardPreviewCode.includes('api.invoke(\'app:openExternal\', url)'),
+assert.ok(htmlCardPreviewCode.includes('invokeIpc(\'app:openExternal\', url)'),
   '【htmlcard 外链】必须走主进程 shell.openExternal，不得在当前窗口内导航')
 assert.ok(!htmlCardPreviewCode.includes('window.location'),
   '【htmlcard 外链】绝不能用 window.location 导航（卡片一个外链就能把整个应用带走）')
@@ -11008,7 +11037,7 @@ assert.ok(/const frameSrc = useMemo\(/.test(htmlCardPreviewCode),
 assert.ok(htmlCardPreviewCode.includes('sandbox={HTMLCARD_SANDBOX}'),
   '【htmlcard 协议】换 src 方案不得放松 sandbox（边界来自 opaque origin + 卡片自己的 CSP，与 src 无关）')
 {
-  const mainSourceForCard = await readFile(new URL('../electron/main.js', import.meta.url), 'utf-8')
+  const mainSourceForCard = readMainProcessSource()
   assert.ok(mainSourceForCard.includes("parsedUrl.hostname === 'tm-card'"),
     '【htmlcard 协议】主进程 local-file handler 必须有 tm-card 分支')
   assert.ok(mainSourceForCard.includes("row.type !== 'htmlcard'"),
@@ -11147,7 +11176,7 @@ assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCar
 // 这一组锁住「header 只有一个实现」「body 恒 nodrag」「隐藏开关走既有落盘字段」
 // 「隐藏后是浮出而不是消失」四条，别让两套 header 重新长出来。
 {
-  const readH = async (p: string) => readFile(new URL('../' + p, import.meta.url), 'utf-8')
+  const readH = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
   const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
   const headerSrc = await readH('src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx')
   const cardSrc = await readH('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')

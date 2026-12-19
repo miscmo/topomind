@@ -60,7 +60,7 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 
 async function persist(records: FeedbackRecord[]): Promise<FeedbackRecord[]> {
   const file: FeedbackFile = { schema: FEEDBACK_SCHEMA, version: FEEDBACK_VERSION, records }
-  const saved = await saveAiFeedback<FeedbackFile>(file)
+  const saved = await saveAiFeedback(file)
   return normalizeFeedbackList(saved?.records ?? records)
 }
 
@@ -72,7 +72,7 @@ export const useAgentFeedbackStore = create<AgentFeedbackState>((set, get) => ({
     if (get().loaded) return
     const startedAt = generation
     try {
-      const file = await getAiFeedback<FeedbackFile>()
+      const file = await getAiFeedback()
       if (startedAt !== generation) return
       set({ records: normalizeFeedbackList(file?.records), loaded: true })
     } catch {

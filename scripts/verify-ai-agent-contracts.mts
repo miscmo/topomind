@@ -13,9 +13,11 @@
  *  5. pi 请求体扩展字段 / 供应商能力位真跑，单 system 由 ResourceLoader 独占；
  *  6. normalizeAgentPatch 校验闸 / dryRunAgentPatch 零副作用 / commitAgentPatch 事务真跑。
  */
+import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
 
 const { build } = await import('esbuild')
 
@@ -33,7 +35,7 @@ async function loadBundle(relativePath: string): Promise<Record<string, unknown>
   ) as Promise<Record<string, unknown>>
 }
 
-const readText = (relativePath: string) => readFile(new URL(relativePath, import.meta.url), 'utf8')
+const readText = (relativePath: string) => readGalaxyText(new URL(relativePath, import.meta.url))
 const stripComments = (source: string) => source
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\/\/[^\n]*/g, '')
@@ -125,11 +127,12 @@ check('目录源码不含网络 / IPC / 动态求值', () => {
 // ---------------------------------------------------------------------------
 const typesModule = await loadBundle('../src/features/ai-agent/config/agentTypes.ts')
 const typesSource = stripComments(await readText('../src/features/ai-agent/config/agentTypes.ts'))
+const agentTypesDtoSource = stripComments(await readText('../src/shared/ipc/agent-types.ts'))
 
 check('Agent 定义不含连接配置（决策 9）', () => {
-  assert.ok(!typesSource.includes('baseURL'), 'AgentDefinition 不得声明 baseURL')
-  assert.ok(!typesSource.includes('apiKeyRef'), 'AgentDefinition 不得声明 apiKeyRef')
-  assert.ok(!typesSource.includes('[key: string]'), 'AgentDefinition 不得使用索引签名')
+  assert.ok(!agentTypesDtoSource.includes('baseURL'), 'AgentDefinition 不得声明 baseURL')
+  assert.ok(!agentTypesDtoSource.includes('apiKeyRef'), 'AgentDefinition 不得声明 apiKeyRef')
+  assert.ok(!agentTypesDtoSource.includes('[key: string]'), 'AgentDefinition 不得使用索引签名')
 })
 check('版本 / 枚举 / 约束常量符合 §15.8', () => {
   assert.equal(typesModule.AGENT_DEFINITION_VERSION, 1)
@@ -226,12 +229,13 @@ check('主进程 NEVER_TOOL_IDS 与目录 never 组一致', () => {
 // agentToolLoop.ts / aiEventBridge.ts 已物理删除，门禁改锁 pi 宿主与 pi 适配层的契约。
 const piHostSource = stripComments(await readText('../electron/services/pi-agent-host.js'))
 const piBackendSource = stripComments(await readText('../src/core/pi-backend.ts'))
+const piTypesSource = stripComments(await readText('../src/shared/ipc/pi-types.ts'))
 const piRequestBuilderSource = stripComments(await readText('../electron/services/pi-request-builder.js'))
 const piSessionStoreSource = stripComments(await readText('../electron/services/pi-session-store.js'))
 const piToolEndpointSource = stripComments(await readText('../src/features/ai-agent/pi/piToolEndpoint.ts'))
 const piEventAdapterSource = stripComments(await readText('../src/features/ai-agent/pi/piEventAdapter.ts'))
 const patchActionsSource = stripComments(await readText('../src/features/ai-agent/model/patchActions.ts'))
-const preloadSource = stripComments(await readText('../electron/preload.js'))
+const preloadSource = stripComments(readPreloadContractSource())
 // 现场回归：真跑 pi-ai 的上下文夹取函数，证明业务侧 contextBudget 不能当 contextWindow。
 const piSimpleOptions = await loadBundle('../node_modules/@earendil-works/pi-ai/dist/api/simple-options.js')
 const clampMaxTokensToContext = piSimpleOptions.clampMaxTokensToContext as (
@@ -441,14 +445,14 @@ check('输出预算按真实窗口自适应夹取，并判定是否已被输入�
 // ---------------------------------------------------------------------------
 // 7) AgentPatch v1 normalize 校验闸真跑（§5）
 // ---------------------------------------------------------------------------
-const normalizeModule = await loadBundle('../src/features/ai-agent/patch/normalizeAgentPatch.ts')
+const normalizeModule = await loadBundle('../src/application/ai/patch/normalizeAgentPatch.ts')
 const normalizeAgentPatch = normalizeModule.normalizeAgentPatch as (raw: unknown) => Record<string, unknown>
-const dryRunModule = await loadBundle('../src/features/ai-agent/patch/dryRunAgentPatch.ts')
+const dryRunModule = await loadBundle('../src/application/ai/patch/dryRunAgentPatch.ts')
 const dryRunAgentPatch = dryRunModule.dryRunAgentPatch as (
   patch: unknown, snapshot: unknown, options?: unknown,
 ) => Record<string, unknown>
 const computeSnapshotDigest = dryRunModule.computeSnapshotDigest as (snapshot: unknown) => string
-const commitModule = await loadBundle('../src/features/ai-agent/patch/commitAgentPatch.ts')
+const commitModule = await loadBundle('../src/application/ai/patch/commitAgentPatch.ts')
 const commitAgentPatch = commitModule.commitAgentPatch as (
   patch: unknown, plan: unknown, ids: readonly string[], api: unknown,
 ) => Promise<Record<string, unknown>>
@@ -1250,7 +1254,7 @@ await checkAsync('写工具 → normalize → dryRun 三段链路真跑，产出
 // ---------------------------------------------------------------------------
 // 7c) P2 遗留：文档块级写入与 CardSpec 写入（§19.4 遗留 1 的回归防线）
 // ---------------------------------------------------------------------------
-const docWriteModule = await loadBundle('../src/features/ai-agent/patch/documentWrite.ts')
+const docWriteModule = await loadBundle('../src/application/ai/patch/documentWrite.ts')
 const smartModule = await loadBundle('../src/features/documents/SmartDocumentEditor/smartDocumentTypes.ts')
 const stableContentDigest = docWriteModule.stableContentDigest as (v: unknown) => string
 const readDocumentBlockIds = docWriteModule.readDocumentBlockIds as (v: unknown) => string[]
@@ -1704,7 +1708,8 @@ check('S3 级联取消：主任务取消时 abort 全部在途 pi 子会话', ()
 })
 
 const delegationSource = stripComments(await readText('../src/features/ai-agent/model/agentDelegation.ts'))
-const mainSource = stripComments(await readText('../electron/main.js'))
+// 主进程已按域拆分到 electron/app/* 与 electron/ipc/*，断言读聚合源码（scripts/lib/electron-sources.mjs）。
+const mainSource = stripComments(readMainProcessSource())
 const aiBackendSource = stripComments(await readText('../src/core/ai-backend.ts'))
 const panelSource = stripComments(await readText('../src/features/ai-agent/AgentPanel.tsx'))
 const settingsSource = stripComments(await readText('../src/features/settings/AgentSettingsSection.tsx'))
@@ -1826,7 +1831,7 @@ const indexServiceSource = stripComments(await readText('../electron/services/ai
 const contextSource = stripComments(await readText('../src/features/ai-agent/model/contextBuilder.ts'))
 const sessionListSource = stripComments(await readText('../src/features/ai-agent/model/agentSessionListStore.ts'))
 const sessionUiSource = stripComments(await readText('../src/features/ai-agent/components/SessionHistory.tsx'))
-const sessionResetSource = stripComments(await readText('../src/core/session-reset.ts'))
+const sessionResetSource = stripComments(await readText('../src/application/session/resetClientSession.ts'))
 
 const nodeFs = await import('node:fs')
 const nodeOs = await import('node:os')
@@ -2182,7 +2187,7 @@ check('P5-r 预览层与详情并存：DetailPanel 常驻挂载，关闭后原�
   assert.ok(editorRegistrySource.includes('readOnly={preview}') && editorRegistrySource.includes('registerGlobalHandlers={!preview}'))
 })
 
-const refTypesSource = stripComments(await readText('../src/core/ai-types.ts'))
+const refTypesSource = stripComments(await readText('../src/shared/ipc/ai-types.ts'))
 check('P5-r 引用可读名真跑：索引产出节点名 / 块标签，旧索引零迁移', () => {
   const hit = ragService.query({ question: '量子纠缠' }).hits[0] as Record<string, unknown>
   assert.equal(hit.nodeName, '节点甲', '所属节点应显示真实名字，而不是 cardPath 末段 id')
@@ -2466,7 +2471,7 @@ check('length 截断四件套：预算入口 / 思考放大 / 截断可见 / 自
   assert.ok(piHostSource.includes("truncated: run.lastStopReason === 'length'"))
   assert.ok(piHostSource.includes('outputBudget: run.outputBudget'))
   assert.ok(piHostSource.includes('outputStarved: budget.starved'))
-  assert.ok(piBackendSource.includes('truncated?: boolean'))
+  assert.ok(piTypesSource.includes('truncated?: boolean'))
   assert.ok(piEventAdapterSource.includes('truncated: Boolean(event.truncated)'))
   assert.ok(sessionSource.includes('truncation: AgentTruncation | null'))
   assert.ok(sessionSource.includes('clearTruncation'))
@@ -2563,7 +2568,7 @@ check('P4-Q 轨道压缩为垂直居中的一小段：不贯穿消息区、不�
 // ---------------------------------------------------------------------------
 const keyStoreSource = stripComments(await readText('../electron/services/ai-key-store.js'))
 const modelStoreSource = stripComments(await readText('../src/features/ai-agent/model/aiModelStore.ts'))
-const aiTypesSource = stripComments(await readText('../src/core/ai-types.ts'))
+const aiTypesSource = stripComments(await readText('../src/shared/ipc/ai-types.ts'))
 
 check('P5 存储：models[] + defaultModelId 与顶层镜像，老配置零迁移', () => {
   assert.ok(keyStoreSource.includes('normalizeModelProfiles'))
@@ -2579,7 +2584,7 @@ check('P5 存储：models[] + defaultModelId 与顶层镜像，老配置零迁�
 })
 
 check('P5 请求链路：modelId 随本轮快照贯通 renderer → pi IPC → 宿主 resolveModel', () => {
-  assert.ok(piBackendSource.includes('modelId?: string'))
+  assert.ok(piTypesSource.includes('modelId?: string'))
   assert.ok(mainSource.includes("'pi:agent:start'"))
   assert.ok(piHostSource.includes('host.keyStore.resolveModel(modelId)'))
   assert.ok(piHostSource.includes('resolveModel(modelRuntime, payload.modelId, payload.agentSnapshot, run)'))
@@ -2611,13 +2616,13 @@ check('P5 优先级与隔离：会话覆盖 > Agent 绑定 > 全局默认，工�
   assert.ok(preferencesSource.includes('SESSION_MODEL_ID_KEY'))
   assert.ok(preferencesSource.includes('setSessionModelId'))
   assert.ok(sessionResetSource.includes('useAiModelStore.getState().resetForWorkspace()'))
-  assert.ok(typesSource.includes('modelId?: string'))
+  assert.ok(agentTypesDtoSource.includes('modelId?: string'))
 })
 
 // ---------------------------------------------------------------------------
 // 10) htmlcard：AI 写通道（card.html）+ readHtmlCard 闸 + 静态扫描 + 回归防线
 // ---------------------------------------------------------------------------
-const htmlCardGuardModule = await loadBundle('../src/features/ai-agent/patch/htmlCardGuard.ts')
+const htmlCardGuardModule = await loadBundle('../src/application/ai/patch/htmlCardGuard.ts')
 const scanHtmlCardSource = htmlCardGuardModule.scanHtmlCardSource as (
   html: string,
 ) => { rule: string; reason: string } | null
@@ -2630,7 +2635,7 @@ const htmlCardContentVersion = htmlCardTypesModule.htmlCardContentVersion as (v:
 const normalizeHtmlCardDocumentContent = htmlCardTypesModule.normalizeHtmlCardDocumentContent as (
   raw: unknown, title: string,
 ) => Record<string, unknown>
-const htmlCardGuardSource = stripComments(await readText('../src/features/ai-agent/patch/htmlCardGuard.ts'))
+const htmlCardGuardSource = stripComments(await readText('../src/application/ai/patch/htmlCardGuard.ts'))
 
 const LEGAL_HTML = '<div class="card"><style>.card{color:var(--tm-fg)}</style><p>子房间 3 个节点</p></div>'
 const htmlCardOp = (content: unknown, extra: Record<string, unknown> = {}) => ({
@@ -2920,7 +2925,7 @@ check('静态扫描模块是纯函数：无 import、无动态求值、无 IO', 
 })
 
 // ── 原地修改链路（2026-12-16）：nodeId 必须能解析成 update，且不得产出重复节点 ──
-const htmlCardTargetModule = await loadBundle('../src/features/ai-agent/patch/htmlCardTarget.ts')
+const htmlCardTargetModule = await loadBundle('../src/application/ai/patch/htmlCardTarget.ts')
 const resolveHtmlCardDocumentId = htmlCardTargetModule.resolveHtmlCardDocumentId as (
   snapshot: unknown, nodeId: string,
 ) => string | null
@@ -3282,7 +3287,7 @@ check('窗口配置字段独立于 contextBudget，且探测通道三处同源�
   }
   // 用量快照必须带来源，否则用户无法判断这个百分比该不该信。
   assert.ok(piHostSource.includes('contextWindowSource'))
-  assert.ok(piBackendSource.includes('contextWindowSource'))
+  assert.ok(piTypesSource.includes('contextWindowSource'))
   assert.ok(contextMeterSource.includes('contextWindowSource'))
   // 设置页入口：手填 + 自动探测，且不能破坏 GUI 冒烟契约。
   assert.ok(aiSettingsSource.includes('probePiContextWindow'))
@@ -3323,8 +3328,8 @@ check('用量与成本走 pi 官方 getSessionStats，同时给出本轮增量�
   assert.ok(piHostSource.includes('run.statsBaseline = '), '必须记录本轮开跑时的统计基线')
   assert.ok(piHostSource.includes('statsBaseline: null'), 'run 初始必须显式带基线字段')
   assert.ok(piHostSource.includes('readSessionStats(session, run)'), '用量快照必须带统计')
-  assert.ok(piBackendSource.includes('stats?: PiSessionStats'))
-  assert.ok(piBackendSource.includes('export interface PiSessionStats'))
+  assert.ok(piTypesSource.includes('stats?: PiSessionStats'))
+  assert.ok(piTypesSource.includes('export interface PiSessionStats'))
   assert.ok(contextMeterSource.includes('data-tm-ai-usage-stats'), '用量条必须展示统计')
   // 缓存命中率必须由 cacheRead / input 现算，不许写死。
   assert.ok(contextMeterSource.includes('stats.session.cacheRead / stats.session.input'))
@@ -3334,7 +3339,7 @@ check('用量与成本走 pi 官方 getSessionStats，同时给出本轮增量�
 check('Prompt 缓存预热走 pi 官方 setCacheWarmingMode，三档可选且默认 idle', () => {
   assert.ok(piHostSource.includes('created.session.setCacheWarmingMode(warming)'), '必须用 pi 官方缓存预热')
   assert.ok(piHostSource.includes('cacheWarmingStatus?.state'), '检视结果必须带预热状态')
-  assert.ok(piBackendSource.includes('cacheWarming?:'))
+  assert.ok(piTypesSource.includes('cacheWarming?:'))
   assert.ok(preferencesSource.includes('DEFAULT_CACHE_WARMING'))
   assert.ok(preferencesSource.includes("'off'") && preferencesSource.includes("'streaming'") && preferencesSource.includes("'idle'"))
   assert.ok(preferencesSource.includes('setCacheWarming'))
@@ -3561,7 +3566,7 @@ check('图片输入走 pi 官方 ImageContent：模型声明图片模态，宿�
   assert.ok(piHostSource.includes('session.followUp(text, images)'), '排队必须带图')
   // 图片必须在建 run 之前校验，否则会留下一个空跑的任务。
   assert.ok(piHostSource.includes('const parsedImages = parseImageAttachments(data.images)'))
-  assert.ok(piBackendSource.includes('images?: PiImageAttachment[]'))
+  assert.ok(piTypesSource.includes('images?: PiImageAttachment[]'))
   // 渲染层：附件入口 + 气泡预览 + 数量上限。
   assert.ok(composerSource.includes('data-tm-ai-attachment-add'))
   assert.ok(composerSource.includes('data-tm-ai-attachments'))
@@ -3607,7 +3612,7 @@ check('重工具延迟暴露走 pi 官方 tool_search，且只在开关打开时
   assert.ok(panelSource.includes('withToolSearchHint('))
   assert.ok(panelSource.includes('deferHeavyTools: useAgentPreferencesStore.getState().deferHeavyTools'))
   assert.ok(panelSource.includes('deferHeavyTools: prefs.deferHeavyTools'))
-  assert.ok(piBackendSource.includes('deferHeavyTools?: boolean'))
+  assert.ok(piTypesSource.includes('deferHeavyTools?: boolean'))
   // 被延迟的工具仍必须在渲染层白名单里，否则加载进来也执行不了。
   assert.ok(piHostSource.includes('allowed.has(name)'), '渲染层白名单不得随延迟暴露收窄')
 })
@@ -3694,9 +3699,9 @@ check('跨会话记忆两层同源：上限常量一致，IPC 三处登记，写
   // IPC 三处同源。
   assert.ok(mainSource.includes("ipcMain.handle('ai:memory:get'"))
   assert.ok(mainSource.includes("ipcMain.handle('ai:memory:set'"))
-  assert.ok(preloadSource.includes("'ai:memory:get', 'ai:memory:set'"))
-  assert.ok(aiBackendSource.includes("invoke<T>('ai:memory:get')"))
-  assert.ok(aiBackendSource.includes("invoke<T>('ai:memory:set', memory)"))
+  assert.ok(preloadSource.includes("'ai:memory:get'") && preloadSource.includes("'ai:memory:set'"))
+  assert.ok(aiBackendSource.includes("invoke('ai:memory:get')"))
+  assert.ok(aiBackendSource.includes("invoke('ai:memory:set', memory)"))
 })
 
 check('跨会话记忆只由用户显式写入：AI 没有写记忆的工具，且按工作区隔离', () => {
@@ -3781,9 +3786,9 @@ check('回答反馈两层同源：上限一致、IPC 三处登记、写入校验
   assert.ok(feedbackHostSource.includes("throw feedbackError('feedback_duplicate_message'"))
   assert.ok(mainSource.includes("ipcMain.handle('ai:feedback:get'"))
   assert.ok(mainSource.includes("ipcMain.handle('ai:feedback:set'"))
-  assert.ok(preloadSource.includes("'ai:feedback:get', 'ai:feedback:set'"))
-  assert.ok(aiBackendSource.includes("invoke<T>('ai:feedback:get')"))
-  assert.ok(aiBackendSource.includes("invoke<T>('ai:feedback:set', feedback)"))
+  assert.ok(preloadSource.includes("'ai:feedback:get'") && preloadSource.includes("'ai:feedback:set'"))
+  assert.ok(aiBackendSource.includes("invoke('ai:feedback:get')"))
+  assert.ok(aiBackendSource.includes("invoke('ai:feedback:set', feedback)"))
   // 反馈文件只存问题与评分，绝不存回答正文。
   assert.ok(!feedbackHostSource.includes('content'), '反馈存储不得出现回答正文字段')
 })

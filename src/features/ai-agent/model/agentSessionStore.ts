@@ -20,7 +20,7 @@
 import { create } from 'zustand'
 import type { AiChatImage, AiChatMessage, AiErrorCode, AiReference, AiSessionMessage } from '@/core/ai-types'
 import type { PiContextUsage } from '@/core/pi-backend'
-import type { AgentPatch, PatchPlan } from '../patch/agentPatchTypes'
+import type { AgentPatch, PatchPlan } from '@/application/ai/patch/agentPatchTypes'
 import type { AgentDelegateResult } from '../tools/toolTypes'
 import type { ContextFingerprint } from './contextDrift'
 import type { TaskPlanStep } from '../plan/taskPlan'

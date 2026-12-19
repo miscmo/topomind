@@ -15,6 +15,7 @@ const plugin: TopoMindPluginModule = {
             learning: ctx.learning,
             workspace: ctx.workspace,
             onBackHome: () => ctx.commands.execute('home.open'),
+            log: ctx.log,
           }),
       }),
     )

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware'
+import { logger } from '../../../core/logger'
 
 interface DraftState {
   detailDrafts: Record<string, unknown>
@@ -183,7 +184,7 @@ export function flushPendingDraftPersist(): boolean {
         flushPendingDraftPersist()
       }, DRAFT_STORAGE_WRITE_DELAY_MS * persistFailureCount)
     }
-    console.warn('[draftStore] 本地草稿持久化失败，已保留待重试快照', error)
+    void logger.warn('draftStore', '本地草稿持久化失败，已保留待重试快照', error)
     return false
   }
 }

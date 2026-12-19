@@ -19,19 +19,13 @@ import { buildSelectionSubtreeOperations } from './selectionSubtreeOperations'
 import { buildCellRegionShiftOperations } from './cellRegionShiftOperations'
 import { buildGroupOperations } from './groupOperations'
 import type { GraphState, GraphStoreApi } from '../../stores/graphStore'
+import type { StorageApi } from './types'
 
 import type { GraphSession } from '../../stores/tabs/tabStore'
 import { getRoomGrid, useGraphUiStore } from '../../stores/graphUiStore'
 
-export interface StorageApi {
-  saveGraphDebounced: (dirPath: string, buildMeta: () => GraphMeta, onSaved: (() => void) | undefined) => Promise<void>
-  hasPendingGraphSave: (dirPath: string) => boolean
-  deleteCard: (cardPath: string, label?: string) => Promise<unknown>
-  renameCard: (cardPath: string, newName: string) => Promise<unknown>
-  flushGraphSave: (dirPath: string, buildMeta: () => GraphMeta, onFlush: (() => void) | undefined) => Promise<void>
-  readLayout: (dirPath: string) => Promise<GraphMeta>
-  writeLayout: (dirPath: string, meta: GraphMeta) => Promise<void>
-}
+// StorageApi 真源迁到 ./types（打断与 nodeCrudOperations 的类型循环），此处重导出兼容既有引用。
+export type { StorageApi } from './types'
 
 export interface GraphOpsDeps {
   tabId: string
@@ -64,7 +58,7 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
   const buildGraphMetaSnapshot = (store: GraphState, dirPath: string): GraphMeta => {
     // 这一步是全量 O(N+E) 序列化：SaveCoordinator 只合并写盘，不合并构建。
     // 单独立一个指标，才能把「大图上变慢」与「界面操作变慢」分开归因。
-    const scale = readCanvasScale(storeApi, {
+    const scale = readCanvasScale({ getState: () => store }, {
       operation: CANVAS_OPERATIONS.metaBuild,
       roomPath: dirPath,
     })
@@ -82,7 +76,7 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
         // 组表是房间级顶层字段：必须一起序列化，否则组只活在内存里、刷新即丢。
         store.groups,
       )
-      span.end({ metaNodeCount: Object.keys(meta.nodes ?? {}).length })
+      span.end({ metaNodeCount: store.nodes.length })
       return meta
     } catch (error) {
       span.fail(error)
@@ -106,17 +100,44 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     await storage.flushGraphSave(snapshot.dirPath, () => snapshot.meta, undefined)
   }
 
-  const scheduleSaveSnapshot = async (snapshot: GraphSaveSnapshot | null) => {
-    if (!snapshot?.dirPath) return
-    await storage.saveGraphDebounced(snapshot.dirPath, () => snapshot.meta, undefined)
-  }
-
   const saveNow = async (dirPath: string) => {
     await saveSnapshot(captureSaveSnapshot(dirPath))
   }
 
   const saveLater = async (dirPath: string) => {
-    await scheduleSaveSnapshot(captureSaveSnapshot(dirPath))
+    if (!dirPath) return
+    if (currentLoadedRoomPathRef.current !== dirPath) return
+    // 只捕获当前状态引用（O(1)），真正的 O(N+E) 序列化延迟到 SaveCoordinator 写盘前执行：
+    // 300ms debounce 窗口内的连续操作（连续编辑）只构建一次最新状态；
+    // 期间切房间时旧快照引用仍指向旧房间数据，不会把新房间写进旧路径。
+    const state = storeApi.getState()
+    // 同房间仍激活时读最新 store 快照（尤其视口可能在全量排程之后又变过），
+    // 避免较早排程的全量写盘在视口轻量写之后把 zoom 写回旧值。
+    const build = () => buildGraphMetaSnapshot(
+      currentLoadedRoomPathRef.current === dirPath ? storeApi.getState() : state,
+      dirPath,
+    )
+    await storage.saveGraphDebounced(dirPath, build, undefined)
+  }
+
+  /**
+   * 仅视口 debounced 落盘：缩放结束等只改 zoom/pan 的保存走轻量载荷，
+   * 不构建整图、不重传节点/边、主进程只更新 rooms 视口列。
+   */
+  const saveViewportLater = async (dirPath: string) => {
+    if (!dirPath) return
+    if (currentLoadedRoomPathRef.current !== dirPath) return
+    const state = storeApi.getState()
+    const buildViewport = () => ({
+      zoom: state.viewport.zoom,
+      pan: { x: state.viewport.x, y: state.viewport.y },
+    })
+    // 后端不支持轻量写时回退全量保存，保证视口不丢。
+    const buildMetaFallback = () => buildGraphMetaSnapshot(
+      currentLoadedRoomPathRef.current === dirPath ? storeApi.getState() : state,
+      dirPath,
+    )
+    await storage.saveGraphViewportDebounced(dirPath, buildViewport, buildMetaFallback, undefined)
   }
 
   // ===== Node CRUD =====
@@ -224,9 +245,9 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
     // Internal
     captureSaveSnapshot,
     saveSnapshot,
-    scheduleSaveSnapshot,
     saveNow,
     saveLater,
+    saveViewportLater,
   }
 }
 

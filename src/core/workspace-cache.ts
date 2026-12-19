@@ -1,3 +1,5 @@
+import { logger } from './logger.ts'
+
 export const RECENT_WORKSPACES_KEY = 'topomind_recent_workspaces'
 export const LAST_WORKSPACE_KEY = 'topomind_last_workspace'
 
@@ -13,7 +15,7 @@ export function getRecentWorkspaces(): RecentWorkspace[] {
       return JSON.parse(data)
     }
   } catch (e) {
-    console.error('Failed to parse recent workspaces', e)
+    void logger.warn('workspace-cache', 'Failed to parse recent workspaces', e)
   }
   return []
 }

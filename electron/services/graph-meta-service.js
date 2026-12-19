@@ -122,7 +122,9 @@ export function createGraphMetaService(deps) {
     ensureDir(dir)
     ensureDir(shardDir(dir))
 
+    /** @type {Array<Record<string, any>>} */
     const nodeBuckets = Array.from({ length: GRAPH_SHARD_COUNT }, () => ({}))
+    /** @type {Array<Array<any>>} */
     const edgeBuckets = Array.from({ length: GRAPH_SHARD_COUNT }, () => [])
     const children = isPlainObject(meta.children) ? meta.children : {}
     const edges = Array.isArray(meta.edges) ? meta.edges : []

@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
+import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8')
@@ -17,8 +18,10 @@ function check(name, fn) {
   catch (error) { results.push({ name, ok: false, error: error.message }); console.log(`FAIL  ${name} → ${error.message}`) }
 }
 
-const main = read('electron/main.js')
-const preload = read('electron/preload.js')
+// 主进程已按域拆分到 electron/app/* 与 electron/ipc/*，断言读聚合源码（scripts/lib/electron-sources.mjs）。
+const main = readMainProcessSource()
+// 白名单清单已收口到 src/shared/ipc/contract.ts（preload 消费生成物），合并读取。
+const preload = readPreloadContractSource()
 const backend = read('src/core/db-backend.ts')
 const dbService = read('electron/db-service.js')
 const connection = read('electron/db/connection.js')
@@ -48,8 +51,8 @@ check('68 个 db:* 能力在 main / preload / db-backend 三处一一对应', ()
 })
 
 check('运行时主进程不再装配 file-service / fs:* 通道', () => {
-  assert.ok(!main.includes("from './file-service.js'"))
-  assert.ok(main.includes("from './db-service.js'"))
+  assert.ok(!/from ['"][^'"]*file-service\.js['"]/.test(main))
+  assert.ok(/from\s+['"]\.\.?\/db-service\.js['"]/.test(main))
   const electronFiles = []
   const walkElectron = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

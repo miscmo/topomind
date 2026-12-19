@@ -151,7 +151,7 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
         }
       }
     },
-    [ops, setSelectedEdgeId]
+    [ops, setSelectedEdgeId, storeApi]
   )
 
   const onEdgesChange = useCallback(

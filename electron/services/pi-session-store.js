@@ -231,7 +231,7 @@ function shortText(value, max, fallback = '') {
 }
 
 function boundedTimestamp(value, fallback) {
-  const num = typeof value instanceof Date ? value.getTime() : Date.parse(value)
+  const num = value instanceof Date ? value.getTime() : Date.parse(value)
   if (!Number.isFinite(num) || num <= 0) return fallback
   return Math.round(num)
 }

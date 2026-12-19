@@ -19,10 +19,11 @@ import type {
   SnapshotEdge,
   SnapshotNode,
   WorkspaceSnapshot,
-} from '../../features/ai-agent/patch/agentPatchTypes'
-import type { GraphDeltaState } from '../../features/ai-agent/patch/dryRunAgentPatch'
-import { computeSnapshotDigest } from '../../features/ai-agent/patch/dryRunAgentPatch'
-import { readDocumentBlockIds, stableContentDigest } from '../../features/ai-agent/patch/documentWrite'
+} from '../ai/patch/agentPatchTypes'
+import type { GraphDeltaState } from '../ai/patch/dryRunAgentPatch'
+import type { TopoDocumentContent } from '../../shared/ipc/db-types'
+import { computeSnapshotDigest } from '../ai/patch/dryRunAgentPatch'
+import { readDocumentBlockIds, stableContentDigest } from '../ai/patch/documentWrite'
 import {
   appendHtmlCardHistory,
   normalizeHtmlCardDocumentContent,
@@ -63,9 +64,9 @@ const CREATE_DOCUMENT_TYPE_BY_KIND: Partial<Record<AgentDocumentWriteKind, strin
 function withHtmlCardHistory(
   kind: AgentDocumentWriteKind,
   rawPrevious: unknown,
-  next: unknown,
+  next: TopoDocumentContent,
   at: number,
-): unknown {
+): TopoDocumentContent {
   if (kind !== 'htmlcard') return next
   try {
     const previous = normalizeHtmlCardDocumentContent(rawPrevious, '')
@@ -133,8 +134,8 @@ export interface WorkspaceDocumentStorageLike {
     title?: string
     type?: string
   } | null>
-  readTopoDocument(cardPath: string, documentId: string): Promise<unknown>
-  writeTopoDocument(cardPath: string, documentId: string, content: unknown): Promise<void>
+  readTopoDocument(cardPath: string, documentId: string): Promise<TopoDocumentContent>
+  writeTopoDocument(cardPath: string, documentId: string, content: TopoDocumentContent): Promise<void>
   createTopoDocument(cardPath: string, input: { type: string; title: string }): Promise<{ id: string }>
   renameTopoDocument?(cardPath: string, documentId: string, title: string): Promise<unknown>
 }

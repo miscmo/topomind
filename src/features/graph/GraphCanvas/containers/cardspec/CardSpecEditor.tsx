@@ -21,7 +21,7 @@ import {
   type CardComponent,
   type CardBindingKind,
   type CardSpecContent,
-} from '../../../../documents/CardSpecDocument/cardSpecTypes'
+} from '@/features/documents/public'
 import { CardSpecComponentList } from './CardSpecComponentList'
 
 const TYPE_LABELS: Record<string, string> = {

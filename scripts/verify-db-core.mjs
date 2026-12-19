@@ -412,6 +412,137 @@ await check('关联 cardRef / 删节点裁边 / 回收站恢复保持渲染层�
     ['ce-1', 'ce-2', 'ce-3'], '恢复时连线原样插回')
 })
 
+await check('增量保存补丁：变化节点/软删/边整表或增量，基线校验与 scope 冻结', () => {
+  core.setGraphMeta(WORK, '增量库', {
+    children: { 'iv-a': { name: 'A', x: 1 }, 'iv-b': { name: 'B', x: 2 }, 'iv-c': { name: 'C', x: 3 } },
+    edges: [
+      { id: 'ie-1', source: 'iv-a', target: 'iv-b', relation: 'related' },
+      { id: 'ie-2', source: 'iv-b', target: 'iv-c', relation: 'subordinate' },
+    ],
+    zoom: 1, pan: { x: 0, y: 0 }, grid: { width: 32, height: 32 }, groups: {},
+  })
+  const roomRow = () => core.db(WORK).prepare('SELECT tm_child_count, extra_json FROM rooms WHERE room_key = ?').get('增量库')
+
+  // 1) 只改一个节点位置、不传 edges：其余节点/边/组原样保留，视口与计数同步更新
+  core.setGraphMeta(WORK, '增量库', {
+    patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
+    children: { 'iv-a': { name: 'A', x: 99 } },
+    baseChildCount: 3, baseEdgeCount: 2, childCount: 3,
+  })
+  const patched = core.getGraphMeta(WORK, '增量库')
+  assert.equal(patched.children['iv-a'].x, 99, '变化节点已落盘')
+  assert.equal(patched.children['iv-b'].name, 'B', '未传节点保持原样')
+  assert.equal(patched.edges.length, 2, '未传 edges 保持边表不动')
+  assert.equal(patched.edges[1].id, 'ie-2', '边顺序不变')
+  assert.equal(patched.zoom, 1.5)
+  assert.equal(patched.pan.x, 10)
+  assert.equal(patched.patch, undefined, 'patch 标记不得写入 extra_json')
+  assert.equal(roomRow().tm_child_count, 3)
+  assert.ok(!String(roomRow().extra_json ?? '').includes('baseChildCount'), '补丁协议字段不得泄漏进 extra')
+
+  // 2) 删除节点（软删）+ 整段替换边
+  core.setGraphMeta(WORK, '增量库', {
+    patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
+    removedChildren: ['iv-b'], edges: [{ id: 'ie-3', source: 'iv-a', target: 'iv-c', relation: 'related' }],
+    baseChildCount: 3, baseEdgeCount: 2, childCount: 2,
+  })
+  const removed = core.getGraphMeta(WORK, '增量库')
+  assert.equal(removed.children['iv-b'], undefined, '删除节点从逻辑图消失')
+  assert.deepEqual(Object.keys(removed.children).sort(), ['iv-a', 'iv-c'])
+  assert.deepEqual(removed.edges.map((edge) => edge.id), ['ie-3'], '边表整段替换')
+  const deleted = core.db(WORK).prepare('SELECT deleted_at FROM nodes WHERE scope = ?').get('增量库/iv-b')
+  assert.ok(deleted?.deleted_at != null, '删除必须是软删（保留回收站语义）')
+  assert.equal(roomRow().tm_child_count, 2)
+
+  // 3) 同 id 重新加入应恢复软删行；新增节点加入；总数回正
+  core.setGraphMeta(WORK, '增量库', {
+    patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
+    children: { 'iv-b': { name: 'B2', x: 7 }, 'iv-d': { name: 'D', x: 4 } },
+    baseChildCount: 2, baseEdgeCount: 1, childCount: 4,
+  })
+  const revived = core.getGraphMeta(WORK, '增量库')
+  assert.equal(revived.children['iv-b'].name, 'B2', '同 id 重新加入恢复并按新值更新')
+  assert.equal(revived.children['iv-d'].name, 'D')
+  assert.equal(core.db(WORK).prepare('SELECT scope FROM nodes WHERE node_id = ? AND room_id = ?').get('iv-b', '增量库').scope, '增量库/iv-b')
+
+  // 4) 基线不一致：抛出并整体回滚（不半写）
+  assert.throws(() => core.setGraphMeta(WORK, '增量库', {
+    patch: true, zoom: 9, pan: { x: 0, y: 0 }, grid: { width: 32, height: 32 }, groups: {},
+    children: { 'iv-a': { name: 'A', x: 12345 } },
+    baseChildCount: 99, baseEdgeCount: 1, childCount: 4,
+  }), /基线不一致/)
+  const rolledBack = core.getGraphMeta(WORK, '增量库')
+  assert.equal(rolledBack.children['iv-a'].x, 99, '节点数基线不符必须整体回滚')
+  assert.equal(rolledBack.zoom, 1.5, '视口也不得被写脏')
+  assert.throws(() => core.setGraphMeta(WORK, '增量库', {
+    patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
+    children: { 'iv-a': { name: 'A', x: 12345 } },
+    baseChildCount: 4, baseEdgeCount: 99, childCount: 4,
+  }), /边数已变化/)
+
+  // 5) scope 冻结：已有旧 scope 的行被补丁更新时必须沿用旧 scope
+  core.db(WORK).prepare('UPDATE nodes SET scope = ? WHERE node_id = ? AND room_id = ?').run('legacy-room/iv-c', 'iv-c', '增量库')
+  core.setGraphMeta(WORK, '增量库', {
+    patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
+    children: { 'iv-c': { name: 'C2', x: 55 } },
+    baseChildCount: 4, baseEdgeCount: 1, childCount: 4,
+  })
+  assert.equal(core.db(WORK).prepare('SELECT scope FROM nodes WHERE node_id = ? AND room_id = ?').get('iv-c', '增量库').scope, 'legacy-room/iv-c', 'assetScope 冻结不可重算')
+  assert.equal(core.getGraphMeta(WORK, '增量库').children['iv-c'].name, 'C2')
+
+  // 6) 纯视口保存（不传 patch）仍走轻量路径
+  core.setGraphMeta(WORK, '增量库', { zoom: 2.25, pan: { x: 7, y: 8 } })
+  assert.equal(core.getGraphMeta(WORK, '增量库').zoom, 2.25)
+  assert.equal(core.getGraphMeta(WORK, '增量库').children['iv-c'].x, 55)
+
+  // 7) 边增量：尾部追加（不传整表）
+  const patchTpl = { patch: true, zoom: 2.25, pan: { x: 7, y: 8 }, grid: { width: 32, height: 32 }, groups: {} }
+  core.setGraphMeta(WORK, '增量库', {
+    ...patchTpl, changedEdges: [{ id: 'ie-4', source: 'iv-a', target: 'iv-b', relation: 'related' }],
+    baseChildCount: 4, baseEdgeCount: 1, childCount: 4,
+  })
+  assert.deepEqual(core.getGraphMeta(WORK, '增量库').edges.map((edge) => edge.id), ['ie-3', 'ie-4'],
+    '新边追加到末尾，原边顺序不变')
+
+  // 8) 边增量：修改非末尾边必须原地更新，不得因 INSERT OR REPLACE 被挪到末尾；created_at 保留
+  const createdBefore = core.db(WORK).prepare('SELECT created_at FROM edges WHERE id = ?').get('ie-3').created_at
+  core.setGraphMeta(WORK, '增量库', {
+    ...patchTpl, changedEdges: [{ id: 'ie-3', source: 'iv-a', target: 'iv-c', relation: 'related', relationLabel: '修改后的关系' }],
+    baseChildCount: 4, baseEdgeCount: 2, childCount: 4,
+  })
+  const updatedEdges = core.getGraphMeta(WORK, '增量库').edges
+  assert.deepEqual(updatedEdges.map((edge) => edge.id), ['ie-3', 'ie-4'], '原地更新后 rowid 顺序不漂移')
+  assert.equal(updatedEdges[0].relationLabel, '修改后的关系')
+  assert.equal(core.db(WORK).prepare('SELECT created_at FROM edges WHERE id = ?').get('ie-3').created_at, createdBefore,
+    '增量更新不得重写 created_at')
+
+  // 9) 边增量：删除一条 + 尾部追加一条（同一个补丁内）
+  core.setGraphMeta(WORK, '增量库', {
+    ...patchTpl, removedEdgeIds: ['ie-4'], changedEdges: [{ id: 'ie-5', source: 'iv-b', target: 'iv-d', relation: 'related' }],
+    baseChildCount: 4, baseEdgeCount: 2, childCount: 4,
+  })
+  assert.deepEqual(core.getGraphMeta(WORK, '增量库').edges.map((edge) => edge.id), ['ie-3', 'ie-5'],
+    '删除 + 尾部追加后顺序仍与快照数组一致')
+
+  // 10) 边增量基线不符：抛错并整体回滚（边与节点均不得被写脏）
+  assert.throws(() => core.setGraphMeta(WORK, '增量库', {
+    ...patchTpl, changedEdges: [{ id: 'ie-3', source: 'iv-a', target: 'iv-c', relation: 'related', relationLabel: '不应落盘' }],
+    removedEdgeIds: ['ie-5'],
+    baseChildCount: 4, baseEdgeCount: 99, childCount: 4,
+  }), /边数已变化/)
+  const afterMismatch = core.getGraphMeta(WORK, '增量库')
+  assert.equal(afterMismatch.edges.length, 2)
+  assert.equal(afterMismatch.edges[0].relationLabel, '修改后的关系', '基线失败必须整体回滚')
+  assert.deepEqual(afterMismatch.edges.map((edge) => edge.id), ['ie-3', 'ie-5'])
+
+  // 11) 整表替换路径仍可用（edges 给出时以完整数组为准，忽略增量字段）
+  core.setGraphMeta(WORK, '增量库', {
+    ...patchTpl, edges: [{ id: 'ie-6', source: 'iv-a', target: 'iv-d', relation: 'related' }],
+    baseChildCount: 4, baseEdgeCount: 2, childCount: 4,
+  })
+  assert.deepEqual(core.getGraphMeta(WORK, '增量库').edges.map((edge) => edge.id), ['ie-6'])
+})
+
 await check('备份 / 完整性 / 关闭', () => {
   const target = backupDatabase(WORK, { dir: path.join(ROOT, 'backups') })
   assert.ok(fs.existsSync(target))

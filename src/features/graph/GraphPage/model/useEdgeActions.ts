@@ -7,7 +7,7 @@ import { useGraphStoreApi } from '../../../../stores/graphStore'
 import { isActiveCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
-import { HOST_VIEW_IDS } from '@/features/layout/NavRail/navModel'
+import { HOST_VIEW_IDS } from '@/features/layout/public'
 
 export interface UseEdgeActionsOptions {
   onAction?: () => void

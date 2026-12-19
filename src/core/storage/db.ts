@@ -1,5 +1,5 @@
 import { DB } from '../db-backend'
-import type { DBDocumentCandidate, UnifiedTreeLevel, DBRoomNodeTarget, DBNodeMoveOptions } from '../db-backend'
+import type { AppConfigRecord, DBDocumentCandidate, UnifiedTreeLevel, DBRoomNodeTarget, DBNodeMoveOptions, TopoDocumentContent } from '../db-backend'
 import type { StorageBackend, TopoDocumentCreateInput, TopoDocumentImportInput, TopoDocumentManifestItem, TopoDocumentMetaPatch, ImportedDocumentView, LocalMarkdownFileSelection, ReadLocalMarkdownFilesInput, MoveTopoDocumentToCardResult, MoveTopoNodesToRoomResult } from './service'
 import type { CardInfo, GraphMeta } from '../../domain/graph/model'
 import type { EdgeRelation, EdgeWeight, EdgeArrowShape, EdgeArrowPosition, KnowledgeNodeStyle, EdgeAnchor, GraphNodeKind, ContainerRef } from '../../types'
@@ -12,6 +12,7 @@ import { normalizeEdgeRelationLabel, readEdgeRelationId } from '../../domain/gra
 import { normalizeTreeOrder } from '../../domain/graph/treeOrder.ts'
 import { normalizeCanvasGridSize, type CanvasGridSize } from '../../domain/graph/canvasGrid.ts'
 import { normalizeNodeGroups, type NodeGroup } from '../../domain/graph/nodeGroups.ts'
+import { createLayoutSnapshot, planLayoutPatch, type LayoutRoomSnapshot } from './layoutPatch'
 
 interface DBGraphChild {
   name: string
@@ -271,6 +272,26 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
     return rootDir
   }
 
+  // 每房间「上次成功落盘的 DB 载荷」快照：写盘前与本次载荷做结构化对比，
+  // 只把变化/新增节点、删除 id、变化边传给主进程（增量保存）。
+  // 绕过 writeLayout 直接改 nodes/edges/rooms 的操作后必须清空，下一次保存自动回退全量写。
+  const layoutSnapshots = new Map<string, LayoutRoomSnapshot>()
+  const LAYOUT_SNAPSHOT_LIMIT = 24
+  const layoutSnapshotKey = (rootDir: string, roomPath: string) => `${rootDir}\u0000${roomPath}`
+  const rememberLayoutSnapshot = (rootDir: string, roomPath: string, payload: Parameters<typeof createLayoutSnapshot>[0]) => {
+    const key = layoutSnapshotKey(rootDir, roomPath)
+    layoutSnapshots.delete(key)
+    layoutSnapshots.set(key, createLayoutSnapshot(payload))
+    while (layoutSnapshots.size > LAYOUT_SNAPSHOT_LIMIT) {
+      const oldest = layoutSnapshots.keys().next().value
+      if (oldest === undefined) break
+      layoutSnapshots.delete(oldest)
+    }
+  }
+  const invalidateLayoutSnapshots = () => {
+    layoutSnapshots.clear()
+  }
+
   return {
     createVault: async (dirPath: string): Promise<void> => {
       const result = await DB.createWorkDir(dirPath)
@@ -297,11 +318,14 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
     },
 
     restoreTrashKB: async (trashName: string) => {
-      return DB.restoreTrashKB(requireRootDir(), trashName)
+      const restored = await DB.restoreTrashKB(requireRootDir(), trashName)
+      invalidateLayoutSnapshots()
+      return restored
     },
 
     clearTrashKBs: async () => {
       await DB.clearTrashKBs(requireRootDir())
+      invalidateLayoutSnapshots()
     },
 
     listAllTrashItems: async () => {
@@ -309,11 +333,14 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
     },
 
     restoreGlobalTrashItem: async (category: string, trashName: string) => {
-      return DB.restoreGlobalTrashItem(requireRootDir(), category, trashName)
+      const restored = await DB.restoreGlobalTrashItem(requireRootDir(), category, trashName)
+      invalidateLayoutSnapshots()
+      return restored
     },
 
     clearAllTrashItems: async () => {
       await DB.clearAllTrashItems(requireRootDir())
+      invalidateLayoutSnapshots()
     },
 
     createKB: async (name: string): Promise<void> => {
@@ -322,10 +349,12 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
 
     deleteKB: async (kbPath: string): Promise<void> => {
       await DB.deleteKbsDir(requireRootDir(), kbPath)
+      invalidateLayoutSnapshots()
     },
 
     renameKB: async (kbPath: string, newName: string): Promise<void> => {
       await DB.renameKB(requireRootDir(), kbPath, newName)
+      invalidateLayoutSnapshots()
     },
 
     listCards: async (parentCardPath: string): Promise<CardInfo[]> => {
@@ -337,10 +366,12 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
 
     deleteCard: async (cardPath: string, label?: string): Promise<void> => {
       await DB.deleteKbsDir(requireRootDir(), cardPath, { label })
+      invalidateLayoutSnapshots()
     },
 
     renameCard: async (cardPath: string, newName: string): Promise<void> => {
       await updateCardName(requireRootDir(), cardPath, newName)
+      invalidateLayoutSnapshots()
     },
 
     readLayout: async (roomPath: string): Promise<GraphMeta> => {
@@ -360,7 +391,45 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
     },
 
     writeLayout: async (roomPath: string, meta: GraphMeta): Promise<void> => {
-      await DB.writeGraphMeta(requireRootDir(), roomPath, convertGraphToDB(meta, roomPath) as Parameters<typeof DB.writeGraphMeta>[2])
+      const rootDir = requireRootDir()
+      const converted = convertGraphToDB(meta, roomPath)
+      const payload = converted as Parameters<typeof DB.writeGraphMeta>[2]
+      const snapshotKey = layoutSnapshotKey(rootDir, roomPath)
+      const plan = planLayoutPatch(layoutSnapshots.get(snapshotKey), payload)
+      if (plan) {
+        // 只传变化项：主进程跳过整图节点/边读取，IPC 也不再克隆 2MB 级整图载荷。
+        const patchPayload = {
+          zoom: converted.zoom,
+          pan: converted.pan,
+          grid: converted.grid,
+          groups: converted.groups,
+          patch: true,
+          ...(plan.children ? { children: plan.children } : {}),
+          ...(plan.removedChildren.length ? { removedChildren: plan.removedChildren } : {}),
+          ...(plan.edges ? { edges: plan.edges } : {}),
+          ...(plan.changedEdges ? { changedEdges: plan.changedEdges } : {}),
+          ...(plan.removedEdgeIds.length ? { removedEdgeIds: plan.removedEdgeIds } : {}),
+          baseChildCount: plan.baseChildCount,
+          baseEdgeCount: plan.baseEdgeCount,
+          childCount: plan.childCount,
+        } as Parameters<typeof DB.writeGraphMeta>[2]
+        try {
+          await DB.writeGraphMeta(rootDir, roomPath, patchPayload)
+        } catch {
+          // 主进程基线校验失败（房间被其他入口改过）或后端不识别增量载荷：
+          // 丢掉旧快照，用本次全量载荷重试一次，成功后重建快照。
+          layoutSnapshots.delete(snapshotKey)
+          await DB.writeGraphMeta(rootDir, roomPath, payload)
+        }
+        rememberLayoutSnapshot(rootDir, roomPath, payload)
+        return
+      }
+      await DB.writeGraphMeta(rootDir, roomPath, payload)
+      rememberLayoutSnapshot(rootDir, roomPath, payload)
+    },
+
+    writeRoomViewport: async (roomPath, viewport): Promise<void> => {
+      await DB.writeRoomViewport(requireRootDir(), roomPath, viewport)
     },
 
     backupRoomGraph: async (roomPath: string): Promise<string> => {
@@ -388,7 +457,9 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
     },
 
     updateNodeLinkedDocuments: async (nodePath: string, links: LinkedDocumentRef[]): Promise<LinkedDocumentRef[]> => {
-      return DB.updateNodeLinkedDocuments(requireRootDir(), nodePath, links)
+      const updated = await DB.updateNodeLinkedDocuments(requireRootDir(), nodePath, links)
+      invalidateLayoutSnapshots()
+      return updated
     },
 
     listDocumentBacklinks: async (docId: string) => {
@@ -419,11 +490,11 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
       return DB.readLocalMarkdownFiles(requireRootDir(), cardPath, input)
     },
 
-    readTopoDocument: async (cardPath: string, documentId: string): Promise<unknown> => {
+    readTopoDocument: async (cardPath: string, documentId: string): Promise<TopoDocumentContent> => {
       return DB.readTopoDocument(requireRootDir(), cardPath, documentId)
     },
 
-    writeTopoDocument: async (cardPath: string, documentId: string, content: unknown): Promise<void> => {
+    writeTopoDocument: async (cardPath: string, documentId: string, content: TopoDocumentContent): Promise<void> => {
       await DB.writeTopoDocument(requireRootDir(), cardPath, documentId, content)
     },
 
@@ -472,7 +543,9 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
     },
 
     moveTopoNodesToRoom: async (sourceRoomPath: string, nodeIds: string[], targetRoomPath: string, options?: DBNodeMoveOptions): Promise<MoveTopoNodesToRoomResult> => {
-      return DB.moveTopoNodesToRoom(requireRootDir(), sourceRoomPath, nodeIds, targetRoomPath, options)
+      const result = await DB.moveTopoNodesToRoom(requireRootDir(), sourceRoomPath, nodeIds, targetRoomPath, options)
+      invalidateLayoutSnapshots()
+      return result
     },
 
     listRoomNodeTargets: async (): Promise<DBRoomNodeTarget[]> => {
@@ -543,7 +616,7 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
       return DB.readAppConfig(requireRootDir())
     },
 
-    writeConfig: async (content: unknown) => {
+    writeConfig: async (content: AppConfigRecord) => {
       // 必须走主进程合并写入：normalizeConfig 只认识渲染层自己的字段白名单，
       // 整体覆盖会把主进程独占的 storage 段（COS 桶/地域等）从 _config.json 抹掉，
       // 表现为每次重启后 COS 配置丢失。合并写入还能避开 30s 陈旧缓存的回写竞态。

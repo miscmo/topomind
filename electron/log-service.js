@@ -33,6 +33,23 @@ import {
   CATEGORY_RULES,
 } from './log-categories.generated.js';
 
+// 纯工具（日期键/短哈希/文本截断/匹配排序/尾部读取）放在同目录伴生模块，
+// 门禁读取本文件时经 scripts/lib/source-galaxy.mjs 自动拼接 log-service.parts。
+import {
+  DATE_PATTERN,
+  _dateStr,
+  _fingerprint,
+  _hashWorkspace,
+  _matches,
+  _newSessionId,
+  _randomId,
+  _safeJsonSize,
+  _shortString,
+  _sortEntries,
+  _tailFile,
+  _validateDate,
+} from './log-service.parts/helpers.js';
+
 // ============================================================
 // 1. 配置（与契约 LOG_LIMITS 一一对应）
 // ============================================================
@@ -62,7 +79,6 @@ const FACT_KINDS = ['intent', 'state', 'process', 'periodic', 'failure', 'metric
 
 const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
 const LEVEL_NAMES = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(\.\d+)?$/;
 const DAY_DIR_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const LOG_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})(\.\d+)?\.log$/;
 // 类别名单来自生成产物，禁止在这里手写一份（v3 §9.7）。
@@ -126,29 +142,6 @@ let _recoveredFrom = null;
 // ============================================================
 // 3. 初始化与目录切换
 // ============================================================
-
-function _dateStr(value) {
-  const d = value instanceof Date ? value : new Date(value);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-/** FNV-1a：工作目录短哈希，不落明文路径（v3 §0.1）。 */
-function _hashWorkspace(dir) {
-  const value = String(dir || 'fallback').replace(/\\/g, '/').toLowerCase();
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
-}
-
-function _newSessionId() {
-  return `sess-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 /** 目录切换 / 历史清理 / 会话重启时整体失效；成功写入走增量追加，不必全清。 */
 function _invalidateIndexes() {
@@ -219,9 +212,10 @@ function _activateLogDir(dir) {
 }
 
 /**
- * @param {{logDir: string, level?: string}|string} options - 兜底日志目录
+ * @param {{logDir: string, level?: string, crashDumpDir?: string, appVersion?: string | null}|string} options - 兜底日志目录
  */
 function init(options) {
+  /** @type {{ logDir?: string, level?: string, crashDumpDir?: string, appVersion?: string | null }} */
   const input = typeof options === 'string' ? { logDir: options } : (options || {});
   if (!input.logDir) return false;
   _fallbackLogDir = path.resolve(input.logDir);
@@ -321,24 +315,6 @@ function getSessionInfo() {
 // 4. 写入：校验、补全、等级、队列
 // ============================================================
 
-function _randomId() {
-  return Math.random().toString(36).slice(2, 7).toUpperCase();
-}
-
-function _shortString(value, max) {
-  if (typeof value !== 'string') return undefined;
-  // 控制字符会破坏 JSON Lines 的单行结构；逐码点过滤，避免正则里的控制字符字面量。
-  const clean = Array.from(value, (ch) => {
-    const code = ch.charCodeAt(0);
-    return code < 32 || code === 127 ? ' ' : ch;
-  }).join('');
-  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
-}
-
-function _safeJsonSize(value) {
-  try { return Buffer.byteLength(JSON.stringify(value), 'utf8'); } catch { return MAX_PARAMS_BYTES + 1; }
-}
-
 /** 入口参数白名单校验：未知字段一律丢弃，v1 幽灵字段不再产生。 */
 function _validateEntry(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -351,14 +327,14 @@ function _validateEntry(raw) {
   let params = raw.params && typeof raw.params === 'object' && !Array.isArray(raw.params)
     ? redactParamsDeep(raw.params)
     : null;
-  if (params && _safeJsonSize(params) > MAX_PARAMS_BYTES) {
-    params = { truncated: true, originalBytes: _safeJsonSize(params) };
+  if (params && _safeJsonSize(params, MAX_PARAMS_BYTES) > MAX_PARAMS_BYTES) {
+    params = { truncated: true, originalBytes: _safeJsonSize(params, MAX_PARAMS_BYTES) };
   }
   let meta = null;
   if (raw.meta && typeof raw.meta === 'object' && !Array.isArray(raw.meta)) {
     meta = redactParamsDeep(raw.meta);
-    if (_safeJsonSize(meta) > MAX_PARAMS_BYTES) {
-      meta = { truncated: true, originalBytes: _safeJsonSize(meta) };
+    if (_safeJsonSize(meta, MAX_PARAMS_BYTES) > MAX_PARAMS_BYTES) {
+      meta = { truncated: true, originalBytes: _safeJsonSize(meta, MAX_PARAMS_BYTES) };
     }
   }
   let error = null;
@@ -744,14 +720,6 @@ function _pruneOldLogs() {
 // 6. 查询、导出与读时兼容
 // ============================================================
 
-/** 日期白名单 + 目录穿越校验；非法输入返回 null（绝不拼进 path.join）。 */
-function _validateDate(raw) {
-  if (raw === undefined || raw === null || raw === '') return _dateStr(new Date());
-  const value = String(raw).replace(/\.log$/, '');
-  if (!DATE_PATTERN.test(value)) return null;
-  return value;
-}
-
 function _isInsideLogDir(file) {
   if (!_logDir) return false;
   const resolved = path.resolve(file);
@@ -769,23 +737,23 @@ function _shardFiles(date, categories) {
     const dayDir = path.join(_logDir, date);
     try {
       if (fs.statSync(dayDir).isDirectory()) {
-        const items = fs.readdirSync(dayDir)
-          .map((name) => {
-            const match = CATEGORY_FILE_PATTERN.exec(name);
-            if (!match) return null;
-            const category = match[1];
-            if (wanted && !wanted.has(category)) return null;
-            return {
-              name,
-              category,
-              index: Number((/\.(\d+)\.log$/.exec(name) || [])[1] || 0),
-            };
-          })
-          .filter(Boolean)
-          .sort((a, b) => {
-            const byCategory = LOG_CATEGORY_IDS.indexOf(a.category) - LOG_CATEGORY_IDS.indexOf(b.category);
-            return byCategory !== 0 ? byCategory : a.index - b.index;
+        /** @type {Array<{ name: string, category: string, index: number }>} */
+        const items = [];
+        for (const name of fs.readdirSync(dayDir)) {
+          const match = CATEGORY_FILE_PATTERN.exec(name);
+          if (!match) continue;
+          const category = match[1];
+          if (wanted && !wanted.has(category)) continue;
+          items.push({
+            name,
+            category,
+            index: Number((/\.(\d+)\.log$/.exec(name) || [])[1] || 0),
           });
+        }
+        items.sort((a, b) => {
+          const byCategory = LOG_CATEGORY_IDS.indexOf(a.category) - LOG_CATEGORY_IDS.indexOf(b.category);
+          return byCategory !== 0 ? byCategory : a.index - b.index;
+        });
         for (const item of items) files.push(path.join(dayDir, item.name));
       }
     } catch { /* 日期目录不存在时只读旧格式 */ }
@@ -825,38 +793,6 @@ function _normalizeReadEntry(entry, date, readOrder = 0) {
   if (!normalized.workspaceId) normalized.workspaceId = 'legacy';
   normalized._readOrder = readOrder;
   return normalized;
-}
-
-function _matches(entry, filters) {
-  if (filters.keyword) {
-    const lower = String(filters.keyword).toLowerCase();
-    // 与 LogList 的前端过滤口径一致：异常内容也必须可搜（v1 的 error 可能是字符串）。
-    const errorText = typeof entry.error === 'string' ? entry.error : (entry.error?.message || '');
-    const haystack = [entry.message, entry.label, entry.action, entry.module, errorText, JSON.stringify(entry.params ?? '')]
-      .filter(Boolean).join(' ').toLowerCase();
-    if (!haystack.includes(lower)) return false;
-  }
-  if (filters.levels && filters.levels.length > 0 && !filters.levels.includes(entry.level)) return false;
-  if (filters.actions && filters.actions.length > 0 && !filters.actions.includes(entry.action)) return false;
-  if (filters.categories && filters.categories.length > 0 && !filters.categories.includes(entry.category)) return false;
-  if (filters.sessionId && entry.sessionId !== filters.sessionId) return false;
-  if (filters.traceId && entry.traceId !== filters.traceId) return false;
-  if (filters.startTime && entry.timestamp < filters.startTime) return false;
-  if (filters.endTime && entry.timestamp > filters.endTime) return false;
-  return true;
-}
-
-/** 跨类文件按 timestamp + seq 合并；单文件时物理顺序已有序，走流式快速路径。 */
-function _sortEntries(entries) {
-  return entries.sort((a, b) => {
-    const ta = Date.parse(a.timestamp) || 0;
-    const tb = Date.parse(b.timestamp) || 0;
-    if (ta !== tb) return ta - tb;
-    const sa = Number.isFinite(a.seq) ? a.seq : -1000000000 + (a._readOrder ?? 0);
-    const sb = Number.isFinite(b.seq) ? b.seq : -1000000000 + (b._readOrder ?? 0);
-    if (sa !== sb) return sa - sb;
-    return (a._readOrder ?? 0) - (b._readOrder ?? 0);
-  });
 }
 
 // ------------------------------------------------------------
@@ -1284,35 +1220,6 @@ function getWriteStats() {
 // 8. P3 崩溃闭环：黑匣子 / error 同步通道 / session 恢复 / 诊断包
 // ============================================================
 
-function _hashText(value) {
-  let hash = 0x811c9dc5;
-  const text = String(value ?? '');
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
-}
-
-/** 错误指纹：name + 归一化 message + 栈顶业务帧；同类错误聚合，不同消息不误并。 */
-function _fingerprint(error) {
-  const name = typeof error?.name === 'string' ? error.name : (typeof error === 'string' ? 'Error' : 'Error');
-  const rawMessage = typeof error === 'string' ? error : String(error?.message ?? '');
-  const message = rawMessage
-    .replace(/[a-zA-Z]:[\\/][^\s"']+/g, '<path>')
-    .replace(/\b0x[0-9a-f]+\b/gi, '0x0')
-    .replace(/\b\d+\b/g, '#')
-    .replace(/\s+/g, ' ')
-    .slice(0, 200);
-  const frames = String(error?.stack ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
-  const top = frames.find((frame) => !frame.startsWith('Error') && !frame.includes('node:internal')) ?? frames[0] ?? '';
-  const frame = top
-    .replace(/[a-zA-Z]:[\\/][^\s)]+/g, '<path>')
-    .replace(/\b\d+:\d+\b/g, '#')
-    .slice(0, 160);
-  return `fp-${_hashText(`${name}|${message}|${frame}`)}`;
-}
-
 function _envSnapshot() {
   return {
     platform: process.platform,
@@ -1389,6 +1296,7 @@ function pushBreadcrumbs(payload) {
     if (!raw || typeof raw !== 'object') continue;
     const type = _shortString(raw.type, 24);
     if (!type) continue;
+    /** @type {{ t: number, type: string, seq: number, view?: string, target?: Record<string, string> }} */
     const clean = {
       t: Number.isFinite(raw.t) ? Math.round(raw.t) : Date.now(),
       type,
@@ -1549,32 +1457,12 @@ function _initSession() {
 
 // ----- 上次会话尾部事件：恢复报告的 breadcrumbs 来源 -----
 
-/** 只读文件末尾，避免把 10MB 分片整份读进内存。 */
-function _tailFile(file, maxBytes) {
-  try {
-    const size = fs.statSync(file).size;
-    if (size <= 0) return [];
-    const length = Math.min(size, maxBytes);
-    const fd = fs.openSync(file, 'r');
-    const buf = Buffer.alloc(length);
-    try {
-      fs.readSync(fd, buf, 0, length, size - length);
-    } finally {
-      fs.closeSync(fd);
-    }
-    const lines = buf.toString('utf8').split('\n');
-    if (size > length) lines.shift(); // 首行可能被从中间截断
-    const out = [];
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try { out.push(JSON.parse(line)); } catch { /* 坏行跳过，不中断恢复 */ }
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
+/**
+ * @param {string} dir
+ * @param {number} [limit]
+ * @param {string[] | null} [categories]
+ * @returns {any[]}
+ */
 function _readRecentLogEntries(dir, limit = 50, categories = null) {
   if (!dir || !fs.existsSync(dir)) return [];
   const wanted = Array.isArray(categories) && categories.length > 0 ? new Set(categories) : null;

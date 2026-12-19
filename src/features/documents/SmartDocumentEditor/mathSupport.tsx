@@ -65,12 +65,14 @@ function InlineMathRenderer(props: InlineMathRenderProps) {
   const latex = props.inlineContent.props.latex || ''
   const [isEditing, setIsEditing] = useState(false)
   const [draft, setDraft] = useState(latex)
+  const [prevLatex, setPrevLatex] = useState(latex)
   const inputRef = useRef<HTMLInputElement>(null)
   const shellRef = useRef<HTMLSpanElement | null>(null)
 
-  useEffect(() => {
+  if (prevLatex !== latex) {
+    setPrevLatex(latex)
     setDraft(latex)
-  }, [latex])
+  }
 
   // 编辑期间挂上「正在编辑公式」信号，让块时间戳写入推迟到编辑结束之后。
   // 否则那次写入会重建节点视图，输入框连同草稿一起消失。
@@ -207,13 +209,21 @@ function MathBlockRenderer(rawProps: unknown) {
   const props = rawProps as MathBlockRenderProps
   const expression = props.block.props.expression || ''
   const textAlignment = props.block.props.textAlignment || 'left'
-  const [isEditing, setIsEditing] = useState(Boolean(props.block.props.autoEdit))
+  const autoEdit = Boolean(props.block.props.autoEdit)
+  const [isEditing, setIsEditing] = useState(autoEdit)
+  const [prevAutoEdit, setPrevAutoEdit] = useState(autoEdit)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const previewHtml = useMemo(() => renderMathToHtml(expression, true), [expression])
 
+  // autoEdit 由 true→false 后编辑态要保留（由用户失焦 / Esc / 输入 $$ 结束），因此只在
+  // autoEdit 翻到 true 时补一次升起，等价于旧的「effect 里 setIsEditing(true)」。
+  if (prevAutoEdit !== autoEdit) {
+    setPrevAutoEdit(autoEdit)
+    if (autoEdit) setIsEditing(true)
+  }
+
   useEffect(() => {
-    if (!props.block.props.autoEdit) return
-    setIsEditing(true)
+    if (!autoEdit) return
     const frame = window.requestAnimationFrame(() => {
       focusAndSelectInput(textareaRef.current)
       props.editor.updateBlock(props.block, {
@@ -225,7 +235,7 @@ function MathBlockRenderer(rawProps: unknown) {
       })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [expression, props.block, props.block.props.autoEdit, props.editor])
+  }, [autoEdit, expression, props.block, props.editor])
 
   useEffect(() => {
     if (!isEditing) return

@@ -15,7 +15,7 @@
  * ref，退出时一次性写回，并用 beginMathEditing 推迟 lastModified 写入。
  */
 import {
-  lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState,
+  lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -31,6 +31,7 @@ import {
   cloneCachedSvg, enqueueSvgRender, putCachedSvg,
 } from '../../graph/GraphCanvas/containers/svgPreviewQueue'
 import { beginMathEditing, endMathEditing } from './mathEditSession'
+import { logger } from '../../../core/logger'
 import { excalidrawPreviewFilter, useExcalidrawColorMode } from '../ExcalidrawDocument/excalidrawTheme'
 import { useStorage } from '../../../core/storage'
 import {
@@ -181,17 +182,18 @@ function ExcalidrawBlockPreview({
   normalized: ExcalidrawDocumentContent | null
 }) {
   const holderRef = useRef<HTMLDivElement>(null)
-  const [failed, setFailed] = useState(false)
   const colorMode = useExcalidrawColorMode()
   const version = normalized ? excalidrawSceneVersion(normalized) : -1
   // SVG 内容始终按浅色场景导出，深色靠容器 CSS filter 反转，因此缓存键不带主题：
   // 切软件主题无需重导出，也不会命中另一主题下导出的旧图形。
   const cacheKey = `tm-exdraw-block:${blockId}:${version}`
+  // 失败态按缓存键归属：换版本自动失效，无需在 effect 开头同步重置。
+  const [failedKey, setFailedKey] = useState<string | null>(null)
+  const failed = failedKey === cacheKey
   const hasElements = (normalized?.scene.elements.length ?? 0) > 0
   const backgroundColor = normalized?.scene.appState.viewBackgroundColor ?? EXCALIDRAW_DEFAULT_BACKGROUND
 
   useEffect(() => {
-    setFailed(false)
     if (!normalized || !hasElements) return
     let cancelled = false
     const attach = (svg: SVGSVGElement) => {
@@ -222,8 +224,9 @@ function ExcalidrawBlockPreview({
       if (cancelled) return
       putCachedSvg(cacheKey, svg)
       attach(svg)
+      setFailedKey((current) => (current === cacheKey ? null : current))
     }).catch(() => {
-      if (!cancelled) setFailed(true)
+      if (!cancelled) setFailedKey(cacheKey)
     })
     return () => { cancelled = true }
   }, [cacheKey, normalized, hasElements])
@@ -495,8 +498,8 @@ function ExcalidrawBlockRenderer(rawProps: unknown) {
     if (isRefMode) {
       // 引用模式写外部文档，父文档正文一个字节的场景数据都不落；写失败也绝不
       // 回退成 props.scene 内嵌，否则新旧存储模式会被静默混用。
-      void saveExternalScene(draftRef.current).catch(() => {
-        console.error('[TopoMind] 写入独立流程图文档失败，草稿已放弃')
+      void saveExternalScene(draftRef.current).catch((error) => {
+        void logger.warn('excalidrawBlock', '写入独立流程图文档失败，草稿已放弃', error)
       })
       return
     }
@@ -512,7 +515,9 @@ function ExcalidrawBlockRenderer(rawProps: unknown) {
 
   // 切标签 / 关文档导致块组件被卸载时，尽量把未提交的草稿写回。
   const commitRef = useRef(commitDraft)
-  commitRef.current = commitDraft
+  useLayoutEffect(() => {
+    commitRef.current = commitDraft
+  }, [commitDraft])
   useEffect(() => () => { commitRef.current() }, [])
 
   const open = useCallback(() => {

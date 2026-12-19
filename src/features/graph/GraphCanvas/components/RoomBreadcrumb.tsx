@@ -15,7 +15,7 @@ import {
   compactRoomPath,
   useRoomPathItems,
   useRoomPathNavigate,
-} from '../../../layout/Breadcrumb/Breadcrumb'
+} from '@/features/layout/public'
 
 export default memo(function RoomBreadcrumb({ tabId }: { tabId: string }) {
   const items = useRoomPathItems(tabId)

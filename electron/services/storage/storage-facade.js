@@ -105,7 +105,7 @@ export async function createStorageFacade(options = {}) {
       const result = await current.upload(prefixed, data, uploadOptions);
       cache.set(prefixed, current.driver);
       // write-through：新写入的附件立刻本地可见，首次取地址不需要再回源。
-      if (cacheable(current)) {
+      if (fileCache && cacheable(current)) {
         try { await fileCache.put(identityOf(current), prefixed, asBuffer(data)); } catch { /* 缓存失败不影响上传 */ }
       }
       return { ...result, key: normalizeStorageKey(key), driver: current.driver };
@@ -114,7 +114,7 @@ export async function createStorageFacade(options = {}) {
     async download(key, routeOptions = {}) {
       const adapter = await resolveAdapter(key, routeOptions);
       const prefixed = withPrefix(key);
-      if (!cacheable(adapter)) return adapter.download(prefixed, routeOptions);
+      if (!fileCache || !cacheable(adapter)) return adapter.download(prefixed, routeOptions);
       try {
         return await fileCache.download(identityOf(adapter), prefixed,
           () => adapter.download(prefixed, routeOptions));
@@ -138,7 +138,7 @@ export async function createStorageFacade(options = {}) {
     async getAccessUrl(key, urlOptions = {}) {
       const adapter = await resolveAdapter(key, urlOptions);
       const prefixed = withPrefix(key);
-      if (!cacheable(adapter)) return adapter.getAccessUrl(prefixed, urlOptions);
+      if (!fileCache || !cacheable(adapter)) return adapter.getAccessUrl(prefixed, urlOptions);
       try {
         const cacheKey = await fileCache.ensure(identityOf(adapter), prefixed,
           () => adapter.download(prefixed, urlOptions));

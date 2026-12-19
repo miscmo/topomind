@@ -3,7 +3,7 @@
  * 节点内预览与全屏编辑器的实时预览面板共用，保证所见即所得。
  */
 import { memo } from 'react'
-import type { CardSpecContent } from '../../../../documents/CardSpecDocument/cardSpecTypes'
+import type { CardSpecContent } from '@/features/documents/public'
 import { CardComponentView } from './CardComponentView'
 
 export interface CardSpecComponentListProps {

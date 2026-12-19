@@ -10,7 +10,7 @@
 import { create } from 'zustand'
 import { getAiAgentConfig, saveAiAgentConfig } from '@/core/ai-backend'
 import { recordUser } from '@/core/observe'
-import type { AgentConfigFile, AgentConfigResult, AgentDefinition, AgentMigrationReport } from '../config/agentTypes'
+import type { AgentConfigFile, AgentDefinition, AgentMigrationReport } from '../config/agentTypes'
 import { createAgentFromTemplate } from '../config/agentTemplates'
 import { isAssignableToolId } from '../config/toolCatalog'
 
@@ -58,7 +58,7 @@ export const useAgentDefinitionStore = create<AgentDefinitionState>((set, get) =
     set({ loading: true })
     inflight = (async () => {
       try {
-        const result = await getAiAgentConfig<AgentConfigResult>()
+        const result = await getAiAgentConfig()
         const active = get().activeAgentId
         const exists = result.agents.some((agent) => agent.id === active && agent.enabled)
         set({
@@ -93,7 +93,7 @@ export const useAgentDefinitionStore = create<AgentDefinitionState>((set, get) =
     set({ loading: true, error: null })
     return (async () => {
       try {
-        const saved = await saveAiAgentConfig<AgentConfigFile>(next)
+        const saved = await saveAiAgentConfig(next)
         const active = get().activeAgentId
         const exists = saved.agents.some((agent) => agent.id === active && agent.enabled)
         set({

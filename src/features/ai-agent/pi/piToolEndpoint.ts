@@ -19,9 +19,9 @@ import {
   type PiPatchRequest,
   type PiToolRequest,
 } from '@/core/pi-backend'
-import { dryRunAgentPatch } from '../patch/dryRunAgentPatch'
-import { normalizeAgentPatch } from '../patch/normalizeAgentPatch'
-import { AGENT_PATCH_SCHEMA, AGENT_PATCH_VERSION, type AgentDocumentState, type AgentPatchOp } from '../patch/agentPatchTypes'
+import { dryRunAgentPatch } from '@/application/ai/patch/dryRunAgentPatch'
+import { normalizeAgentPatch } from '@/application/ai/patch/normalizeAgentPatch'
+import { AGENT_PATCH_SCHEMA, AGENT_PATCH_VERSION, type AgentDocumentState, type AgentPatchOp } from '@/application/ai/patch/agentPatchTypes'
 import { WIRED_TOOL_IDS, executeToolCall } from '../tools/toolRegistry'
 import type { ToolRuntime } from '../tools/toolTypes'
 import { useAgentSessionStore, type TimelineToolOutcome } from '../model/agentSessionStore'

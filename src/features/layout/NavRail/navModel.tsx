@@ -21,6 +21,10 @@ import {
 } from 'lucide-react'
 import type { Tab } from '@/stores/tabs/tabStore'
 import type { LeftDockPanelId } from '@/stores/nodeTreePanelStore'
+import { HOST_VIEW_IDS } from '@/shared/ui/hostViewIds'
+
+/** 真源在 `shared/ui/hostViewIds`（命令层与 App 也要用），此处重导出保持既有引用不破。 */
+export { HOST_VIEW_IDS } from '@/shared/ui/hostViewIds'
 
 export type NavIconName =
   | 'home'
@@ -83,11 +87,6 @@ export const HOST_NAV_ITEMS: NavItemDescriptor[] = [
   { id: 'settings', title: '设置', icon: 'settings', group: 'tools', order: 80 },
   { id: 'profile', title: '账户与工作区', icon: 'profile', group: 'account', order: 100 },
 ]
-
-export const HOST_VIEW_IDS = {
-  settings: 'host.settings',
-  profile: 'host.profile',
-} as const
 
 /** 宿主视图 id → 导航项 id；插件视图直接用 viewId 作为导航项 id。
  *  画布页没有对应的导航项，返回空串表示不高亮任何图标。 */

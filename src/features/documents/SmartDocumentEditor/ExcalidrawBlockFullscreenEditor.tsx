@@ -63,7 +63,7 @@ export const ExcalidrawBlockFullscreenEditor = memo(function ExcalidrawBlockFull
       } as never,
       scrollToContent: false,
     }
-  }, [blockId, initialScene, title])
+  }, [initialScene, title])
 
   const handleChange = useCallback((
     elements: readonly unknown[],

@@ -48,9 +48,12 @@ function NumberRow({
   onChange: (patch: Partial<DefaultEditorStyle>) => void
 }) {
   const [draft, setDraft] = useState(String(value))
+  const [prevValue, setPrevValue] = useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
+    setDraft(String(value))
+  }
   const limits = EDITOR_STYLE_NUMBER_LIMITS[field]
-
-  useEffect(() => { setDraft(String(value)) }, [value])
 
   const commit = () => {
     const parsed = Number(draft)
@@ -108,7 +111,11 @@ function ColorRow({
   onChange: (patch: Partial<DefaultEditorStyle>) => void
 }) {
   const [draft, setDraft] = useState(value || '')
-  useEffect(() => { setDraft(value || '') }, [value])
+  const [prevValue, setPrevValue] = useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
+    setDraft(value || '')
+  }
 
   const commit = useCallback((next: string) => {
     const color = next.trim()

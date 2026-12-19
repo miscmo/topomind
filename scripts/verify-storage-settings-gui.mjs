@@ -9,6 +9,9 @@
  * 关键点：Electron 子进程显式剔除 COS 环境变量，全部凭证只通过设置页填进去，
  * 验证「不用环境变量 + 必须配置密钥才能开 COS」与「新机器口令解锁」两条链路。
  * 独立 CDP 端口 9254 / 独立工作区 / 独立 profile，所有对象写在独立前缀下并清理。
+ *
+ * 凭证门控：无 TOPOMIND_COS_* 时显式 SKIPPED 并退出 0（不是通过）；
+ * 设置 TOPOMIND_REQUIRE_COS_GATES=1 可要求凭证缺失时硬失败（CI / 发布）。
  */
 import puppeteer from 'puppeteer'
 import fs from './lib/db-gui-fs.mjs'
@@ -19,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { createStorageFacade } from '../electron/services/storage/storage-facade.js'
 import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
 import { closeAllDatabases } from '../electron/db/connection.js'
+import { requireCosGateEnv } from './lib/cos-gate-env.mjs'
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.TOPOMIND_SETTINGS_CDP_PORT || 9254)
@@ -38,15 +42,7 @@ const WRITTEN_KEY = `${CARD_PATH}/_attach/written.svg`
 const PASSPHRASE = 'test-sync-pass'
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>'
 
-const env = process.env
-const secretId = env.TOPOMIND_COS_SECRET_ID || ''
-const secretKey = env.TOPOMIND_COS_SECRET_KEY || ''
-const bucket = env.TOPOMIND_COS_BUCKET || ''
-const region = env.TOPOMIND_COS_REGION || ''
-if (!bucket || !region || !secretId || !secretKey) {
-  console.error('缺少 TOPOMIND_COS_SECRET_ID / TOPOMIND_COS_SECRET_KEY / TOPOMIND_COS_BUCKET / TOPOMIND_COS_REGION')
-  process.exit(2)
-}
+const { secretId, secretKey, bucket, region } = requireCosGateEnv({ gateName: 'verify:storage:settings:gui' })
 // 脚本侧用它清对象和验对象；GUI 子进程的这套变量会被显式删除。
 const storage = await createStorageFacade({
   config: {

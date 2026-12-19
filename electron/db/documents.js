@@ -31,6 +31,10 @@ const IMPORT_SPECS = {
 const MARKDOWN_SPECS = { extensions: ['.md', '.markdown', '.mdown', '.mkd'], maxFileBytes: 8 * 1024 * 1024, maxFiles: 20 }
 const MAX_IMPORT_FILES = 20
 
+/** 文档清单只取元数据列：避免 SELECT * 把大字段 content_json / content_bytes 整行读进内存。 */
+const DOC_ITEM_COLUMNS = `id, type, title, parent_id, sort_order, created_at, updated_at, version,
+  icon, color, font_size, font_weight, font_style, original_parent_id, original_document_id`
+
 export function createDocumentRepository(core) {
   const { db, conn, normalizeScope, trashName, getDocRow, requireStorage, storageKeyFor } = core
 
@@ -62,7 +66,7 @@ export function createDocumentRepository(core) {
 
   function listTopoDocuments(workDir, scope) {
     const key = normalizeScope(scope) || '__ROOT__'
-    return db(workDir).prepare('SELECT * FROM documents WHERE scope = ? AND deleted_at IS NULL ORDER BY sort_order, created_at').all(key)
+    return db(workDir).prepare(`SELECT ${DOC_ITEM_COLUMNS} FROM documents WHERE scope = ? AND deleted_at IS NULL ORDER BY sort_order, created_at`).all(key)
       .map(rowToDocItem)
   }
 
@@ -122,11 +126,15 @@ export function createDocumentRepository(core) {
     if (expected && !normalized.schema) normalized.schema = expected
     if (!Number.isFinite(normalized.version)) normalized.version = 1
     normalized.id = row.id
+    // 正文只序列化一次，且直接拿 normalized 作为已解析值交给索引（避免再次 parse）。
+    const serialized = JSON.stringify(normalized)
     const c = conn(workDir)
     return c.transaction(() => {
       c.db.prepare('UPDATE documents SET content_json = ?, version = version + 1, updated_at = ? WHERE id = ?')
-        .run(JSON.stringify(normalized), now(), row.id)
-      indexDocumentContent(c.db, { id: row.id, scope: row.scope, title: row.title, content_json: JSON.stringify(normalized) })
+        .run(serialized, now(), row.id)
+      // 正文逐字节未变时 FTS 与双链派生表必然不变，跳过重建（版本 / 更新时间仍照常推进）。
+      if (row.content_json === serialized) return
+      indexDocumentContent(c.db, { id: row.id, scope: row.scope, title: row.title, content_json: serialized }, normalized)
     })
   }
 

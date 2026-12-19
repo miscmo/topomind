@@ -12,7 +12,7 @@ import type {
   SketchBlock,
   SketchElement,
   SketchElementType,
-} from '../../../../documents/SketchDocument/sketchDocumentTypes'
+} from '@/features/documents/public'
 
 /** 箭头头部长度（逻辑像素）与张角。 */
 const ARROW_HEAD_LENGTH = 12

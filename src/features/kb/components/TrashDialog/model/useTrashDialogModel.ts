@@ -7,28 +7,48 @@ import { useConfirmStore } from '../../../../../shared/ui/ConfirmModal/confirmSt
 
 export function useTrashDialogModel(visible: boolean, refreshKBList: () => Promise<void>) {
   const storage = useStorage()
-  const [items, setItems] = useState<DBTrashItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [loadState, setLoadState] = useState<{ loading: boolean; items: DBTrashItem[]; error: string }>({
+    loading: visible,
+    items: [],
+    error: '',
+  })
+  const [wasVisible, setWasVisible] = useState(visible)
+  const { items, loading, error } = loadState
+
+  // 每次打开弹窗都从干净的加载态开始（渲染期调整，paint 前生效，无需 effect 内同步置位）。
+  if (wasVisible !== visible) {
+    setWasVisible(visible)
+    if (visible) setLoadState({ loading: true, items: [], error: '' })
+  }
 
   const loadItems = useCallback(async () => {
     if (!visible) return
-    setLoading(true)
-    setError('')
+    setLoadState((prev) => ({ ...prev, loading: true, error: '' }))
     try {
-      setItems(await storage.listAllTrashItems())
+      const next = await storage.listAllTrashItems()
+      setLoadState({ loading: false, items: next, error: '' })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      setError(message)
+      setLoadState({ loading: false, items: [], error: message })
       logger.catch('useTrashDialogModel', 'loadItems', e)
-    } finally {
-      setLoading(false)
     }
   }, [storage, visible])
 
   useEffect(() => {
-    void loadItems()
-  }, [loadItems])
+    if (!visible) return undefined
+    let cancelled = false
+    storage.listAllTrashItems()
+      .then((next) => {
+        if (!cancelled) setLoadState({ loading: false, items: next, error: '' })
+      })
+      .catch((e) => {
+        if (cancelled) return
+        const message = e instanceof Error ? e.message : String(e)
+        setLoadState({ loading: false, items: [], error: message })
+        logger.catch('useTrashDialogModel', 'loadItems', e)
+      })
+    return () => { cancelled = true }
+  }, [visible, storage])
 
   const handleRestore = useCallback(async (item: DBTrashItem) => {
     const confirmed = await useConfirmStore.getState().open({
@@ -38,8 +58,7 @@ export function useTrashDialogModel(visible: boolean, refreshKBList: () => Promi
     
     if (!confirmed) return
 
-    setLoading(true)
-    setError('')
+    setLoadState((prev) => ({ ...prev, loading: true, error: '' }))
     try {
       const restoredName = await storage.restoreGlobalTrashItem(item.category!, item.trashName)
       await refreshKBList()
@@ -47,10 +66,10 @@ export function useTrashDialogModel(visible: boolean, refreshKBList: () => Promi
       logAction('kb.trash_restore', 'useTrashDialogModel', { trashName: item.trashName, restoredName, category: item.category })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      setError(message)
+      setLoadState((prev) => ({ ...prev, loading: false, error: message }))
       logger.catch('useTrashDialogModel', 'handleRestore', e)
     } finally {
-      setLoading(false)
+      setLoadState((prev) => ({ ...prev, loading: false }))
     }
   }, [loadItems, refreshKBList, storage])
 
@@ -62,18 +81,17 @@ export function useTrashDialogModel(visible: boolean, refreshKBList: () => Promi
     })
     if (!confirmed) return
     
-    setLoading(true)
-    setError('')
+    setLoadState((prev) => ({ ...prev, loading: true, error: '' }))
     try {
       await storage.clearAllTrashItems()
-      setItems([])
+      setLoadState({ loading: false, items: [], error: '' })
       logAction('kb.trash_clear', 'useTrashDialogModel', { count: items.length })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      setError(message)
+      setLoadState((prev) => ({ ...prev, loading: false, error: message }))
       logger.catch('useTrashDialogModel', 'handleClear', e)
     } finally {
-      setLoading(false)
+      setLoadState((prev) => ({ ...prev, loading: false }))
     }
   }, [items.length, storage])
 

@@ -1352,6 +1352,10 @@ async function main() {
     await page.evaluate(() => document.querySelector('[data-tm-tab-bar] [role="tab"]')?.click())
     await sleep(400)
     await openCanvasSettings(page)
+    // 【2026-12-18】画布设置改成标签页分组：连线分区在「连线」页里，DOM 常驻但默认隐藏。
+    // 后续要用真实键盘给关系改名（input.focus 对 display:none 无效），先切到该页。
+    await page.evaluate(() => document.querySelector('[data-tm-canvas-settings-tab="edges"]')?.click())
+    await sleep(250)
     await page.evaluate(() => {
       // 全局设置页现在只剩引导；真正的 StyleSection 在左栏画布设置的样式分区里。
       const root = document.querySelector('[data-tm-canvas-settings-panel]')
@@ -1842,18 +1846,19 @@ async function main() {
         oldMoveHistory: !!document.querySelector('[data-tm-move-history]'),
         depthPanel: !!depthPanel,
         oldSlider: !!document.querySelector('[data-tm-canvas-zoom-slider]'),
+        stepButtons: document.querySelectorAll('[data-tm-canvas-zoom-out], [data-tm-canvas-zoom-in]').length,
         rangeInputs: document.querySelectorAll('#graph-panel input[type="range"]').length,
         diagnosticsHost: !!document.querySelector('[data-tm-lod-control]'),
         stored: localStorage.getItem('topomind_canvas_status_v1') || '',
         topCenterPanels: document.querySelectorAll('.react-flow__panel.top.center').length,
       }
     })
-    check('【阶段 Q】根房间不显示面包屑，旧状态抽屉下线、只剩常驻比例尺的折叠态滑块',
+    check('【阶段 Q】根房间不显示面包屑，旧状态抽屉下线、只剩常驻比例尺的折叠态 − / +',
       !rootOverlayQ.breadcrumb && !rootOverlayQ.pathList
       && !rootOverlayQ.oldDrawer && !rootOverlayQ.oldToggle && rootOverlayQ.oldSections === 0
       && !rootOverlayQ.oldBreadcrumb && !rootOverlayQ.oldRecent && !rootOverlayQ.oldMoveHistory
-      && !rootOverlayQ.depthPanel && !rootOverlayQ.diagnosticsHost && rootOverlayQ.oldSlider
-      && rootOverlayQ.rangeInputs === 1,
+      && !rootOverlayQ.depthPanel && !rootOverlayQ.diagnosticsHost && !rootOverlayQ.oldSlider
+      && rootOverlayQ.stepButtons === 2 && rootOverlayQ.rangeInputs === 0,
       JSON.stringify(rootOverlayQ))
     check('【阶段 Q】分区折叠偏好不再写入 localStorage', !rootOverlayQ.stored,
       rootOverlayQ.stored.slice(0, 140))
@@ -1968,13 +1973,13 @@ async function main() {
     await page.evaluate(() => document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo?.(100))
     await waitFor(page, () =>
       document.querySelector('[data-tm-canvas-zoom-percent]')?.getAttribute('data-tm-canvas-zoom-percent') === '100%', 8000)
-    // 【2026-12-12】固定左上角常驻比例尺按需展开：滑块 DOM 常驻（唯一一个 range），
-    // 但默认态视觉折叠、不可见；旧「画布上不存在任何缩放滑动条」是自由画布时代的口径。
-    check('【阶段 S】100% 时无只读提示条，常驻比例尺滑块默认折叠不可见', await waitFor(page, () => {
-      const slider = document.querySelector('[data-tm-canvas-zoom-slider]')
+    // 【2026-12-18】固定左上角常驻比例尺去掉拖动条：− / + DOM 常驻但默认态视觉折叠，
+    // 点击读数才在上方浮出固定比例列表；旧「画布上不存在任何缩放滑动条」口径重新成立。
+    check('【阶段 S】100% 时无只读提示条，拖动条下线、− / + 默认折叠不可见', await waitFor(page, () => {
+      const step = document.querySelector('[data-tm-canvas-zoom-out]')
       return !document.querySelector('[data-tm-canvas-readonly-banner]')
-        && document.querySelectorAll('#graph-panel input[type="range"]').length === 1
-        && !!slider && getComputedStyle(slider).visibility === 'hidden'
+        && document.querySelectorAll('#graph-panel input[type="range"]').length === 0
+        && !!step && getComputedStyle(step).visibility === 'hidden'
     }, 6000))
 
     await wheelOnPane(page, 220)
@@ -1982,13 +1987,13 @@ async function main() {
     const afterWheelS = await page.evaluate(() => ({
       banner: !!document.querySelector('[data-tm-canvas-readonly-banner]'),
       restore: !!document.querySelector('[data-tm-canvas-readonly-restore]'),
-      slider: !!document.querySelector('[data-tm-canvas-zoom-slider]'),
+      step: !!document.querySelector('[data-tm-canvas-zoom-out]'),
       ranges: document.querySelectorAll('#graph-panel input[type="range"]').length,
       bridge: typeof document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmZoomTo === 'function',
     }))
-    check('【阶段 S】缩小后不再出现只读提示条，比例尺仍只有折叠态滑块；语义桥可用',
-      !afterWheelS.banner && !afterWheelS.restore && afterWheelS.slider
-      && afterWheelS.ranges === 1 && afterWheelS.bridge, JSON.stringify(afterWheelS))
+    check('【阶段 S】缩小后不再出现只读提示条，比例尺仍只有折叠态 − / +；语义桥可用',
+      !afterWheelS.banner && !afterWheelS.restore && afterWheelS.step
+      && afterWheelS.ranges === 0 && afterWheelS.bridge, JSON.stringify(afterWheelS))
 
     await setZoomPercent(page, 60)
     check('【阶段 S】语义桥精确设到 60%', await waitFor(page, () =>
