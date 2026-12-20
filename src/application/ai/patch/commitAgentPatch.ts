@@ -8,6 +8,9 @@
  * - 文档写入本身还有第二道闸：重读磁盘比对预览摘要 + 脏草稿拒绝；
  *   预校验采用「全量通过才写」，任一失败零写入。
  * - 整次图变更包在一个事务里：begin → 一次 applyGraphDelta → end，合并为 1 步 zundo。
+ * - 撤销检查点（§9 D5-B）：文档写入成功后保留整批写前快照；后续图阶段失败时
+ *   整批回滚已写文档到提交前 revision，提交成功则释放快照。文档阶段内部中途失败
+ *   由 applyDocumentWrites 自行整批回滚。
  * - 日志只记 taskId / 数量，不记 prompt 正文与节点内容（C10 / C15）。
  */
 
@@ -106,7 +109,20 @@ export async function commitAgentPatch(
     }
   }
 
-  // 文档写入先执行：它自带「全量预校验 → 零写入」语义。失败时图一点也不动。
+  // 撤销检查点：图阶段失败时把已写文档整体回滚到提交前 revision。
+  // 回滚失败只进 warnings（只含 documentId / 错误文本，不含正文），不覆盖原始错误。
+  const rollbackDocuments = async (): Promise<number> => {
+    try {
+      const result = await api.rollbackDocumentWrites()
+      for (const error of result.errors) warnings.push(`文档回滚未完全成功：${error}`)
+      return result.rolledBack
+    } catch (error) {
+      warnings.push(`文档回滚失败：${error instanceof Error ? error.message : String(error)}`)
+      return 0
+    }
+  }
+
+  // 文档写入先执行：它自带「全量预校验 → 零写入」语义，阶段 2 中途失败也会整批回滚。失败时图一点也不动。
   let writeOutcomes: AgentDocumentWriteOutcome[] = []
   if (documentWrites.length > 0) {
     writeOutcomes = await api.applyDocumentWrites(documentWrites)
@@ -134,8 +150,10 @@ export async function commitAgentPatch(
       const delta = computeGraphDelta(state, patch.ops[item.index], item.index, patch.taskId)
       state = delta.state
     } catch (error) {
+      const rolledBack = await rollbackDocuments()
       const code: AgentPatchErrorCode = error instanceof AgentPatchError ? error.code : 'commit_failed'
-      throw new AgentPatchError(code, `${item.opId} 变换失败：${error instanceof Error ? error.message : String(error)}`)
+      const message = `${item.opId} 变换失败：${error instanceof Error ? error.message : String(error)}`
+      throw new AgentPatchError(code, rolledBack > 0 ? `${message}（已回滚已写入的 ${rolledBack} 篇文档）` : message)
     }
   }
 
@@ -178,20 +196,33 @@ export async function commitAgentPatch(
       api.applyGraphDelta(state)
       try {
         await api.flush()
-      } catch {
-        // 落盘失败不回滚内存事务：既有 saveLater 会重试，撤销栈仍可用。
+      } catch (error) {
+        // 主进程端口没有 debounce 自动保存可重试：flush 失败必须按提交失败处理，
+        // 由外层 catch 回滚已落盘文档并返回 ok:false（绝不报告成功）。
+        if (api.flushFailureIsFatal) throw error
+        // 渲染层端口保持既有语义：不回滚内存事务，既有 saveLater 会重试，撤销栈仍可用。
         warnings.push('图数据落盘失败，已保留内存变更并将由自动保存重试')
       }
       api.endTransaction()
     } catch (error) {
       api.abortTransaction()
+      // 图事务失败：整批撤销已落盘文档（D5-B），返回失败且不保留半写状态。
+      const rolledBack = await rollbackDocuments()
       const code: AgentPatchErrorCode = error instanceof AgentPatchError ? error.code : 'commit_failed'
-      issues.push({ opId: selected[0]?.opId ?? '', code, message: error instanceof Error ? error.message : String(error) })
+      const baseMessage = error instanceof Error ? error.message : String(error)
+      issues.push({
+        opId: selected[0]?.opId ?? '',
+        code,
+        message: rolledBack > 0 ? `${baseMessage}（已回滚已写入的 ${rolledBack} 篇文档）` : baseMessage,
+      })
       return {
         ok: false, appliedOpIds: [], skippedOpIds, issues, undoSteps: 0, warnings,
       }
     }
   }
+
+  // 提交成功：释放文档撤销检查点（快照只用于失败回滚，不长期驻留内存）。
+  api.discardDocumentWrites()
 
   api.log('ai.patch_commit', {
     taskId: patch.taskId,

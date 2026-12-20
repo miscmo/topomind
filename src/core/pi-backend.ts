@@ -25,23 +25,34 @@ import type {
   AiSessionSummary,
 } from '../shared/ipc/ai-types'
 import type {
+  AiSessionView,
   PiAbortResult,
   PiAgentEvent,
   PiAgentStatus,
+  PiContextAssetsResult,
   PiContextCompactPayload,
   PiContextCompactResult,
   PiContextInspectPayload,
   PiContextInspectResult,
+  PiContextUserInstructionsResult,
   PiDelegatePayload,
   PiDelegateResult,
   PiForkPayload,
   PiForkPointsPayload,
   PiForkPointsResult,
   PiForkResult,
+  PiPatchCommitPayload,
+  PiPatchCommitResult,
   PiPatchDecisionPayload,
   PiPatchDecisionResult,
   PiPatchRequest,
+  PiPolicyGrantRevokePayload,
+  PiPolicyGrantsResult,
   PiQueueClearResult,
+  PiRunEventsAppendPayload,
+  PiRunEventsAppendResult,
+  PiSessionAppendUserPayload,
+  PiSessionCreatePayload,
   PiSessionEntryDetail,
   PiSessionTreeSnapshot,
   PiStartPayload,
@@ -54,16 +65,48 @@ import type {
   PiWindowProbeResult,
 } from '../shared/ipc/pi-types'
 
+export type { AiContextLayerId, AiContextManifest, AiContextManifestLayer } from '../shared/ipc/pi-types'
+
 export type {
+  PiResourceInjection,
+  PiResourceKind,
+  PiResourceRef,
+  PiResourceStorage,
+} from '../shared/ipc/pi-types'
+
+export type {
+  AiApprovalSummary,
+  AiFailureClass,
+  AiFailureRetryPolicy,
+  AiRunEventInput,
+  AiRunStatus,
+  AiRunSummary,
+  AiRunTimelineEntry,
+  AiSessionActiveRun,
+  AiSessionApproval,
+  AiSessionPendingProposal,
+  AiSessionRecovery,
+  AiSessionView,
+  AiTaskRecord,
+  AiTaskStatus,
+  AiTimelineNoteEntry,
+  AiTimelineTextEntry,
+  AiTimelineThinkingEntry,
+  AiTimelineToolEntry,
   PiAbortResult,
   PiAgentEvent,
   PiAgentStatus,
+  PiContextAssetsResult,
   PiContextCategory,
   PiContextCompactPayload,
   PiContextCompactResult,
   PiContextInspectPayload,
   PiContextInspectResult,
+  PiContextInstructionsSnapshot,
+  PiContextSessionSummary,
+  PiContextSkillItem,
   PiContextUsage,
+  PiContextUserInstructionsResult,
   PiContextWindowSource,
   PiDelegatePayload,
   PiDelegateResult,
@@ -73,11 +116,24 @@ export type {
   PiForkPointsResult,
   PiForkResult,
   PiImageAttachment,
+  PiPatchCommitDocument,
+  PiPatchCommitIssue,
+  PiPatchCommitPayload,
+  PiPatchCommitResult,
   PiPatchDecisionPayload,
   PiPatchDecisionResult,
+  PiPatchPolicyPayload,
   PiPatchRequest,
+  PiPermissionMode,
+  PiPolicyGrant,
+  PiPolicyGrantRevokePayload,
+  PiPolicyGrantsResult,
   PiProbeResult,
   PiQueueClearResult,
+  PiRunEventsAppendPayload,
+  PiRunEventsAppendResult,
+  PiSessionAppendUserPayload,
+  PiSessionCreatePayload,
   PiSessionEntryDetail,
   PiSessionEntryRequest,
   PiSessionStats,
@@ -85,6 +141,7 @@ export type {
   PiSessionTreeNode,
   PiSessionTreeSnapshot,
   PiSessionTreeStats,
+  PiSessionUserMessageInput,
   PiStartPayload,
   PiStartResult,
   PiSteerMode,
@@ -160,6 +217,16 @@ export function compactPiContext(payload: PiContextCompactPayload): Promise<PiCo
   return invoke('pi:context:compact', payload)
 }
 
+/** Phase 3 §5.6：本轮上下文资产（Instructions / Skills 索引 / 压缩摘要），发问前装配用。 */
+export function getPiContextAssets(sessionId: string = ''): Promise<PiContextAssetsResult> {
+  return invoke('pi:context:assets', sessionId)
+}
+
+/** Phase 3 §5.6：保存用户级全局指令（写入 agentDir/AGENTS.md 并返回最新快照）。 */
+export function setPiUserInstructions(text: string): Promise<PiContextUserInstructionsResult> {
+  return invoke('pi:context:user-instructions:set', text)
+}
+
 /** 向网关探测模型真实上下文窗口（GET /models，Ollama 再试 POST /api/show）。 */
 export function probePiContextWindow(modelId?: string): Promise<PiWindowProbeResult> {
   return invoke('pi:model:probe-window', modelId)
@@ -172,12 +239,27 @@ export function respondPiTool(payload: PiToolResponse): Promise<PiToolResponseRe
 export function respondPiPatch(payload: PiPatchDecisionPayload): Promise<PiPatchDecisionResult> {
   return invoke('pi:patch:decision', payload)
 }
+/** Phase 1：审批结论提交给主进程执行（主进程持有 patch/plan 并直接落库）。 */
+export function respondPiPatchCommit(payload: PiPatchCommitPayload): Promise<PiPatchCommitResult> {
+  return invoke('pi:patch:commit', payload)
+}
 
-/** 会话真源门面：与 ai-backend 的四个函数同签名，engineRouter 据此无感切换。 */
+/** Phase 2：读取 SQLite 审批记忆里已记住的工具授权（设置页展示）。 */
+export function listPiPolicyGrants(): Promise<PiPolicyGrantsResult> {
+  return invoke('pi:policy:grants:list')
+}
+
+/** Phase 2：撤销一条工具授权（返回撤销后的最新列表）。 */
+export function revokePiPolicyGrant(payload: PiPolicyGrantRevokePayload): Promise<PiPolicyGrantsResult> {
+  return invoke('pi:policy:grants:revoke', payload)
+}
+
+/** 会话真源门面：历史会话读写 + 投影 / 事件上报；写入只保留两个正式窄命令。 */
 export const piSessions = {
   list: (): Promise<AiSessionListResult> => invoke('pi:sessions:list'),
   get: (id: string): Promise<AiSessionRecord | null> => invoke('pi:sessions:get', id),
-  upsert: (record: AiSessionRecord): Promise<AiSessionSummary> => invoke('pi:sessions:upsert', record),
+  createSession: (payload: PiSessionCreatePayload): Promise<AiSessionSummary> => invoke('pi:sessions:create', payload),
+  appendUserMessage: (payload: PiSessionAppendUserPayload): Promise<AiSessionSummary> => invoke('pi:sessions:append-user', payload),
   delete: (id: string): Promise<AiSessionDeleteResult> => invoke('pi:sessions:delete', id),
 }
 
@@ -189,6 +271,16 @@ export function getPiSessionTree(sessionId: string): Promise<PiSessionTreeSnapsh
 /** 右侧详情按需取整条 entry 的裁剪副本，避免打开窗口就把全部正文拉进 renderer。 */
 export function getPiSessionEntry(sessionId: string, entryId: string): Promise<PiSessionEntryDetail> {
   return invoke('pi:session:entry:get', { sessionId, entryId })
+}
+
+/** Phase 0：会话可 hydrate 投影（JSONL 消息 + 事件表时间线 / 审批 / 活跃运行）。 */
+export function getPiSessionView(sessionId: string): Promise<AiSessionView | null> {
+  return invoke('pi:session:view:get', sessionId)
+}
+
+/** Phase 0：renderer 上报过程事件（工具入参 / 结果 / 计划 / 委托 / 引用 / 审批决策）。 */
+export function appendPiRunEvents(payload: PiRunEventsAppendPayload): Promise<PiRunEventsAppendResult> {
+  return invoke('pi:run:events:append', payload)
 }
 
 /**

@@ -375,6 +375,27 @@ async function main() {
     check('自定义快捷回复可删除',
       await waitFor(page, () => !document.querySelector('[data-tm-ai-quick-reply="自定义回复-X"]'), 3000))
 
+    await page.click('[data-tm-ai-attach-toggle]')
+    const attachMenu = await page.evaluate(() => {
+      const menu = document.querySelector('[data-tm-ai-attach-menu]')
+      const toggle = document.querySelector('[data-tm-ai-attach-toggle]')
+      const item = document.querySelector('[data-tm-ai-attachment-add]')
+      if (!menu || !toggle || !item) return null
+      const mr = menu.getBoundingClientRect()
+      const tr = toggle.getBoundingClientRect()
+      return {
+        above: mr.bottom <= tr.top + 1,
+        label: (item.textContent || '').trim(),
+        input: !!document.querySelector('[data-tm-ai-attachment-input]'),
+      }
+    })
+    check('「+」按钮弹出向上菜单且含「添加文件」入口',
+      !!attachMenu && attachMenu.above && attachMenu.label.includes('添加文件') && attachMenu.input,
+      JSON.stringify(attachMenu))
+    await page.click('[data-tm-ai-attach-toggle]')
+    check('再次点击「+」收起菜单',
+      await waitFor(page, () => !document.querySelector('[data-tm-ai-attach-menu]'), 2000))
+
     // 240 窄栏 + 重载：localStorage 里的输入历史必须还在。
     await page.evaluate(() => localStorage.setItem('topomind_left_dock_width_v1', '240'))
     await page.reload({ waitUntil: 'networkidle2' })

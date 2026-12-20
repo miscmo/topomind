@@ -282,6 +282,7 @@ export interface AgentPatch {
 | `agent.delegate` | 调度 | subAgentId / task | 子 Agent 独立回答摘要 + 委托卡片（S3） | ✅ |
 | `kb.ask` | 读 | question | 带引用的回答（`[ref:i]` 编号 + 文档跳转，P3/D） | ✅ |
 | `plan.update` | 调度 | steps（完整清单，整份覆盖） | 计划已更新确认 + 面板进度条（不写业务数据、不需确认） | ✅ |
+| `skill.read` | 读 | name / path（技能目录内相对路径） | 技能正文（去 frontmatter）+ 目录内资源列表（§5.6，受控目录） | ✅ |
 | `node.delete` / `node.move_room` / `document.clear` | — | — | — | **永不开放** |
 
 ### 6.2 权限矩阵

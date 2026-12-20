@@ -10151,8 +10151,9 @@ const sketchEditorSource = await readFile(
   new URL('../src/features/graph/GraphCanvas/containers/sketch/SketchContainerEditor.tsx', import.meta.url), 'utf-8')
 const sketchRegisterSource = await readFile(
   new URL('../src/features/graph/GraphCanvas/containers/registerContainers.tsx', import.meta.url), 'utf-8')
+// Phase 2：AI schema 声明真源迁到 capabilityRegistry（toolSchemas 只是派生视图）。
 const sketchToolSchemaSource = await readFile(
-  new URL('../src/features/ai-agent/tools/toolSchemas.ts', import.meta.url), 'utf-8')
+  new URL('../src/features/ai-agent/tools/capabilityRegistry.ts', import.meta.url), 'utf-8')
 const sketchPatchTypesSource = await readFile(
   new URL('../src/application/ai/patch/agentPatchTypes.ts', import.meta.url), 'utf-8')
 const sketchWorkspaceApiSource = await readFile(
@@ -10251,7 +10252,7 @@ for (const elementType of sketchTypes.SKETCH_ELEMENT_TYPES) {
     `【sketch 白名单】渲染器缺少 ${elementType} 分支（漏一处 = 元素被静默丢弃）`)
 }
 assert.ok(sketchToolSchemaSource.includes('enum: [...SKETCH_ELEMENT_TYPES]'),
-  '【sketch 白名单】AI schema 的 type enum 必须派生自 SKETCH_ELEMENT_TYPES，不得手抄')
+  '【sketch 白名单】AI schema 的 type enum 必须派生自 SKETCH_ELEMENT_TYPES，不得手抄（capabilityRegistry 为声明真源）')
 
 // ---- 门禁 8：P5 重绘调度真跑 ----
 assert.equal(sketchQueue.SKETCH_RENDER_MAX_CONCURRENCY, 2,

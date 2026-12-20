@@ -106,6 +106,18 @@
   box-shadow: var(--shadow-md);
 }
 
+.tm-btn--danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-weight: 500;
+}
+.tm-btn--danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-text-inverse);
+}
+
 .tm-btn--active {
   border-color: transparent;
   background: var(--color-accent);
@@ -282,7 +294,7 @@
   padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
   border-top: 1px solid var(--color-border-light);
 }
-/* 快捷回复 / 输入历史面板，与输入框同属 composer 视觉体系。 */
+/* 快捷回复 / 输入历史浮窗：历史列表脱离文档流，浮在输入区上方不挤压消息区。 */
 .tm-composer-chips {
   display: flex;
   align-items: center;
@@ -317,9 +329,12 @@
 .tm-chip-btn:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
 .tm-chip-btn:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 .tm-composer-history {
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--control-radius);
-  background: var(--color-bg-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--titlebar-menu-bg);
+  box-shadow: var(--control-popover-shadow);
+  backdrop-filter: blur(16px);
+  overflow: hidden;
 }
 
 .tm-badge {
@@ -843,7 +858,7 @@
   pointer-events: none;
 }
 
-/* 历史浮窗：portal 到 body，fixed 定位由组件按触发按钮 rect 注入。 */
+/* 历史浮窗：挂在标题栏下方（absolute 浮层，不占文档流）。 */
 .tm-ai-session-popover {
   z-index: var(--z-popover);
   border: 1px solid var(--color-border);
@@ -851,6 +866,7 @@
   background: var(--titlebar-menu-bg);
   color: var(--color-text-primary);
   box-shadow: var(--control-popover-shadow);
+  backdrop-filter: blur(16px);
   overflow: hidden;
 }
 .tm-ai-session-item {
@@ -860,17 +876,17 @@
   width: 100%;
   min-width: 0;
   padding: var(--space-sm);
-  border: 1px solid var(--color-border-light);
+  border: 1px solid transparent;
   border-radius: var(--control-radius);
-  background: var(--color-surface);
+  background: transparent;
   color: var(--color-text-primary);
   text-align: left;
   cursor: pointer;
   transition: background-color var(--control-transition), color var(--control-transition),
-    border-color var(--control-transition);
+    border-color var(--control-transition), box-shadow var(--control-transition);
 }
 .tm-ai-session-item:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-light);
   background: var(--color-hover-bg);
 }
 .tm-ai-session-item:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
@@ -879,6 +895,7 @@
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
   color: var(--color-accent);
+  box-shadow: inset 3px 0 0 var(--color-accent);
 }
 .tm-ai-session-item-title {
   display: block;
@@ -890,7 +907,8 @@
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   font-size: var(--font-size-base);
-  font-weight: 500;
+  font-weight: 600;
+  line-height: var(--line-height-tight);
 }
 .tm-ai-session-item-meta {
   display: block;
@@ -901,6 +919,7 @@
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
   mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%);
+  margin-top: 2px;
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }

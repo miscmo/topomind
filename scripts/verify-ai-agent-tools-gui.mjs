@@ -30,6 +30,7 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
 import { closeAllDatabases } from '../electron/db/connection.js'
+import { cosGateEnvStatus } from './lib/cos-gate-env.mjs'
 
 const PORT = Number(process.env.TOPOMIND_AI_TOOLS_CDP_PORT || 9238)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -64,6 +65,35 @@ const ORCHESTRATOR_TOOL_IDS = [
   'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate', 'agent.delegate',
 ]
+// 夹具的 ORCHESTRATOR_TOOL_IDS 是旧版工具集（没有 toolIdsVersion），加载时
+// migrateAgentConfig 会补 TOOL_SET_ADDITIONS['1'] 三个工具（sketch.generate /
+// card.html / plan.update）与 TOOL_SET_ADDITIONS['2'] 的 skill.read → 请求体
+// 实发全部 21 个已接入工具；deferHeavyTools 默认开启再把 tool_search 加进白名单
+// → 主会话请求体实测 22 个工具 schema。
+const TOOL_REGISTRY_SOURCE = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'features', 'ai-agent', 'tools', 'capabilityRegistry.ts'), 'utf8')
+const TOOL_CATALOG_WIRED = (TOOL_REGISTRY_SOURCE.match(/^\s*id: '/gm) || []).length
+  - (TOOL_REGISTRY_SOURCE.match(/defaultPermission: 'never'/g) || []).length
+const EXPECTED_MAIN_TOOL_COUNT = TOOL_CATALOG_WIRED + 1
+// S3 子调用工具子集从真源推导：子 Agent 夹具显式声明的只读工具 + 工具集迁移新增里
+// 「只读且 allow」（同 selectSubAgentIds，剔除调度元工具）的部分；以后再补只读工具不必改死断言。
+const SUB_AGENT_BASE_TOOL_IDS = ['workspace.getContext', 'graph.read']
+const REGISTRY_READ_ALLOW_IDS = new Set(
+  [...TOOL_REGISTRY_SOURCE.matchAll(/^  \{\r?\n([\s\S]*?)^  \},/gm)]
+    .map((match) => match[1])
+    .map((block) => ({ id: (block.match(/id: '([^']+)'/) || [])[1], block }))
+    .filter(({ id, block }) => id && /kind: 'read'/.test(block) && /defaultPermission: 'allow'/.test(block))
+    .map(({ id }) => id)
+    .filter((id) => id !== 'agent.delegate' && id !== 'plan.update'))
+const AI_AGENT_STORE_SOURCE = fs.readFileSync(
+  path.join(process.cwd(), 'electron', 'services', 'ai-agent-store.js'), 'utf8')
+const TOOL_SET_ADDITION_IDS = [...(AI_AGENT_STORE_SOURCE.match(
+  /const TOOL_SET_ADDITIONS = Object\.freeze\(\{([\s\S]*?)\n\}\)/) || ['', ''])[1].matchAll(/'([^']+)'/g)]
+  .map((match) => match[1])
+const SUB_AGENT_EXPECTED_TOOL_NAMES = [...new Set([
+  ...SUB_AGENT_BASE_TOOL_IDS,
+  ...TOOL_SET_ADDITION_IDS.filter((id) => REGISTRY_READ_ALLOW_IDS.has(id)),
+])].map((id) => id.replace(/\./g, '_')).sort()
 // 文档夹具：放在 plain-a 的 _docs 下，tree.json + 物理文件成对存在，
 // 才能被主进程 resolveDocumentById 的全库扫描识别（reconcile 会删掉无文件的索引项）。
 const DOCS_DIR = path.join(KB_DIR, 'plain-a', '_docs')
@@ -456,7 +486,7 @@ function writeAgentFixtures() {
         kind: 'sub',
         systemPrompt: `你是摘要子智能体。${SUB_PROMPT_MARKER} 只回答事实。本次会话可用工具：{{tools}}。`,
         promptVars: ['tools'], model,
-        toolIds: ['workspace.getContext', 'graph.read'],
+        toolIds: [...SUB_AGENT_BASE_TOOL_IDS],
         enabled: true, origin: 'user', tags: [],
       },
     ],
@@ -855,11 +885,12 @@ async function main() {
     console.log('[diagnostic] 首个回答后面板文本尾部:',
       JSON.stringify(await page.evaluate(() =>
         (document.querySelector('[data-tm-ai-agent-panel]')?.innerText || '').slice(-260))))
-    check('请求体下发 17 个工具 schema（含 kb_ask）；pi 不强制 tool_choice，服务端默认 auto',
-      answerRequest?.toolNames.length === 17
+    check(`请求体下发 ${EXPECTED_MAIN_TOOL_COUNT} 个工具 schema（含 kb_ask 与延迟暴露的 tool_search）；pi 不强制 tool_choice，服务端默认 auto`,
+      answerRequest?.toolNames.length === EXPECTED_MAIN_TOOL_COUNT
       && answerRequest?.toolNames.includes('kb_ask')
+      && answerRequest?.toolNames.includes('tool_search')
       && (answerRequest?.toolChoice === undefined || answerRequest?.toolChoice === 'auto'),
-      JSON.stringify({ count: answerRequest?.toolNames.length, choice: answerRequest?.toolChoice }))
+      JSON.stringify({ count: answerRequest?.toolNames.length, expected: EXPECTED_MAIN_TOOL_COUNT, choice: answerRequest?.toolChoice }))
     check('单 system：请求体恰好一条 system，且不把调用方原始消息当 system',
       answerRequest?.systemCount === 1,
       JSON.stringify({ systemCount: answerRequest?.systemCount }))
@@ -914,7 +945,7 @@ async function main() {
       const state = await previewState(page)
       const roundRequests = mock.requests.slice(before)
       const toolRounds = await page.evaluate(() =>
-        [...document.querySelectorAll('[data-tm-ai-tool-round]')].map((item) => item.innerText.slice(0, 90)))
+        [...document.querySelectorAll('[data-tm-ai-timeline-tool]')].map((item) => item.innerText.slice(0, 90)))
       check(`[${scenario.label}] 模型请求含 tool 回灌消息与 assistant.tool_calls`,
         roundRequests.length >= 2 && roundRequests.some((item) => item.hasToolMessage)
         && roundRequests.some((item) => item.hasAssistantToolCalls),
@@ -1040,11 +1071,15 @@ async function main() {
         && !item.systemContent.includes('你是总调度 Agent')),
       JSON.stringify(subRequests.map((item) => ({ system: item.systemContent.slice(0, 120), tools: item.toolNames }))))
     check('[自动调度] 子调用只下发只读工具子集，且不含 agent_delegate（防递归）',
-      subRequests.length >= 1 && subRequests.every((item) => item.toolNames.length === 2
-        && item.toolNames.includes('graph_read')
-        && !item.toolNames.includes('agent_delegate')
-        && !item.toolNames.includes('node_rename')),
-      JSON.stringify(subRequests.map((item) => item.toolNames)))
+      subRequests.length >= 1 && SUB_AGENT_EXPECTED_TOOL_NAMES.length >= 3
+        && subRequests.every((item) => {
+          const actual = [...item.toolNames].sort()
+          return actual.length === SUB_AGENT_EXPECTED_TOOL_NAMES.length
+            && actual.every((name, index) => name === SUB_AGENT_EXPECTED_TOOL_NAMES[index])
+            && !actual.includes('agent_delegate')
+            && !actual.includes('node_rename')
+        }),
+      JSON.stringify({ expected: SUB_AGENT_EXPECTED_TOOL_NAMES, actual: subRequests.map((item) => item.toolNames) }))
     check('[自动调度] 主会话把委托结果以 tool 消息回灌并继续下一轮',
       delegateRequests.some((item) => item.scenario === 'delegate' && item.hasToolMessage
         && item.hasAssistantToolCalls)
@@ -1092,10 +1127,10 @@ async function main() {
       JSON.stringify(ragToolText.slice(0, 260)))
     const indexAfterHit = readJsonFile(INDEX_FILE)
     const indexKeys = Object.keys(indexAfterHit?.sources ?? {})
-    check('[简版 RAG] 首次问答才建倒排索引：只索引 .tdoc / .tmind，不索引 .cardspec',
+    check('[简版 RAG] 首次问答才建倒排索引：四类容器均入索引（.tdoc / .cardspec 等）',
       !!indexAfterHit && indexAfterHit.version === 1
       && indexKeys.some((key) => key.includes(RAG_FILE))
-      && !indexKeys.some((key) => key.includes(CARD_FILE))
+      && indexKeys.some((key) => key.includes(CARD_FILE))
       && Object.keys(indexAfterHit.postings ?? {}).length > 0,
       JSON.stringify({ sources: indexKeys.length, terms: Object.keys(indexAfterHit?.postings ?? {}).length }))
     const refButtons = await page.evaluate(() => {
@@ -1179,14 +1214,23 @@ async function main() {
     // P5-r 附件回归：正文能显示不代表图片能显示。文档里图片持久化的是
     // `_attach/xxx` 相对引用，必须靠 adapter 的 listAttachments + resolveFileUrl
     // 解析成 local-file://；裸挂 SmartDocumentEditor 时这里会全部裂图。
-    const previewImageLoaded = await waitFor(page, () => {
-      const body = document.querySelector('[data-tm-ai-reference-preview-body]')
-      if (!body) return false
-      return [...body.querySelectorAll('img')].some((img) => {
-        const src = img.getAttribute('src') ?? ''
-        return src.startsWith('local-file://') && img.complete && img.naturalWidth > 0
-      })
-    }, 12000)
+    // 但 resolveFileUrl 走 storage 层，当前强制 cos 驱动（REQUIRED_STORAGE_DRIVER='cos'），
+    // 无 COS 凭证时附件绝对路径解析必失败、图片无法真实加载（不是回归）。按仓库
+    // COS 门禁约定：有凭证或 TOPOMIND_REQUIRE_COS_GATES=1 时保持真实加载断言，
+    // 否则只断言图片引用已接入渲染，并对真实加载预期显式标注 SKIP。
+    const cosGate = cosGateEnvStatus()
+    const requireImageLoad = cosGate.ready || cosGate.strict
+    const previewImageLoaded = requireImageLoad
+      ? await waitFor(page, () => {
+          const body = document.querySelector('[data-tm-ai-reference-preview-body]')
+          if (!body) return false
+          return [...body.querySelectorAll('img')].some((img) => {
+            const src = img.getAttribute('src') ?? ''
+            return src.startsWith('local-file://') && img.complete && img.naturalWidth > 0
+          })
+        }, 12000)
+      : false
+    if (!requireImageLoad) await sleep(400)
     const previewImageState = await page.evaluate(() => {
       const body = document.querySelector('[data-tm-ai-reference-preview-body]')
       return [...(body?.querySelectorAll('img') ?? [])].map((img) => ({
@@ -1195,9 +1239,15 @@ async function main() {
         naturalWidth: img.naturalWidth,
       }))
     })
-    check('[P5-r 引用预览] 文档内图片按目标节点附件目录解析成 local-file:// 并真实加载',
-      previewImageLoaded,
-      JSON.stringify(previewImageState))
+    if (requireImageLoad) {
+      check('[P5-r 引用预览] 文档内图片按目标节点附件目录解析成 local-file:// 并真实加载',
+        previewImageLoaded,
+        JSON.stringify(previewImageState))
+    } else {
+      check('[P5-r 引用预览] 文档内图片已接入渲染（无 COS 凭证，真实加载断言 SKIP）',
+        previewImageState.some((item) => item.src.includes(RAG_IMAGE_NAME)),
+        JSON.stringify({ skipped: 'image-load-requires-cos', missing: cosGate.missing, images: previewImageState }))
+    }
     // 复用完整编辑器后，顶部工具栏的「样式 / 折叠」也必须在预览实例里禁用，
     // 否则只读预览里点一下就能改全局编辑器样式并落盘。
     const previewStyleLocked = await waitFor(page, () => {
@@ -1382,7 +1432,7 @@ async function main() {
           rendered: text.includes(m),
           stopped: ![...panel.querySelectorAll('button')]
             .some((item) => (item.textContent || '').includes('停止')),
-          rounds: panel.querySelectorAll('[data-tm-ai-tool-round]').length,
+          rounds: panel.querySelectorAll('[data-tm-ai-timeline-tool]').length,
           text: text.slice(-700),
         }
       }, LONGRUN_LIMIT_MARKER)
@@ -1399,7 +1449,7 @@ async function main() {
       && longrunRequests.length >= LONGRUN_ROUND_LIMIT + 1,
       JSON.stringify({ toolRounds: longrunToolRounds, requests: longrunRequests.length }))
     check('pi 收尾轮仍带 transcript 工具声明，但由 beforeToolCall 拦住工具执行；最后一轮结果已回灌',
-      longrunRequests.at(-1)?.toolNames.length === 17
+      longrunRequests.at(-1)?.toolNames.length === EXPECTED_MAIN_TOOL_COUNT
       && longrunRequests.at(-1)?.hasToolMessage === true
       && longrunRequests.at(-1)?.hasAssistantToolCalls === true
       && longrunToolRounds === LONGRUN_ROUND_LIMIT

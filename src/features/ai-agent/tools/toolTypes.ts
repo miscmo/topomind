@@ -114,10 +114,40 @@ export interface AgentDelegateResult {
   modelId?: string
   code?: string
   error?: string
+  /** Phase 4（§5.7）：Task 服务任务 id 与终态投影（只读审计字段）。 */
+  taskId?: string
+  status?: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  /** Phase 4（§5.8）：失败分类（失败 / 取消时由 failureClass.ts 映射）。 */
+  failureClass?: 'provider_error' | 'timeout' | 'length_truncated' | 'tool_error' | 'approval_denied' | 'cancelled' | 'engine_unavailable'
 }
 
 export interface AgentDelegatePort {
+  /** 委托归属的主 run id（用于每主任务预算 / 取消范围）；缺省按全局兼容桶。 */
+  readonly parentRunId?: string
+  /** 绑定某个主 run 的副本：多会话并行时不同 run 的预算 / 取消互不影响。 */
+  withParentRun?(parentRunId: string): AgentDelegatePort
   run(request: AgentDelegateRequest): Promise<AgentDelegateResult>
+}
+
+/**
+ * §5.6 技能读取端口：主进程从受控技能目录（workspace / user 级）读取 SKILL.md 正文
+ * 与技能目录内的附属资源。只回结构化结果，不含磁盘路径（路径留在主进程）。
+ */
+export interface ToolSkillReadResult {
+  ok: boolean
+  code?: string
+  message?: string
+  name?: string
+  scope?: string
+  description?: string
+  allowedTools?: string[]
+  content?: string
+  truncated?: boolean
+  resources?: string[]
+}
+
+export interface ToolSkillPort {
+  read(name: string, resourcePath?: string): Promise<ToolSkillReadResult>
 }
 
 export interface ToolRuntime {
@@ -131,6 +161,8 @@ export interface ToolRuntime {
   delegate?: AgentDelegatePort
   /** P3：只读本地检索端口；子调用同样可注入（kb.ask 是只读工具）。 */
   index?: AiIndexPort
+  /** §5.6：技能正文 / 附属资源读取端口；未注入时 skill.read 直接返回不可用。 */
+  skills?: ToolSkillPort
 }
 
 export type ToolOutcome =

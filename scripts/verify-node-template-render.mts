@@ -115,6 +115,7 @@ for (const relative of [
   '../src/features/ai-agent/pi/piToolEndpoint.ts',
   '../src/features/ai-agent/tools/toolHandlers.ts',
   '../src/features/ai-agent/tools/toolSchemas.ts',
+  '../src/features/ai-agent/tools/capabilityRegistry.ts',
   '../src/features/ai-agent/config/toolCatalog.ts',
   '../src/features/ai-agent/model/aiSelectionSnapshot.ts',
   '../src/application/workspace/workspaceApi.ts',
@@ -132,6 +133,7 @@ const dryRun = sources['../src/application/ai/patch/dryRunAgentPatch.ts']
 const endpoint = sources['../src/features/ai-agent/pi/piToolEndpoint.ts']
 const handlers = sources['../src/features/ai-agent/tools/toolHandlers.ts']
 const schemas = sources['../src/features/ai-agent/tools/toolSchemas.ts']
+const capabilities = sources['../src/features/ai-agent/tools/capabilityRegistry.ts']
 const catalog = sources['../src/features/ai-agent/config/toolCatalog.ts']
 const prompt = sources['../src/features/ai-agent/model/aiSelectionSnapshot.ts']
 const workspaceApi = sources['../src/application/workspace/workspaceApi.ts']
@@ -165,8 +167,11 @@ assert.ok(dryRun.includes("case 'node.template'") && dryRun.includes('templateId
 assert.ok(dryRun.includes('node.templateId ??'), '快照 digest 必须包含模板引用')
 assert.ok(endpoint.includes('templateIds'), '渲染层必须注入模板库 id 列表')
 assert.ok(handlers.includes("'node.template'") && !handlers.includes("'node.style'"), '写工具 handler 已切换')
-assert.ok(schemas.includes("'node.template'") && !schemas.includes('STYLE_PATCH'), 'schema 不再下发样式补丁')
-assert.ok(catalog.includes("id: 'node.template'") && !catalog.includes("id: 'node.style'"), '工具目录已切换')
+// Phase 2：schema 与目录都从 capabilityRegistry 派生，声明真源统一到该文件断言。
+assert.ok(schemas.includes("from './capabilityRegistry'"), 'toolSchemas 必须由能力注册表派生，不得再抄第二份 schema')
+assert.ok(catalog.includes('CAPABILITIES.map(toCatalogEntry)'), 'toolCatalog 必须由能力注册表派生')
+assert.ok(capabilities.includes("id: 'node.template'") && !capabilities.includes('STYLE_PATCH'), 'schema 不再下发样式补丁')
+assert.ok(capabilities.includes("id: 'node.template'") && !capabilities.includes("id: 'node.style'"), '工具目录已切换')
 // 【12-18】'node.style' 仍存在于 TOOL_ID_ALIASES（老配置迁移别名，由 contracts 门禁验收），
 // 只禁止它回到可分配白名单，不再用全文 includes 误伤别名表。
 const allowedBlock = agentStore.slice(agentStore.indexOf('const ALLOWED_TOOL_IDS'), agentStore.indexOf('const NEVER_TOOL_IDS'))

@@ -19,7 +19,7 @@
 | 已接入（静态引用） | 116 |
 | 保留未启用（有书面理由） | 9 |
 | 仅登记待核对（缺口） | 0 |
-| 多产生点事件（需核对） | 58 |
+| 多产生点事件（需核对） | 59 |
 
 ## error
 
@@ -76,7 +76,7 @@
 | `ai.agent_save` | AI 智能体配置保存 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`electron/ipc/ai.js` |
 | `ai.agent_select` | AI 智能体切换 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/model/agentDefinitionStore.ts` |
 | `ai.patch_preview` | AI 变更预览 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/ai-agent/components/PatchPreview.tsx` |
-| `ai.patch_commit` | AI 变更提交 | state | per-state-change | 1 | 已接入 | 1 | 1 处：`src/application/ai/patch/commitAgentPatch.ts` |
+| `ai.patch_commit` | AI 变更提交 | state | per-state-change | 1 | 已接入 | 2 | 2 处：`src/application/ai/patch/commitAgentPatch.ts`、`electron/ipc/ai.js` |
 | `ai.tool` | AI 工具调用摘要 | intent | per-interaction | 1 | 保留未启用 | 0 | 阶段 2B 删除渲染层 agentToolLoop 后，工具聚合摘要不再单独落盘；pi 链路的工具明细只在内存 toolRounds（C10 / C15），由 `pi:tool:request` / `pi:tool:response` 的 IPC 单点审计覆盖。事件 id 保留仅为归一化历史日志 |
 | `htmlcard.action` | 卡片触发动作 | process | per-event | 1 | 已接入 | 2 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
 | `htmlcard.degraded` | 卡片熔断降级 | state | per-state-change | 1 | 已接入 | 3 | 1 处：`src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx` |
@@ -130,9 +130,9 @@
 | `kb.delete` | 删除知识库 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/KBSettingsDialog/model/useKBSettingsDialogModel.ts` |
 | `kb.trash_restore` | 回收站恢复 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/TrashDialog/model/useTrashDialogModel.ts` |
 | `kb.trash_clear` | 回收站清空 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/kb/components/TrashDialog/model/useTrashDialogModel.ts` |
-| `node.create` | 创建节点 | intent | per-interaction | 1 | 已接入 | 17（多入口需核对） | 13 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
-| `node.delete` | 删除节点 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 4 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/features/ai-agent/config/toolCatalog.ts`、`src/hooks/useGraph/nodeCrudOperations.ts` … |
-| `node.rename` | 重命名节点 | intent | per-interaction | 1 | 已接入 | 15（多入口需核对） | 8 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
+| `node.create` | 创建节点 | intent | per-interaction | 1 | 已接入 | 15（多入口需核对） | 12 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
+| `node.delete` | 删除节点 | intent | per-interaction | 1 | 已接入 | 5（多入口需核对） | 4 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/features/ai-agent/tools/capabilityRegistry.ts`、`src/hooks/useGraph/nodeCrudOperations.ts` … |
+| `node.rename` | 重命名节点 | intent | per-interaction | 1 | 已接入 | 13（多入口需核对） | 7 处：`src/application/ai/patch/agentPatchTypes.ts`、`src/application/ai/patch/dryRunAgentPatch.ts`、`src/application/ai/patch/normalizeAgentPatch.ts` … |
 | `node.select` | 选中节点 | state | per-state-change | 1 | 已接入 | 3 | 2 处：`src/hooks/useGraph/selectionOperations.ts`、`src/hooks/useGraph/selectionSubtreeOperations.ts` |
 | `node.enter` | 进入节点 | intent | per-interaction | 1 | 已接入 | 1 | 1 处：`src/features/graph/GraphPage/model/useNodeActions.ts` |
 | `node.move` | 跨房间移动节点 | intent | per-interaction | 1 | 已接入 | 3（多入口需核对） | 1 处：`src/features/graph/GraphPage/model/useNodeMoveToRoom.ts` |

@@ -2,9 +2,9 @@
  * AgentPatch Diff 预览（P1 / B）。
  *
  * 受控组件：状态由调用方持有（P2 接入 tool calling 时由补丁会话驱动），
- * 本组件不自行发起任何写入，也不提供「自动应用」档位。
- * 只展示 dryRun 产出的 before / after、影响范围与风险等级，勾选后交给
- * commitAgentPatch —— 全仓唯一写执行点。
+ * 本组件不自行发起任何写入；「自动应用」只由写入权限策略档位决定
+ * （PolicyEngine → 主进程写闸门），默认仍展示 dryRun 产出的 before / after、
+ * 影响范围与风险等级，勾选后交给 commitAgentPatch —— 全仓唯一写执行点。
  *
  * 窄栏（leftWidth 最小 240）下逐行 flex-wrap；视觉类一律取 TM_UI / controls.css。
  */
@@ -20,6 +20,13 @@ export interface PatchPreviewProps {
   onApply: () => void
   onReject: () => void
   busy?: boolean
+  /**
+   * Phase 2：本次提案涉及的可授予工具授权键（tool:<capabilityId>）。
+   * 仅策略为 ask 且主进程下发了 approvalKeys 时非空；勾选后随「应用所选」提交写入审批记忆。
+   */
+  rememberKeys?: string[]
+  remember?: boolean
+  onToggleRemember?: () => void
 }
 
 const RISK_LABEL: Record<PatchRisk, string> = {
@@ -82,6 +89,7 @@ function PreviewItem({
 
 export default function PatchPreview({
   plan, selectedOpIds, onToggle, onApply, onReject, busy = false,
+  rememberKeys, remember = false, onToggleRemember,
 }: PatchPreviewProps) {
   useEffect(() => {
     void recordUser('ai.patch_preview', {
@@ -132,6 +140,22 @@ export default function PatchPreview({
           />
         ))}
       </ul>
+
+      {rememberKeys && rememberKeys.length > 0 && (
+        <label
+          className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]"
+          title="勾选后应用成功时记住这些工具的授权；之后同等工具的写操作不再询问，可在 AI 设置中随时撤销。"
+        >
+          <input
+            type="checkbox"
+            checked={Boolean(remember)}
+            disabled={busy}
+            onChange={() => onToggleRemember?.()}
+            data-tm-ai-patch-remember=""
+          />
+          记住这些工具的授权（{rememberKeys.join('、')}），之后同类写入不再询问
+        </label>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <button

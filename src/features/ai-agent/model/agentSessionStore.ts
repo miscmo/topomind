@@ -19,11 +19,12 @@
  */
 import { create } from 'zustand'
 import type { AiChatImage, AiChatMessage, AiErrorCode, AiReference, AiSessionMessage } from '@/core/ai-types'
-import type { PiContextUsage } from '@/core/pi-backend'
+import type { AiContextManifest, AiFailureClass, AiSessionApproval, AiSessionRecovery, AiSessionView, PiContextUsage } from '@/core/pi-backend'
 import type { AgentPatch, PatchPlan } from '@/application/ai/patch/agentPatchTypes'
 import type { AgentDelegateResult } from '../tools/toolTypes'
 import type { ContextFingerprint } from './contextDrift'
 import type { TaskPlanStep } from '../plan/taskPlan'
+import { classifyFailure } from './failureClass'
 
 /** 一次工具调用的终态；running 期间为 'pending'。 */
 export type TimelineToolOutcome = 'pending' | 'result' | 'patch' | 'error' | 'delegate'
@@ -66,7 +67,47 @@ export interface TimelineToolEntry {
   durationMs: number
 }
 
-export type AgentTimelineEntry = TimelineThinkingEntry | TimelineTextEntry | TimelineToolEntry
+/** 过程备注的语义类别：审批 / 计划 / 委托 / 通知（Phase 0 事件投影用）。 */
+export type TimelineNoteTone = 'approval' | 'plan' | 'delegation' | 'notice'
+
+/** 过程备注：不产出正文、只陈述「发生过什么」（审批状态 / 计划更新 / 委托 / 提示）。 */
+export interface TimelineNoteEntry {
+  id: string
+  kind: 'note'
+  round: number
+  tone: TimelineNoteTone
+  text: string
+  at: number
+}
+
+export type AgentTimelineEntry = TimelineThinkingEntry | TimelineTextEntry | TimelineToolEntry | TimelineNoteEntry
+
+/** 当前待处理变更建议的归属：审批决策要回报到正确的 run / 会话（Phase 0）。 */
+export interface PendingPatchMeta {
+  sessionId: string
+  runId: string
+  requestId: string
+  approvalId?: string
+  /**
+   * Phase 1：'runtime' = 变更建议由主进程提案并持有，应用时走 pi:patch:commit 由主进程落库；
+   * 缺省（旧链路）= 渲染层直接 commitAgentPatch。
+   */
+  mode?: 'runtime' | 'ui'
+  /**
+   * Phase 2：策略决策为 auto 时挂起自动提交。为 true 时面板暂不渲染预览（防自动提交前闪烁）；
+   * 自动应用因未保存草稿暂停后会清掉该标记并置 autoPaused，转为手动确认。
+   */
+  auto?: boolean
+  /** 自动应用已暂停（文档存在未保存草稿），当前预览等待用户手动确认。 */
+  autoPaused?: boolean
+  /** 自动应用策略原因（诊断 / 提示用）。 */
+  autoReason?: string
+  /**
+   * Phase 2：本次提案涉及的可授予工具授权键（tool:<capabilityId>，仅策略为 ask 时由主进程下发）。
+   * 用户在预览里勾选「记住这些工具的授权」后，应用成功时随提交回传写入 SQLite 审批记忆。
+   */
+  approvalKeys?: string[]
+}
 
 /**
  * 任务进行到哪一步（供面板显示实时状态）。
@@ -123,7 +164,8 @@ interface AgentSessionState {
   lastSeq: number
   /** 当前任务阶段与计时；面板的状态行与渲染层看门狗都读它。 */
   activity: AgentActivity
-  error: { code: AiErrorCode; message: string } | null
+  /** Phase 4（§5.8）：错误附带七分类失败分类，面板错误条据此显示中文标签。 */
+  error: { code: AiErrorCode; message: string; failureClass?: AiFailureClass } | null
   /**
    * 一次任务内按到达顺序排列的过程条目；只在内存，不落盘。
    * 深度思考 / 工具调用 / 回答正文各有 kind，面板据此分块并支持逐条展开。
@@ -143,6 +185,16 @@ interface AgentSessionState {
    * 由主进程在 settled / 检视 / 压缩后推来；只在内存，不落盘。
    */
   contextUsage: PiContextUsage | null
+  /**
+   * Phase 3：最近一轮的上下文装配清单（发送瞬间写入；换会话时由 session_view 投影恢复）。
+   * 只记各层来源 / token / 是否注入，不含正文；面板占用条与漂移条直接读它。
+   */
+  contextManifest: AiContextManifest | null
+  /**
+   * Phase 4（§5.8）：会话投影带回的最小 checkpoint 恢复提示（上次运行中断 / 失败）。
+   * 只在 hydrate 时由主进程投影写入，正常会话为 null；新一轮开始 / 清空 / 换会话时清掉。
+   */
+  recovery: AiSessionRecovery | null
   /**
    * 最近一次「输出被 max_tokens 截断」的诊断快照；未截断时为 null。
    * 只在内存、不落盘；新一轮任务开始 / 换会话 / 新建会话时清空。
@@ -165,12 +217,19 @@ interface AgentSessionState {
   taskPlan: TaskPlanStep[]
   pendingPatch: AgentPatch | null
   pendingPlan: PatchPlan | null
+  /** 当前待处理变更建议的 run / 会话归属；由 piToolEndpoint 在提案时写入。 */
+  pendingPatchMeta: PendingPatchMeta | null
   selectedOpIds: string[]
+  /** Phase 2：用户是否勾选了「记住这些工具的授权」（仅对当前待应用提案有效）。 */
+  rememberApproval: boolean
+  /** 主进程投影的审批记录（open / 重开会话时重建）。 */
+  approvals: AiSessionApproval[]
+  pendingApprovals: AiSessionApproval[]
   /** S3：委托卡片跨消息保留，只在「新建会话」时清空。 */
   delegations: DelegationRecord[]
   /** P3：[ref:i] → docId 映射，只在内存；外发文本永远不含 docId / 磁盘路径。 */
   references: AiReference[]
-  addUserMessage: (content: string, meta?: { agentId?: string; reasoningMode?: 'off' | 'on' | 'auto'; images?: AiChatImage[] }) => void
+  addUserMessage: (content: string, meta?: { agentId?: string; reasoningMode?: 'off' | 'on' | 'auto'; images?: AiChatImage[] }) => string
   /** 运行中插话：只追加用户气泡，绝不动工具状态与时间线（当前任务还在跑）。 */
   addSteerMessage: (content: string, images?: AiChatImage[]) => void
   /** 同步 pi 官方 queue_update 推来的待发队列。 */
@@ -207,18 +266,27 @@ interface AgentSessionState {
   finish: (taskId: string, cancelled: boolean, truncation?: Omit<AgentTruncation, 'messageId'> & { truncated: boolean }) => void
   /** 用户已知悉截断提示（关掉提示条）。 */
   clearTruncation: () => void
-  fail: (code: AiErrorCode, message: string, taskId?: string) => void
+  fail: (code: AiErrorCode, message: string, taskId?: string, failureClass?: AiFailureClass) => void
   recordDelegation: (record: DelegationRecord) => void
   /** 写入主进程推来的上下文占用快照。 */
   setContextUsage: (usage: PiContextUsage | null) => void
+  /** 写入本轮上下文装配清单（发问瞬间 / 投影恢复）。 */
+  setContextManifest: (manifest: AiContextManifest | null) => void
+  /** 用户已知悉恢复提示（关掉恢复条）。 */
+  clearRecovery: () => void
   /** 同一 ref 编号以最新一次检索为准，避免多轮 kb.ask 留下旧映射。 */
   recordReferences: (references: readonly AiReference[]) => void
   setPendingPatch: (patch: AgentPatch, plan: PatchPlan) => void
+  setPendingPatchMeta: (meta: PendingPatchMeta | null) => void
+  setRememberApproval: (value: boolean) => void
   toggleOp: (opId: string) => void
   clearPendingPatch: () => void
   clearError: () => void
-  /** P4-S：换入指定历史会话的正文，同时清空所有只在内存里的运行时状态。 */
-  hydrate: (messages: readonly AiSessionMessage[]) => void
+  /**
+   * P4-S / Phase 0：换入指定历史会话的正文与主进程投影（时间线 / 引用 / 审批），
+   * 同时清空所有只在内存里的运行时状态。无投影时退化为仅换入正文。
+   */
+  hydrate: (messages: readonly AiSessionMessage[], view?: AiSessionView | null) => void
   clearSession: () => void
 }
 
@@ -229,8 +297,15 @@ function newId(prefix: string): string {
 const EMPTY_TOOL_STATE = {
   pendingPatch: null,
   pendingPlan: null,
+  pendingPatchMeta: null as PendingPatchMeta | null,
   selectedOpIds: [] as string[],
+  rememberApproval: false,
   references: [] as AiReference[],
+}
+
+const EMPTY_APPROVAL_STATE = {
+  approvals: [] as AiSessionApproval[],
+  pendingApprovals: [] as AiSessionApproval[],
 }
 
 /**
@@ -287,17 +362,24 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
   error: null,
   ...EMPTY_TOOL_STATE,
   ...EMPTY_TIMELINE_STATE,
+  ...EMPTY_APPROVAL_STATE,
   delegations: [],
   queue: { steering: [] as string[], followUp: [] as string[] },
   sentContext: null as ContextFingerprint | null,
   taskPlan: [] as TaskPlanStep[],
   truncation: null as AgentTruncation | null,
+  contextManifest: null as AiContextManifest | null,
+  recovery: null as AiSessionRecovery | null,
 
-  addUserMessage: (content, meta) => set((state) => ({
-    messages: [...state.messages, { id: newId('user'), role: 'user', content, ...(meta ?? {}) }],
-    error: null,
-    ...EMPTY_TOOL_STATE,
-  })),
+  addUserMessage: (content, meta) => {
+    const id = newId('user')
+    set((state) => ({
+      messages: [...state.messages, { id, role: 'user', content, ...(meta ?? {}) }],
+      error: null,
+      ...EMPTY_TOOL_STATE,
+    }))
+    return id
+  },
 
   addSteerMessage: (content, images) => set((state) => ({
     messages: [...state.messages, {
@@ -322,6 +404,7 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
       status: 'streaming',
       lastSeq: 0,
       error: null,
+      recovery: null,
       activity: { phase: 'waiting_model', startedAt: now, lastEventAt: now },
       ...EMPTY_TOOL_STATE,
       ...EMPTY_TIMELINE_STATE,
@@ -497,7 +580,7 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
 
   clearTruncation: () => set({ truncation: null }),
 
-  fail: (code, message, taskId) => set((state) => {
+  fail: (code, message, taskId, failureClass) => set((state) => {
     // 旧任务迟到的错误不能打断已经开启的新会话。
     if (taskId && state.taskId !== taskId) return state
     const last = state.messages[state.messages.length - 1]
@@ -509,7 +592,8 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
     return {
       messages, status: 'idle', taskId: null, lastSeq: 0,
       activity: IDLE_ACTIVITY,
-      error: { code, message },
+      // Phase 4（§5.8）：宿主透传的失败分类优先，缺省按错误码由单一真源推导。
+      error: { code, message, failureClass: failureClass ?? classifyFailure(code) },
       pendingPatch: null, pendingPlan: null, selectedOpIds: [],
       timelines: archiveTimeline(state),
       timeline: [],
@@ -525,6 +609,10 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
 
   setContextUsage: (usage) => set({ contextUsage: usage }),
 
+  setContextManifest: (manifest) => set({ contextManifest: manifest }),
+
+  clearRecovery: () => set({ recovery: null }),
+
   recordReferences: (references) => set((state) => {
     const merged = new Map(state.references.map((item) => [item.ref, item]))
     for (const item of references) merged.set(item.ref, item)
@@ -535,7 +623,12 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
     pendingPatch: patch,
     pendingPlan: plan,
     selectedOpIds: plan.items.filter((item) => item.status === 'ready').map((item) => item.opId),
+    rememberApproval: false,
   }),
+
+  setPendingPatchMeta: (meta) => set({ pendingPatchMeta: meta }),
+
+  setRememberApproval: (value) => set({ rememberApproval: value }),
 
   toggleOp: (opId) => set((state) => ({
     selectedOpIds: state.selectedOpIds.includes(opId)
@@ -543,27 +636,124 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
       : [...state.selectedOpIds, opId],
   })),
 
-  clearPendingPatch: () => set({ pendingPatch: null, pendingPlan: null, selectedOpIds: [] }),
+  clearPendingPatch: () => set({ pendingPatch: null, pendingPlan: null, pendingPatchMeta: null, selectedOpIds: [], rememberApproval: false }),
 
   clearError: () => set({ error: null }),
 
-  hydrate: (messages) => set({
-    messages: messages.map((item) => ({
+  hydrate: (messages, view) => set(() => {
+    const projected: AiChatMessage[] = messages.map((item) => ({
       id: item.id,
       role: item.role,
       content: item.content,
       ...(item.agentId ? { agentId: item.agentId } : {}),
       ...(item.reasoningMode ? { reasoningMode: item.reasoningMode } : {}),
-    })),
-    status: 'idle', taskId: null, lastSeq: 0, activity: IDLE_ACTIVITY, error: null,
-    ...EMPTY_TOOL_STATE, ...EMPTY_TIMELINE_STATE, delegations: [],
-    queue: { steering: [], followUp: [] }, sentContext: null, taskPlan: [], truncation: null,
+    }))
+    const timelines: Record<string, AgentTimelineEntry[]> = {}
+    if (view) {
+      for (const [key, entries] of Object.entries(view.timelines ?? {})) {
+        if (Array.isArray(entries)) timelines[key] = entries.map((entry) => ({ ...entry } as AgentTimelineEntry))
+      }
+      // 失败 / 中断的 run 在 JSONL 里没有助手消息，投影用合成键归档时间线；补一条气泡让它可复盘。
+      for (const run of view.runs ?? []) {
+        const archivedKey = `assistant-archived-${run.id}`
+        if (!timelines[archivedKey]) continue
+        if (!projected.some((item) => item.id === archivedKey)) {
+          projected.push({ id: archivedKey, role: 'assistant', content: '' })
+        }
+      }
+    }
+    const pendingProposal = view?.pendingProposal ?? null
+    let restoredProposal: {
+      pendingPatch: AgentPatch
+      pendingPlan: PatchPlan
+      pendingPatchMeta: PendingPatchMeta
+      selectedOpIds: string[]
+    } | null = null
+    if (
+      pendingProposal
+      && pendingProposal.patch && typeof pendingProposal.patch === 'object'
+      && pendingProposal.plan && typeof pendingProposal.plan === 'object'
+    ) {
+      const plan = pendingProposal.plan as PatchPlan
+      const items = Array.isArray(plan.items) ? plan.items : []
+      restoredProposal = {
+        pendingPatch: pendingProposal.patch as AgentPatch,
+        pendingPlan: plan,
+        pendingPatchMeta: {
+          sessionId: pendingProposal.sessionId || (view?.sessionId ?? ''),
+          runId: pendingProposal.runId,
+          requestId: pendingProposal.requestId,
+          mode: 'runtime',
+          ...(Array.isArray(pendingProposal.approvalKeys) && pendingProposal.approvalKeys.length > 0
+            ? { approvalKeys: pendingProposal.approvalKeys }
+            : {}),
+        },
+        selectedOpIds: items.filter((item) => item.status === 'ready').map((item) => item.opId),
+      }
+    }
+    const base = {
+      messages: projected,
+      status: 'idle' as const,
+      taskId: null as string | null,
+      lastSeq: 0,
+      activity: IDLE_ACTIVITY,
+      error: null,
+      ...EMPTY_TOOL_STATE,
+      ...EMPTY_TIMELINE_STATE,
+      ...EMPTY_APPROVAL_STATE,
+      // Phase 2（②）：投影带回持久化的未决提案时恢复预览与人工确认元信息；
+      // 恢复出的提案一律按人工确认处理（不带 auto 标记、不勾选记住授权）。
+      ...restoredProposal,
+      delegations: [] as DelegationRecord[],
+      queue: { steering: [] as string[], followUp: [] as string[] },
+      sentContext: null as ContextFingerprint | null,
+      taskPlan: [] as TaskPlanStep[],
+      truncation: null as AgentTruncation | null,
+      timelines,
+      references: view && Array.isArray(view.references) ? [...view.references] : [] as AiReference[],
+      approvals: view && Array.isArray(view.approvals) ? [...view.approvals] : [] as AiSessionApproval[],
+      pendingApprovals: view && Array.isArray(view.pendingApprovals) ? [...view.pendingApprovals] : [] as AiSessionApproval[],
+      // Phase 3：投影带回最近一轮上下文装配清单；无投影 / 旧会话时为 null。
+      contextManifest: view?.contextManifest ?? null,
+      // Phase 4（§5.8）：上次运行中断 / 失败时恢复最小 checkpoint 提示；正常会话 / 旧投影为 null。
+      recovery: view?.recovery ?? null,
+    }
+    const activeRun = view?.activeRun ?? null
+    if (!activeRun) return base
+    // 仍在主进程运行中的 run：补一条流式占位气泡，接续后续 delta 事件。
+    const timelineKey = activeRun.timelineKey || `assistant-live-${activeRun.runId}`
+    const liveEntries = timelines[timelineKey] ?? []
+    timelines[timelineKey] = liveEntries
+    const liveText = liveEntries
+      .filter((entry): entry is TimelineTextEntry => entry.kind === 'text')
+      .map((entry) => entry.text)
+      .join('')
+    const placeholder: AiChatMessage = { id: timelineKey, role: 'assistant', content: liveText, streaming: true }
+    const existing = projected.findIndex((item) => item.id === timelineKey)
+    if (existing >= 0) projected[existing] = placeholder
+    else projected.push(placeholder)
+    const now = Date.now()
+    return {
+      ...base,
+      messages: projected,
+      status: 'streaming' as const,
+      taskId: activeRun.runId,
+      timeline: liveEntries,
+      timelineMessageId: timelineKey,
+      timelineRound: Math.max(0, Math.floor(Number(activeRun.round) || 0)),
+      activity: {
+        phase: 'waiting_model' as const,
+        startedAt: Number(activeRun.startedAt) || now,
+        lastEventAt: now,
+      },
+    }
   }),
 
   // 取消流式请求由面板负责发 IPC；这里只重置状态，避免反向依赖 core/ai-backend。
   clearSession: () => set({
     messages: [], status: 'idle', taskId: null, lastSeq: 0, activity: IDLE_ACTIVITY, error: null,
-    ...EMPTY_TOOL_STATE, ...EMPTY_TIMELINE_STATE, delegations: [],
+    ...EMPTY_TOOL_STATE, ...EMPTY_TIMELINE_STATE, ...EMPTY_APPROVAL_STATE, delegations: [],
     queue: { steering: [], followUp: [] }, sentContext: null, taskPlan: [], truncation: null,
+    contextManifest: null, recovery: null,
   }),
 }))

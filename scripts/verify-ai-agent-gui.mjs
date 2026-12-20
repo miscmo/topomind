@@ -11,8 +11,8 @@
  * 不依赖真实 API Key：所有断言都在「未配置 Key」的离线状态下跑，
  * 发送按钮只验证降级提示，不产生任何外部网络请求。
  *
- * 覆盖：设置页「AI 智能体」分区 → 内置模板卡片 / 置灰说明 / 20 项工具只读目录
- *   （P3 状态：17 已接入 / 0 未接入 / 3 永不开放）→ 使用模板创建 Agent 并落盘
+ * 覆盖：设置页「AI 智能体」分区 → 内置模板卡片 / 置灰说明 / 24 项工具只读目录
+ *   （P3 状态：21 已接入 / 0 未接入 / 3 永不开放）→ 使用模板创建 Agent 并落盘
  *   agents.json → 系统提示词 {{var}} 白名单注入与未命中降级 → 参数钳制 → reload
  *   持久化 → 对话界面 Agent 选择器 / 深度思考三态 / 工具能力说明 / 最终提示词只读
  *   预览 → 240 窄栏无横向溢出 → 无 Key 发送降级 → 零渲染异常 / 零外发。
@@ -38,6 +38,13 @@ const KB_DIR = path.join(WORKDIR, 'kbs', KB_NAME)
 const GRAPH_FILE = path.join(KB_DIR, '_graph.json')
 const AGENTS_FILE = path.join(WORKDIR, '.topomind', 'ai', 'agents.json')
 const SECTION = '[data-tm-settings-ai-agents]'
+
+// 工具目录口径从真源派生（Phase 2：capabilityRegistry.ts），避免硬编码计数再次过期。
+const TOOL_CATALOG_SOURCE = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'features', 'ai-agent', 'tools', 'capabilityRegistry.ts'), 'utf8')
+const CATALOG_TOTAL = (TOOL_CATALOG_SOURCE.match(/^\s*id: '/gm) || []).length
+const CATALOG_NEVER = (TOOL_CATALOG_SOURCE.match(/defaultPermission: 'never'/g) || []).length
+const CATALOG_WIRED = CATALOG_TOTAL - CATALOG_NEVER
 
 const results = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -299,14 +306,15 @@ async function main() {
         inputs: details.querySelectorAll('input, select, textarea').length,
       }
     }, SECTION)
-    check('工具只读目录恰好 20 项、摘要标注只读与已接入数量',
-      catalog?.rows.length === 20 && /20 项/.test(catalog.summary || '')
-      && /只读/.test(catalog.summary || '') && /已接入 17 项/.test(catalog.summary || ''),
+    check(`工具只读目录恰好 ${CATALOG_TOTAL} 项、摘要标注只读与已接入数量`,
+      catalog?.rows.length === CATALOG_TOTAL
+      && new RegExp(`${CATALOG_TOTAL} 项`).test(catalog.summary || '')
+      && /只读/.test(catalog.summary || '') && new RegExp(`已接入 ${CATALOG_WIRED} 项`).test(catalog.summary || ''),
       JSON.stringify({ count: catalog?.rows.length, summary: catalog?.summary }))
-    check('P3 状态：17 已接入 / 0 未接入 / 3 永不开放并置灰',
-      catalog?.rows.filter((row) => row.status === '已接入' && !row.dimmed).length === 17
+    check(`P3 状态：${CATALOG_WIRED} 已接入 / 0 未接入 / ${CATALOG_NEVER} 永不开放并置灰`,
+      catalog?.rows.filter((row) => row.status === '已接入' && !row.dimmed).length === CATALOG_WIRED
       && catalog?.rows.filter((row) => row.status === '未接入' && !row.dimmed).length === 0
-      && catalog?.rows.filter((row) => row.status === '永不开放' && row.dimmed).length === 3,
+      && catalog?.rows.filter((row) => row.status === '永不开放' && row.dimmed).length === CATALOG_NEVER,
       JSON.stringify(catalog?.rows.filter((row) => row.status !== '已接入')))
     check('工具目录内零增删改 / 启停 / 测试控件',
       catalog?.buttons === 0 && catalog?.inputs === 0,
@@ -351,7 +359,7 @@ async function main() {
     await page.keyboard.press('a')
     await page.keyboard.up('Control')
     await page.keyboard.type('今天 {{date}}；工具清单 {{tools}}')
-    // 作用域必须限定在「模板变量」行：表单里还有 17 个工具白名单 checkbox，
+    // 作用域必须限定在「模板变量」行：表单里还有 20 个工具白名单 checkbox，
     // 扫全表单会顺手把 Agent 的 toolIds 清空，污染后续所有工具口径断言。
     await page.evaluate(() => {
       const root = document.querySelector('[data-tm-agent-prompt-vars]')
@@ -371,8 +379,8 @@ async function main() {
     }, 6000)
     const previewText = await previewBlockText(page)
     check('{{var}} 白名单注入：date / tools 被真实值替换，且工具清单反映本次开放项',
-      previewUpdated && /今天 /.test(previewText) && /目录共 20 项/.test(previewText)
-      && /已接入 17 项/.test(previewText) && /本次会话开放 [1-9]/.test(previewText)
+      previewUpdated && /今天 /.test(previewText) && new RegExp(`目录共 ${CATALOG_TOTAL} 项`).test(previewText)
+      && new RegExp(`已接入 ${CATALOG_WIRED} 项`).test(previewText) && /本次会话开放 [1-9]/.test(previewText)
       && !previewText.includes('{{date}}') && !previewText.includes('{{tools}}'),
       JSON.stringify({ len: previewText.length, text: previewText.slice(0, 220).replace(/\n/g, ' | ') }))
     check('最终 prompt 不含任何未替换的 {{var}}（校验闸生效）',
@@ -484,8 +492,8 @@ async function main() {
     check('最终提示词抽屉只读且展示生效参数 / P2 工具口径与正文',
       !!promptPreview && /最终系统提示词/.test(promptPreview.text)
       && /本视图只读/.test(promptPreview.text)
-      && /工具目录：20 项/.test(promptPreview.text)
-      && /已接入 17 项/.test(promptPreview.text)
+      && new RegExp(`工具目录：${CATALOG_TOTAL} 项`).test(promptPreview.text)
+      && new RegExp(`已接入 ${CATALOG_WIRED} 项`).test(promptPreview.text)
       && /本 Agent 开放 [1-9]/.test(promptPreview.text)
       && promptPreview.editables === 0,
       JSON.stringify({ editables: promptPreview?.editables, tail: promptPreview?.text.slice(-90).replace(/\n/g, ' | ') }))

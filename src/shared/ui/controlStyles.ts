@@ -26,6 +26,7 @@ export const TM_UI = {
   menuItem: 'tm-menu-item',
   button: 'tm-btn',
   buttonPrimary: 'tm-btn tm-btn--primary',
+  buttonDanger: 'tm-btn tm-btn--danger',
   buttonActive: 'tm-btn tm-btn--active',
   buttonGhost: 'tm-btn tm-btn--ghost',
   buttonPrimaryLg: 'tm-btn tm-btn--lg tm-btn--primary',

@@ -138,6 +138,8 @@ export interface WorkspaceDocumentStorageLike {
   writeTopoDocument(cardPath: string, documentId: string, content: TopoDocumentContent): Promise<void>
   createTopoDocument(cardPath: string, input: { type: string; title: string }): Promise<{ id: string }>
   renameTopoDocument?(cardPath: string, documentId: string, title: string): Promise<unknown>
+  /** 回滚新建文档用（软删进回收站）；缺省视为端口不支持，回滚会记录错误。 */
+  deleteTopoDocument?(cardPath: string, documentId: string): Promise<unknown>
 }
 
 /** 与右栏文档会话 / 画布预览之间的桥：dirty 门槛 + 写盘成功后广播。 */
@@ -162,6 +164,12 @@ export interface WorkspaceApiDeps {
   buildMeta?: (nodes: GraphNodeLike[], edges: GraphEdgeLike[]) => unknown
   /** guardCanvasEdit 语义：false 表示只读，不允许任何 commit。 */
   guard?: () => boolean
+  /**
+   * flush 落盘失败是否视为提交失败（主进程端口为 true）：
+   * 渲染层有 debounce 自动保存重试，可保留内存变更并只记 warning；
+   * 主进程端口是最终写点，没有重试，失败必须回滚已写文档并返回 ok:false。
+   */
+  flushFailureIsFatal?: boolean
   logger?: (actionId: string, detail: Record<string, unknown>) => void
 }
 
@@ -177,10 +185,35 @@ export interface WorkspaceApi {
   flush(): Promise<void>
   /** 预览阶段异步抓取目标文档的磁盘态 + 脏草稿态。 */
   describeDocuments(docIds: readonly string[]): Promise<Record<string, AgentDocumentState>>
-  /** 提交阶段：先全量预校验，再逐条写盘；任一预校验失败则零写入。 */
+  /** 提交阶段：先全量预校验，再逐条写盘；阶段 2 中途失败时整批回滚到写前快照。 */
   applyDocumentWrites(writes: readonly AgentDocumentWrite[]): Promise<AgentDocumentWriteOutcome[]>
+  /**
+   * 撤销检查点（§9 D5-B）：`applyDocumentWrites` 整批成功后保留写前快照，
+   * 图阶段失败时调用本方法把已写文档整体回滚到提交前 revision（含删除本次新建文档）。
+   */
+  rollbackDocumentWrites(): Promise<DocumentWriteRollbackResult>
+  /** 提交成功：释放最近一批文档写入的撤销检查点（不产生任何写入）。 */
+  discardDocumentWrites(): void
+  /** 同 WorkspaceApiDeps.flushFailureIsFatal：true 时 flush 失败必须抛给提交编排回滚。 */
+  readonly flushFailureIsFatal: boolean
   log(actionId: string, detail: Record<string, unknown>): void
 }
+
+/** 整批文档回滚的结果：成功回滚条数与失败原因（只含 documentId / 错误文本，不含正文）。 */
+export interface DocumentWriteRollbackResult {
+  rolledBack: number
+  errors: string[]
+}
+
+type DocumentWriteRollbackEntry =
+  | { kind: 'created'; cardPath: string; documentId: string }
+  | {
+    kind: 'updated'
+    cardPath: string
+    documentId: string
+    previousContent: unknown
+    previousTitle?: string
+  }
 
 function readNodeData(node: GraphNodeLike): Record<string, unknown> {
   return (node.data ?? {}) as Record<string, unknown>
@@ -321,6 +354,45 @@ function createBuiltinHistory(storeApi: WorkspaceGraphStoreLike): WorkspaceHisto
 
 export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
   const history = deps.history ?? createBuiltinHistory(deps.storeApi)
+  /** 最近一批文档写入的撤销检查点（§9 D5-B）：整批成功后留存，供图阶段失败时回滚。 */
+  let documentCheckpoint: DocumentWriteRollbackEntry[] | null = null
+
+  /** 逆序回滚已落盘条目：新建文档软删，已有文档写回旧正文并恢复旧标题。 */
+  const rollbackEntries = async (
+    entries: readonly DocumentWriteRollbackEntry[],
+    notifyBridge: boolean,
+  ): Promise<DocumentWriteRollbackResult> => {
+    const storage = deps.documentStorage
+    const errors: string[] = []
+    let rolledBack = 0
+    if (!storage) return { rolledBack, errors }
+    for (const entry of [...entries].reverse()) {
+      try {
+        if (entry.kind === 'created') {
+          if (!storage.deleteTopoDocument) throw new Error('文档端口不支持删除新建文档')
+          await storage.deleteTopoDocument(entry.cardPath, entry.documentId)
+        } else {
+          await storage.writeTopoDocument(
+            entry.cardPath,
+            entry.documentId,
+            entry.previousContent as TopoDocumentContent,
+          )
+          if (entry.previousTitle !== undefined && storage.renameTopoDocument) {
+            // 标题恢复失败不阻断正文回滚，错误只影响标题一致性。
+            try {
+              await storage.renameTopoDocument(entry.cardPath, entry.documentId, entry.previousTitle)
+            } catch { /* 顶多标题停留在新值 */ }
+          }
+          // 整批提交成功后已广播过新内容：回滚必须再广播旧内容，让右栏 / 预览同步退回。
+          if (notifyBridge) deps.documentBridge?.onWritten(entry.documentId, entry.cardPath, entry.previousContent)
+        }
+        rolledBack += 1
+      } catch (error) {
+        errors.push(`${entry.documentId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return { rolledBack, errors }
+  }
 
   const snapshot = (): WorkspaceSnapshot => {
     const state = deps.storeApi.getState()
@@ -418,10 +490,15 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
       })
       if (!storage) return writes.map((write) => unavailable(write, '文档写入端口未注入'))
 
+      // 每次批次开始先清掉上一批的检查点，避免旧快照被误用于本次回滚。
+      documentCheckpoint = null
+
       // 阶段 1：全量预校验。任何一条不通过就整体零写入，避免「前半写成功、后半被拒绝」。
       const preflight: AgentDocumentWriteOutcome[] = []
-      // 预校验时已经读过磁盘：留给阶段 2 压版本快照，避免为同一份文档再读一次盘。
+      // 预校验时已经读过磁盘：留给阶段 2 压版本快照 / 失败回滚，避免为同一份文档再读一次盘。
       const previousByDocumentId = new Map<string, unknown>()
+      // 旧标题：提交带 rename 的写入前先记下，失败回滚时连同标题一起恢复。
+      const previousTitleByDocumentId = new Map<string, string>()
       for (const write of writes) {
         if (!CREATE_DOCUMENT_TYPE_BY_KIND[write.kind]) {
           try {
@@ -435,6 +512,15 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
               continue
             }
             previousByDocumentId.set(write.documentId, current)
+            if (write.title && storage.renameTopoDocument) {
+              try {
+                const resolved = await storage.resolveDocumentById(write.documentId)
+                const previousTitle = typeof resolved?.title === 'string' ? resolved.title : ''
+                if (previousTitle) previousTitleByDocumentId.set(write.documentId, previousTitle)
+              } catch {
+                // 标题快照失败不阻断预校验：回滚时只恢复正文。
+              }
+            }
           } catch (error) {
             preflight.push({
               opId: write.opId, documentId: write.documentId, cardPath: write.cardPath,
@@ -456,9 +542,12 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
       }
       if (preflight.some((item) => !item.ok)) return preflight
 
-      // 阶段 2：真正写盘，成功后广播外部写入让右栏会话 / 画布预览同步。
+      // 阶段 2：真正写盘；广播延后到整批成功后再发，避免回滚后预览 / 右栏读到已撤销内容。
       const outcomes: AgentDocumentWriteOutcome[] = []
-      for (const write of writes) {
+      const applied: DocumentWriteRollbackEntry[] = []
+      const broadcasts: Array<{ documentId: string; cardPath: string; content: unknown }> = []
+      for (let index = 0; index < writes.length; index += 1) {
+        const write = writes[index]
         try {
           const createType = CREATE_DOCUMENT_TYPE_BY_KIND[write.kind]
           if (createType) {
@@ -470,8 +559,10 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
             })
             const documentId = String(created?.id ?? '')
             if (!documentId) throw new Error('载荷文档未返回 id')
+            // 写正文前先登记检查点：正文写盘失败时，刚新建的文档也必须随整批删除。
+            applied.push({ kind: 'created', cardPath: write.cardPath, documentId })
             await storage.writeTopoDocument(write.cardPath, documentId, write.content)
-            deps.documentBridge?.onWritten(documentId, write.cardPath, write.content)
+            broadcasts.push({ documentId, cardPath: write.cardPath, content: write.content })
             outcomes.push({ opId: write.opId, documentId, cardPath: write.cardPath, ok: true })
             continue
           }
@@ -484,15 +575,39 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
             Date.now(),
           )
           await storage.writeTopoDocument(write.cardPath, write.documentId, content)
+          let renamed = false
           if (write.title && storage.renameTopoDocument) {
             // 标题同步是锦上添花：失败不影响正文已落盘的事实。
-            try { await storage.renameTopoDocument(write.cardPath, write.documentId, write.title) } catch { /* noop */ }
+            try {
+              await storage.renameTopoDocument(write.cardPath, write.documentId, write.title)
+              renamed = true
+            } catch { /* noop */ }
           }
-          deps.documentBridge?.onWritten(write.documentId, write.cardPath, content)
+          const previousTitle = previousTitleByDocumentId.get(write.documentId)
+          applied.push({
+            kind: 'updated',
+            cardPath: write.cardPath,
+            documentId: write.documentId,
+            previousContent: previousByDocumentId.get(write.documentId),
+            ...(renamed && previousTitle !== undefined ? { previousTitle } : {}),
+          })
+          broadcasts.push({ documentId: write.documentId, cardPath: write.cardPath, content })
           outcomes.push({
             opId: write.opId, documentId: write.documentId, cardPath: write.cardPath, ok: true,
           })
         } catch (error) {
+          // 任一条失败即整批回滚（D5-B）：撤销先序已落盘的文档 / 新建文档，避免半写入。
+          const rollback = await rollbackEntries(applied, false)
+          const baseMessage = error instanceof Error ? error.message : String(error)
+          const rollbackNote = rollback.rolledBack > 0
+            ? `（同批已写入的 ${rollback.rolledBack} 篇文档已回滚）`
+            : ''
+          // 先序成功的 outcome 已随整批撤销：改为失败态，避免调用方误以为仍生效。
+          for (const outcome of outcomes) {
+            outcome.ok = false
+            outcome.code = 'document_write_failed'
+            outcome.message = '同批写入失败，该文档的写入已整体回滚'
+          }
           outcomes.push({
             opId: write.opId, documentId: write.documentId, cardPath: write.cardPath,
             ok: false,
@@ -503,12 +618,43 @@ export function createWorkspaceApi(deps: WorkspaceApiDeps): WorkspaceApi {
                 : write.kind === 'htmlcard-create'
                   ? 'htmlcard_create_failed'
                   : 'document_write_failed',
-            message: error instanceof Error ? error.message : String(error),
+            message: rollback.errors.length > 0
+              ? `${baseMessage}${rollbackNote}（回滚部分失败：${rollback.errors.join('；')}）`
+              : `${baseMessage}${rollbackNote}`,
           })
+          // 失败后的剩余项不再尝试写入，补齐「未执行」结果保持与 writes 一一对应。
+          for (let rest = index + 1; rest < writes.length; rest += 1) {
+            outcomes.push({
+              opId: writes[rest].opId,
+              documentId: writes[rest].documentId,
+              cardPath: writes[rest].cardPath,
+              ok: false,
+              code: 'document_write_failed',
+              message: '同批写入失败，未执行（整批已回滚）',
+            })
+          }
+          break
         }
+      }
+      // 有失败（阶段 2 已整批回滚）时不得保存检查点，也不得广播任何新内容。
+      if (outcomes.some((outcome) => !outcome.ok)) return outcomes
+      // 整批全部成功：保留写前快照作为撤销检查点，供图阶段失败时回滚；再统一广播外部写入。
+      documentCheckpoint = applied
+      for (const broadcast of broadcasts) {
+        deps.documentBridge?.onWritten(broadcast.documentId, broadcast.cardPath, broadcast.content)
       }
       return outcomes
     },
+    rollbackDocumentWrites: async () => {
+      const entries = documentCheckpoint
+      documentCheckpoint = null
+      if (!entries || entries.length === 0) return { rolledBack: 0, errors: [] }
+      return rollbackEntries(entries, true)
+    },
+    discardDocumentWrites: () => {
+      documentCheckpoint = null
+    },
+    flushFailureIsFatal: deps.flushFailureIsFatal === true,
     log: (actionId, detail) => deps.logger?.(actionId, detail),
   }
 }

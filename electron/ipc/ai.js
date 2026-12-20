@@ -15,6 +15,8 @@ import { createAiMemoryStore } from '../services/ai-memory-store.js';
 import { createAiFeedbackStore } from '../services/ai-feedback-store.js';
 import { createAiIndexService } from '../services/ai-index-service.js';
 import { initPiHost, getPiSessionStore } from '../services/pi-agent-host.js';
+import { createPiWorkspacePort } from '../services/pi-workspace-port.js';
+import { dbService } from '../db-service.js';
 import { currentAiWorkDir } from '../app/workdir.js';
 import { getMainWindow } from '../app/windowRef.js';
 import { mainLog } from '../main-log.js';
@@ -49,8 +51,22 @@ export function registerAiHandlers() {
     const win = getMainWindow();
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
   };
+  // Phase 1：主进程 WorkspacePort（工具运行时 / Patch 提案与提交）复用 SQLite 门面与索引服务；
+  // 提交日志沿用既有 ai.patch_commit 事件（只记 id / 数量，不记正文）。
+  const workspacePort = createPiWorkspacePort({
+    getWorkDir: currentAiWorkDir,
+    getDbService: () => dbService,
+    getIndexService: () => aiIndexService,
+    log: (actionId, detail) => {
+      try {
+        if (actionId === 'ai.patch_commit') mainLog.info('app', 'AI 变更提交', detail, 'ai.patch_commit');
+      } catch {
+        // 日志不可用不阻断提交。
+      }
+    },
+  });
   // log 只用于写不含正文的轮次诊断元数据（ai.chat / ai.chat_failed）。
-  initPiHost({ keyStore: aiKeyStore, getWorkDir: currentAiWorkDir, send: piSend, log: mainLog });
+  initPiHost({ keyStore: aiKeyStore, getWorkDir: currentAiWorkDir, send: piSend, log: mainLog, workspacePort });
   const piSessionStore = getPiSessionStore();
 
   ipcMain.handle('ai:config:get', function() { return aiKeyStore.getPublicConfig(); });

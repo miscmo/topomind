@@ -10,7 +10,7 @@
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createSchema, SCHEMA_VERSION } from './schema.js'
+import { createSchema, MIN_SCHEMA_VERSION, SCHEMA_VERSION } from './schema.js'
 
 export const DB_FILE_NAME = 'topomind.db'
 export const dbFilePath = (workDir) => nodePath.join(workDir, DB_FILE_NAME)
@@ -52,7 +52,15 @@ export function openDatabase(workDir, options = {}) {
   database.exec('PRAGMA synchronous = NORMAL')
   database.exec('PRAGMA foreign_keys = ON')
   database.exec('PRAGMA busy_timeout = 5000')
-  createSchema(database, { workspaceId: options.workspaceId })
+  try {
+    createSchema(database, { workspaceId: options.workspaceId, backupDir: nodePath.join(root, 'backups') })
+  } catch (error) {
+    // 迁移失败 / 版本过高：必须关掉刚打开的句柄，否则 Windows 下文件被锁死无法清理或替换。
+    try { database.close() } catch { /* 关闭失败保留原异常 */ }
+    throw error
+  }
+  // schema 迁移会改 meta.schema_version，但同毫秒内文件 stat 未必变化：主动失效探测缓存。
+  inspectCache.delete(root)
   const info = {
     workDir: root,
     file,
@@ -107,7 +115,14 @@ export function inspectDatabase(workDir) {
     const row = database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
     const version = Number(row?.value ?? 0)
     const check = database.prepare('PRAGMA integrity_check').get()
-    const result = { exists: true, version, valid: check?.integrity_check === 'ok' && version === SCHEMA_VERSION }
+    // 旧版本（>= MIN_SCHEMA_VERSION）仍视为有效库：真正打开时由 createSchema 备份 + 迁移。
+    const migratable = version >= MIN_SCHEMA_VERSION && version <= SCHEMA_VERSION
+    const result = {
+      exists: true,
+      version,
+      valid: check?.integrity_check === 'ok' && migratable,
+      ...(migratable && version < SCHEMA_VERSION ? { needsMigration: true } : {}),
+    }
     if (result.valid) inspectCache.set(root, { stamp, at: Date.now(), result })
     else inspectCache.delete(root)
     return result

@@ -14,8 +14,9 @@
  */
 import { Minimize2, RefreshCw } from 'lucide-react'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
-import type { PiContextWindowSource } from '@/core/pi-backend'
+import type { AiContextManifest, PiContextWindowSource } from '@/core/pi-backend'
 import { useAgentPreferencesStore } from '../model/agentPreferencesStore'
+import { contextLayerLabel } from '../model/contextAssembler'
 import { useAgentSessionStore } from '../model/agentSessionStore'
 
 /** 分类配色：全部取语义令牌，明暗主题自动跟随，不写死色值。 */
@@ -54,6 +55,48 @@ function percent(ratio: number): string {
   return `${Math.max(0, Math.round(ratio * 100))}%`
 }
 
+/**
+ * Phase 3：本轮注入清单（ContextManifest）—— 直接读装配器产出的每层来源 / token /
+ * 是否注入，而不是只靠主进程事后的窗口估算。只展示 token 与来源标签，不含正文（C10）。
+ */
+function ManifestRow({ manifest }: { manifest: AiContextManifest }) {
+  const included = manifest.layers.filter((layer) => layer.included)
+  const dropped = manifest.layers.filter((layer) => !layer.included)
+  const overBudget = dropped.filter((layer) => layer.droppedReason === 'over_budget')
+  const droppedTitle = dropped.length > 0
+    ? dropped.map((layer) => `${contextLayerLabel(layer.id)}未注入（${layer.droppedReason ?? 'unknown'}）`).join('；')
+    : '全部已注入'
+  return (
+    <div
+      className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]"
+      data-tm-ai-context-manifest=""
+      data-tm-ai-context-manifest-total={manifest.totalTokens}
+      data-tm-ai-context-manifest-budget={manifest.budget}
+      data-tm-ai-context-manifest-turn={manifest.turnId}
+      title={`本轮上下文装配清单（ContextManifest）：${droppedTitle}`}
+    >
+      <span>本轮注入 {formatTokens(manifest.totalTokens)} / {formatTokens(manifest.budget)}</span>
+      {included.map((layer) => (
+        <span
+          key={layer.id}
+          data-tm-ai-context-layer={layer.id}
+          title={`${contextLayerLabel(layer.id)} · ${layer.source}：${formatTokens(layer.tokens)} tokens`}
+        >
+          {contextLayerLabel(layer.id)} {formatTokens(layer.tokens)}
+        </span>
+      ))}
+      {overBudget.length > 0 ? (
+        <span
+          data-tm-ai-context-dropped={overBudget.length}
+          title={overBudget.map((layer) => `${contextLayerLabel(layer.id)}：${formatTokens(layer.tokens)} tokens 超出预算`).join('；')}
+        >
+          超预算裁掉 {overBudget.length} 层
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
 interface AgentContextMeterProps {
   /** 重新向主进程检视一次占用（会话切换 / 手动刷新）。 */
   onRefresh: () => void
@@ -72,28 +115,55 @@ export default function AgentContextMeter({
   disabled,
 }: AgentContextMeterProps) {
   const usage = useAgentSessionStore((state) => state.contextUsage)
+  const manifest = useAgentSessionStore((state) => state.contextManifest)
   const autoCompact = useAgentPreferencesStore((state) => state.autoCompact)
   const setAutoCompact = useAgentPreferencesStore((state) => state.setAutoCompact)
 
   if (!usage) {
+    if (!manifest) {
+      return (
+        <div
+          className="flex shrink-0 items-center gap-2 border-t border-[var(--color-border-light)] px-3 py-1.5"
+          data-tm-ai-context-meter="empty"
+        >
+          <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">
+            上下文用量：发送一条消息后显示
+          </span>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={disabled}
+            title="重新检视上下文占用"
+            aria-label="重新检视上下文占用"
+            className={tmUI(TM_UI.iconButton, 'ml-auto')}
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+        </div>
+      )
+    }
+    // 已发问、主进程尚未回推窗口估算：先展示本轮注入清单，不让用量条空等。
     return (
       <div
-        className="flex shrink-0 items-center gap-2 border-t border-[var(--color-border-light)] px-3 py-1.5"
-        data-tm-ai-context-meter="empty"
+        className="shrink-0 border-t border-[var(--color-border-light)] px-3 py-1.5"
+        data-tm-ai-context-meter="manifest"
       >
-        <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">
-          上下文用量：发送一条消息后显示
-        </span>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={disabled}
-          title="重新检视上下文占用"
-          aria-label="重新检视上下文占用"
-          className={tmUI(TM_UI.iconButton, 'ml-auto')}
-        >
-          <RefreshCw className="h-3 w-3" />
-        </button>
+        <div className="flex items-center gap-2">
+          <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">
+            上下文用量：等待本轮收尾快照
+          </span>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={disabled}
+            title="重新检视上下文占用"
+            aria-label="重新检视上下文占用"
+            className={tmUI(TM_UI.iconButton, 'ml-auto')}
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+        </div>
+        <ManifestRow manifest={manifest} />
       </div>
     )
   }
@@ -157,6 +227,9 @@ export default function AgentContextMeter({
           </button>
         </div>
       </div>
+
+      {/* Phase 3：本轮注入清单（装配器产出；关闭开关时为旧行为 + 各层如实记账）。 */}
+      {manifest ? <ManifestRow manifest={manifest} /> : null}
 
       {/* 堆叠比例条：每段的宽度就是它占上下文窗口的比例。 */}
       <div

@@ -52,7 +52,7 @@ const ALLOWED_TOOL_IDS = new Set([
   'graph.relations', 'kb.list', 'document.draft', 'document.polish',
   'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate', 'sketch.generate', 'card.html',
-  'kb.ask', 'agent.delegate', 'plan.update',
+  'kb.ask', 'agent.delegate', 'plan.update', 'skill.read',
 ]);
 /** 破坏性工具：即使被写进 toolIds 也直接过滤，永不注册。 */
 const NEVER_TOOL_IDS = new Set(['node.delete', 'node.move_room', 'document.clear']);
@@ -68,9 +68,10 @@ const NEVER_TOOL_IDS = new Set(['node.delete', 'node.move_room', 'document.clear
  * 【迁移只补新增】只补「该 Agent 尚未见过的版本」里新增的工具，绝不重开用户
  * 手动关掉的旧工具 —— 否则用户刻意关掉的能力会被每次启动重新打开。
  */
-const TOOL_SET_VERSION = 1;
+const TOOL_SET_VERSION = 2;
 const TOOL_SET_ADDITIONS = Object.freeze({
   1: ['sketch.generate', 'card.html', 'plan.update'],
+  2: ['skill.read'],
 });
 
 /**
@@ -98,10 +99,10 @@ const PLAN_PROMPT_SECTION =
 
 const DEFAULT_ORCHESTRATOR_ID = 'orchestrator.default';
 
-/** P2 + S3 + P3：默认开放 7 个读 + 10 个写 + 1 个调度元工具；写工具一律只产预览。 */
+/** P2 + S3 + P3 + §5.6：默认开放 8 个读 + 10 个写 + 2 个调度元工具；写工具一律只产预览。 */
 const DEFAULT_TOOL_IDS = [
   'workspace.getContext', 'document.read', 'document.search', 'graph.read',
-  'graph.relations', 'kb.list', 'kb.ask', 'document.draft', 'document.polish',
+  'graph.relations', 'kb.list', 'kb.ask', 'skill.read', 'document.draft', 'document.polish',
   'document.outline', 'node.template', 'node.create', 'node.rename', 'node.link',
   'canvas.layout', 'cardspec.generate', 'sketch.generate', 'card.html', 'agent.delegate',
   'plan.update',

@@ -3,9 +3,13 @@
  *
  * 边界（见 docs/design/pi-coding-agent-integration.md）：
  *  - pi 只在主进程动态 import；renderer 是 sandbox:true + connect-src 'self'，绝不下放；
- *  - agentDir 固定为 app userData/pi-agent（只放 auth.json / models，不放会话正文）；
+ *  - agentDir 固定为 app userData/pi-agent（只放 auth.json / models、用户级 AGENTS.md 与
+ *    skills/，不放会话正文）；
  *  - 会话真源是 <workDir>/.topomind/ai/pi-sessions 下的 JSONL，由 pi-session-store 投影；
- *  - ResourceLoader 全关自动发现，杜绝扫描 ~/.pi/agent、项目 .pi/、AGENTS.md 与 project trust；
+ *  - ResourceLoader 保持自动发现全关（不扫 ~/.pi/agent、~/.agents、项目 .pi/ 与祖先 AGENTS.md、
+ *    不需要 project trust）；Phase 3 §5.6 的指令与技能只走受控路径：<workDir>/AGENTS.md、
+ *    <agentDir>/AGENTS.md、<workDir>/.topomind/ai/skills、<agentDir>/skills，
+ *    且只经官方 loadProjectContextFiles / loadSkills / format 组件读取（见 pi-context-assets.js）；
  *  - 内置工具全关（noTools:'all' + tools 显式白名单），只挂 renderer 下发的 customTools；
  *  - 密钥由 ai-key-store 解密后经 setRuntimeApiKey 注入内存，绝不写 pi 的明文 auth.json；
  *  - 写闸门：写工具产出 Patch ops 后，session.agent.finishTurn 返回 {action:'end'}，
@@ -34,7 +38,32 @@ import {
   shortText,
 } from './pi-agent-host.parts/context-probe.js'
 import { createPiSessionStore } from './pi-session-store.js'
+import { createAiRunStore } from './ai-run-store.js'
 import { parseImageAttachments } from './pi-image-input.js'
+import { normalizeResourceRefs } from './pi-resource-input.js'
+import {
+  fingerprintText,
+  loadInstructions,
+  loadSkillRegistry,
+  readSkillAsset,
+  resolveAssetDirs,
+  writeUserInstructions,
+} from './pi-context-assets.js'
+import { buildAllowedToolIdSet } from './pi-workspace-port.js'
+import {
+  buildApprovalKey,
+  classifyFailure,
+  decideCapabilityPolicy,
+  decideProposalPolicy,
+  isGrantableApprovalKey,
+  normalizePermissionMode,
+} from '../agent-runtime.generated.js'
+
+/**
+ * S3 子委托编排在渲染层（AgentDelegation port：预算 / 并发 / 委托卡片）。
+ * `agent_delegate` 元工具必须回到渲染层串起这套编排，永远走 pi:tool:request。
+ */
+const DELEGATE_TOOL_NAMES = new Set(['agent_delegate'])
 
 const TOOL_REQUEST_TIMEOUT_MS = 30000
 const MAX_EVENT_TEXT = 4000
@@ -98,20 +127,155 @@ function loadSdk() {
 let host = null
 /** taskId → Run；同一时刻只允许一个活跃 run（与现有 activeRun 单例语义一致）。 */
 const runs = new Map()
+/** 已做过「启动中断标记」的工作目录；每个工作区库在首次触达时只需一次。 */
+const interruptedMarked = new Set()
+/**
+ * Phase 1：主进程待审批的变更建议（requestId → 记录）。
+ * run 可能在用户点确认前就 dispose，所以记录不能挂在 run 上；审批提交后清理。
+ */
+const pendingPatches = new Map()
+
+/**
+ * Phase 2：读取 SQLite 里用户显式记住的工具授权键（tool:<capabilityId>）。
+ * 判定时现读，保证同一会话里刚记住的授权对下一次写工具立即生效；
+ * 存储不可用时降级为空数组（按「没有授权记忆」处理，绝不放宽权限）。
+ * @returns {string[]}
+ */
+function readGrantedKeys() {
+  try {
+    const grants = host?.runStore?.listPolicyGrants?.()
+    if (!Array.isArray(grants)) return []
+    return grants
+      .map((grant) => (grant && typeof grant.key === 'string' ? grant.key : ''))
+      .filter((key) => key.length > 0)
+  } catch {
+    return []
+  }
+}
 
 export function initPiHost(deps) {
   host = {
     ...deps,
+    // Phase 0：应用运行事件真源（过程时间线 / 工具 / 审批 / 运行状态）落 SQLite，
+    // 与 pi JSONL（消息正文真源）按 sessionId 拼出可 hydrate 的 SessionViewModel。
+    runStore: createAiRunStore({ getWorkDir: deps.getWorkDir }),
     sessionStore: createPiSessionStore({
       getWorkDir: deps.getWorkDir,
       loadSdk,
     }),
   }
+  interruptedMarked.clear()
+  pendingPatches.clear()
+  markInterruptedOnce()
   return host
+}
+
+/**
+ * 当前工作目录的库首次触达时，把上次进程遗留的 running 行标记为中断。
+ * 只做一次：并发 run 期间重复调用会把别的活跃 run 误标为 failed。
+ */
+function markInterruptedOnce() {
+  if (!host?.runStore) return
+  /** @type {string} */
+  let workDir
+  try {
+    workDir = String(host.getWorkDir?.() ?? '')
+  } catch {
+    workDir = ''
+  }
+  if (!workDir || interruptedMarked.has(workDir)) return
+  const result = host.runStore.markInterruptedRuns()
+  if (result?.ok) interruptedMarked.add(workDir)
 }
 
 export function getPiSessionStore() {
   return host?.sessionStore ?? null
+}
+
+/**
+ * 取一个会话的可 hydrate 投影：正文来自 pi JSONL，时间线 / 审批 / 运行状态来自 SQLite 事件表。
+ * 渲染层切换 / 恢复会话时只消费这一份派生视图，不再把整篇正文回写会话真源。
+ */
+export async function getPiSessionView(sessionId) {
+  const id = shortText(String(sessionId ?? ''), 100)
+  if (!id || !host?.sessionStore || !host?.runStore) return null
+  markInterruptedOnce()
+  let record = null
+  try {
+    record = await host.sessionStore.get(id)
+  } catch {
+    // 读取失败按空会话处理，投影仍可从事件表重建过程时间线。
+  }
+  const messages = Array.isArray(record?.messages) ? record.messages : []
+  const liveRunIds = new Set()
+  for (const run of runs.values()) {
+    if (run.mode !== 'main' || run.disposed) continue
+    if (run.sessionId && run.sessionId === id) {
+      liveRunIds.add(run.taskId)
+      // 落库前把尚未达阈值的思考 / 正文缓冲先刷进事件表，切回在途会话时投影才完整。
+      flushRunBuffers(run)
+    }
+  }
+  return host.runStore.sessionView(id, messages, { liveRunIds })
+}
+
+/** renderer 上报过程事件（工具入参 / 结果 / 计划 / 委托 / 引用 / 审批决策）。 */
+export function appendPiRunEvents(payload) {
+  if (!host?.runStore) return { ok: false, appended: 0 }
+  const data = payload && typeof payload === 'object' ? payload : {}
+  const taskId = shortText(String(data.taskId ?? ''), 100)
+  if (!taskId) return { ok: false, appended: 0 }
+  return host.runStore.appendClientEvents({
+    taskId,
+    sessionId: shortText(String(data.sessionId ?? ''), 100) || undefined,
+    events: Array.isArray(data.events) ? data.events : [],
+  })
+}
+
+/** Phase 2：读取已记住的工具授权（AI 设置页展示 + 撤销）。 */
+export function listPiPolicyGrants() {
+  if (!host?.runStore) return { ok: false, grants: [] }
+  try {
+    return { ok: true, grants: host.runStore.listPolicyGrants() }
+  } catch {
+    return { ok: false, grants: [] }
+  }
+}
+
+/** Phase 2：撤销一条工具授权（只删授权记忆，不改权限档位与审批历史）。 */
+export function revokePiPolicyGrant(payload) {
+  const data = payload && typeof payload === 'object' ? payload : {}
+  const key = shortText(data.key, 120)
+  if (!host?.runStore || !key) return { ok: false, removed: false, grants: [] }
+  try {
+    const result = host.runStore.revokePolicyGrant(key)
+    return {
+      ok: Boolean(result && result.ok),
+      removed: Boolean(result && result.removed),
+      grants: host.runStore.listPolicyGrants(),
+    }
+  } catch {
+    return { ok: false, removed: false, grants: [] }
+  }
+}
+
+/**
+ * 删除会话：先中止该会话名下仍在后台运行的 run（Phase 0 允许多会话并行，
+ * 用户可能切走后删除一个仍在跑的会话），再清掉它的事件 / 运行 / 审批行。
+ * 否则 pi 会继续往已删除的 JSONL 追加（重建残文件），事件表也会重建占位 run。
+ */
+export async function deletePiRunSession(sessionId) {
+  const id = shortText(String(sessionId ?? ''), 100)
+  for (const run of [...runs.values()]) {
+    if (!id || !run.sessionId || run.sessionId !== id) continue
+    try { await abortPiRun(run.taskId) } catch { /* 已结束 */ }
+  }
+  // 会话删除时同步丢弃其待审批记录，避免残留 patch 之后被误提交。
+  for (const [requestId, pending] of pendingPatches) {
+    if (pending.sessionId === id) pendingPatches.delete(requestId)
+  }
+  if (!host?.runStore) return { ok: false }
+  return host.runStore.deleteSession(id)
 }
 
 export function getPiAgentStatus() {
@@ -128,10 +292,113 @@ function emit(run, event) {
   if (!host || run.disposed || run.mode === 'delegate') return
   run.seq += 1
   try {
-    host.send('pi:agent:event', { taskId: run.taskId, seq: run.seq, ...event })
+    host.send('pi:agent:event', { taskId: run.taskId, sessionId: run.sessionId || undefined, seq: run.seq, ...event })
   } catch {
     // 窗口销毁时不阻断主进程 loop；迟到的事件由 renderer 的 taskId 校验丢弃。
   }
+}
+
+/** 把宿主侧过程事件写进 SQLite（子委托 / 无会话 id / 已结束 run / 存储不可用时静默跳过）。 */
+function appendRunEvent(run, type, payload, turnIndex) {
+  // 中止 / 释放后的迟到事件（如工具刚返回）一律不落库，避免终态之后还追加
+  // tool_result / notice 把中断记录写脏；收尾前的 flush 仍走这里（disposed 尚为 false）。
+  if (!host?.runStore || run.disposed || run.mode === 'delegate' || !run.sessionId) return
+  host.runStore.appendEvents({
+    taskId: run.taskId,
+    sessionId: run.sessionId,
+    events: [{
+      type,
+      payload,
+      at: Date.now(),
+      ...(Number.isFinite(turnIndex) ? { turnIndex } : {}),
+    }],
+  })
+}
+
+const CONTEXT_MANIFEST_LAYER_IDS = new Set([
+  'agent_prompt', 'workspace_instructions', 'skills_index', 'memory',
+  'session_summary', 'turn_resources', 'retrieval', 'tool_schemas',
+])
+
+/**
+ * Phase 3：收敛渲染层上报的上下文装配清单（只保留已知层、数值有限、字符串限长），
+ * 结构不合法时返回 null 不落库。manifest 不含正文，只记来源 / token / 是否注入（C10）。
+ * @param {unknown} raw
+ * @returns {Record<string, unknown> | null}
+ */
+function normalizeContextManifest(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = /** @type {Record<string, unknown>} */ (raw)
+  const turnId = shortText(String(input.turnId ?? ''), 100)
+  if (!turnId) return null
+  const rawLayers = Array.isArray(input.layers) ? input.layers : []
+  /** @type {Array<Record<string, unknown>>} */
+  const layers = []
+  for (const rawLayer of rawLayers.slice(0, 12)) {
+    if (!rawLayer || typeof rawLayer !== 'object' || Array.isArray(rawLayer)) continue
+    const layer = /** @type {Record<string, unknown>} */ (rawLayer)
+    const id = shortText(String(layer.id ?? ''), 40)
+    if (!CONTEXT_MANIFEST_LAYER_IDS.has(id)) continue
+    const tokensRaw = Number(layer.tokens)
+    const dropped = shortText(String(layer.droppedReason ?? ''), 60)
+    layers.push({
+      id,
+      source: shortText(String(layer.source ?? ''), 120),
+      tokens: Number.isFinite(tokensRaw) && tokensRaw >= 0 ? Math.round(tokensRaw) : 0,
+      included: layer.included === true,
+      ...(dropped ? { droppedReason: dropped } : {}),
+    })
+  }
+  const budgetRaw = Number(input.budget)
+  const totalRaw = Number(input.totalTokens)
+  const createdAtRaw = Number(input.createdAt)
+  return {
+    turnId,
+    layers,
+    totalTokens: Number.isFinite(totalRaw) && totalRaw >= 0 ? Math.round(totalRaw) : 0,
+    budget: Number.isFinite(budgetRaw) && budgetRaw >= 0 ? Math.round(budgetRaw) : 0,
+    ...(Number.isFinite(createdAtRaw) && createdAtRaw > 0 ? { createdAt: Math.round(createdAtRaw) } : {}),
+  }
+}
+
+/** 把攒着的思考增量落成一条事件；思考正文不进回答正文，但必须进时间线真源。 */
+function flushRunThinking(run) {
+  if (!run.thinkingBuffer) return
+  const text = run.thinkingBuffer
+  run.thinkingBuffer = ''
+  appendRunEvent(run, 'thinking', { text }, run.currentTurnIndex)
+}
+
+/** 把攒着的正文增量落成一条事件；先刷思考再刷正文，保证时间线顺序。 */
+function flushRunText(run) {
+  if (!run.textBuffer) return
+  flushRunThinking(run)
+  const text = run.textBuffer
+  run.textBuffer = ''
+  appendRunEvent(run, 'text', { text }, run.currentTurnIndex)
+}
+
+function flushRunBuffers(run) {
+  flushRunThinking(run)
+  flushRunText(run)
+}
+
+/** 记录 run 终态（每个 run 只记一次）；落终态前把未刷盘的增量先写掉。 */
+function finishRunRecord(run, status, payload, extra = {}) {
+  if (!host?.runStore || run.mode === 'delegate' || !run.sessionId || run.finishRecorded) return
+  run.finishRecorded = true
+  flushRunBuffers(run)
+  host.runStore.recordRunFinish({
+    taskId: run.taskId,
+    sessionId: run.sessionId,
+    status,
+    payload,
+    errorCode: extra.errorCode,
+    errorMessage: extra.errorMessage,
+    // Phase 4（§5.8）：失败分类随终态落库（settled 为空，由 run store 按错误码兜底推导）。
+    failureClass: extra.failureClass,
+    usage: extra.usage,
+  })
 }
 
 /**
@@ -141,7 +408,10 @@ function emit(run, event) {
 function emitError(run, code, message) {
   if (run.disposed || run.failureEmitted) return
   run.failureEmitted = true
-  emit(run, { type: 'error', code, message })
+  // Phase 4（§5.8）：主进程侧统一按 failureClass 单一真源归类，渲染层与恢复投影共用。
+  const failureClass = classifyFailure(code)
+  emit(run, { type: 'error', code, message, failureClass })
+  finishRunRecord(run, 'failed', undefined, { errorCode: code, errorMessage: message, failureClass })
 }
 
 /**
@@ -169,9 +439,110 @@ function writeRunLog(run, phase, code = '') {
   }
 }
 
-function emitTool(run, name, params) {
+/**
+ * Phase 1：主进程执行工具（默认路径）。
+ * 写入事件表的字段与渲染层原 piToolEndpoint 完全一致（tool_call / tool_result /
+ * references / plan_update），并经 pi:agent:event 实时镜像（callId/toolId/args…），
+ * 让渲染层时间线不必依赖反向请求也能立即出现条目。
+ */
+async function executeMainTool(run, name, params, toolCallId) {
+  const callId = shortText(toolCallId, 120) || newId('tc')
+  const safeParams = params && typeof params === 'object' ? params : {}
+  const args = JSON.stringify(safeParams)
+  appendRunEvent(run, 'tool_call', { callId, toolId: name, args }, run.currentTurnIndex)
+  emit(run, { type: 'tool_call', callId, toolId: name, args })
+  let result
+  try {
+    result = await host.workspacePort.executeTool({
+      runtime: run.toolRuntimeCtx.runtime,
+      allowedIds: run.allowedToolIds,
+      callId,
+      name,
+      params: safeParams,
+    })
+  } catch (error) {
+    result = {
+      callId,
+      toolId: name,
+      outcomeKind: 'error',
+      content: shortText(errorMessage(error), MAX_EVENT_TEXT) || '工具执行失败',
+      isError: true,
+      ops: [],
+      references: [],
+      plan: undefined,
+      durationMs: 0,
+    }
+  }
+  // 中止语义对齐：工具 await 期间 run 可能已被 abort / dispose（abortPiRun 会先推
+  // settled 再 disposeRun）。此时绝不能把迟到的 ops 塞进写闸门，也不能补写
+  // tool_result / references / plan_update —— 直接按「任务已结束」回给 pi 收尾。
+  if (run.disposed) return { isError: true, content: '任务已结束', ops: [] }
+  // Phase 2：写闸门策略分流 —— deny（plan / never / 未知能力）丢弃 ops 并回结构化拒绝，
+  // 模型可改写为回答或可审查提案；ask / auto 的 ops 照常进入写闸门，聚合决策随
+  // pushPatchRequest 下发渲染层（auto 由渲染层在草稿闸门通过后自动提交）。
+  const capabilityId = typeof result.toolId === 'string' && result.toolId ? result.toolId : name
+  const policyDecision = decideCapabilityPolicy(capabilityId, { mode: run.permissionMode, grantedKeys: readGrantedKeys() })
+  let ops = Array.isArray(result.ops) ? result.ops.slice(0, MAX_OPS) : []
+  let isError = Boolean(result.isError)
+  let outcome = result.outcomeKind || (result.isError ? 'error' : 'result')
+  let content = shortText(result.content, MAX_EVENT_TEXT * 8) || ''
+  if (ops.length > 0 && policyDecision.action === 'deny') {
+    ops = []
+    isError = true
+    outcome = 'error'
+    content = JSON.stringify({
+      error: {
+        code: 'policy_denied',
+        capabilityId,
+        mode: policyDecision.mode,
+        reason: policyDecision.reason,
+      },
+      hint: policyDecision.mode === 'plan'
+        ? '当前为计划模式（plan）：本次不执行写入。请把改动建议直接写在回答正文里，供用户查看。'
+        : '该能力不可执行。请改写为可审查的提案，或直接用文字向用户说明。',
+    })
+  }
+  if (ops.length > 0) {
+    run.writeGateHit = true
+    run.pendingOps.push(...ops)
+    run.pendingPolicyIds.push(capabilityId)
+  }
+  // 工具结果累计字符是第二道闸：与轮次上限一样只触发收尾请求，不硬截断。
+  run.contextChars += content.length
+  appendRunEvent(run, 'tool_result', {
+    callId,
+    outcome,
+    result: content,
+    ops,
+    durationMs: Number(result.durationMs) || 0,
+  }, run.currentTurnIndex)
+  emit(run, {
+    type: 'tool_result',
+    callId,
+    outcome,
+    result: content,
+    ops,
+    durationMs: Number(result.durationMs) || 0,
+  })
+  if (Array.isArray(result.references) && result.references.length > 0) {
+    appendRunEvent(run, 'references', { references: result.references })
+    emit(run, { type: 'references', references: result.references })
+  }
+  if (Array.isArray(result.plan) && result.plan.length > 0) {
+    appendRunEvent(run, 'plan_update', { steps: result.plan, stepCount: result.plan.length }, run.currentTurnIndex)
+    emit(run, { type: 'plan_update', plan: result.plan })
+  }
+  return { isError, content, ops }
+}
+
+function emitTool(run, name, params, toolCallId) {
   if (!host || run.disposed) return Promise.resolve({ isError: true, content: 'AI 宿主未就绪', ops: [] })
   run.toolNames.add(name)
+  // Phase 1：主进程可直接执行的工具不再跨进程往返渲染层；
+  // 委托元工具（S3 编排仍由渲染层负责）与显式 renderer 开关继续走旧通道。
+  if (run.toolRuntimeCtx && !DELEGATE_TOOL_NAMES.has(name)) {
+    return executeMainTool(run, name, params, toolCallId)
+  }
   return new Promise((resolve) => {
     const requestId = newId('treq')
     const timer = setTimeout(() => {
@@ -180,7 +551,13 @@ function emitTool(run, name, params) {
     }, TOOL_REQUEST_TIMEOUT_MS)
     run.pendingTools.set(requestId, { resolve, timer })
     try {
-      host.send('pi:tool:request', { requestId, taskId: run.taskId, name, params })
+      host.send('pi:tool:request', {
+        requestId,
+        taskId: run.taskId,
+        sessionId: run.sessionId || undefined,
+        name,
+        params,
+      })
     } catch {
       clearTimeout(timer)
       run.pendingTools.delete(requestId)
@@ -216,7 +593,204 @@ export function resolveToolResponse(payload) {
   return { ok: false, reason: 'request_not_found' }
 }
 
-/** 目前 Patch 决策完全在 renderer 的 PatchPreview / commitAgentPatch 完成，此入口只作留痕。 */
+/**
+ * Phase 1：真正的审批结论提交入口（新通道 pi:patch:commit）。
+ * 用主进程 propose 时冻结的 patch / plan 与当前 SQLite 快照再次校验 digest，
+ * 通过后由 commitAgentPatch 直接落库（图 + 文档）；成功后把最新文档内容带回渲染层广播。
+ */
+export async function commitPiPatch(payload) {
+  const data = payload && typeof payload === 'object' ? payload : {}
+  const requestId = shortText(data.requestId, 120)
+  let pending = pendingPatches.get(requestId)
+  if (!pending) pending = restorePendingPatch(requestId)
+  if (!pending) {
+    return { ok: false, requestId, applied: false, code: 'request_not_found', message: '变更建议已过期或不存在，请重新生成' }
+  }
+  const approved = data.approved !== false
+  const selectedOpIds = Array.isArray(data.selectedOpIds) ? data.selectedOpIds.map((id) => String(id)) : []
+  if (!approved) {
+    pendingPatches.delete(requestId)
+    resolveStoredProposal(requestId, 'discarded')
+    appendPendingEvent(pending, 'approval_resolved', { decision: 'discarded', selectedOpIds: [], requestId })
+    return { ok: true, requestId, applied: false, code: 'discarded' }
+  }
+  if (!host?.workspacePort?.commitPatch) {
+    pendingPatches.delete(requestId)
+    resolveStoredProposal(requestId, 'discarded')
+    return { ok: false, requestId, applied: false, code: 'workspace_unavailable', message: '工作区端口未就绪' }
+  }
+  let result
+  try {
+    result = await host.workspacePort.commitPatch(pending.runCtx, {
+      patch: pending.patch,
+      plan: pending.plan,
+      selectedOpIds,
+    })
+  } catch (error) {
+    result = {
+      ok: false,
+      appliedOpIds: [],
+      skippedOpIds: [],
+      issues: [{ code: 'commit_failed', message: errorMessage(error) }],
+      undoSteps: 0,
+      warnings: [],
+    }
+  }
+  pendingPatches.delete(requestId)
+  if (!result.ok) {
+    const message = (Array.isArray(result.issues) ? result.issues.map((issue) => issue.message).join('；') : '') || '提交失败'
+    resolveStoredProposal(requestId, 'failed')
+    appendPendingEvent(pending, 'notice', { text: `变更未应用：${message}。未写入任何数据。` })
+    appendPendingEvent(pending, 'approval_resolved', { decision: 'failed', selectedOpIds, requestId })
+    return {
+      ok: false,
+      requestId,
+      applied: false,
+      code: 'commit_failed',
+      message,
+      appliedOpIds: result.appliedOpIds,
+      skippedOpIds: result.skippedOpIds,
+      issues: result.issues,
+      undoSteps: result.undoSteps,
+      warnings: result.warnings,
+    }
+  }
+  resolveStoredProposal(requestId, 'approved')
+  appendPendingEvent(pending, 'approval_resolved', {
+    decision: 'approved', selectedOpIds, requestId,
+    ...(pending.policyAction === 'auto' ? { auto: true } : {}),
+  })
+  const rememberedKeys = rememberPendingGrants(pending, data.rememberKeys)
+  const appliedOpIds = Array.isArray(result.appliedOpIds) ? result.appliedOpIds : []
+  const documents = await collectWrittenDocuments(pending, appliedOpIds)
+  return {
+    ok: true,
+    requestId,
+    applied: appliedOpIds.length > 0,
+    appliedOpIds,
+    skippedOpIds: result.skippedOpIds,
+    issues: result.issues,
+    undoSteps: result.undoSteps,
+    warnings: result.warnings,
+    documents,
+    ...(rememberedKeys.length > 0 ? { rememberedKeys } : {}),
+  }
+}
+
+/**
+ * 把用户显式勾选「记住授权」的审批键写入 SQLite 审批记忆。
+ * 安全约束：只接受本次提案（pending.approvalKeys）声明过的可授予键 —— 渲染层无法借此
+ * 授予 never / 只读 / 未知能力或别的工具的授权。失败静默（授权记忆是锦上添花，不影响提交结果）。
+ * @param {any} pending
+ * @param {unknown} rawKeys
+ * @returns {string[]}
+ */
+function rememberPendingGrants(pending, rawKeys) {
+  const requested = Array.isArray(rawKeys) ? rawKeys.map((key) => String(key)) : []
+  const allowed = Array.isArray(pending?.approvalKeys) ? pending.approvalKeys : []
+  const valid = [...new Set(requested.filter((key) => allowed.includes(key) && isGrantableApprovalKey(key)))]
+  if (valid.length === 0) return []
+  try {
+    const result = host?.runStore?.grantPolicyKeys?.(valid, { sessionId: pending.sessionId, runId: pending.taskId })
+    if (!result || !result.ok) return []
+  } catch {
+    return []
+  }
+  appendPendingEvent(pending, 'notice', { text: `已记住 ${valid.length} 项工具授权，可在 AI 设置中撤销。` })
+  return valid
+}
+
+/** 审批 / 通知事件直接写 runStore：run 可能已 dispose，record 里存了 taskId / sessionId。 */
+function appendPendingEvent(pending, type, payload) {
+  if (!host?.runStore || !pending?.sessionId || !pending?.taskId) return
+  try {
+    host.runStore.appendEvents({
+      taskId: pending.taskId,
+      sessionId: pending.sessionId,
+      events: [{
+        type,
+        payload,
+        at: Date.now(),
+        ...(Number.isFinite(pending.turnIndex) ? { turnIndex: pending.turnIndex } : {}),
+      }],
+    })
+  } catch {
+    // 事件表不可用不影响审批结果本身。
+  }
+}
+
+/**
+ * Phase 2（②）：内存未命中时从 SQLite 恢复上次进程遗留的待审提案。
+ * 恢复出的提案一律按人工确认处理（policyAction 固定 'ask'，绝不继承原 auto 档位）：
+ * 即使原提案按策略可自动应用，重启后也必须由用户在预览里显式确认才会提交。
+ * runCtx 用持久化的 roomPath 重建（commitPatch 只消费 roomPath，snapshot 仍现读校验）。
+ * @param {string} requestId
+ */
+function restorePendingPatch(requestId) {
+  try {
+    const stored = host?.runStore?.getPatchProposal?.(requestId)
+    if (!stored || stored.status !== 'pending') return null
+    if (!stored.patch || typeof stored.patch !== 'object' || !stored.plan || typeof stored.plan !== 'object') return null
+    const roomPath = typeof stored.roomPath === 'string' ? stored.roomPath : ''
+    let runCtx = null
+    if (roomPath && host?.workspacePort?.createRuntime) {
+      runCtx = host.workspacePort.createRuntime({ roomPath })
+    }
+    const pending = {
+      requestId: stored.requestId,
+      taskId: stored.runId,
+      sessionId: stored.sessionId,
+      turnIndex: stored.turnIndex,
+      runCtx,
+      patch: stored.patch,
+      plan: stored.plan,
+      policyAction: 'ask',
+      policyMode: stored.policyMode || 'ask',
+      approvalKeys: Array.isArray(stored.approvalKeys) ? stored.approvalKeys : [],
+      createdAt: Number(stored.createdAt) || Date.now(),
+      restored: true,
+    }
+    pendingPatches.set(requestId, pending)
+    return pending
+  } catch {
+    return null
+  }
+}
+
+/** Phase 2（②）：把 SQLite 提案行同步落到终态（存储不可用时静默跳过，不影响提交结果）。 */
+function resolveStoredProposal(requestId, status) {
+  try {
+    host?.runStore?.resolvePatchProposal?.(requestId, status)
+  } catch {
+    // 提案行解析失败不影响提交结果本身。
+  }
+}
+
+/** 已提交的文档写入：回读最新内容供渲染层广播外部写入（刷新右栏编辑器 / 画布预览）。 */
+async function collectWrittenDocuments(pending, appliedOpIds) {
+  if (!Array.isArray(appliedOpIds) || appliedOpIds.length === 0) return []
+  const applied = new Set(appliedOpIds)
+  const ids = []
+  const ops = Array.isArray(pending?.patch?.ops) ? pending.patch.ops : []
+  ops.forEach((op, index) => {
+    const opId = `${index}:${op?.op}`
+    if (!applied.has(opId)) return
+    if (op && typeof op === 'object' && typeof op.documentId === 'string' && op.documentId) ids.push(op.documentId)
+  })
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return []
+  try {
+    const described = await host.workspacePort.describeDocuments(unique)
+    return unique
+      .map((documentId) => described?.[documentId])
+      .filter(Boolean)
+      .map((doc) => ({ documentId: doc.documentId, cardPath: doc.cardPath, content: doc.content }))
+  } catch {
+    return []
+  }
+}
+
+/** 旧通道 pi:patch:decision：渲染层展示完 PatchPreview 后的回执（不执行提交）。 */
 export function resolvePatchDecision(payload) {
   const data = payload && typeof payload === 'object' ? payload : {}
   return { ok: true, requestId: shortText(data.requestId, 120) }
@@ -338,7 +912,7 @@ function buildCustomTools(sdk, run, payload) {
       // 延迟暴露：仍然注册、仍然可被 tool_search 找到并加载，只是不随每轮请求声明。
       ...(deferHeavy && DEFERRED_TOOL_NAMES.has(name) ? { exposure: 'deferred' } : {}),
       execute: async (toolCallId, params) => {
-        const result = await emitTool(run, name, params && typeof params === 'object' ? params : {})
+        const result = await emitTool(run, name, params && typeof params === 'object' ? params : {}, toolCallId)
         return {
           content: [{ type: 'text', text: result.content || (result.isError ? '工具执行失败' : '') }],
           details: { toolCallId, isError: result.isError, ops: result.ops },
@@ -351,12 +925,17 @@ function buildCustomTools(sdk, run, payload) {
 }
 
 function buildResourceLoader(sdk, settings, run, payload, deferHeavyTools) {
+  const assetDirs = resolveAssetDirs(host.getWorkDir(), run.agentDir)
   return new sdk.DefaultResourceLoader({
     cwd: host.getWorkDir(),
     agentDir: run.agentDir,
     settingsManager: settings,
     noExtensions: true,
+    // 官方自动发现保持全关；只用 additionalSkillPaths 传入两个受控技能目录
+    // （工作区级在前 → 官方 loadSkills 的同名先发现者胜即「工作区覆盖用户级」），
+    // 同时让 pi 官方 `/skill:<name>` 显式调用能解析到同一份技能正文。
     noSkills: true,
+    additionalSkillPaths: [assetDirs.workspaceSkillsDir, assetDirs.userSkillsDir],
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
@@ -405,10 +984,9 @@ function installWriteGate(session, run) {
       const reason = reachedContextBudget
         ? `工具结果累计已达上下文预算（约 ${Math.round(MAX_TOOL_CONTEXT_CHARS / 1000)}k 字符）`
         : `已达到工具调用轮次上限（${run.maxToolRounds} 轮）`
-      emit(run, {
-        type: 'notice',
-        text: `${reason}。已让 AI 基于现有结果作答；如需继续，直接追问即可，也可在「AI 设置 → AI 助手」里调高轮次上限。\n\n`,
-      })
+      const noticeText = `${reason}。已让 AI 基于现有结果作答；如需继续，直接追问即可，也可在「AI 设置 → AI 助手」里调高轮次上限。\n\n`
+      emit(run, { type: 'notice', text: noticeText })
+      appendRunEvent(run, 'notice', { text: noticeText }, run.currentTurnIndex)
       return { action: 'continue' }
     }
     return previous ? previous(turn, signal) : undefined
@@ -445,20 +1023,28 @@ function forwardEvent(run, event) {
     if (streamEvent?.type === 'text_delta' && typeof streamEvent.delta === 'string' && streamEvent.delta) {
       // 子委托不推流式事件，但仍需把正文攒下来作为 tool result 回灌主会话。
       run.accumulatedText += streamEvent.delta
+      // 正文增量先进内存缓冲：攒到阈值或消息边界再落一条 text 事件，避免每个 token 一行库。
+      run.textBuffer += streamEvent.delta
+      if (run.textBuffer.length >= 600) flushRunText(run)
       emit(run, { type: 'delta', delta: streamEvent.delta })
     } else if (streamEvent?.type === 'thinking_delta' && typeof streamEvent.delta === 'string' && streamEvent.delta) {
       // 深度思考正文不写入会话正文（气泡），但必须完整推给渲染层：面板要把
       // 「思考过程」与「最终回答」分开呈现，思考块要能展开复盘。
+      run.thinkingBuffer += streamEvent.delta
+      if (run.thinkingBuffer.length >= 600) flushRunThinking(run)
       emit(run, { type: 'thinking', delta: shortText(streamEvent.delta, 500) })
     } else if (streamEvent?.type === 'thinking_start') {
       // 定界事件：渲染层靠它把连续 delta 归到同一个思考块，跨轮次不串。
+      flushRunBuffers(run)
       emit(run, { type: 'thinking_start' })
     } else if (streamEvent?.type === 'thinking_end') {
+      flushRunThinking(run)
       emit(run, { type: 'thinking_end' })
     }
     return
   }
   if (type === 'message_start' && event.message?.role === 'assistant') {
+    flushRunBuffers(run)
     emit(run, { type: 'assistant_start' })
     return
   }
@@ -474,14 +1060,14 @@ function forwardEvent(run, event) {
     if (message.stopReason === 'error' && message.errorMessage) {
       run.lastError = shortText(String(message.errorMessage), 500)
     }
+    flushRunBuffers(run)
     return
   }
   if (type === 'auto_retry_start') {
     run.lastError = shortText(String(event.errorMessage || '模型请求失败'), 500)
-    emit(run, {
-      type: 'notice',
-      text: `模型请求失败，正在自动重试（${Number(event.attempt) || 1}/${Number(event.maxAttempts) || 1}）…`,
-    })
+    const text = `模型请求失败，正在自动重试（${Number(event.attempt) || 1}/${Number(event.maxAttempts) || 1}）…`
+    emit(run, { type: 'notice', text })
+    appendRunEvent(run, 'notice', { text }, run.currentTurnIndex)
     return
   }
   if (type === 'auto_retry_end' && event.success === false) {
@@ -489,10 +1075,16 @@ function forwardEvent(run, event) {
     return
   }
   if (type === 'turn_start') {
-    emit(run, { type: 'turn_start', turnIndex: Number(event.turnIndex) || 0 })
+    flushRunBuffers(run)
+    const turnIndex = Number(event.turnIndex) || 0
+    run.currentTurnIndex = turnIndex
+    emit(run, { type: 'turn_start', turnIndex })
     return
   }
   if (type === 'tool_execution_start') {
+    // 工具条目由 renderer 的 piToolEndpoint 上报（它才拿得到入参 / 返回 / ops），
+    // 宿主这里只负责在进入工具前把已经吐出的正文落盘。
+    flushRunBuffers(run)
     emit(run, { type: 'tool_start', toolName: shortText(event.toolName, 80), toolCallId: shortText(event.toolCallId, 120) })
     return
   }
@@ -505,16 +1097,20 @@ function forwardEvent(run, event) {
     return
   }
   if (type === 'compaction_end') {
+    const tokensBefore = Number(event.result?.tokensBefore) || 0
+    const tokensAfter = Number(event.result?.estimatedTokensAfter) || 0
+    appendRunEvent(run, 'compaction', { tokensBefore, tokensAfter }, run.currentTurnIndex)
     emit(run, {
       type: 'compaction_end',
       text: shortText(String(event.result?.summary ?? ''), 200),
-      tokensBefore: Number(event.result?.tokensBefore) || 0,
-      tokensAfter: Number(event.result?.estimatedTokensAfter) || 0,
+      tokensBefore,
+      tokensAfter,
     })
     return
   }
   if (type === 'compaction') {
     emit(run, { type: 'notice', text: '上下文过长，已自动压缩历史。' })
+    appendRunEvent(run, 'notice', { text: '上下文过长，已自动压缩历史。' }, run.currentTurnIndex)
   }
 }
 
@@ -533,14 +1129,120 @@ function disposeRun(run) {
   runs.delete(run.taskId)
 }
 
-function pushPatchRequest(run) {
+async function pushPatchRequest(run) {
   if (!run.pendingOps.length) return
+  const capabilityIds = Array.isArray(run.pendingPolicyIds) ? run.pendingPolicyIds.splice(0) : []
+  if (run.permissionMode === 'plan') {
+    // 渲染层回退链路（toolRuntime: 'renderer'）产出的 ops 也必须在计划模式下拦下：
+    // plan 模式的承诺是「不产生可提交 Patch」，绝不只靠 executeMainTool 单点拦截。
+    run.pendingOps = []
+    const text = '当前为计划模式（plan）：本次不执行写入，变更未生成。请把建议写在回答正文里。'
+    emit(run, { type: 'notice', text })
+    appendRunEvent(run, 'notice', { text }, run.currentTurnIndex)
+    return
+  }
   const ops = run.pendingOps.slice(0, MAX_OPS)
   run.pendingOps = []
+  const requestId = newId('patch')
+  const grantedKeys = readGrantedKeys()
+  const proposalPolicy = decideProposalPolicy(capabilityIds, { mode: run.permissionMode, grantedKeys })
+  if (proposalPolicy.action === 'deny') {
+    const text = `变更未生成：${proposalPolicy.reason}。未写入任何数据。`
+    emit(run, { type: 'notice', text })
+    appendRunEvent(run, 'notice', { text }, run.currentTurnIndex)
+    return
+  }
+  // 只有「询问」档位需要把可记住的工具级授权键下发给渲染层（用户勾选「记住授权」）；
+  // deny 已提前返回；auto（full_auto / accept_edits 低风险 / 授权记忆命中）无需再记。
+  const approvalKeys = proposalPolicy.action === 'ask'
+    ? [...new Set(capabilityIds.map((id) => buildApprovalKey(id)).filter((key) => isGrantableApprovalKey(key)))]
+    : []
+  const policyPayload = {
+    action: proposalPolicy.action,
+    mode: proposalPolicy.mode,
+    reason: proposalPolicy.reason,
+    ...(proposalPolicy.approvalKey ? { approvalKey: proposalPolicy.approvalKey } : {}),
+    ...(approvalKeys.length > 0 ? { approvalKeys } : {}),
+  }
+  /** @type {Record<string, any>} */
+  let payload = {
+    requestId,
+    taskId: run.taskId,
+    sessionId: run.sessionId || undefined,
+    ops,
+    policy: policyPayload,
+  }
+  // Phase 1：主进程自己 normalize + dryRun，并把结果随请求下发（渲染层只展示与审批）。
+  // 失败时不写任何数据，与渲染层旧路径保持同一句提示口径。
+  if (run.toolRuntimeCtx && host?.workspacePort?.proposePatch) {
+    try {
+      const proposal = await host.workspacePort.proposePatch(run.toolRuntimeCtx, {
+        taskId: run.taskId,
+        ops,
+      })
+      pendingPatches.set(requestId, {
+        requestId,
+        taskId: run.taskId,
+        sessionId: run.sessionId || '',
+        turnIndex: run.currentTurnIndex,
+        runCtx: run.toolRuntimeCtx,
+        patch: proposal.patch,
+        plan: proposal.plan,
+        policyAction: policyPayload.action,
+        policyMode: policyPayload.mode,
+        approvalKeys,
+        createdAt: Date.now(),
+      })
+      appendRunEvent(run, 'proposal_created', {
+        requestId,
+        opCount: ops.length,
+        opKinds: [...new Set(ops.map((op) => (op && typeof op === 'object' ? op.op : '')))].filter(Boolean),
+        readyCount: proposal.plan.readyCount,
+        blockedCount: proposal.plan.blockedCount,
+        message: '',
+        policy: {
+          action: policyPayload.action,
+          mode: policyPayload.mode,
+          reason: policyPayload.reason,
+        },
+      }, run.currentTurnIndex)
+      // Phase 2（②）：提案载荷（patch / plan）落 SQLite，让未决提案跨 run dispose 与
+      // 进程重启保留；落库失败只降级为内存待审，不阻断本次下发。
+      // 与 appendRunEvent 同口径：已释放 / 委托 / 无会话的 run 不落库（否则会留下没有审批行的孤儿提案）。
+      if (host?.runStore && !run.disposed && run.mode !== 'delegate' && run.sessionId) {
+        try {
+          host.runStore.savePatchProposal?.({
+            requestId,
+            sessionId: run.sessionId,
+            runId: run.taskId,
+            roomPath: typeof run.toolRuntimeCtx?.roomPath === 'string' ? run.toolRuntimeCtx.roomPath : '',
+            policyAction: policyPayload.action,
+            policyMode: policyPayload.mode,
+            approvalKeys,
+            turnIndex: run.currentTurnIndex,
+            patch: proposal.patch,
+            plan: proposal.plan,
+          })
+        } catch {
+          // 存储不可用时静默降级：内存 pendingPatches 仍可完成本轮审批。
+        }
+      }
+      payload = { ...payload, patch: proposal.patch, plan: proposal.plan }
+    } catch (error) {
+      const text = `工具产出的变更未通过校验：${shortText(errorMessage(error), 200)}。未写入任何数据。`
+      emit(run, { type: 'notice', text })
+      appendRunEvent(run, 'notice', { text }, run.currentTurnIndex)
+      return
+    }
+  }
   try {
-    host.send('pi:patch:request', { requestId: newId('patch'), taskId: run.taskId, ops })
+    host.send('pi:patch:request', payload)
   } catch {
-    emit(run, { type: 'notice', text: '变更建议未能展示，AI 面板可能已关闭。' })
+    pendingPatches.delete(requestId)
+    resolveStoredProposal(requestId, 'discarded')
+    const noticeText = '变更建议未能展示，AI 面板可能已关闭。'
+    emit(run, { type: 'notice', text: noticeText })
+    appendRunEvent(run, 'notice', { text: noticeText }, run.currentTurnIndex)
   }
 }
 
@@ -571,16 +1273,27 @@ function createRun(taskId, data, mode) {
   return {
     taskId,
     mode,
+    /** 主会话归属的会话 id（delegate 不落事件表，恒为空串）。 */
+    sessionId: mode === 'delegate' ? '' : shortText(String(data.sessionId ?? ''), 100),
     agentDir: getAgentDir(),
     session: null,
     unsubscribe: null,
     seq: 0,
+    /** 当前 turnIndex（pi turn_start 推进）；过程事件按它归轮，与渲染层 timelineRound 同口径。 */
+    currentTurnIndex: 0,
+    /** 正文 / 思考增量缓冲：攒批落库，避免每个 token 一行事件。 */
+    textBuffer: '',
+    thinkingBuffer: '',
+    /** 终态是否已写入事件表（failed / settled / aborted 只记一次）。 */
+    finishRecorded: false,
     turnCount: 0,
     maxToolRounds: Math.min(50, Math.max(1, Number(data.maxToolRounds) || 20)),
     contextChars: 0,
     finalizing: false,
     writeGateHit: false,
     pendingOps: [],
+    /** 与 pendingOps 同步登记产出该批 ops 的能力 id，pushPatchRequest 聚合策略用。 */
+    pendingPolicyIds: [],
     pendingTools: new Map(),
     toolNames: new Set(),
     accumulatedText: '',
@@ -602,7 +1315,58 @@ function createRun(taskId, data, mode) {
     watchdog: null,
     envelope: shortText(data.outboundText, 48000) === shortText(data.text, 24000)
       ? '' : shortText(data.outboundText, 48000),
+    /**
+     * Phase 1：工具执行位置。主会话缺省主进程执行；显式 `toolRuntime: 'renderer'`
+     * 回退旧的反向请求链路（过渡期双绑定开关）。子委托由渲染层显式下发
+     * `toolRuntime`（Phase 1.5 起缺省 'main'），缺字段时才回退渲染层保留 override；
+     * `agent_delegate` 元工具永远走渲染层，见 DELEGATE_TOOL_NAMES。
+     */
+    toolRuntimeMode: mode === 'delegate'
+      ? (data.toolRuntime === 'main' ? 'main' : 'renderer')
+      : (data.toolRuntime === 'renderer' ? 'renderer' : 'main'),
+    /** 主进程工具运行时（createRuntime 返回的 { roomPath, runtime }）；null 表示走渲染层。 */
+    toolRuntimeCtx: null,
+    /** Phase 2：写入权限档位（非法 / 缺省一律回落 ask）。 */
+    permissionMode: normalizePermissionMode(data.permissionMode),
+    /** 本次 run 允许的工具 id 集合（dot 形式，executeToolCall 校验用）。 */
+    allowedToolIds: buildAllowedToolIdSet(data),
+    /** Phase 3：本轮统一资源引用元数据（startPiRun 已校验归一；delegate 恒空，只含定位字段）。 */
+    resources: Array.isArray(data.resources) ? data.resources : [],
     disposed: false,
+  }
+}
+
+/**
+ * 为 run 装配主进程工具运行时（Phase 1）。
+ * host 未注入 workspacePort 时保持 null → emitTool 自动退回渲染层反向通道，不会硬失败。
+ */
+function attachToolRuntime(run, data) {
+  if (run.toolRuntimeMode !== 'main' || !host?.workspacePort?.createRuntime) return
+  try {
+    run.toolRuntimeCtx = host.workspacePort.createRuntime({
+      roomPath: typeof data?.roomPath === 'string' ? data.roomPath : '',
+      workspaceContext: data?.workspaceContext,
+      // §5.6：skill.read 只在受控技能目录内读正文 / 附属资源（官方 loadSkills 发现 + stripFrontmatter）。
+      readSkill: (name, resourcePath) => readSkillForRun(run, name, resourcePath),
+    })
+  } catch {
+    run.toolRuntimeCtx = null
+  }
+}
+
+/**
+ * 为 skill.read 现读受控技能注册表并返回正文 / 资源。
+ * 每次调用重新扫描（技能文件很小），保证会话中途改 SKILL.md 立即生效；
+ * 失败一律收敛为结构化错误，不抛到工具循环。
+ */
+async function readSkillForRun(run, name, resourcePath) {
+  try {
+    const sdk = await loadSdk()
+    const assetDirs = resolveAssetDirs(host.getWorkDir(), run.agentDir)
+    const registry = loadSkillRegistry(sdk, { workDir: host.getWorkDir(), agentDir: run.agentDir })
+    return readSkillAsset(sdk, registry.skills, name, resourcePath, [assetDirs.workspaceSkillsDir, assetDirs.userSkillsDir])
+  } catch (error) {
+    return { ok: false, code: 'skill_read_failed', message: shortText(errorMessage(error), 300) }
   }
 }
 
@@ -776,8 +1540,8 @@ async function executeRun(run, payload) {
       result.text = text
       result.rounds = run.turnCount
       result.toolIds = [...run.toolNames].sort()
-      if (run.mode === 'main') {
-        pushPatchRequest(run)
+      if (run.mode === 'main' && !run.disposed) {
+        await pushPatchRequest(run)
         // 收尾时顺手推一份占用快照：面板不必再为「刷新用量条」单独装配一次会话。
         const usage = readContextUsage(session, run)
         // 有正文被截断时旧实现照样 ok:true 静默收尾，用户只看到「回答一半突然没了」。
@@ -787,17 +1551,17 @@ async function executeRun(run, payload) {
           contextWindow: usage.contextWindow,
           estimatedInput: usage.used,
         })
-        emit(run, {
-          type: 'settled',
+        const settledPayload = {
           aborted: false,
           writeGate: run.writeGateHit,
-          usage,
           truncated: run.lastStopReason === 'length',
           outputTokens: run.lastOutputTokens,
           outputBudget: run.outputBudget,
           outputHeadroom: budget.headroom,
           outputStarved: budget.starved,
-        })
+        }
+        emit(run, { type: 'settled', usage, ...settledPayload })
+        finishRunRecord(run, 'settled', settledPayload, { usage })
       }
     }
   } catch (error) {
@@ -823,8 +1587,27 @@ export async function startPiRun(payload) {
   // 图片附件必须在建 run 之前校验：不合法就直接拒绝，绝不留下一个空跑的任务。
   const parsedImages = parseImageAttachments(data.images)
   if (!parsedImages.ok) return { ok: false, code: 'invalid_config', message: parsedImages.message }
+  // Phase 3：统一资源引用同样只含元数据（不含正文），按白名单收敛校验后挂到 run 上；
+  // 不合法与图片一致直接拒绝，dataUrl / text 等载荷永远不会经此进入主进程。
+  const parsedResources = normalizeResourceRefs(data.resources)
+  if (!parsedResources.ok) return { ok: false, code: 'invalid_config', message: parsedResources.message }
+  data.resources = parsedResources.resources
   const run = createRun(taskId, data, 'main')
+  attachToolRuntime(run, data)
   runs.set(taskId, run)
+  // 先把上次进程遗留的 running 行标记为中断，再写入本次 run 的起始行。
+  markInterruptedOnce()
+  host.runStore?.recordRunStart({
+    sessionId: run.sessionId,
+    taskId,
+    agentId: shortText(String(data.agentSnapshot?.agentId ?? ''), 80),
+    modelId: shortText(String(data.modelId ?? data.agentSnapshot?.modelId ?? ''), 120),
+    userText: data.text,
+  })
+  // Phase 3：每轮把渲染层 ContextAssembler 产出的注入清单落成宿主 RunEvent
+  // （不走 renderer 事件白名单，防止伪造；面板占用条 / 漂移条与 hydrate 直接读它）。
+  const manifest = normalizeContextManifest(data.contextManifest)
+  if (manifest) appendRunEvent(run, 'context_manifest', { manifest }, 0)
   void executeRun(run, data)
   return { ok: true, taskId, engine: 'pi' }
 }
@@ -1021,13 +1804,110 @@ export async function compactPiContext(payload) {
   }
 }
 
+/** 空指令快照：host 未就绪 / SDK 不可用时的降级形状（与 PiContextInstructionsSnapshot 对齐）。 */
+function emptyInstructionsSnapshot() {
+  return { text: '', hash: '', workspaceText: '', userText: '', files: [], truncated: false }
+}
+
+/**
+ * 取某会话最新的压缩摘要（§5.6 session_summary 层的真实来源）。
+ *
+ * 只读官方 compaction entry（getLatestCompactionEntry(manager.getEntries())）：
+ * 注意 pi 的 buildSessionProjection 已把该摘要作为 checkpoint 投进 LLM 上下文，
+ * 所以渲染层只把它记进 manifest（session_summaryInPrompt:false），不重复拼进 systemPrompt。
+ */
+async function readSessionSummary(sdk, sessionId) {
+  const id = shortText(String(sessionId ?? ''), 100)
+  if (!id || !host?.sessionStore?.getSessionManager) return null
+  if (typeof sdk?.getLatestCompactionEntry !== 'function') return null
+  try {
+    const manager = await host.sessionStore.getSessionManager(id)
+    const entries = typeof manager?.getEntries === 'function' ? manager.getEntries() : []
+    const entry = sdk.getLatestCompactionEntry(entries)
+    if (!entry || typeof entry.summary !== 'string') return null
+    const text = entry.summary.trim()
+    if (!text) return null
+    const tokensBefore = Math.max(0, Math.round(Number(entry.tokensBefore) || 0))
+    return { text, hash: fingerprintText(text), ...(tokensBefore > 0 ? { tokensBefore } : {}) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Phase 3 §5.6：本轮上下文资产（Instructions / Skills 索引 / 压缩摘要）。
+ *
+ * 渲染层在 assembleContext 前调用（每轮装配时读取，带版本哈希进 manifest）；
+ * 指令与技能只走受控路径 + 官方组件解析，绝不把正文写日志或落 manifest（C10）。
+ */
+export async function getPiContextAssets(sessionId) {
+  if (!host) {
+    return {
+      ok: false,
+      code: 'engine_unavailable',
+      message: 'AI 引擎未就绪',
+      instructions: emptyInstructionsSnapshot(),
+      skills: [],
+      sessionSummary: null,
+    }
+  }
+  try {
+    const sdk = await loadSdk()
+    const dirs = { workDir: host.getWorkDir(), agentDir: getAgentDir() }
+    const instructions = loadInstructions(sdk, dirs)
+    const registry = loadSkillRegistry(sdk, dirs)
+    const skills = registry.skills.map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      ...(skill.trigger ? { trigger: skill.trigger } : {}),
+      scope: skill.scope,
+      disableModelInvocation: skill.disableModelInvocation === true,
+    }))
+    return {
+      ok: true,
+      instructions,
+      skills,
+      sessionSummary: await readSessionSummary(sdk, sessionId),
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'assets_unavailable',
+      message: shortText(errorMessage(error), 300),
+      instructions: emptyInstructionsSnapshot(),
+      skills: [],
+      sessionSummary: null,
+    }
+  }
+}
+
+/**
+ * Phase 3 §5.6：保存用户级全局指令（写入 <agentDir>/AGENTS.md 并返回最新快照）。
+ * 只影响用户级补充；工作区级指令仍由 <workDir>/AGENTS.md 文件本身维护。
+ */
+export async function setPiUserInstructions(text) {
+  if (!host) return { ok: false, code: 'engine_unavailable', message: 'AI 引擎未就绪' }
+  try {
+    const written = writeUserInstructions(getAgentDir(), typeof text === 'string' ? text.slice(0, 8000) : '')
+    if (!written.ok) {
+      return { ok: false, code: written.code || 'instructions_write_failed', message: shortText(written.message || '保存失败', 300) }
+    }
+    const sdk = await loadSdk()
+    const instructions = loadInstructions(sdk, { workDir: host.getWorkDir(), agentDir: getAgentDir() })
+    return { ok: true, instructions, truncated: written.truncated === true }
+  } catch (error) {
+    return { ok: false, code: 'instructions_write_failed', message: shortText(errorMessage(error), 300) }
+  }
+}
+
 /**
  * S3 子委托：一次性 pi 子会话，IPC 直接 await 完整 loop 后返回结构化结论。
  *
  * 渲染层 agentDelegation.ts 仍负责预算 / 并发 / 白名单 / 委托卡片，本函数只
  * 提供「自己的 systemPrompt + 只读工具子集 + 有限轮次」的一次性推理，取代旧的
- * ai:chat:* 多轮子循环。inMemory 会话不落盘，工具依旧经 pi:tool:request 反向
- * 打回 renderer 的同一个 ToolRuntime，安全边界不变。
+ * ai:chat:* 多轮子循环。inMemory 会话不落盘。Phase 1.5 起工具默认也由主进程
+ * 执行（`toolRuntime: 'main'` + 只读白名单 + workspaceContext 只读端口）；
+ * 显式 `toolRuntime: 'renderer'` 时仍经 pi:tool:request 反向打回 renderer。
  */
 export async function runPiDelegate(payload) {
   if (!host) return { ok: false, code: 'delegate_unavailable', message: 'AI 引擎未就绪' }
@@ -1035,6 +1915,7 @@ export async function runPiDelegate(payload) {
   const taskId = shortText(data.taskId, 80) || newId('delegate')
   if (runs.has(taskId)) return { ok: false, code: 'busy', message: '同一委托已在运行' }
   const run = createRun(taskId, { ...data, maxToolRounds: data.maxToolRounds || 2 }, 'delegate')
+  attachToolRuntime(run, data)
   runs.set(taskId, run)
   const result = await executeRun(run, data)
   return {
@@ -1102,12 +1983,14 @@ export async function abortPiRun(taskId) {
   } catch { /* 队列已空 */ }
   // 已推过 error 的 run 不能再补 settled，否则会把 renderer 的错误状态冲掉。
   if (!run.failureEmitted) emit(run, { type: 'settled', aborted: true, writeGate: run.writeGateHit })
+  if (!run.failureEmitted) finishRunRecord(run, 'aborted', { aborted: true, writeGate: run.writeGateHit })
   disposeRun(run)
   return { ok: true, restored }
 }
 
 export function disposePiHost() {
   for (const run of runs.values()) disposeRun(run)
+  pendingPatches.clear()
 }
 
 /**

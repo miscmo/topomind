@@ -7,7 +7,8 @@
  * 覆盖：窗口从左栏对话页右缘铺到应用右边界、层级高于右栏文档面板且展开文档时
  * 整片盖住、顶部 tab 栏与右上角关闭按钮、两个分区切 tab 不卸载、左栏对话仍可
  * 交互、右栏不会被失焦自动折叠、关闭按钮 / Esc / 齿轮按钮 toggle、全局设置页
- * 只剩入口引导且可一键跳回画布、零未捕获渲染异常。
+ * 只剩入口引导且可一键跳回画布、Phase 2 写入权限档位与 SQLite 审批记忆授权
+ * 列表 / 撤销 / 空态、零未捕获渲染异常。
  */
 import puppeteer from 'puppeteer'
 import fs from './lib/db-gui-fs.mjs'
@@ -15,7 +16,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { importLegacyWorkspace } from './legacy/migrate-legacy.js'
-import { closeAllDatabases } from '../electron/db/connection.js'
+import { closeAllDatabases, openDatabase } from '../electron/db/connection.js'
 
 const PORT = Number(process.env.TOPOMIND_AI_SETTINGS_WINDOW_CDP_PORT || 9241)
 const CDP_URL = `http://127.0.0.1:${PORT}`
@@ -38,6 +39,8 @@ function check(name, ok, detail = '') {
 function setupWorkDir() {
   if (!ROOT.includes('tm-ai-settings-window-gui-e2e')) throw new Error('拒绝重建非测试目录: ' + ROOT)
   if (fs.existsSync(WORKDIR)) fs.rmSync(WORKDIR, { recursive: true, force: true })
+  // 每次冒烟都用全新 Electron profile：否则上一轮写入的用户级 AGENTS.md 会让「初始为空」断言假红。
+  if (fs.existsSync(PROFILE)) fs.rmSync(PROFILE, { recursive: true, force: true })
   for (const d of ['kbs', 'logs']) fs.mkdirSync(path.join(WORKDIR, d), { recursive: true })
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
   fs.mkdirSync(KB_DIR, { recursive: true })
@@ -50,6 +53,13 @@ function setupWorkDir() {
   }, null, 2), 'utf8')
   // 旧档自动迁移已从运行时下线：夹具显式调用归档的离线迁移器把造好的目录导入 SQLite。
   importLegacyWorkspace(WORKDIR)
+  // Phase 2：预置两条已记住的工具授权，验证设置页展示、逐条撤销与撤销后空态。
+  const info = openDatabase(WORKDIR)
+  const seededAt = Date.now()
+  const insertGrant = info.db.prepare(`INSERT INTO ai_policy_grants(key, capability_id, granted_at, source_session_id, source_run_id)
+    VALUES (?, ?, ?, ?, ?)`)
+  insertGrant.run('tool:document.draft', 'document.draft', seededAt - 1000, 'seed-session', 'seed-run')
+  insertGrant.run('tool:node.rename', 'node.rename', seededAt, 'seed-session', 'seed-run')
   closeAllDatabases()
 }
 
@@ -256,6 +266,172 @@ async function main() {
       localStorage.getItem('topomind:ai-max-tool-rounds') === '30'
       && document.querySelector('[data-tm-ai-max-tool-rounds="30"]')?.getAttribute('aria-pressed') === 'true', 6000))
     await page.evaluate(() => document.querySelector('[data-tm-ai-max-tool-rounds="20"]')?.click())
+
+    // ===== Phase 2：写入权限档位与 full_auto 二次确认 =====
+    const permissionGroup = await page.evaluate(() => {
+      const group = document.querySelector('[data-tm-ai-permission-mode-group]')
+      const buttons = [...(group?.querySelectorAll('[data-tm-ai-permission-mode]') ?? [])]
+      return {
+        exists: !!group,
+        values: buttons.map((item) => item.getAttribute('data-tm-ai-permission-mode')),
+        active: buttons.find((item) => item.getAttribute('aria-pressed') === 'true')
+          ?.getAttribute('data-tm-ai-permission-mode'),
+      }
+    })
+    check('AI 助手页写入权限默认「询问」，提供 计划/询问/低风险自动/完全自动 四档',
+      permissionGroup.exists && permissionGroup.active === 'ask'
+      && permissionGroup.values.join(',') === 'plan,ask,accept_edits,full_auto',
+      JSON.stringify(permissionGroup))
+    await page.evaluate(() => document.querySelector('[data-tm-ai-permission-mode="accept_edits"]')?.click())
+    check('切换写入权限档位立即写入本地偏好', await waitFor(page, () =>
+      localStorage.getItem('topomind:ai-permission-mode') === 'accept_edits'
+      && document.querySelector('[data-tm-ai-permission-mode="accept_edits"]')?.getAttribute('aria-pressed') === 'true', 6000))
+    await page.evaluate(() => document.querySelector('[data-tm-ai-permission-mode="full_auto"]')?.click())
+    const fullAutoConfirm = await waitFor(page, () =>
+      !!document.querySelector('[data-tm-ai-permission-confirm-full-auto]')
+      && localStorage.getItem('topomind:ai-permission-mode') === 'accept_edits', 6000)
+    check('点击「完全自动」先弹二次确认，未确认前不写入偏好', fullAutoConfirm)
+    await page.evaluate(() => document.querySelector('[data-tm-ai-permission-confirm="full_auto"]')?.click())
+    check('二次确认后才写入完全自动档位', await waitFor(page, () =>
+      localStorage.getItem('topomind:ai-permission-mode') === 'full_auto'
+      && document.querySelector('[data-tm-ai-permission-mode="full_auto"]')?.getAttribute('aria-pressed') === 'true'
+      && !document.querySelector('[data-tm-ai-permission-confirm-full-auto]'), 6000))
+    await page.evaluate(() => document.querySelector('[data-tm-ai-permission-mode="ask"]')?.click())
+    await waitFor(page, () => localStorage.getItem('topomind:ai-permission-mode') === 'ask', 6000)
+
+    // ===== Phase 2：SQLite 审批记忆 — 已记住的工具授权列表 / 撤销 / 空态 =====
+    const grantsReady = await waitFor(page, () => {
+      const items = [...document.querySelectorAll('[data-tm-ai-policy-grant]')]
+      return items.length === 2
+        && !!document.querySelector('[data-tm-ai-policy-grant-revoke="tool:document.draft"]')
+        && !!document.querySelector('[data-tm-ai-policy-grant-revoke="tool:node.rename"]')
+    }, 8000)
+    const grantsUi = await page.evaluate(() => {
+      const row = document.querySelector('[data-tm-ai-policy-grants]')
+      return {
+        hasRow: !!row,
+        label: row?.textContent?.includes('已记住的工具授权 · 2') ?? false,
+        hasList: !!document.querySelector('[data-tm-ai-policy-grant-list]'),
+        keys: [...document.querySelectorAll('[data-tm-ai-policy-grant]')]
+          .map((item) => item.getAttribute('data-tm-ai-policy-grant')).sort(),
+        emptyAbsent: !document.querySelector('[data-tm-ai-policy-grant-empty]'),
+      }
+    })
+    check('AI 助手页展示 SQLite 审批记忆里的已记住授权（2 条，逐条可撤销）',
+      grantsReady && grantsUi.hasRow && grantsUi.label && grantsUi.hasList && grantsUi.emptyAbsent
+      && grantsUi.keys.join(',') === 'tool:document.draft,tool:node.rename',
+      JSON.stringify(grantsUi))
+
+    await page.evaluate(() => document.querySelector('[data-tm-ai-policy-grant-revoke="tool:document.draft"]')?.click())
+    const revokeOne = await waitFor(page, () =>
+      !document.querySelector('[data-tm-ai-policy-grant="tool:document.draft"]')
+      && !!document.querySelector('[data-tm-ai-policy-grant="tool:node.rename"]'), 6000)
+    const afterRevoke = await page.evaluate(async () => {
+      const listed = await window.electronAPI.invoke('pi:policy:grants:list')
+      return {
+        keys: [...document.querySelectorAll('[data-tm-ai-policy-grant]')]
+          .map((item) => item.getAttribute('data-tm-ai-policy-grant')),
+        label: document.querySelector('[data-tm-ai-policy-grants]')?.textContent?.includes('已记住的工具授权 · 1') ?? false,
+        ipcOk: !!listed?.ok,
+        ipcKeys: Array.isArray(listed?.grants) ? listed.grants.map((grant) => grant.key) : [],
+      }
+    })
+    check('点击「撤销」只删除对应授权行并提示，界面与主进程 SQLite 列表同步',
+      revokeOne && afterRevoke.label && afterRevoke.keys.length === 1
+      && afterRevoke.keys[0] === 'tool:node.rename' && afterRevoke.ipcOk
+      && afterRevoke.ipcKeys.join(',') === 'tool:node.rename',
+      JSON.stringify(afterRevoke))
+
+    await page.evaluate(() => document.querySelector('[data-tm-ai-policy-grant-revoke="tool:node.rename"]')?.click())
+    const emptied = await waitFor(page, () =>
+      !document.querySelector('[data-tm-ai-policy-grant]')
+      && !!document.querySelector('[data-tm-ai-policy-grant-empty]'), 6000)
+    const emptyState = await page.evaluate(async () => {
+      const listed = await window.electronAPI.invoke('pi:policy:grants:list')
+      const again = await window.electronAPI.invoke('pi:policy:grants:revoke', { key: 'tool:node.rename' })
+      return {
+        emptyHint: document.querySelector('[data-tm-ai-policy-grant-empty]')?.textContent?.includes('暂无已记住的工具授权') ?? false,
+        label: document.querySelector('[data-tm-ai-policy-grants]')?.textContent?.includes('已记住的工具授权 · 0') ?? false,
+        ipcCount: Array.isArray(listed?.grants) ? listed.grants.length : -1,
+        repeatOk: !!again?.ok,
+        repeatRemoved: again?.removed === true,
+      }
+    })
+    check('撤销全部授权后回到空态提示，重复撤销返回 removed=false',
+      emptied && emptyState.emptyHint && emptyState.label && emptyState.ipcCount === 0
+      && emptyState.repeatOk && emptyState.repeatRemoved === false,
+      JSON.stringify(emptyState))
+
+    // ===== §5.6：用户级全局指令编辑区（<agentDir>/AGENTS.md） =====
+    const instructionEditor = await page.evaluate(async () => {
+      const area = document.querySelector('[data-tm-ai-user-instructions-input]')
+      const save = document.querySelector('[data-tm-ai-user-instructions-save]')
+      const reset = document.querySelector('[data-tm-ai-user-instructions-reset]')
+      const count = document.querySelector('[data-tm-ai-user-instructions-count]')
+      const assets = await window.electronAPI.invoke('pi:context:assets')
+      return {
+        hasArea: area?.tagName === 'TEXTAREA',
+        initial: area?.value ?? null,
+        saveDisabled: !!save?.disabled,
+        resetDisabled: !!reset?.disabled,
+        count: count?.textContent?.trim() ?? '',
+        assetsOk: !!assets?.ok,
+        userText: assets?.instructions?.userText ?? null,
+      }
+    })
+    check('AI 助手页提供用户级全局指令编辑区，初始回读主进程 AGENTS.md（空）',
+      instructionEditor.hasArea && instructionEditor.initial === ''
+      && instructionEditor.saveDisabled && instructionEditor.resetDisabled
+      && instructionEditor.count.includes('/ 8000')
+      && instructionEditor.assetsOk && instructionEditor.userText === '',
+      JSON.stringify(instructionEditor))
+
+    const typedInstructions = '回答一律使用简体中文。\n第二行 USER_INSTR_52A1'
+    await page.evaluate((value) => {
+      const area = document.querySelector('[data-tm-ai-user-instructions-input]')
+      if (!area) return
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(area, value)
+      area.dispatchEvent(new Event('input', { bubbles: true }))
+    }, typedInstructions)
+    const instructionsDirty = await waitFor(page, () => {
+      const save = document.querySelector('[data-tm-ai-user-instructions-save]')
+      const reset = document.querySelector('[data-tm-ai-user-instructions-reset]')
+      return !!save && !save.disabled && !!reset && !reset.disabled
+    }, 6000)
+    check('输入指令后保存 / 还原按钮启用，字数实时更新', instructionsDirty && await page.evaluate((value) => {
+      const count = document.querySelector('[data-tm-ai-user-instructions-count]')?.textContent ?? ''
+      return count.includes(`${value.length} / 8000`)
+    }, typedInstructions))
+
+    await page.evaluate(() => document.querySelector('[data-tm-ai-user-instructions-save]')?.click())
+    const instructionsSaved = await waitFor(page, () => {
+      const save = document.querySelector('[data-tm-ai-user-instructions-save]')
+      const badge = [...document.querySelectorAll('[data-tm-settings-ai] span')]
+        .some((el) => (el.textContent || '').includes('已保存用户级全局指令'))
+      return !!save && save.disabled && badge
+    }, 8000)
+    const savedInstr = await page.evaluate(async () => {
+      const assets = await window.electronAPI.invoke('pi:context:assets')
+      const area = document.querySelector('[data-tm-ai-user-instructions-input]')
+      return {
+        userText: assets?.instructions?.userText ?? null,
+        text: assets?.instructions?.text ?? '',
+        hash: assets?.instructions?.hash ?? '',
+        value: area?.value ?? null,
+      }
+    })
+    const instructionsFile = path.join(PROFILE, 'pi-agent', 'AGENTS.md')
+    const instructionsOnDisk = fs.existsSync(instructionsFile)
+      ? fs.readFileSync(instructionsFile, 'utf8')
+      : null
+    check('点击保存写入主进程用户级 AGENTS.md 并同步回界面与上下文资产',
+      instructionsSaved && savedInstr.userText === typedInstructions
+      && savedInstr.text.includes('## 用户全局指令')
+      && savedInstr.value === typedInstructions
+      && /^[0-9a-f]{8}$/.test(savedInstr.hash)
+      && instructionsOnDisk === typedInstructions,
+      JSON.stringify({ savedInstr, instructionsOnDisk }))
 
     await page.evaluate(() => document.querySelector('[data-tm-ai-settings-tab="agents"]')?.click())
     const switched = await waitFor(page, () => {

@@ -20,6 +20,7 @@ import {
   type ReasoningMode,
   type ReasoningProtocol,
 } from '../config/agentTypes'
+import { normalizePermissionMode, type PermissionMode } from '../tools/policyEngine'
 
 export type AiChatFontSize = 'small' | 'medium' | 'large'
 
@@ -37,10 +38,22 @@ export const MAX_TOOL_ROUNDS_LIMIT = 50
 /** 设置页按钮组档位；数值本身仍由 normalizeMaxToolRounds 统一校验。 */
 export const MAX_TOOL_ROUNDS_OPTIONS: readonly number[] = [5, 10, 20, 30, 50]
 
+/**
+ * Phase 2：写入权限档位展示文案；值域与 tools/policyEngine 的 PERMISSION_MODES 保持一致。
+ * full_auto 默认不可用，设置页必须二次确认后才写入。
+ */
+export const PERMISSION_MODE_OPTIONS: ReadonlyArray<{ value: PermissionMode; label: string; hint: string }> = [
+  { value: 'plan', label: '计划', hint: '只读：写建议只写在回答里，不产生可提交变更' },
+  { value: 'ask', label: '询问', hint: '默认：每次写入先展示变更预览，确认后才落库' },
+  { value: 'accept_edits', label: '低风险自动', hint: '仅低风险可逆写入（草稿 / 润色 / 大纲）自动应用，其余仍询问' },
+  { value: 'full_auto', label: '完全自动', hint: '所有非破坏性写入自动应用，需显式确认开启' },
+]
+
 const FONT_KEY = 'topomind:ai-chat-font-size'
 const REASONING_MODE_KEY = 'topomind:ai-reasoning-mode'
 const REASONING_PROTOCOL_KEY = 'topomind:ai-reasoning-protocol'
 const MAX_TOOL_ROUNDS_KEY = 'topomind:ai-max-tool-rounds'
+const PERMISSION_MODE_KEY = 'topomind:ai-permission-mode'
 const SESSION_MODEL_ID_KEY = 'topomind:ai-session-model-id'
 const AUTO_COMPACT_KEY = 'topomind:ai-auto-compact'
 const CACHE_WARMING_KEY = 'topomind:ai-cache-warming'
@@ -115,6 +128,8 @@ interface AgentPreferencesState {
   reasoningMode: ReasoningMode | null
   reasoningProtocol: ReasoningProtocol
   maxToolRounds: number
+  /** Phase 2：写入权限档位（plan / ask / accept_edits / full_auto），默认 ask。 */
+  permissionMode: PermissionMode
   /** P5：对话界面临时选择的模型 id；null = 跟随 Agent 绑定 / 全局默认。只存短 id。 */
   sessionModelId: string | null
   /**
@@ -143,6 +158,7 @@ interface AgentPreferencesState {
   setReasoningMode: (mode: ReasoningMode | null) => void
   setReasoningProtocol: (protocol: ReasoningProtocol) => void
   setMaxToolRounds: (rounds: number) => void
+  setPermissionMode: (mode: PermissionMode) => void
   setSessionModelId: (id: string | null) => void
   setAutoCompact: (enabled: boolean) => void
   setCacheWarming: (mode: AiCacheWarmingMode) => void
@@ -156,6 +172,7 @@ export const useAgentPreferencesStore = create<AgentPreferencesState>((set) => (
   reasoningMode: normalizeReasoningMode(read(REASONING_MODE_KEY)),
   reasoningProtocol: normalizeReasoningProtocol(read(REASONING_PROTOCOL_KEY)),
   maxToolRounds: normalizeMaxToolRounds(read(MAX_TOOL_ROUNDS_KEY)),
+  permissionMode: normalizePermissionMode(read(PERMISSION_MODE_KEY)),
   sessionModelId: read(SESSION_MODEL_ID_KEY),
   autoCompact: read(AUTO_COMPACT_KEY) !== 'false',
   cacheWarming: normalizeCacheWarming(read(CACHE_WARMING_KEY)),
@@ -185,6 +202,12 @@ export const useAgentPreferencesStore = create<AgentPreferencesState>((set) => (
     const next = normalizeMaxToolRounds(rounds)
     write(MAX_TOOL_ROUNDS_KEY, String(next))
     set({ maxToolRounds: next })
+  },
+
+  setPermissionMode: (mode) => {
+    const next = normalizePermissionMode(mode)
+    write(PERMISSION_MODE_KEY, next)
+    set({ permissionMode: next })
   },
 
   setSessionModelId: (id) => {

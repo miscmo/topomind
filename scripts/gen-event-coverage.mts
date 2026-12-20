@@ -23,6 +23,8 @@ const EXCLUDED = [
   'src/shared/observability/',
   'scripts/',
   'electron/log-categories.generated.js',
+  // 运行时代码生成物（源真源在 src/，由 gen-agent-runtime 产出）；计入会把同一个产生点重复统计一次。
+  'electron/agent-runtime.generated.js',
   'docs/',
   'node_modules/',
   'outputs/',

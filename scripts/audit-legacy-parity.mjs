@@ -83,7 +83,7 @@ const tables = Object.fromEntries([
   'trash_items', 'doc_links', 'learning_stats', 'app_config', 'doc_fts',
 ].map((t) => [t, count(t)]))
 if (integrity !== 'ok') fail('db-integrity', { integrity })
-if (meta.schema_version !== '1') fail('schema-version', { value: meta.schema_version ?? null })
+if (meta.schema_version !== '1' && meta.schema_version !== '2') fail('schema-version', { value: meta.schema_version ?? null })
 if (meta.asset_key_namespace !== 'path-v1') fail('asset-namespace', { value: meta.asset_key_namespace ?? null })
 if (!meta.legacy_migrated_at) fail('no-migration-stamp', { hint: '没有迁移戳，日后恢复归档会被 legacy-bootstrap 重复导入' })
 info.push({ type: 'database', integrity, migratedAt: meta.legacy_migrated_at ?? null, tables })

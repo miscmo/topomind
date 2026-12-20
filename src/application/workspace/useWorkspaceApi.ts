@@ -54,6 +54,8 @@ function bindDocumentPort(storage: ReturnType<typeof useStorage>): {
       return storage.createTopoDocument(cardPath, { type: input.type, title: input.title })
     },
     renameTopoDocument: (cardPath, documentId, title) => storage.renameTopoDocument(cardPath, documentId, title),
+    // 撤销检查点（§9 D5-B）：AI 整批提交失败时回滚本次新建的文档（走既有软删回收站语义）。
+    deleteTopoDocument: (cardPath, documentId) => storage.deleteTopoDocument(cardPath, documentId),
   }
   return {
     documentStorage,

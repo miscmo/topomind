@@ -6,7 +6,14 @@
  * 保留这个薄门面是为了让 `agentSessionListStore` / `AgentPanel` 的调用点稳定，
  * 未来若换引擎只需替换这一个文件。
  */
-import { abortPiRun, piSessions } from '@/core/pi-backend'
+import { abortPiRun, appendPiRunEvents, getPiSessionView, piSessions } from '@/core/pi-backend'
+import type {
+  AiSessionView,
+  PiRunEventsAppendPayload,
+  PiRunEventsAppendResult,
+  PiSessionAppendUserPayload,
+  PiSessionCreatePayload,
+} from '@/core/pi-backend'
 import type {
   AiSessionDeleteResult,
   AiSessionListResult,
@@ -21,12 +28,15 @@ export function getEngine(): Promise<AiEngine> {
   return Promise.resolve('pi' as AiEngine)
 }
 
-/** 与旧 ai-backend 的四个会话函数同签名：agentSessionListStore 只换 import。 */
+/** 会话真源门面：历史会话 + Phase 0 投影 / 事件上报由 agentSessionListStore 统一经此调用。 */
 export const sessionBackend = {
   list: (): Promise<AiSessionListResult> => piSessions.list(),
   get: (id: string): Promise<AiSessionRecord | null> => piSessions.get(id),
-  upsert: (record: AiSessionRecord): Promise<AiSessionSummary> => piSessions.upsert(record),
+  createSession: (payload: PiSessionCreatePayload): Promise<AiSessionSummary> => piSessions.createSession(payload),
+  appendUserMessage: (payload: PiSessionAppendUserPayload): Promise<AiSessionSummary> => piSessions.appendUserMessage(payload),
   delete: (id: string): Promise<AiSessionDeleteResult> => piSessions.delete(id),
+  view: (id: string): Promise<AiSessionView | null> => getPiSessionView(id),
+  appendEvents: (payload: PiRunEventsAppendPayload): Promise<PiRunEventsAppendResult> => appendPiRunEvents(payload),
 }
 
 /** 停止生成：走 pi 的 AgentSession.abort()，主进程会清掉在途工具请求。 */

@@ -12,13 +12,12 @@
  *    AgentQuestionRail.timeFromMessageId() 的 base36 解析继续生效，无需给 JSONL 加字段。
  *
  * 与旧 store 的语义差异（刻意为之）：
- *  - pi JSONL 是 append-only。渲染层 debounce 的整篇 upsert 在这里被降成
- *    「写元数据索引 + 去重写标题 + 补写 JSONL 里尚缺的 user 消息」，
- *    **不整篇覆盖消息**；assistant 正文 / toolResult 一律由 AgentSession 自己
- *    append，渲染层快照里的提示气泡 / notice 不会污染真源；
- *  - 只补 user 消息是无 Key 降级路径的必要条件：`AgentPanel.sendText` 发现
- *    没 Key 会直接 fail 而不启动 pi，此时快照里的新提问只能由本文件落盘，
- *    否则「第一条问题之后的所有追问」在切会话 / 重开软件后凭空消失；
+ *  - pi JSONL 是 append-only，不提供整篇覆盖命令：assistant 正文 / toolResult
+ *    一律由 AgentSession 自己 append，渲染层快照不会污染真源；
+ *  - 对外只保留两个正式写入命令：
+ *    · createSession：登记空会话元数据（只写 sessions-index.json，不创建 JSONL）；
+ *    · appendUserMessage：无 Key 降级等 pi 未接管路径把用户提问按消息 id 追加进
+ *      JSONL，否则「第一条问题之后的所有追问」在切会话 / 重开软件后凭空消失；
  *  - toolResult / model_change / compaction / usage 等条目保留在 JSONL 里供 pi
  *    还原上下文与分支，但投影给 UI 时只取 user / assistant 文本；
  *  - 会话正文不进日志（C10 / C15），IPC 调用本身由 preload 单点审计覆盖。
@@ -490,60 +489,76 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
     }
   }
 
-/**
- * 把快照里「JSONL 尚不存在」的 user 消息按序补写进真源。
- *
- * 为什么只补 user：assistant 正文由 AgentSession append，而渲染层气泡可能额外
- * 拼了 notice /「变更未应用」等 UI 提示，内容对不上；若按内容去重去补 assistant，
- * 流式期间的 debounce 快照就会写出重复回答。user 消息则始终与 prompt() 写入的
- * 原文一致，用「最长公共前缀」比对既不会写重，也能正确处理用户连续发同一句话。
- * 返回本次新增条数，供调试与门禁观察。
- */
-function appendMissingUserMessages(manager, inputMessages) {
-  const existing = projectMessages(manager)
-    .filter((item) => item.role === 'user')
-    .map((item) => item.content.trim())
-  const incoming = (Array.isArray(inputMessages) ? inputMessages : [])
-    .slice(-LIMITS.maxMessages)
-    .filter((raw) => raw && raw.role === 'user'
-      && typeof raw.content === 'string' && raw.content.trim())
-    .map((raw) => ({ raw, content: raw.content.slice(0, LIMITS.messageContentMax) }))
-  let prefix = 0
-  while (prefix < existing.length && prefix < incoming.length
-    && existing[prefix] === incoming[prefix].content.trim()) prefix += 1
-  for (const item of incoming.slice(prefix)) {
-    manager.appendMessage(legacyMessage({ ...item.raw, content: item.content }))
-  }
-  return incoming.length - prefix
-}
-
-/**
- * 渲染层按整篇快照 upsert；pi 模式下降成「写元数据索引 + 去重写标题 +
- * 补写缺失的 user 消息」。正文绝不整篇覆盖（会抹掉 toolResult / 分支）。
- */
-async function upsert(payload) {
+  /**
+   * 空会话元数据登记：只写 sessions-index.json 的 id / 标题 / 时间，不创建 JSONL。
+   * 供渲染层首次进入 / 新建会话 / 删空后补位调用；pi 只在会话首次有消息时才落盘。
+   */
+  async function createSession(payload) {
     const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
     const id = shortText(input.id, LIMITS.idMax)
     if (!ID_PATTERN.test(id)) throw new Error('会话标识不合法')
     const title = shortText(input.title, LIMITS.titleMax, '新会话')
     const now = Date.now()
-    const index = readIndex().filter((row) => row?.id !== id)
-    const previous = readIndex().find((row) => row?.id === id)
-    index.unshift({ id, title, createdAt: boundedTimestamp(previous?.createdAt, now), updatedAt: now })
-    writeIndex(index)
+    const index = readIndex()
+    const previous = index.find((row) => row?.id === id)
+    const createdAt = typeof previous?.createdAt === 'number' && Number.isFinite(previous.createdAt) && previous.createdAt > 0
+      ? Math.round(previous.createdAt)
+      : now
+    const row = { id, title, createdAt, updatedAt: now }
+    writeIndex([row, ...index.filter((item) => item?.id !== id)])
     const info = await findInfo(id)
-    let manager = null
-    if (info) {
-      const SM = await SessionManager()
-      manager = SM.open(info.path, dir(), cwd())
-      if (manager.getSessionName() !== title) manager.appendSessionInfo(title)
-    } else if (Array.isArray(input.messages) && input.messages.length > 0) {
-      // JSONL 还不存在：由 getSessionManager() 返回同一个 create() 实例，
-      // 否则 pi 第一次 prompt() 时会重置 header 里的会话 id。
-      manager = await getSessionManager(id)
+    return { ...row, messageCount: info?.messageCount ?? 0 }
+  }
+
+  /**
+   * 正式会话写入命令：pi 未接管的失败路径（无 Key / 无会话 / 启动失败 / 异常）把
+   * 用户刚发出的提问追加进 JSONL 真源。assistant 正文只由 AgentSession append，
+   * 这里只写 user，且按消息 id（topomindId）幂等去重 —— 重复调用不会写重，
+   * 用户连续追问同一句话（不同消息 id）也不会被误去重。
+   */
+  async function appendUserMessage(payload) {
+    const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
+    const sessionId = shortText(input.sessionId, LIMITS.idMax)
+    if (!ID_PATTERN.test(sessionId)) throw new Error('会话标识不合法')
+    const raw = input.message && typeof input.message === 'object' && !Array.isArray(input.message)
+      ? input.message
+      : {}
+    const content = typeof raw.content === 'string' ? raw.content.slice(0, LIMITS.messageContentMax) : ''
+    const messageId = shortText(raw.id, LIMITS.idMax)
+    const index = readIndex()
+    const previous = index.find((row) => row?.id === sessionId)
+    const now = Date.now()
+    const createdAt = typeof previous?.createdAt === 'number' && Number.isFinite(previous.createdAt) && previous.createdAt > 0
+      ? Math.round(previous.createdAt)
+      : now
+    const previousTitle = shortText(previous?.title, LIMITS.titleMax, '新会话')
+    if (!content.trim()) {
+      // 只发图不打字等空正文：不写 JSONL，仅保证索引里存在该会话。
+      const kept = { id: sessionId, title: previousTitle, createdAt, updatedAt: now }
+      writeIndex([kept, ...index.filter((row) => row?.id !== sessionId)])
+      return { ...kept, messageCount: 0 }
     }
-    if (manager) appendMissingUserMessages(manager, input.messages)
-    return { id, title, createdAt: boundedTimestamp(previous?.createdAt, now), updatedAt: now, messageCount: info?.messageCount ?? 0 }
+    const manager = await getSessionManager(sessionId)
+    const projected = projectMessages(manager)
+    const duplicate = messageId
+      ? projected.some((item) => item.role === 'user' && item.id === messageId)
+      : projected.length > 0
+        && projected[projected.length - 1].role === 'user'
+        && projected[projected.length - 1].content.trim() === content.trim()
+    if (!duplicate) {
+      manager.appendMessage(legacyMessage({
+        role: 'user',
+        content,
+        ...(messageId ? { id: messageId } : {}),
+        ...(typeof raw.agentId === 'string' ? { agentId: raw.agentId } : {}),
+        ...(REASONING_MODES.has(raw.reasoningMode) ? { reasoningMode: raw.reasoningMode } : {}),
+      }))
+    }
+    const projectedAfter = duplicate ? projected : [...projected, { role: 'user', content }]
+    const title = previousTitle === '新会话' ? deriveTitle(projectedAfter) : previousTitle
+    const kept = { id: sessionId, title, createdAt, updatedAt: now }
+    writeIndex([kept, ...index.filter((row) => row?.id !== sessionId)])
+    return { ...kept, messageCount: projectedAfter.length }
   }
 
   /**
@@ -698,7 +713,7 @@ async function upsert(payload) {
     }
   }
 
-  return { list, get, upsert, remove, getSessionManager, migrateFromLegacy, treeSnapshot, entryDetail }
+  return { list, get, createSession, appendUserMessage, remove, getSessionManager, migrateFromLegacy, treeSnapshot, entryDetail }
 }
 
 export default createPiSessionStore

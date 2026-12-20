@@ -12,16 +12,24 @@
  *
  * 明文 Key 只单向写入主进程，刷新拿到的永远只有每项的 hasKey 布尔值。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import { testAiConnection } from '@/core/ai-backend'
-import { probePiContextWindow } from '@/core/pi-backend'
+import {
+  getPiContextAssets,
+  listPiPolicyGrants,
+  probePiContextWindow,
+  revokePiPolicyGrant,
+  setPiUserInstructions,
+} from '@/core/pi-backend'
+import type { PiPolicyGrant } from '@/core/pi-backend'
 import type { AiModelProfile, AiModelProfileInput } from '@/core/ai-types'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import {
   AI_CHAT_FONT_SIZE_OPTIONS,
   DEFAULT_MAX_TOOL_ROUNDS,
   MAX_TOOL_ROUNDS_OPTIONS,
+  PERMISSION_MODE_OPTIONS,
   CACHE_WARMING_OPTIONS,
   useAgentPreferencesStore,
 } from '@/features/ai-agent/model/agentPreferencesStore'
@@ -101,6 +109,10 @@ export default function AiSettingsSection() {
   const setFontSize = useAgentPreferencesStore((state) => state.setFontSize)
   const maxToolRounds = useAgentPreferencesStore((state) => state.maxToolRounds)
   const setMaxToolRounds = useAgentPreferencesStore((state) => state.setMaxToolRounds)
+  const permissionMode = useAgentPreferencesStore((state) => state.permissionMode)
+  const setPermissionMode = useAgentPreferencesStore((state) => state.setPermissionMode)
+  /** 完全自动默认不可用：必须二次确认后才真正写入档位。 */
+  const [confirmFullAuto, setConfirmFullAuto] = useState(false)
   const cacheWarming = useAgentPreferencesStore((state) => state.cacheWarming)
   const setCacheWarming = useAgentPreferencesStore((state) => state.setCacheWarming)
   const deferHeavyTools = useAgentPreferencesStore((state) => state.deferHeavyTools)
@@ -121,16 +133,76 @@ export default function AiSettingsSection() {
   const ensureFeedbackLoaded = useAgentFeedbackStore((state) => state.ensureLoaded)
   const clearFeedback = useAgentFeedbackStore((state) => state.clear)
   const feedbackSummary = useMemo(() => feedbackStats(feedbackRecords), [feedbackRecords])
+  /** §5.6：用户级全局指令（<agentDir>/AGENTS.md），空草稿 null 表示未改动。 */
+  const [userInstructions, setUserInstructions] = useState('')
+  const [userInstructionsDraft, setUserInstructionsDraft] = useState<string | null>(null)
+  const [savingInstructions, setSavingInstructions] = useState(false)
+  const refreshUserInstructions = useCallback(async () => {
+    try {
+      const result = await getPiContextAssets()
+      if (result?.ok && result.instructions) {
+        setUserInstructions(result.instructions.userText)
+        setUserInstructionsDraft(null)
+      }
+    } catch {
+      // 引擎未就绪时保持空态，保存按钮仍可写入。
+    }
+  }, [])
+  const saveUserInstructions = async () => {
+    if (userInstructionsDraft === null || savingInstructions) return
+    setSavingInstructions(true)
+    try {
+      const result = await setPiUserInstructions(userInstructionsDraft)
+      if (result?.ok) {
+        const next = result.instructions?.userText ?? userInstructionsDraft
+        setUserInstructions(next)
+        setUserInstructionsDraft(null)
+        report(result.truncated ? `已保存（超过 8000 字已截断，当前 ${next.length} 字）` : `已保存用户级全局指令（${next.length} 字）`)
+      } else {
+        report(result?.message ?? '保存用户级全局指令失败', true)
+      }
+    } catch (error) {
+      report(error instanceof Error ? error.message : '保存用户级全局指令失败', true)
+    } finally {
+      setSavingInstructions(false)
+    }
+  }
+  /** Phase 2：SQLite 审批记忆里已记住的工具授权（可撤销）。 */
+  const [policyGrants, setPolicyGrants] = useState<PiPolicyGrant[]>([])
+  const refreshPolicyGrants = useCallback(async () => {
+    try {
+      const result = await listPiPolicyGrants()
+      setPolicyGrants(Array.isArray(result?.grants) ? result.grants : [])
+    } catch {
+      setPolicyGrants([])
+    }
+  }, [])
 
   // 工作区切换会 resetForWorkspace()，loaded 变 false 时自动重拉新目录的配置。
   useEffect(() => { if (!loaded) void ensureLoaded() }, [loaded, ensureLoaded])
   // 跨会话记忆按工作区隔离，换工作区后同样要重读。
   useEffect(() => { if (!memoryLoaded) void ensureMemoryLoaded() }, [memoryLoaded, ensureMemoryLoaded])
   useEffect(() => { if (!feedbackLoaded) void ensureFeedbackLoaded() }, [feedbackLoaded, ensureFeedbackLoaded])
+  // Phase 2：已记住的工具授权存在当前工作区 SQLite，打开设置页即刷新一次。
+  // 走微任务异步触发，避免 effect 体内同步进入 setState 链路（react-hooks/set-state-in-effect）。
+  useEffect(() => { void Promise.resolve().then(refreshPolicyGrants) }, [refreshPolicyGrants])
+  // §5.6：打开设置页刷新一次用户级全局指令（同样走微任务，避免同步 setState 链路）。
+  useEffect(() => { void Promise.resolve().then(refreshUserInstructions) }, [refreshUserInstructions])
 
   const report = (text: string, error = false) => {
     setMessage(text)
     setIsError(error)
+  }
+
+  /** Phase 2：撤销一条已记住的工具授权（列表以主进程返回的最新值为准）。 */
+  const revokeGrant = async (key: string) => {
+    try {
+      const result = await revokePiPolicyGrant({ key })
+      setPolicyGrants(Array.isArray(result?.grants) ? result.grants : [])
+      report(result?.removed ? `已撤销授权：${key}` : '该授权已不存在', !result?.removed)
+    } catch (error) {
+      report(error instanceof Error ? error.message : '撤销授权失败', true)
+    }
   }
 
   /**
@@ -319,8 +391,8 @@ export default function AiSettingsSection() {
       </h2>
       <p className="tm-hint mb-4 leading-relaxed">
         使用你自己的模型服务与 API Key。密钥经系统安全存储加密后保存在本地工作目录，不会出现在日志中。
-        AI 可调用只读工具检索工作区；写操作只生成变更建议，需你在对话面板预览并确认后才会写入，
-        不会自动修改文档、节点或画布。
+        AI 可调用只读工具检索工作区；默认「询问」档位下写操作只生成变更建议，需你在对话面板预览并确认后才会写入。
+        可在下方「写入权限」切换低风险自动 / 完全自动（破坏性操作永远拒绝，文档有未保存草稿时自动应用会暂停）。
       </p>
 
       <div className={ROW} data-tm-ai-model-list-host="">
@@ -529,7 +601,99 @@ export default function AiSettingsSection() {
         </div>
         <span className="tm-hint">
           一次提问允许模型连续调用只读工具的轮数。达到上限后不再硬截断：AI 会基于已取得的结果继续作答；
-          需要更长链路可调高，50 轮为防无限循环的安全阀。写工具一旦出现仍会停下来等你预览确认。
+          需要更长链路可调高，50 轮为防无限循环的安全阀。默认档位下写工具一旦出现会停下来等你预览确认，自动档位由上方「写入权限」决定。
+        </span>
+      </div>
+
+      <div className={ROW}>
+        <span className="tm-label">写入权限</span>
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="写入权限"
+          data-tm-ai-permission-mode-group=""
+        >
+          {PERMISSION_MODE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={permissionMode === option.value}
+              title={option.hint}
+              onClick={() => {
+                if (option.value === 'full_auto' && permissionMode !== 'full_auto') {
+                  setConfirmFullAuto(true)
+                  return
+                }
+                setConfirmFullAuto(false)
+                setPermissionMode(option.value)
+              }}
+              data-tm-ai-permission-mode={option.value}
+              className={permissionMode === option.value ? TM_UI.buttonActive : TM_UI.button}
+            >
+              {option.label}
+            </button>
+          ))}
+          <span className="tm-hint">默认询问 · 立即生效 · 下一次提问起按新档位执行</span>
+        </div>
+        {confirmFullAuto && permissionMode !== 'full_auto' && (
+          <div className="flex flex-wrap items-center gap-2" data-tm-ai-permission-confirm-full-auto="">
+            <span className="tm-hint">
+              完全自动会跳过变更预览直接写入（文档草稿、节点 / 边、画板等），仅保留草稿闸门与破坏性能力拦截。
+            </span>
+            <button type="button" className={TM_UI.button} onClick={() => setConfirmFullAuto(false)}>取消</button>
+            <button
+              type="button"
+              className={TM_UI.button}
+              onClick={() => { setPermissionMode('full_auto'); setConfirmFullAuto(false) }}
+              data-tm-ai-permission-confirm="full_auto"
+            >
+              确认开启完全自动
+            </button>
+          </div>
+        )}
+        <span className="tm-hint">
+          计划：只读，写入建议只写在回答里；询问：每次写入先展示变更预览等你确认；
+          低风险自动：只有文档草稿 / 润色 / 大纲这类低风险可逆写入自动应用，其余仍询问；
+          完全自动：所有非破坏性写入自动应用，需在这里显式确认开启。破坏性能力永远拒绝；
+          文档存在未保存草稿时自动应用会自动暂停，等你保存后再手动确认。
+        </span>
+      </div>
+
+      <div className={ROW} data-tm-ai-policy-grants="">
+        <span className="tm-label">已记住的工具授权 · {policyGrants.length}</span>
+        {policyGrants.length > 0 ? (
+          <ul className="flex flex-col gap-1" data-tm-ai-policy-grant-list="">
+            {policyGrants.map((grant) => (
+              <li
+                key={grant.key}
+                className="flex min-w-0 items-center gap-2 rounded border border-[var(--color-border-light)] p-1.5"
+                data-tm-ai-policy-grant={grant.key}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">{grant.capabilityId}</span>
+                  <span className="tm-hint block truncate">{grant.key}</span>
+                </span>
+                <button
+                  type="button"
+                  title={`撤销授权：${grant.capabilityId}`}
+                  aria-label={`撤销授权：${grant.capabilityId}`}
+                  onClick={() => { void revokeGrant(grant.key) }}
+                  className={TM_UI.button}
+                  data-tm-ai-policy-grant-revoke={grant.key}
+                >
+                  撤销
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span className="tm-hint" data-tm-ai-policy-grant-empty="">
+            暂无已记住的工具授权。在变更预览中勾选「记住这些工具的授权」并在应用成功后生效。
+          </span>
+        )}
+        <span className="tm-hint">
+          审批记忆存在当前工作区 SQLite（ai_policy_grants）：命中已记住授权的工具，在「询问」档位下也会按已有审批放行。
+          撤销后下一次提问恢复询问；破坏性能力永不开放，无法记住。
         </span>
       </div>
 
@@ -748,6 +912,46 @@ export default function AiSettingsSection() {
           在回答气泡上点 👍 / 👎 即可打分。只记录「当时的问题、评分、调用过的工具和你补充的备注」，
           不保存回答正文；数据存在当前工作区的 .topomind/ai/feedback.json 里。
           「导出评测集」会把所有「需要改进」的样本导出成 JSONL（一行一个用例），方便你批量回放、对比改动前后的效果。
+        </span>
+      </div>
+
+      <div className={ROW} data-tm-ai-user-instructions="">
+        <span className="tm-label">用户级全局指令（AGENTS.md）</span>
+        <textarea
+          className={tmUI(TM_UI.input, 'min-h-[96px] w-full resize-y')}
+          value={userInstructionsDraft ?? userInstructions}
+          maxLength={8000}
+          rows={4}
+          placeholder="例如：回答一律使用简体中文；引用代码时给出文件路径。"
+          onChange={(event) => setUserInstructionsDraft(event.target.value)}
+          data-tm-ai-user-instructions-input=""
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={savingInstructions || userInstructionsDraft === null || userInstructionsDraft === userInstructions}
+            className={tmUI(TM_UI.buttonPrimary, 'disabled:opacity-50')}
+            onClick={() => { void saveUserInstructions() }}
+            data-tm-ai-user-instructions-save=""
+          >
+            写入用户级指令
+          </button>
+          <button
+            type="button"
+            disabled={savingInstructions || userInstructionsDraft === null}
+            className={tmUI(TM_UI.button, 'disabled:opacity-50')}
+            onClick={() => setUserInstructionsDraft(null)}
+            data-tm-ai-user-instructions-reset=""
+          >
+            还原
+          </button>
+          <span className="tm-hint" data-tm-ai-user-instructions-count="">
+            {(userInstructionsDraft ?? userInstructions).length} / 8000 字
+          </span>
+        </div>
+        <span className="tm-hint">
+          存在用户目录的 AGENTS.md，对所有工作区生效；工作区自己的 AGENTS.md
+          优先级更高。指令只作为提示词的一部分发给模型，不会授予任何权限；对话开始时自动装配。
         </span>
       </div>
 

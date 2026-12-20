@@ -12,11 +12,15 @@
  *  - 附件二进制不入库：`attachment_refs.blob_key` 指向 COS 对象 key。
  *  - `meta.workspace_id` 为将来的多设备同步预留稳定库标识，当前不参与任何逻辑。
  */
+import nodeFs from 'node:fs'
+import nodePath from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
+/** 本程序仍可直接打开并迁移的最低 schema 版本；inspectDatabase 用它放行待迁移旧库。 */
+export const MIN_SCHEMA_VERSION = 1
 
-const STATEMENTS = [
+const BASE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -155,26 +159,160 @@ const STATEMENTS = [
   )`,
 ]
 
-/** 建表 + 版本登记。可在空库、已建库上重复调用（幂等）。 */
+/**
+ * AI 运行时事件表（schema v2，Phase 0）：
+ *  - `ai_runs`：一次主会话 run 的生命周期（id 复用 renderer 的 taskId）；
+ *  - `ai_run_events`：应用侧一等事件（过程时间线 / 工具 / 审批 / 计划 / 通知），
+ *    LLM transcript 仍归 pi JSONL，二者按 `session_id` 关联、由 SessionViewModel 投影；
+ *  - `ai_approvals`：变更建议（Patch）审批记录，事件表驱动状态、此表便于按会话查待办。
+ * 只追加不覆盖；正文与工具结果在写入前做长度裁剪，避免把整篇文档塞进事件表。
+ */
+const AI_RUNTIME_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_runs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    agent_id TEXT,
+    model_id TEXT,
+    user_text TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    error_code TEXT,
+    error_message TEXT,
+    usage_json TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_run_events (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    turn_index INTEGER,
+    payload_json TEXT NOT NULL,
+    UNIQUE(run_id, seq)
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_approvals (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'patch',
+    status TEXT NOT NULL DEFAULT 'pending',
+    request_id TEXT,
+    summary_json TEXT,
+    selected_op_ids_json TEXT,
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  )`,
+  // Phase 2：审批记忆（工具级授权键 tool:<capabilityId>）。与 ai_approvals 分开存：
+  // 审批行是「每次提案的一条历史」，这里是「用户显式记住、跨会话生效的授权」，
+  // 由 PolicyEngine 的 grantedKeys 消费，可在设置页撤销。仍属 schema v2 增量表
+  // （CREATE TABLE IF NOT EXISTS 幂等，v2 自愈与 v1→v2 迁移都会补建）。
+  `CREATE TABLE IF NOT EXISTS ai_policy_grants (
+    key TEXT PRIMARY KEY,
+    capability_id TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    source_session_id TEXT,
+    source_run_id TEXT
+  )`,
+  // Phase 2（②）：Patch 提案持久化（requestId → patch / plan / 策略快照）。
+  // 让未决提案跨 run dispose 与进程重启保留：重启后仍可人工审批提交，不再随内存
+  // pendingPatches 一起丢失；与 ai_approvals 通过 request_id 关联（审批行记状态，
+  // 本表存可提交载荷）。仍属 schema v2 增量表（CREATE TABLE IF NOT EXISTS 幂等，
+  // v2 自愈与 v1→v2 迁移都会补建）。
+  `CREATE TABLE IF NOT EXISTS ai_patch_proposals (
+    request_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    room_path TEXT,
+    policy_action TEXT,
+    policy_mode TEXT,
+    approval_keys_json TEXT,
+    turn_index INTEGER,
+    patch_json TEXT NOT NULL,
+    plan_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_runs_session ON ai_runs(session_id, started_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_run_events_session ON ai_run_events(session_id, at)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_run_events_run ON ai_run_events(run_id, seq)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_approvals_session ON ai_approvals(session_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_policy_grants_time ON ai_policy_grants(granted_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_patch_proposals_session ON ai_patch_proposals(session_id, status)`,
+]
+
+const MIGRATIONS = [
+  { from: 1, to: 2, apply: (database) => { for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement) } },
+]
+
+/** 迁移前用 VACUUM INTO 留一份旧库快照，绝不覆盖已有备份。 */
+function backupBeforeMigration(database, backupDir, fromVersion) {
+  if (!backupDir) return null
+  nodeFs.mkdirSync(backupDir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  let target = nodePath.join(backupDir, `${stamp}-v${fromVersion}-topomind.db`)
+  let seq = 0
+  while (nodeFs.existsSync(target)) {
+    seq += 1
+    target = nodePath.join(backupDir, `${stamp}-v${fromVersion}-${seq}-topomind.db`)
+  }
+  database.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`)
+  return target
+}
+
+/**
+ * 建表 + 版本迁移。可在空库、已建库上重复调用（幂等）。
+ *  - 空库：直接按最新版建全量表并把 schema_version 记为 SCHEMA_VERSION；
+ *  - 旧库（1）：先备份再顺序执行迁移（幂等：全部 CREATE TABLE IF NOT EXISTS），成功后更新版本；
+ *  - 新库（> SCHEMA_VERSION）：直接抛错，拒绝被旧版本误开破坏数据。
+ */
 export function createSchema(database, options = {}) {
-  for (const statement of STATEMENTS) database.exec(statement)
+  for (const statement of BASE_STATEMENTS) database.exec(statement)
   const version = Number(database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value ?? 0)
   if (version === 0) {
     database.exec('BEGIN IMMEDIATE')
     try {
+      for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement)
       database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
       const workspaceId = String(options.workspaceId || '').trim() || `ws_${randomUUID().replace(/-/g, '')}`
       database.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('workspace_id', ?)").run(workspaceId)
       database.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('asset_key_namespace', 'path-v1')").run()
       database.exec('COMMIT')
+      return SCHEMA_VERSION
     } catch (error) {
       database.exec('ROLLBACK')
       throw error
     }
-  } else if (version !== SCHEMA_VERSION) {
+  }
+  if (version === SCHEMA_VERSION) {
+    // 自愈：即使版本号已是最新，也补齐缺失的 AI 运行时表（幂等）。
+    for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement)
+    return version
+  }
+  if (version > SCHEMA_VERSION) {
     throw new Error(`不支持的 SQLite schema 版本: ${version}（本程序支持 ${SCHEMA_VERSION}）`)
   }
-  return version || SCHEMA_VERSION
+  backupBeforeMigration(database, options.backupDir, version)
+  database.exec('BEGIN IMMEDIATE')
+  try {
+    let current = version
+    for (const migration of MIGRATIONS) {
+      if (current !== migration.from) continue
+      migration.apply(database)
+      current = migration.to
+    }
+    if (current !== SCHEMA_VERSION) {
+      throw new Error(`缺少 SQLite schema 迁移路径: ${version} → ${SCHEMA_VERSION}`)
+    }
+    database.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION))
+    database.exec('COMMIT')
+    return SCHEMA_VERSION
+  } catch (error) {
+    try { database.exec('ROLLBACK') } catch { /* 回滚失败保留原异常 */ }
+    throw error
+  }
 }
 
 /** 可进全文索引的纯文本键（每次复用同一集合，避免每个对象分支新建 Set）。 */

@@ -58,24 +58,35 @@ import type {
 } from './ai-types'
 import type { AgentConfigFile, AgentConfigResult } from './agent-types'
 import type {
+  AiSessionView,
   PiAbortResult,
   PiAgentEvent,
   PiAgentStatus,
+  PiContextAssetsResult,
   PiContextCompactPayload,
   PiContextCompactResult,
   PiContextInspectPayload,
   PiContextInspectResult,
+  PiContextUserInstructionsResult,
   PiDelegatePayload,
   PiDelegateResult,
   PiForkPayload,
   PiForkPointsPayload,
   PiForkPointsResult,
   PiForkResult,
+  PiPatchCommitPayload,
+  PiPatchCommitResult,
   PiPatchDecisionPayload,
   PiPatchDecisionResult,
   PiPatchRequest,
+  PiPolicyGrantRevokePayload,
+  PiPolicyGrantsResult,
   PiProbeResult,
   PiQueueClearResult,
+  PiRunEventsAppendPayload,
+  PiRunEventsAppendResult,
+  PiSessionAppendUserPayload,
+  PiSessionCreatePayload,
   PiSessionEntryDetail,
   PiSessionEntryRequest,
   PiSessionTreeSnapshot,
@@ -210,17 +221,25 @@ export const IPC_INVOKE_CHANNELS = [
   'pi:delegate:run',
   'pi:context:inspect',
   'pi:context:compact',
+  'pi:context:assets',
+  'pi:context:user-instructions:set',
   'pi:model:probe-window',
   'pi:tool:response',
   'pi:patch:decision',
+  'pi:patch:commit',
+  'pi:policy:grants:list',
+  'pi:policy:grants:revoke',
   'pi:sessions:list',
   'pi:sessions:get',
-  'pi:sessions:upsert',
+  'pi:sessions:create',
+  'pi:sessions:append-user',
   'pi:sessions:delete',
   'pi:session:fork:points',
   'pi:session:fork',
   'pi:session:tree:get',
   'pi:session:entry:get',
+  'pi:session:view:get',
+  'pi:run:events:append',
 ] as const
 
 /** 渲染进程可 send 的单向通道（preload ALLOWED_SEND_CHANNELS）。 */
@@ -257,8 +276,8 @@ export type IpcReceiveChannel = (typeof IPC_RECEIVE_CHANNELS)[number]
 export type IpcMainOnlyChannel = (typeof MAIN_ONLY_INVOKE_CHANNELS)[number]
 
 // ---------------------------------------------------------------------------
-// 载荷类型：123 个渲染侧 invoke 通道已全部声明精确签名（db 68 + app/storage 15 +
-// log 10 + ai 9 + pi 21）；DTO 分布在 ./db-types、./ai-types、./agent-types、./pi-types
+// 载荷类型：129 个渲染侧 invoke 通道已全部声明精确签名（db 68 + app/storage 15 +
+// log 10 + ai 9 + pi 27）；DTO 分布在 ./db-types、./ai-types、./agent-types、./pi-types
 // 与 ../observability/logContract，本文件只做类型引用与签名表。
 // Signatures 未列出的通道（未来新增）仍受通道名约束，载荷类型回退 unknown。
 // ---------------------------------------------------------------------------
@@ -447,7 +466,7 @@ export interface IpcInvokeSignatures {
   'ai:feedback:set': { args: [feedback: AiFeedbackFile]; result: AiFeedbackFile }
   'ai:index:query': { args: [request: AiIndexQuery]; result: AiIndexResult }
 
-  // ===== pi:*（21 个，pi-coding-agent 宿主 / 上下文 / 历史会话；DTO 见 ./pi-types、./ai-types） =====
+  // ===== pi:*（29 个，pi-coding-agent 宿主 / 上下文 / 历史会话 / 运行事件投影；DTO 见 ./pi-types、./ai-types） =====
   'pi:agent:probe': { args: []; result: PiProbeResult }
   'pi:agent:status': { args: []; result: PiAgentStatus }
   'pi:agent:test': { args: [modelId: string]; result: AiTestResult }
@@ -455,6 +474,9 @@ export interface IpcInvokeSignatures {
   'pi:agent:abort': { args: [taskId: string]; result: PiAbortResult }
   'pi:context:inspect': { args: [payload: PiContextInspectPayload]; result: PiContextInspectResult }
   'pi:context:compact': { args: [payload: PiContextCompactPayload]; result: PiContextCompactResult }
+  // Phase 3 §5.6：本轮上下文资产（Instructions / Skills 索引 / 压缩摘要）与用户级全局指令保存。
+  'pi:context:assets': { args: [sessionId?: string]; result: PiContextAssetsResult }
+  'pi:context:user-instructions:set': { args: [text: string]; result: PiContextUserInstructionsResult }
   'pi:model:probe-window': { args: [modelId?: string]; result: PiWindowProbeResult }
   'pi:agent:steer': { args: [payload: PiSteerPayload]; result: PiSteerResult }
   'pi:agent:queue:clear': { args: [taskId: string]; result: PiQueueClearResult }
@@ -463,12 +485,20 @@ export interface IpcInvokeSignatures {
   'pi:delegate:run': { args: [payload: PiDelegatePayload]; result: PiDelegateResult }
   'pi:tool:response': { args: [payload: PiToolResponse]; result: PiToolResponseResult }
   'pi:patch:decision': { args: [payload: PiPatchDecisionPayload]; result: PiPatchDecisionResult }
+  'pi:patch:commit': { args: [payload: PiPatchCommitPayload]; result: PiPatchCommitResult }
+  // Phase 2：审批记忆（SQLite ai_policy_grants）列表与撤销。
+  'pi:policy:grants:list': { args: []; result: PiPolicyGrantsResult }
+  'pi:policy:grants:revoke': { args: [payload: PiPolicyGrantRevokePayload]; result: PiPolicyGrantsResult }
   'pi:sessions:list': { args: []; result: AiSessionListResult }
   'pi:sessions:get': { args: [id: string]; result: AiSessionRecord | null }
-  'pi:sessions:upsert': { args: [record: AiSessionRecord]; result: AiSessionSummary }
+  'pi:sessions:create': { args: [payload: PiSessionCreatePayload]; result: AiSessionSummary }
+  'pi:sessions:append-user': { args: [payload: PiSessionAppendUserPayload]; result: AiSessionSummary }
   'pi:sessions:delete': { args: [id: string]; result: AiSessionDeleteResult }
   'pi:session:tree:get': { args: [sessionId: string]; result: PiSessionTreeSnapshot }
   'pi:session:entry:get': { args: [payload: PiSessionEntryRequest]; result: PiSessionEntryDetail }
+  // Phase 0：会话可 hydrate 投影（JSONL 消息 + 事件表时间线 / 审批 / 活跃运行）与 renderer 过程事件上报。
+  'pi:session:view:get': { args: [sessionId: string]; result: AiSessionView | null }
+  'pi:run:events:append': { args: [payload: PiRunEventsAppendPayload]; result: PiRunEventsAppendResult }
 }
 
 /** 已声明精确签名的 send 通道（值为 handler 的可变参数元组）。 */

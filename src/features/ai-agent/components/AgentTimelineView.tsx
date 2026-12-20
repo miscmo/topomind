@@ -6,20 +6,21 @@
  * 深度思考要么被丢掉、要么混进回答正文，用户既看不到时序，也无法复盘模型到底
  * 调了什么、传了什么参数、拿回什么结果、改了哪些内容。
  *
- * 这里按 timeline 的**到达顺序**逐条渲染，三类条目各归各位：
+ * 这里按 timeline 的**到达顺序**逐条渲染，四类条目各归各位：
  *
  *   - thinking：深度思考，折叠块，与最终回答彻底分开
  *   - tool    ：工具调用，一行摘要 + 可展开的「入参 / 返回结果 / 变更内容」
  *   - text    ：回答正文，走 AiMarkdown
+ *   - note    ：过程备注（审批状态 / 计划更新 / 委托 / 提示），单行轻量提示
  *
  * 轮次序号变化时插入分隔线，内部多轮对话的先后关系因此一目了然。
- * 全部条目只在内存（不落盘、不进日志），历史会话没有 timeline 时面板回退为渲染正文。
+ * 时间线来自运行时事件（当前轮在内存、历史会话由主进程投影重建）。
  */
-import { Brain, ChevronRight, CircleAlert, Loader2, Wrench } from 'lucide-react'
+import { Bot, Brain, ChevronRight, CircleAlert, Info, ListChecks, Loader2, ShieldCheck, Wrench } from 'lucide-react'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import type { AiReference } from '@/core/ai-types'
 import AiMarkdown from '../AiMarkdown'
-import type { AgentTimelineEntry, TimelineToolEntry } from '../model/agentSessionStore'
+import type { AgentTimelineEntry, TimelineNoteEntry, TimelineToolEntry } from '../model/agentSessionStore'
 
 interface AgentTimelineViewProps {
   entries: readonly AgentTimelineEntry[]
@@ -101,6 +102,21 @@ function ToolEntry({ entry }: { entry: TimelineToolEntry }) {
   )
 }
 
+function NoteEntry({ entry }: { entry: TimelineNoteEntry }) {
+  const Icon = entry.tone === 'approval' ? ShieldCheck
+    : entry.tone === 'plan' ? ListChecks
+      : entry.tone === 'delegation' ? Bot : Info
+  return (
+    <div
+      className="flex items-start gap-1.5 rounded border border-dashed border-[var(--color-border-light)] px-2 py-1 text-xs text-[var(--color-text-muted)]"
+      data-tm-ai-timeline-note={entry.tone}
+    >
+      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{entry.text}</span>
+    </div>
+  )
+}
+
 function ThinkingEntry({ text, done }: { text: string; done: boolean }) {
   return (
     <details
@@ -150,6 +166,7 @@ export default function AgentTimelineView({
               <ThinkingEntry text={entry.text} done={entry.done || !streaming} />
             )}
             {entry.kind === 'tool' && <ToolEntry entry={entry} />}
+            {entry.kind === 'note' && <NoteEntry entry={entry} />}
             {entry.kind === 'text' && (
               <AiMarkdown
                 content={entry.text}

@@ -16,6 +16,7 @@ import type { AiIndexScope } from '@/core/ai-types'
 import { buildRetrievalEnvelope } from '../model/contextBuilder'
 import type { AgentPatchOp, DocumentBlock } from '@/application/ai/patch/agentPatchTypes'
 import { resolveHtmlCardDocumentId } from '@/application/ai/patch/htmlCardTarget'
+import { WRITE_CAPABILITY_IDS } from './capabilityRegistry'
 import type { AgentDelegateResult, ToolHandler, ToolOutcome, ToolRuntime } from './toolTypes'
 import { normalizeTaskPlan, planAckText } from '../plan/taskPlan'
 
@@ -196,11 +197,8 @@ export function mapWriteToolToOp(
   }
 }
 
-const WRITE_TOOL_IDS = new Set([
-  'document.draft', 'document.polish', 'document.outline',
-  'node.template', 'node.create', 'node.rename', 'node.link',
-  'canvas.layout', 'cardspec.generate', 'sketch.generate', 'card.html',
-])
+// 写工具集合由能力注册表派生（Phase 2）：不再在此维护第二份 id 字面量。
+const WRITE_TOOL_IDS = new Set(WRITE_CAPABILITY_IDS)
 
 export function isWriteToolId(toolId: string): boolean {
   return WRITE_TOOL_IDS.has(toolId)
@@ -366,6 +364,30 @@ const READ_HANDLERS: ReadHandlerMap = {
   },
   // P3 / D：函数声明会提升，此处可直接注册；READ_TOOL_IDS 与目录 wired 只读集合同源。
   'kb.ask': createKbAskHandler(),
+  // §5.6 Skills 渐进披露：正文 / 附属资源按需读受控技能目录；不返回磁盘路径。
+  'skill.read': async (args, runtime) => {
+    const name = String(asString(args, 'name') ?? '').trim().slice(0, 64)
+    if (!name) return error('tool_args_invalid', '缺少参数 name')
+    if (!runtime.skills) return error('skill_unavailable', '当前会话不支持技能读取')
+    try {
+      const resourcePath = asString(args, 'path', false).trim().slice(0, 256)
+      const found = await runtime.skills.read(name, resourcePath || undefined)
+      if (!found.ok) return error(found.code ?? 'skill_read_failed', found.message ?? '技能读取失败')
+      return result({
+        name: found.name ?? name,
+        scope: found.scope ?? 'user',
+        description: found.description ?? '',
+        ...(Array.isArray(found.allowedTools) && found.allowedTools.length > 0
+          ? { allowedTools: found.allowedTools }
+          : {}),
+        ...(found.truncated === true ? { truncated: true } : {}),
+        content: found.content ?? '',
+        resources: Array.isArray(found.resources) ? found.resources : [],
+      })
+    } catch (cause) {
+      return error('skill_read_failed', cause instanceof Error ? cause.message : '技能读取失败')
+    }
+  },
   // 任务计划：只归一 + 回执，状态由渲染层 agentSessionStore 持有；不碰业务数据、不产 Patch。
   'plan.update': async (args) => {
     try {

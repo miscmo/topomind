@@ -1,17 +1,18 @@
 /**
- * 历史会话存储门禁（阶段 2B：真源 = pi JSONL）。
+ * 历史会话存储门禁（阶段 2B：真源 = pi JSONL；Phase 0 清理后：两个正式写入命令）。
  *
  * 旧 ai-session-store.js 已删除，这里直接驱动主进程
  * electron/services/pi-session-store.js（不启动 Electron），覆盖：
- *  - 新建 / 删除会话、空会话索引、正文 append-only 持久化、重新打开读回；
+ *  - 新建空会话（createSession）/ 无 Key 降级追加用户提问（appendUserMessage）；
+ *  - 正文 append-only 持久化、重新打开读回、删除会话；
  *  - 旧 sessions.json 的一次性导入（原文件保留作归档）；
  *  - 归一化 / 容量上限 / 非法 id / 按工作目录隔离。
  *
- * 与旧脚本的差异：pi JSONL 是 append-only，渲染层的整篇 upsert 被降成
- * 「写元数据索引 + 去重写标题 + 补写缺失的 user 消息」，正文必须由
- * getSessionManager() 的同一个 manager append —— 这正是产品运行时
- * AgentSession 的写盘方式。无 Key 降级时 pi 完全不启动，后续追问只能靠
- * upsert 补写，否则切会话 / 重启后历史正文只剩第一条。
+ * pi JSONL 是 append-only，不再提供整篇 upsert：对外只保留两个窄命令 ——
+ * createSession 只登记空会话元数据（写 sessions-index.json，不创建 JSONL）；
+ * appendUserMessage 只写 user 消息（供无 Key / 启动失败等 pi 未接管路径），
+ * 按消息 id（topomindId）幂等去重。assistant 正文只由 getSessionManager() 的
+ * 同一个 manager append —— 这正是产品运行时 AgentSession 的写盘方式。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -37,6 +38,7 @@ const store = reopen()
 const jsonlFiles = () => fs.existsSync(sessionDir)
   ? fs.readdirSync(sessionDir).filter((name) => name.endsWith('.jsonl'))
   : []
+const readIndex = () => JSON.parse(fs.readFileSync(indexPath, 'utf8'))
 
 function record(id, overrides = {}) {
   return {
@@ -73,22 +75,27 @@ try {
     assert.deepEqual((await store.list()).sessions, [])
     assert.deepEqual(jsonlFiles(), [])
     // list() 会跑一次性迁移并留下空的元数据索引；允许它存在，但绝不能有会话行。
-    const index = fs.existsSync(indexPath)
-      ? JSON.parse(fs.readFileSync(indexPath, 'utf8'))
-      : { sessions: [] }
+    const index = fs.existsSync(indexPath) ? readIndex() : { sessions: [] }
     assert.equal(index.sessions.length, 0)
   })
 
-  await check('新建空会话：只写元数据索引，正文不落盘', async () => {
-    const summary = await store.upsert(record('sess-a', { messages: [] }))
+  await check('新建空会话：createSession 只写元数据索引，正文不落盘（空正文 append 同样只登记索引）', async () => {
+    const summary = await store.createSession({ id: 'sess-a', title: '会话 sess-a' })
     assert.equal(summary.id, 'sess-a')
+    assert.equal(summary.title, '会话 sess-a')
     assert.equal(summary.messageCount, 0)
+    assert.equal(typeof summary.createdAt, 'number')
+    assert.equal(typeof summary.updatedAt, 'number')
+    // 只发图不打字等空正文：不得产生 JSONL，也不得把空内容写进索引。
+    const blank = await store.appendUserMessage({ sessionId: 'sess-a', message: { id: 'u-blank', content: '   ' } })
+    assert.equal(blank.id, 'sess-a')
+    assert.equal(blank.messageCount, 0)
+    assert.deepEqual(jsonlFiles(), [], '空会话不应产生 JSONL')
     assert.equal(fs.existsSync(indexPath), true)
-    const index = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+    const index = readIndex()
     assert.equal(index.version, 1)
     assert.equal(index.sessions.length, 1)
-    assert.ok(!JSON.stringify(index).includes('第一条问题'), '索引绝不存会话正文')
-    assert.deepEqual(jsonlFiles(), [], '空会话不应产生 JSONL')
+    assert.ok(!JSON.stringify(index).includes('u-blank'), '索引绝不存会话正文')
     const got = await store.get('sess-a')
     assert.equal(got.messages.length, 0)
     assert.equal(got.title, '会话 sess-a')
@@ -122,13 +129,16 @@ try {
     assert.equal('streaming' in got.messages[0], false)
   })
 
-  await check('更新标题保留 createdAt，且不整篇覆盖已有正文', async () => {
+  await check('重复登记同一 id：createSession 保留索引 createdAt，且不抹掉 pi 已 append 的正文', async () => {
     const before = await store.get('sess-a')
-    await store.upsert(record('sess-a', { title: '改过的标题', messages: [] }))
+    const beforeIndex = readIndex().sessions.find((row) => row.id === 'sess-a')
+    const summary = await store.createSession({ id: 'sess-a', title: '改过的标题' })
+    assert.equal(summary.title, '改过的标题')
+    assert.equal(summary.createdAt, beforeIndex.createdAt, '索引里已有 createdAt 时不得重置')
+    assert.equal(summary.messageCount, 2, 'JSONL 已存在时摘要条数取真实正文')
     const after = await store.get('sess-a')
-    assert.equal(after.title, '改过的标题')
     assert.equal(after.createdAt, before.createdAt)
-    assert.equal(after.messages.length, 2, 'upsert 绝不抹掉 pi 自己 append 的正文 / toolResult')
+    assert.equal(after.messages.length, 2, 'createSession 只登记元数据，绝不抹掉 pi 自己 append 的正文 / toolResult')
   })
 
   await check('容量上限：消息条数 100 / 单条正文 12000，且列表最多 60 条', async () => {
@@ -141,63 +151,71 @@ try {
     assert.equal(got.messages.length, 100)
     assert.ok(got.messages.every((item) => item.content.length <= 12000))
     for (let i = 0; i < 70; i += 1) {
-      await store.upsert(record(`sess-n${i}`, { updatedAt: 1700000100000 + i, messages: [] }))
+      await store.createSession({ id: `sess-n${i}`, title: `会话 sess-n${i}` })
     }
     const list = await store.list()
     assert.ok(list.sessions.length <= 60)
   })
 
   await check('删除会话：JSONL 与索引一起清掉，重开后读不到', async () => {
-    await store.upsert(record('sess-a', { updatedAt: Date.now(), messages: [] }))
+    await store.createSession({ id: 'sess-a', title: '会话 sess-a' })
     assert.deepEqual(await store.remove('sess-a'), { ok: true, removed: true })
     assert.equal(await reopen().get('sess-a'), null)
     assert.equal((await store.list()).sessions.some((item) => item.id === 'sess-a'), false)
+    assert.equal(readIndex().sessions.some((row) => row.id === 'sess-a'), false)
     assert.deepEqual(await store.remove('sess-a'), { ok: true, removed: false })
   })
 
   await check('非法会话 id 不落盘、不读、不删', async () => {
     assert.equal(await store.get('../escape'), null)
     assert.deepEqual(await store.remove('../escape'), { ok: true, removed: false })
-    await assert.rejects(store.upsert(record('../escape')), /会话标识不合法/)
+    await assert.rejects(store.createSession({ id: '../escape' }), /会话标识不合法/)
+    await assert.rejects(store.appendUserMessage({ sessionId: '../escape', message: { id: 'u-x', content: '不该落盘' } }), /会话标识不合法/)
     await assert.rejects(store.getSessionManager('../escape'), /会话标识不合法/)
   })
 
-  await check('未配置 Key 的降级路径：upsert 快照在 JSONL 缺失时把用户消息落盘且不重复', async () => {
-    const snapshot = { messages: [{ id: 'u-degrade', role: 'user', content: '没有 Key 也要留住的问题' }] }
-    await store.upsert(record('sess-degrade', snapshot))
+  await check('无 Key 降级路径：appendUserMessage 把用户提问落盘并保留消息 id，二次调用不重复', async () => {
+    const message = {
+      id: 'u-degrade',
+      content: '没有 Key 也要留住的问题',
+      agentId: 'agent-default',
+      reasoningMode: 'on',
+    }
+    const summary = await store.appendUserMessage({ sessionId: 'sess-degrade', message })
+    assert.equal(summary.id, 'sess-degrade')
+    assert.equal(summary.title, '没有 Key 也要留住的问题', '标题从首条用户提问派生')
+    assert.equal(summary.messageCount, 1)
     const got = await store.get('sess-degrade')
     assert.equal(got.messages.length, 1)
     assert.equal(got.messages[0].content, '没有 Key 也要留住的问题')
-    await store.upsert(record('sess-degrade', snapshot))
-    assert.equal((await store.get('sess-degrade')).messages.length, 1, '二次 upsert 不得重复 append')
+    assert.equal(got.messages[0].id, 'u-degrade', '消息 id 以 topomindId 原样保留')
+    assert.equal(got.messages[0].agentId, 'agent-default')
+    assert.equal(got.messages[0].reasoningMode, 'on')
+    const again = await store.appendUserMessage({ sessionId: 'sess-degrade', message })
+    assert.equal(again.messageCount, 1, '同消息 id 幂等，不得重复 append')
+    assert.equal((await store.get('sess-degrade')).messages.length, 1)
   })
 
-  await check('降级路径连续追问：JSONL 已存在时后续用户提问继续 append，重开不丢', async () => {
-    const first = { messages: [{ id: 'u-m1', role: 'user', content: '第一条提问' }] }
-    const second = { messages: [
-      { id: 'u-m1', role: 'user', content: '第一条提问' },
-      { id: 'u-m2', role: 'user', content: '第二条提问' },
-    ] }
-    // 故意重复同一句话：最长公共前缀比对必须能留住第三次追问，而不是按内容去重。
-    const third = { messages: [
-      ...second.messages,
-      { id: 'u-m3', role: 'user', content: '第二条提问' },
-    ] }
-    await store.upsert(record('sess-continuation', first))
-    await store.upsert(record('sess-continuation', second))
-    await store.upsert(record('sess-continuation', third))
+  await check('降级路径连续追问：后续用户提问继续 append，同一句话不同消息 id 不被误去重', async () => {
+    await store.appendUserMessage({ sessionId: 'sess-continuation', message: { id: 'u-m1', content: '第一条提问' } })
+    await store.appendUserMessage({ sessionId: 'sess-continuation', message: { id: 'u-m2', content: '第二条提问' } })
+    // 故意重复同一句话：去重必须按消息 id，不能按内容，否则第三次追问会被吞掉。
+    await store.appendUserMessage({ sessionId: 'sess-continuation', message: { id: 'u-m3', content: '第二条提问' } })
     const got = await reopen().get('sess-continuation')
     assert.deepEqual(got.messages.map((item) => item.content),
       ['第一条提问', '第二条提问', '第二条提问'])
+    assert.deepEqual(got.messages.map((item) => item.id), ['u-m1', 'u-m2', 'u-m3'])
   })
 
-  await check('正常路径：pi 已写的 user 不被 upsert 重复 append，assistant 正文不被快照覆盖', async () => {
+  await check('正常路径：pi 已写的 user 不被 appendUserMessage 重复 append，assistant 正文不被覆盖', async () => {
     const manager = await store.getSessionManager('sess-normal')
     appendConversation(manager, '已由 pi 写入的问题', '模型回答')
-    await store.upsert(record('sess-normal', { messages: [
-      { id: 'u-normal', role: 'user', content: '已由 pi 写入的问题' },
-      { id: 'a-normal', role: 'assistant', content: '模型回答（渲染层额外拼了 notice）' },
-    ] }))
+    const piUser = (await store.get('sess-normal')).messages[0]
+    const summary = await store.appendUserMessage({
+      sessionId: 'sess-normal',
+      message: { id: piUser.id, content: '已由 pi 写入的问题' },
+    })
+    assert.equal(summary.messageCount, 2)
     const got = await store.get('sess-normal')
     assert.equal(got.messages.length, 2)
     assert.equal(got.messages[0].content, '已由 pi 写入的问题')

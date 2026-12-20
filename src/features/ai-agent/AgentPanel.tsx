@@ -30,6 +30,7 @@ import { useAgentSessionListStore } from './model/agentSessionListStore'
 import { useAgentSessionTabsStore } from './model/agentSessionTabsStore'
 import { useAgentSettingsWindowStore } from './model/agentSettingsWindowStore'
 import { useAgentSessionStore } from './model/agentSessionStore'
+import { failureClassLabel } from './model/failureClass'
 import { rejectPendingPatch } from './model/patchActions'
 import { useAgentToolRuntime } from './model/useAgentToolRuntime'
 import { ensurePiEventBridge } from './pi/piEventAdapter'
@@ -71,10 +72,18 @@ export default function AgentPanel() {
   const delegations = useAgentSessionStore((state) => state.delegations)
   const references = useAgentSessionStore((state) => state.references)
   const pendingPlan = useAgentSessionStore((state) => state.pendingPlan)
+  /** Phase 2：策略判定 auto 且未被草稿闸门暂停时隐藏预览，避免自动提交前闪烁。 */
+  const pendingPatchMeta = useAgentSessionStore((state) => state.pendingPatchMeta)
+  const autoApplying = Boolean(pendingPatchMeta?.auto && !pendingPatchMeta.autoPaused)
+  /** Phase 2：变更预览里的「记住这些工具的授权」勾选状态（仅当前提案有效）。 */
+  const rememberApproval = useAgentSessionStore((state) => state.rememberApproval)
   /** 运行中待发的插话 / 排队消息（pi 官方 queue_update 同步）。 */
   const queue = useAgentSessionStore((state) => state.queue)
   /** 本轮发问瞬间冻结的工作区上下文指纹。 */
   const sentContext = useAgentSessionStore((state) => state.sentContext)
+  /** Phase 3：最近一轮的上下文装配清单（漂移条 / 占用条直接读它，不再只靠事后估算）。 */
+  const contextManifest = useAgentSessionStore((state) => state.contextManifest)
+  const recovery = useAgentSessionStore((state) => state.recovery)
   /** 本轮任务计划（模型通过 plan.update 提交）。 */
   const taskPlan = useAgentSessionStore((state) => state.taskPlan)
   /** 实时上下文指纹；只在内容真的变了时才换对象，避免无谓重渲染。 */
@@ -334,7 +343,16 @@ export default function AgentPanel() {
           {delegations.map((record) => (
             <DelegationCard key={record.id} record={record} />
           ))}
-          {pendingPlan && (
+          {pendingPlan && autoApplying && (
+            <div
+              className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--color-border-light)] px-3 py-2"
+              data-tm-ai-patch-auto=""
+              title={pendingPatchMeta?.autoReason ?? undefined}
+            >
+              <span className="tm-hint">正在按写入权限策略自动应用变更…</span>
+            </div>
+          )}
+          {pendingPlan && !autoApplying && (
             <div
               className={`${TM_UI.scroll} max-h-64 shrink-0 overflow-y-auto rounded-lg border border-[var(--color-border-light)]`}
               data-tm-ai-patch-host=""
@@ -346,6 +364,9 @@ export default function AgentPanel() {
                 onApply={() => void applyPatch()}
                 onReject={rejectPendingPatch}
                 busy={applying}
+                rememberKeys={pendingPatchMeta?.approvalKeys}
+                remember={rememberApproval}
+                onToggleRemember={() => useAgentSessionStore.getState().setRememberApproval(!rememberApproval)}
               />
             </div>
           )}
@@ -355,14 +376,53 @@ export default function AgentPanel() {
       </div>
 
       {error && (
-        <div className="flex shrink-0 items-start gap-2 border-t border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-2">
+        <div
+          className="flex shrink-0 items-start gap-2 border-t border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-2"
+          data-tm-ai-error=""
+          data-tm-ai-error-class={error.failureClass ?? ''}
+        >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
-          <span className="tm-hint flex-1 break-words">{error.message}</span>
+          <span className="tm-hint flex-1 break-words" data-tm-ai-error-message="">
+            {error.failureClass ? `${failureClassLabel(error.failureClass)}：` : ''}
+            {error.message}
+          </span>
           <button type="button" title="关闭提示" aria-label="关闭提示" onClick={() => useAgentSessionStore.getState().clearError()} className={TM_UI.iconButton}>
             <X className="h-3 w-3" />
           </button>
         </div>
       )}
+
+      {/* Phase 4（§5.8）：上次运行中断 / 失败的恢复提示（最小 checkpoint：已完成步骤 + 未决审批）。 */}
+      {recovery ? (
+        <div
+          className="flex shrink-0 items-start gap-2 border-t border-[var(--color-warning)] bg-[var(--color-warning-soft)] px-3 py-2"
+          data-tm-ai-recovery=""
+          data-tm-ai-recovery-class={recovery.failureClass}
+          data-tm-ai-recovery-run={recovery.runId}
+          data-tm-ai-recovery-steps={recovery.completedSteps}
+          data-tm-ai-recovery-pending={recovery.pendingApprovals}
+          data-tm-ai-recovery-resumable={recovery.resumable ? '1' : '0'}
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
+          <span className="tm-hint min-w-0 flex-1 break-words" data-tm-ai-recovery-text="">
+            {recovery.message ?? `上次运行未完成（${failureClassLabel(recovery.failureClass)}）`}
+            {` · 已完成 ${recovery.completedSteps} 步`}
+            {recovery.pendingApprovals > 0 ? ` · ${recovery.pendingApprovals} 项审批待处理` : ''}
+            {recovery.pendingProposalRequestId ? ' · 有待确认的变更建议' : ''}
+            {recovery.resumable ? ' · 可重试继续' : ' · 需重新发起'}
+          </span>
+          <button
+            type="button"
+            title="关闭恢复提示"
+            aria-label="关闭恢复提示"
+            data-tm-ai-recovery-dismiss=""
+            onClick={() => useAgentSessionStore.getState().clearRecovery()}
+            className={TM_UI.iconButton}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      ) : null}
 
       {/* 输出被 max_tokens 截断：必须可见。旧实现有正文时静默收尾，用户只看到「回答一半没了」。 */}
       {truncation ? (
@@ -408,6 +468,9 @@ export default function AgentPanel() {
         <div
           className="flex shrink-0 items-start gap-2 border-t border-[var(--color-border-light)] px-3 py-1.5"
           data-tm-ai-context-drift=""
+          data-tm-ai-context-drift-turn={contextManifest?.turnId ?? ''}
+          data-tm-ai-context-drift-layers={contextManifest ? contextManifest.layers.filter((layer) => layer.included).map((layer) => layer.id).join(' ') : ''}
+          title={contextManifest ? `本轮上下文注入层：${contextManifest.layers.filter((layer) => layer.included).map((layer) => layer.id).join('、') || '无'}` : undefined}
         >
           <span className="tm-hint min-w-0 flex-1 break-words">
             本轮按提问时的选中工作：{contextDrift.reasons.join('、')}
@@ -456,7 +519,7 @@ export default function AgentPanel() {
       <AgentComposer
         value={draft}
         onChange={setDraft}
-        onSend={(text, images) => void (isStreaming ? steerText(text, images) : sendText(text, images))}
+        onSend={(text, resources) => void (isStreaming ? steerText(text, resources) : sendText(text, resources))}
         onStop={stop}
         streaming={isStreaming}
         blocked={Boolean(pendingPlan)}

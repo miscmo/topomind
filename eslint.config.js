@@ -16,6 +16,9 @@ export default tseslint.config(
       'dist.new',
       'dist.new/**',
       'dist-electron',
+      // 主进程侧 AI 运行时生成物（esbuild 打包 src 纯逻辑，带 @ts-nocheck，入库但不手改）；
+      // 里面的未用常量 / 空 catch 是 tree-shake 残留，lint 它没有意义，真源在 src/**。
+      'electron/agent-runtime.generated.js',
       'node_modules',
       '.workbuddy',
       'scripts',

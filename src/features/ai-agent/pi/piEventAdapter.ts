@@ -7,9 +7,11 @@
  * 「先思考、再调工具、再作答」的真实时序，而不是任务结束后才聚合出一堆摘要。
  * 会话正文不进日志（C10 / C15）。
  */
-import type { AiErrorCode } from '@/core/ai-types'
+import type { AiErrorCode, AiReference } from '@/core/ai-types'
+import type { TaskPlanStep } from '../plan/taskPlan'
 import { subscribePiEvent, type PiAgentEvent } from '@/core/pi-backend'
-import { useAgentSessionStore } from '../model/agentSessionStore'
+import { useAgentSessionListStore } from '../model/agentSessionListStore'
+import { useAgentSessionStore, type TimelineToolOutcome } from '../model/agentSessionStore'
 
 let registered = false
 const lastSeq = new Map<string, number>()
@@ -20,7 +22,25 @@ function handle(event: PiAgentEvent): void {
   const previous = lastSeq.get(taskId) ?? 0
   if (event.seq <= previous) return
   lastSeq.set(taskId, event.seq)
+  // Phase 0：事件按 sessionId 路由。非当前活跃会话的事件不写投影缓存
+  //（主进程已把过程事件落 SQLite，切回该会话时由 session_view 投影重建）。
+  const activeSessionId = useAgentSessionListStore.getState().activeSessionId
+  if (event.sessionId && activeSessionId && event.sessionId !== activeSessionId) {
+    if (event.type === 'error' || event.type === 'settled') {
+      lastSeq.delete(taskId)
+      void useAgentSessionListStore.getState().refreshSummaries()
+    }
+    return
+  }
   const store = useAgentSessionStore.getState()
+  // 同一时间只有一个 run 能驱动当前会话投影：别的 run 的迟到事件不得污染当前气泡。
+  if (store.status === 'streaming' && store.taskId && store.taskId !== taskId) {
+    if (event.type === 'error' || event.type === 'settled') {
+      lastSeq.delete(taskId)
+      void useAgentSessionListStore.getState().refreshSummaries()
+    }
+    return
+  }
   // 任何事件都刷新心跳：看门狗靠它区分「模型慢」与「内部挂死」。
   store.noteActivityEvent()
   switch (event.type) {
@@ -62,9 +82,39 @@ function handle(event: PiAgentEvent): void {
       // 与「轮次上限收尾说明」同源：接在当前流式气泡里，不另起一条空洞。
       if (event.text) store.appendAssistantText(`\n\n${event.text}\n\n`)
       break
+    case 'tool_call':
+      // Phase 1：工具在主进程执行时的实时镜像（事件表真源仍由主进程写；
+      // 这里只把 callId / 入参同步进面板时间线，避免条目要等切会话才出现）。
+      store.setActivity('tool_running', event.toolId ?? '')
+      store.startToolCall({ callId: event.callId ?? '', toolId: event.toolId ?? '', args: event.args ?? '' })
+      break
+    case 'tool_result': {
+      const rawOutcome = event.outcome
+      const outcome: Exclude<TimelineToolOutcome, 'pending'> = rawOutcome === 'patch' || rawOutcome === 'error' || rawOutcome === 'delegate'
+        ? rawOutcome
+        : 'result'
+      store.finishToolCall(event.callId ?? '', {
+        outcome,
+        result: event.result ?? '',
+        ops: Array.isArray(event.ops) ? event.ops : [],
+        durationMs: Number(event.durationMs) || 0,
+      })
+      store.setActivity('waiting_model')
+      break
+    }
+    case 'references':
+      if (Array.isArray(event.references) && event.references.length > 0) {
+        store.recordReferences(event.references as AiReference[])
+      }
+      break
+    case 'plan_update':
+      if (Array.isArray(event.plan)) store.setTaskPlan(event.plan as TaskPlanStep[])
+      break
     case 'error':
-      store.fail((event.code ?? 'bad_response') as AiErrorCode, event.message ?? 'AI 会话失败', taskId)
+      // Phase 4（§5.8）：宿主已按单一真源归类并随 error 事件下发；缺省由 store.fail 用 code 推导。
+      store.fail((event.code ?? 'bad_response') as AiErrorCode, event.message ?? 'AI 会话失败', taskId, event.failureClass)
       lastSeq.delete(taskId)
+      void useAgentSessionListStore.getState().refreshSummaries()
       break
     case 'settled':
       if (event.usage) store.setContextUsage(event.usage)
@@ -76,6 +126,7 @@ function handle(event: PiAgentEvent): void {
         outputStarved: Boolean(event.outputStarved),
       })
       lastSeq.delete(taskId)
+      void useAgentSessionListStore.getState().refreshSummaries()
       break
     default:
       // started / assistant_start / tool_start / tool_end 只作诊断：

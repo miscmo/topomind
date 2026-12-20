@@ -48,7 +48,7 @@ export default function AgentMessageList({
         size="md"
         icon={<Sparkles className="h-6 w-6" strokeWidth={1.8} />}
         title="开始对话"
-        description="AI 可调用只读工具检索工作区；写操作只会生成变更建议，需你预览确认后才会写入。"
+        description="AI 可调用只读工具检索工作区；写操作只会生成变更建议，默认需你预览确认后才会写入，写入权限可在 AI 设置中调整。"
         action={
           <span className={TM_UI.badgeAccent}>
             <Wrench className="mr-1 inline h-3 w-3" />工具 · 需确认
