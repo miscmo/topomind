@@ -27,7 +27,6 @@ import type { AiModelProfile, AiModelProfileInput } from '@/core/ai-types'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import {
   AI_CHAT_FONT_SIZE_OPTIONS,
-  DEFAULT_MAX_TOOL_ROUNDS,
   MAX_TOOL_ROUNDS_OPTIONS,
   PERMISSION_MODE_OPTIONS,
   CACHE_WARMING_OPTIONS,
@@ -390,9 +389,7 @@ export default function AiSettingsSection() {
         <Sparkles className="h-4 w-4 text-[var(--color-accent)]" />AI 助手
       </h2>
       <p className="tm-hint mb-4 leading-relaxed">
-        使用你自己的模型服务与 API Key。密钥经系统安全存储加密后保存在本地工作目录，不会出现在日志中。
-        AI 可调用只读工具检索工作区；默认「询问」档位下写操作只生成变更建议，需你在对话面板预览并确认后才会写入。
-        可在下方「写入权限」切换低风险自动 / 完全自动（破坏性操作永远拒绝，文档有未保存草稿时自动应用会暂停）。
+        写操作在对话面板预览并确认后才会写入；API Key 经系统安全存储加密后保存在本地，不会出现在日志中。
       </p>
 
       <div className={ROW} data-tm-ai-model-list-host="">
@@ -456,9 +453,6 @@ export default function AiSettingsSection() {
             </div>
           ))}
         </div>
-        <span className="tm-hint">
-          全局默认：{defaultProfile?.name ?? '—'} · 对话界面底部可临时切换模型，Agent 也可单独绑定模型。
-        </span>
       </div>
 
       <div className={ROW} data-tm-ai-model-form="">
@@ -507,8 +501,8 @@ export default function AiSettingsSection() {
           className={tmUI(TM_UI.input, INPUT)}
         />
         <span className="tm-hint">
-          当前状态：{current?.hasKey ? '已配置' : '未配置'}
-          {targetId === resolvedDefaultId ? ' · 默认模型使用共享 API Key' : ' · 留空则共用共享 API Key，也可填专属 Key'}
+          {current?.hasKey ? '已配置' : '未配置'}
+          {targetId === resolvedDefaultId ? ' · 默认模型使用共享 API Key' : ' · 留空共用共享 API Key'}
         </span>
         <label className="tm-label" htmlFor="ai-context-window">上下文窗口（tokens）</label>
         <div className="flex items-center gap-2">
@@ -533,11 +527,6 @@ export default function AiSettingsSection() {
             自动探测
           </button>
         </div>
-        <span className="tm-hint">
-          模型的真实上下文窗口，决定对话面板里「上下文用量」的百分比，也决定 pi 何时自动压缩。
-          留空时按「网关 /models 自报 → 内置已知模型表 → 保守默认值」解析，用量条会标出窗口来源。
-          网关不返回窗口时，点「自动探测」会告诉你试过哪些接口。
-        </span>
         <label className="tm-label" htmlFor="ai-max-tokens">最大输出（max_tokens）</label>
         <input
           id="ai-max-tokens"
@@ -550,11 +539,7 @@ export default function AiSettingsSection() {
           className={tmUI(TM_UI.input, INPUT)}
           data-tm-ai-max-tokens=""
         />
-        <span className="tm-hint">
-          单次回答允许模型输出的最大 token 数（1 – 32768）。这与上下文窗口无关：回答在「明明窗口还很空」时突然中断，
-          多数是它被用完了 —— 开着深度思考时思考过程与正文共用这份预算，本项目会自动把预算翻倍。
-          回答被截断时对话面板会明确提示，并提供「继续生成」。
-        </span>
+        <span className="tm-hint">范围 1 – 32768</span>
       </div>
 
       <div className={ROW}>
@@ -572,7 +557,6 @@ export default function AiSettingsSection() {
               {option.label}
             </button>
           ))}
-          <span className="tm-hint">立即生效 · 作用于 AI 回答与输入框</span>
         </div>
       </div>
 
@@ -597,12 +581,7 @@ export default function AiSettingsSection() {
               {value} 轮
             </button>
           ))}
-          <span className="tm-hint">默认 {DEFAULT_MAX_TOOL_ROUNDS} 轮 · 立即生效</span>
         </div>
-        <span className="tm-hint">
-          一次提问允许模型连续调用只读工具的轮数。达到上限后不再硬截断：AI 会基于已取得的结果继续作答；
-          需要更长链路可调高，50 轮为防无限循环的安全阀。默认档位下写工具一旦出现会停下来等你预览确认，自动档位由上方「写入权限」决定。
-        </span>
       </div>
 
       <div className={ROW}>
@@ -633,7 +612,6 @@ export default function AiSettingsSection() {
               {option.label}
             </button>
           ))}
-          <span className="tm-hint">默认询问 · 立即生效 · 下一次提问起按新档位执行</span>
         </div>
         {confirmFullAuto && permissionMode !== 'full_auto' && (
           <div className="flex flex-wrap items-center gap-2" data-tm-ai-permission-confirm-full-auto="">
@@ -651,12 +629,6 @@ export default function AiSettingsSection() {
             </button>
           </div>
         )}
-        <span className="tm-hint">
-          计划：只读，写入建议只写在回答里；询问：每次写入先展示变更预览等你确认；
-          低风险自动：只有文档草稿 / 润色 / 大纲这类低风险可逆写入自动应用，其余仍询问；
-          完全自动：所有非破坏性写入自动应用，需在这里显式确认开启。破坏性能力永远拒绝；
-          文档存在未保存草稿时自动应用会自动暂停，等你保存后再手动确认。
-        </span>
       </div>
 
       <div className={ROW} data-tm-ai-policy-grants="">
@@ -688,13 +660,9 @@ export default function AiSettingsSection() {
           </ul>
         ) : (
           <span className="tm-hint" data-tm-ai-policy-grant-empty="">
-            暂无已记住的工具授权。在变更预览中勾选「记住这些工具的授权」并在应用成功后生效。
+            暂无已记住的工具授权
           </span>
         )}
-        <span className="tm-hint">
-          审批记忆存在当前工作区 SQLite（ai_policy_grants）：命中已记住授权的工具，在「询问」档位下也会按已有审批放行。
-          撤销后下一次提问恢复询问；破坏性能力永不开放，无法记住。
-        </span>
       </div>
 
       <div className={ROW}>
@@ -718,13 +686,7 @@ export default function AiSettingsSection() {
               {option.label}
             </button>
           ))}
-          <span className="tm-hint">立即生效 · 下一次提问起按新档位保活缓存</span>
         </div>
-        <span className="tm-hint">
-          系统提示词与工具声明每轮完全固定，命中 prompt 缓存能同时降低首字延迟与输入费用。
-          是否真的发送预热请求由 pi 按「预热成本 / 未命中代价 / 继续追问概率」自行判断，这里只透传档位。
-          「空闲时」会在你读完回答后继续保活缓存，适合边读边追问；长时间离开可切回「关」。
-        </span>
       </div>
 
       <div className={ROW}>
@@ -748,14 +710,7 @@ export default function AiSettingsSection() {
           >
             关闭
           </button>
-          <span className="tm-hint">立即生效 · 下一次提问起按新口径声明工具</span>
         </div>
-        <span className="tm-hint">
-          画板、HTML 卡片、知识卡片这三个生成工具的声明占了全部工具声明的近四成，但并不是每轮都要用。
-          开启后它们不再随每次请求声明，模型需要时先用工具搜索（pi 官方 tool_search）按需加载，
-          能明显降低每轮输入 token；代价是这类任务会多一次「先搜索再调用」的往返。
-          关闭后恢复为全部工具直接声明。
-        </span>
       </div>
 
       <div className={ROW}>
@@ -775,13 +730,7 @@ export default function AiSettingsSection() {
               </option>
             ))}
           </select>
-          <span className="tm-hint">立即生效 · 下一次委托起按新模型执行</span>
         </div>
-        <span className="tm-hint">
-          主 Agent 把检索、归纳这类子任务派给子智能体时，强制使用这里指定的模型。
-          子任务通常不需要最强推理能力，换成更便宜更快的模型能明显降低整轮成本与等待时间，
-          委托卡片上会显示实际使用的模型。未配置密钥的模型不可选；指定的模型被删除后自动回落到子智能体自己的绑定。
-        </span>
       </div>
 
       <div className={ROW}>
@@ -806,7 +755,7 @@ export default function AiSettingsSection() {
             关闭
           </button>
           <span className="tm-hint">
-            {memoryEntries.length} / {MAX_MEMORY_ENTRIES} 条 · 立即生效
+            {memoryEntries.length} / {MAX_MEMORY_ENTRIES} 条
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -865,11 +814,6 @@ export default function AiSettingsSection() {
             ))}
           </ul>
         ) : null}
-        <span className="tm-hint">
-          这里的每一条都会随每次提问一起发给模型，跨会话有效（存在当前工作区的 .topomind/ai/memory.json 里）。
-          记忆只由你手动添加 —— AI 不会自动往里写，避免错误结论长期污染回答；
-          在回答气泡上点书签图标也能把那条回答记进来。关闭后提示词恢复为不带记忆的旧行为。
-        </span>
       </div>
 
       <div className={ROW}>
@@ -908,11 +852,6 @@ export default function AiSettingsSection() {
             ))}
           </ul>
         ) : null}
-        <span className="tm-hint">
-          在回答气泡上点 👍 / 👎 即可打分。只记录「当时的问题、评分、调用过的工具和你补充的备注」，
-          不保存回答正文；数据存在当前工作区的 .topomind/ai/feedback.json 里。
-          「导出评测集」会把所有「需要改进」的样本导出成 JSONL（一行一个用例），方便你批量回放、对比改动前后的效果。
-        </span>
       </div>
 
       <div className={ROW} data-tm-ai-user-instructions="">
@@ -949,10 +888,6 @@ export default function AiSettingsSection() {
             {(userInstructionsDraft ?? userInstructions).length} / 8000 字
           </span>
         </div>
-        <span className="tm-hint">
-          存在用户目录的 AGENTS.md，对所有工作区生效；工作区自己的 AGENTS.md
-          优先级更高。指令只作为提示词的一部分发给模型，不会授予任何权限；对话开始时自动装配。
-        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-3">
@@ -961,10 +896,6 @@ export default function AiSettingsSection() {
         <button type="button" disabled={busy || !current?.hasKey} onClick={() => void clearKey()} className={tmUI(TM_UI.button, 'disabled:opacity-50')}>清除密钥</button>
         {message && <span className={isError ? TM_UI.badgeDanger : TM_UI.badgeAccent}>{message}</span>}
       </div>
-
-      <p className="tm-hint mt-3 leading-relaxed">
-        隐私提示：提问时，当前会话中的对话内容会发送给你所配置的模型服务。后续版本会提供更精细的范围控制。
-      </p>
     </div>
   )
 }

@@ -61,6 +61,12 @@ const CONTINUE_AFTER_TRUNCATION_PROMPT =
 
 type AgentSessionSnapshot = ReturnType<typeof useAgentSessionStore.getState>
 
+/**
+ * 上下文用量检视请求序号：并发检视时只有最新一次请求负责把 loading 复位，
+ * 避免旧请求先结束时把仍在进行的加载动画提前关掉。
+ */
+let contextUsageInspectSeq = 0
+
 export interface UseAgentPanelActionsOptions {
   runtime: AgentToolBinding['runtime']
   workspaceApi: AgentToolBinding['workspaceApi']
@@ -594,8 +600,14 @@ export function useAgentPanelActions({
     void (async () => {
       const payload = await buildContextPayload()
       if (!payload) return
-      const result = await inspectPiContext(payload)
-      if (result.ok && result.usage) useAgentSessionStore.getState().setContextUsage(result.usage)
+      const seq = ++contextUsageInspectSeq
+      useAgentSessionStore.getState().setContextUsageLoading(true)
+      try {
+        const result = await inspectPiContext(payload)
+        if (result.ok && result.usage) useAgentSessionStore.getState().setContextUsage(result.usage)
+      } finally {
+        if (contextUsageInspectSeq === seq) useAgentSessionStore.getState().setContextUsageLoading(false)
+      }
     })().catch(() => {
       // 检视失败只影响用量条，不打断对话。
     })

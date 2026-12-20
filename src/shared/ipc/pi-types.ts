@@ -211,6 +211,22 @@ export interface PiContextCategory {
   ratio: number
 }
 
+/** 上下文分项桶 id：与产品固定 6 分项一一对应（旧 categories 仍保留给历史消费者）。 */
+export type PiContextBucketId =
+  | 'system'
+  | 'history'
+  | 'documents'
+  | 'tools'
+  | 'thinking'
+  | 'output'
+
+/** 上下文占用的分项明细（token 由 used 按字符权重最大余数分摊，Σ tokens === used）。 */
+export interface PiContextBucket {
+  id: PiContextBucketId
+  label: string
+  tokens: number
+}
+
 /** 上下文窗口数值的来源；UI 必须展示，否则用户无法判断这个数字该不该信。 */
 export type PiContextWindowSource = 'configured' | 'gateway' | 'known' | 'fallback'
 
@@ -241,6 +257,11 @@ export interface PiContextUsage {
   used: number
   free: number
   categories: PiContextCategory[]
+  /**
+   * 6 个固定分项（System Prompt / 对话历史 / 附加文档/RAG / 工具定义 & 工具返回 / 推理内容 / 模型输出）。
+   * 可选：兼容缺少该字段的旧投影与历史快照，缺省时由 UI 从 categories 回退映射。
+   */
+  buckets?: PiContextBucket[]
   /** 窗口来自：手动配置 / 网关自报 / 内置表 / 估算默认值。 */
   contextWindowSource?: PiContextWindowSource
   /** pi 官方用量与成本统计。 */

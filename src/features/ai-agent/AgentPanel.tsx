@@ -454,13 +454,6 @@ export default function AgentPanel() {
         </div>
       ) : null}
 
-      <AgentContextMeter
-        onRefresh={refreshContextUsage}
-        onCompact={compactContext}
-        compacting={compacting}
-        disabled={!activeSessionId}
-      />
-
       <AgentPlanCard steps={taskPlan} />
 
       {/* 上下文漂移：发问后用户换了选中 / 房间 / 标签页，模型这一轮仍按冻结的快照工作。 */}
@@ -524,6 +517,14 @@ export default function AgentPanel() {
         streaming={isStreaming}
         blocked={Boolean(pendingPlan)}
         fontClass={chatFontClass}
+        contextMeter={(
+          <AgentContextMeter
+            onRefresh={refreshContextUsage}
+            onCompact={compactContext}
+            compacting={compacting}
+            disabled={!activeSessionId}
+          />
+        )}
       />
     </div>
   )

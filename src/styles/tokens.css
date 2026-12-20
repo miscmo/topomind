@@ -78,6 +78,13 @@
   --color-edge-evolution: #5cb85c;
   --color-edge-depend: #e8913a;
   --color-edge-minor: #cccccc;
+  /* 上下文用量 6 分项色板（环形明细行色块；与 --color-context-* 同族，三套主题各自取值）。 */
+  --color-context-system: #0969da;
+  --color-context-history: #8250df;
+  --color-context-documents: #1b7c83;
+  --color-context-tools: #bc4c00;
+  --color-context-thinking: #bf3989;
+  --color-context-output: #1a7f37;
   --color-grid-dot: #c8cdd6;
   --titlebar-bg: #f6f6f6;
   --titlebar-bg-top: #fafafa;
@@ -413,6 +420,12 @@ html[data-theme='dark'], html.dark {
   --color-edge-evolution: #72d572;
   --color-edge-depend: #f0a45d;
   --color-edge-minor: #5f6f86;
+  --color-context-system: #4d9eff;
+  --color-context-history: #b083f0;
+  --color-context-documents: #3fb8af;
+  --color-context-tools: #f0883e;
+  --color-context-thinking: #f778ba;
+  --color-context-output: #5ee08c;
   --color-grid-dot: #263447;
   --titlebar-bg: #111722;
   --titlebar-bg-top: #151d2a;
@@ -497,6 +510,12 @@ html[data-theme='github-light'] {
   --color-success-soft: rgba(26, 127, 55, 0.1);
   --color-search-match: #bf8700;
   --color-hover-highlight: var(--tm-brand-highlight, #0969da);
+  --color-context-system: #0969da;
+  --color-context-history: #8250df;
+  --color-context-documents: #1b7c83;
+  --color-context-tools: #bc4c00;
+  --color-context-thinking: #bf3989;
+  --color-context-output: #1a7f37;
   --titlebar-bg: #f6f6f6;
   --titlebar-bg-top: #fafafa;
   --titlebar-bg-unfocused: #f0f0f0;

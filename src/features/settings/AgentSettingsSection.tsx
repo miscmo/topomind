@@ -124,7 +124,7 @@ function AgentForm({ draft, onChange, onSave, onDelete, busy }: FormProps) {
         </span>
       </div>
       <div className={ROW}>
-        <label className="tm-label" htmlFor="agent-prompt">系统提示词（支持 {'{{var}}'} 白名单变量）</label>
+        <label className="tm-label" htmlFor="agent-prompt">系统提示词</label>
         <textarea
           id="agent-prompt" rows={7} spellCheck={false}
           value={draft.systemPrompt}
@@ -137,7 +137,7 @@ function AgentForm({ draft, onChange, onSave, onDelete, busy }: FormProps) {
         </span>
       </div>
       <div className={ROW}>
-        <span className="tm-label">模板变量（勾选后才允许在提示词中出现）</span>
+        <span className="tm-label">模板变量</span>
         <div className="flex flex-wrap gap-x-3 gap-y-1" data-tm-agent-prompt-vars="">
           {PROMPT_VAR_IDS.map((id) => (
             <label key={id} className="tm-hint flex items-center gap-1">
@@ -171,15 +171,11 @@ function AgentForm({ draft, onChange, onSave, onDelete, busy }: FormProps) {
             </option>
           ))}
         </select>
-        <span className="tm-hint">
-          只影响这个智能体；对话界面底部的模型选择可临时覆盖，未选任何模型时用全局默认。
-          在「AI 助手」里新增 / 删除 / 修改模型后，这里的下拉会同步更新。
-        </span>
       </div>
       <div className={ROW}>
-        <span className="tm-label">模型参数（留空 = 继承所选模型的参数）</span>
+        <span className="tm-label">模型参数</span>
         <label className="tm-hint flex flex-col gap-1">
-          模型名称（高级覆盖，留空 = 使用所选模型）
+          模型名称
           <input
             type="text" value={draft.model.model ?? ''} placeholder="继承所选模型"
             onChange={(event) => patchModel({ model: event.target.value || undefined })}
@@ -200,7 +196,7 @@ function AgentForm({ draft, onChange, onSave, onDelete, busy }: FormProps) {
         </div>
       </div>
       <div className={ROW}>
-        <span className="tm-label">深度思考（Agent 默认值；对话界面可临时覆盖）</span>
+        <span className="tm-label">深度思考</span>
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="默认推理模式" value={draft.model.reasoning.mode}
@@ -231,10 +227,9 @@ function AgentForm({ draft, onChange, onSave, onDelete, busy }: FormProps) {
             <option value="high">high</option>
           </select>
         </div>
-        <span className="tm-hint">top_k 与深度思考字段由主进程能力位协商，非 OpenAI 标准字段不会无条件透传。</span>
       </div>
       <div className={ROW}>
-        <span className="tm-label">可调用工具白名单（只读目录，写工具仅生成需人工确认的变更建议）</span>
+        <span className="tm-label">可调用工具白名单</span>
         <details data-tm-agent-tool-ids="">
           <summary className="tm-hint cursor-pointer">展开 {TOOL_CATALOG.filter((item) => item.permission !== 'never').length} 项可分配工具</summary>
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
@@ -300,10 +295,6 @@ function ToolCatalogTable() {
           })}
         </tbody>
       </table>
-      <p className="tm-hint mt-2">
-        目录为编译期静态数据，运行时不可增删改；已接入项由工具注册表下发给模型，
-        写工具只生成变更建议，需你在对话面板预览确认后才会写入。
-      </p>
     </div>
   )
 }
@@ -403,13 +394,9 @@ export default function AgentSettingsSection() {
 
   return (
     <div className={SECTION} data-tm-settings-ai-agents="">
-      <h2 className="mb-1 flex items-center gap-2 font-medium text-[var(--color-text-primary)]">
+      <h2 className="mb-4 flex items-center gap-2 font-medium text-[var(--color-text-primary)]">
         <Bot className="h-4 w-4 text-[var(--color-accent)]" />AI 智能体
       </h2>
-      <p className="tm-hint mb-4 leading-relaxed">
-        用模板创建自定义智能体，每个 Agent 独立配置系统提示词、模板变量、生效模型与模型参数。
-        连接地址与 API Key 由「AI 助手」里的模型配置统一提供，Agent 只绑定模型 id，不单独存放密钥。
-      </p>
 
       {migration && (migration.added.length > 0 || migration.renamed.length > 0 || migration.dropped.length > 0 || migration.promptPatched.length > 0) && (
         <div
@@ -466,7 +453,6 @@ export default function AgentSettingsSection() {
               <span className={TM_UI.badge}>工具 {template.toolIds.length}</span>
               <span className={TM_UI.badge}>变量 {template.promptVars.length}</span>
             </div>
-            <p className="tm-hint mt-2 break-words">System prompt：{template.systemPrompt.slice(0, 80)}…</p>
           </div>
         ))}
       </div>
@@ -474,7 +460,6 @@ export default function AgentSettingsSection() {
         <span className={TM_UI.badge}>技能（后续支持）</span>
         <span className={TM_UI.badge}>MCP（后续支持）</span>
         <span className={TM_UI.badge}>导入 / 导出（暂不支持）</span>
-        <span>当前仅支持从随包模板创建或空白新建。</span>
       </div>
 
       <div className="tm-label mt-4">已配置的智能体</div>
@@ -514,11 +499,7 @@ export default function AgentSettingsSection() {
         </div>
       )}
 
-      <div className="tm-label mt-4">自动调度白名单（S3）</div>
-      <p className="tm-hint mt-1 leading-relaxed">
-        只有勾选的子 Agent 能被总调度 Agent 通过 agent.delegate 委托；子调用使用各自的
-        系统提示词 / 模型参数与只读工具子集，结果回灌主会话，不会自动写入数据。
-      </p>
+      <div className="tm-label mt-4">自动调度白名单</div>
       <div className="mt-2 flex flex-wrap gap-2" data-tm-agent-delegate-allowlist="">
         {(config?.agents ?? []).filter((agent) => agent.kind !== 'orchestrator').map((agent) => (
           <label

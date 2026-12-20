@@ -61,14 +61,10 @@ export default memo(function ProfilePage() {
         </div>
 
         <div className={`${SECTION} mt-4`}>
-          <h2 className="mb-2 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]">
+          <h2 className="mb-4 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]">
             <ShieldCheck className="h-4 w-4 text-[var(--color-accent)]" />账号与同步
           </h2>
-          <p className="text-[length:var(--font-size-base)] leading-relaxed text-[var(--color-text-secondary)]">
-            这里预留用户信息、云端同步与多设备入口。当前版本所有内容保存在本地工作目录，
-            左侧导航栏底部的位置即为后续账号入口，接入时无需改动画布与编辑器布局。
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => useTabStore.getState().openSecondaryViewTab({ viewId: HOST_VIEW_IDS.settings, label: '设置' })}

@@ -97,6 +97,8 @@ export type {
   PiAgentEvent,
   PiAgentStatus,
   PiContextAssetsResult,
+  PiContextBucket,
+  PiContextBucketId,
   PiContextCategory,
   PiContextCompactPayload,
   PiContextCompactResult,

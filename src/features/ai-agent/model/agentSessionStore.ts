@@ -185,6 +185,8 @@ interface AgentSessionState {
    * 由主进程在 settled / 检视 / 压缩后推来；只在内存，不落盘。
    */
   contextUsage: PiContextUsage | null
+  /** 正在向主进程检视上下文用量（环形指示器加载态；有旧读数时不回退）。 */
+  contextUsageLoading: boolean
   /**
    * Phase 3：最近一轮的上下文装配清单（发送瞬间写入；换会话时由 session_view 投影恢复）。
    * 只记各层来源 / token / 是否注入，不含正文；面板占用条与漂移条直接读它。
@@ -270,6 +272,8 @@ interface AgentSessionState {
   recordDelegation: (record: DelegationRecord) => void
   /** 写入主进程推来的上下文占用快照。 */
   setContextUsage: (usage: PiContextUsage | null) => void
+  /** 切换上下文用量的检视加载态（只影响环形指示器的加载动画）。 */
+  setContextUsageLoading: (loading: boolean) => void
   /** 写入本轮上下文装配清单（发问瞬间 / 投影恢复）。 */
   setContextManifest: (manifest: AiContextManifest | null) => void
   /** 用户已知悉恢复提示（关掉恢复条）。 */
@@ -318,6 +322,7 @@ const EMPTY_TIMELINE_STATE = {
   timelineRound: 0,
   timelines: {} as Record<string, AgentTimelineEntry[]>,
   contextUsage: null as PiContextUsage | null,
+  contextUsageLoading: false,
 }
 
 /** 往时间线尾部追加正文：连续的正文增量合并成同一段，跨思考 / 工具则新起一段。 */
@@ -415,6 +420,7 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
       // 占用快照描述的是整个会话而不是单次任务：新一轮开始时保留上一轮的读数，
       // 否则 streaming 期间用量条会空白，收尾时才突然跳出来。
       contextUsage: state.contextUsage,
+      contextUsageLoading: state.contextUsageLoading,
     }
   }),
 
@@ -608,6 +614,8 @@ export const useAgentSessionStore = create<AgentSessionState>((set) => ({
   })),
 
   setContextUsage: (usage) => set({ contextUsage: usage }),
+
+  setContextUsageLoading: (loading) => set({ contextUsageLoading: loading }),
 
   setContextManifest: (manifest) => set({ contextManifest: manifest }),
 

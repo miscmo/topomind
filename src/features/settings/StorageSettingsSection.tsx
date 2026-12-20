@@ -20,7 +20,6 @@ import type { StorageConfigView as StorageConfig } from '@/shared/ipc/contract.t
 
 const SECTION = 'mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
 const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]'
-const SECTION_HINT = 'mb-4 text-[length:var(--font-size-base)] leading-relaxed text-[var(--color-text-muted)]'
 const ROW = 'flex items-center justify-between gap-4 border-b border-[var(--color-border-light)] py-3 last:border-b-0'
 const LABEL = 'text-[length:var(--font-size-md)] text-[var(--color-text-primary)]'
 const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]'
@@ -130,7 +129,7 @@ export default function StorageSettingsSection() {
       })
       setConfig(next)
       setForm(formFromConfig(next))
-      report('已启用腾讯云 COS 存储，上传附件必须先配置 COS 密钥')
+      report('已启用腾讯云 COS 存储')
     } catch (error) {
       report(error instanceof Error ? error.message : String(error), true)
     } finally {
@@ -199,10 +198,6 @@ export default function StorageSettingsSection() {
   return (
     <div className={SECTION} data-tm-storage-settings="">
       <h2 className={SECTION_TITLE}><Cloud className="h-4 w-4 text-[var(--color-accent)]" />附件存储</h2>
-      <p className={SECTION_HINT}>
-        附件统一存储在腾讯云 COS，必须先配置密钥才能上传。密钥经系统加密后保存在本机，
-        或用一个同步口令加密后随工作区同步；明文密钥不会写进工作区配置、日志或环境变量。
-      </p>
 
       <div className={ROW}>
         <div>
@@ -225,7 +220,6 @@ export default function StorageSettingsSection() {
       {credentials?.locked && (
         <div className="py-3">
           <div className={LABEL}>解锁随工作区同步的凭证包</div>
-          <div className={DESC}>新机器首次打开输入一次同步口令，之后本机会自动解锁。</div>
           <div className="mt-2 flex gap-2">
             <input id="storage-unlock" type="password" autoComplete="off" value={unlockValue}
               onChange={(event) => setUnlockValue(event.target.value)} placeholder="同步口令"
@@ -270,14 +264,10 @@ export default function StorageSettingsSection() {
             <input id="storage-key-prefix" type="text" spellCheck={false} value={form.keyPrefix}
               onChange={(event) => patch('keyPrefix', event.target.value)} placeholder="例如 topomind"
               className={tmUI(TM_UI.input, INPUT)} />
-            <span className="tm-hint">同一存储桶下隔离不同用途的文件；留空则直接写在桶根目录。</span>
           </div>
 
           <div className="py-3">
             <div className={LABEL}>密钥保存位置</div>
-            <div className={DESC}>
-              仅本机最安全；随工作区同步适合多设备，加密后的凭证包会跟着工作区分发，新机器输入一次同步口令即可。
-            </div>
             <div className="mt-2 flex gap-1.5">
               <button type="button" aria-pressed={form.credentialMode === 'device'} data-tm-storage-mode="device"
                 onClick={() => patch('credentialMode', 'device')} className={SEG_BTN(form.credentialMode === 'device')}>
@@ -296,7 +286,7 @@ export default function StorageSettingsSection() {
                 onChange={(event) => patch('passphrase', event.target.value)}
                 placeholder={credentials?.portableAvailable ? '已设置 · 留空表示保持不变' : '设置一个用于加密凭证包的口令'}
                 className={tmUI(TM_UI.input, INPUT)} />
-              <span className="tm-hint">口令只在本机加密缓存，不会写进工作区；口令丢失需要重新填写密钥。</span>
+              <span className="tm-hint">口令丢失需重新填写密钥。</span>
             </div>
           )}
 
@@ -307,12 +297,6 @@ export default function StorageSettingsSection() {
             </div>
             <input type="checkbox" aria-label="本地回源缓存" checked={form.cacheEnabled}
               onChange={(event) => patch('cacheEnabled', event.target.checked)} className="h-4 w-4 cursor-pointer" />
-          </div>
-          <div className={ROW}>
-            <div>
-              <div className={LABEL}>全量云端同步</div>
-              <div className={DESC}>存量与新上传的附件统一存于 COS，本地只保留回源缓存</div>
-            </div>
           </div>
           {!canEnableCos && (
             <div className="mt-2 text-[length:var(--font-size-sm)] text-[var(--color-danger, var(--color-accent))]">

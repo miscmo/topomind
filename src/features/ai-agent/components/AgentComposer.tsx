@@ -13,6 +13,7 @@
  * chips 行横向滚动、模型选择器按名字自适应宽度并在必要时截断，面板绝不产生横向溢出。
  */
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Bot, ChevronDown, Clock3, CornerDownLeft, FileText, History, ImagePlus, Plus, Send, X } from 'lucide-react'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { allQuickReplies, useAgentComposerStore } from '../model/agentComposerStore'
@@ -69,10 +70,12 @@ interface AgentComposerProps {
   /** 有未处理的变更预览时禁止发送，避免两份 pendingPatch 互相覆盖。 */
   blocked: boolean
   fontClass: string
+  /** 底栏插槽：上下文用量环形指示器（占用 24px，浮窗 portal 到 body，不参与底栏裁剪）。 */
+  contextMeter?: ReactNode
 }
 
 export default function AgentComposer({
-  value, onChange, onSend, onStop, streaming, blocked, fontClass,
+  value, onChange, onSend, onStop, streaming, blocked, fontClass, contextMeter,
 }: AgentComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const modelPickerRef = useRef<HTMLDivElement | null>(null)
@@ -633,6 +636,7 @@ export default function AgentComposer({
           >
             <History className="h-3.5 w-3.5" />
           </button>
+          {contextMeter ? <div className="flex shrink-0 items-center" data-tm-ai-context-slot="">{contextMeter}</div> : null}
           <div className="ml-auto flex min-w-0" ref={modelPickerRef} data-tm-ai-model-picker-host="">
             <button
               type="button"

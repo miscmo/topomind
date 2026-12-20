@@ -99,8 +99,6 @@ export default function AgentSettingsWindow() {
           })}
         </div>
 
-        <span className={tmUI(TM_UI.hint, 'shrink-0')}>Esc 关闭</span>
-
         <button
           type="button"
           title="关闭 AI 设置"
@@ -124,11 +122,6 @@ export default function AgentSettingsWindow() {
             <AgentSettingsSection />
           </div>
         </div>
-      </div>
-
-      <div className={TM_UI.aiSettingsFooter} data-tm-ai-settings-footer="">
-        <span className={TM_UI.aiSessionOpenDot} aria-hidden="true" />
-        左侧对话保持可用 · 修改立即生效并自动保存 · 可边调整边测试对话
       </div>
     </aside>
   )

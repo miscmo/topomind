@@ -30,11 +30,9 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import StorageSettingsSection from './StorageSettingsSection'
 import { HOST_VIEW_IDS } from '@/features/layout/public'
-import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 const SECTION = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
 const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]'
-const SECTION_HINT = 'mb-4 text-[length:var(--font-size-base)] leading-relaxed text-[var(--color-text-muted)]'
 const ROW = 'flex items-center justify-between gap-4 border-b border-[var(--color-border-light)] py-3 last:border-b-0'
 const LABEL = 'text-[length:var(--font-size-md)] text-[var(--color-text-primary)]'
 const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]'
@@ -56,23 +54,14 @@ export default memo(function SettingsPage() {
       <div className="mx-auto w-full max-w-[720px]">
         <div className="mb-6">
           <h1 className="text-[22px] font-semibold tracking-tight text-[var(--color-text-primary)]">设置</h1>
-          <p className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">导航、外观与工作区偏好 · 修改后立即生效并自动保存</p>
         </div>
 
         <div className={SECTION}>
           <h2 className={SECTION_TITLE}><Layers3 className="h-4 w-4 text-[var(--color-accent)]" />导航与布局</h2>
-          <p className={SECTION_HINT}>导航栏是覆盖式浮层，显示或隐藏都不会改变画布尺寸与所有画布控件坐标。</p>
-          <div className={ROW}>
-            <div>
-              <div className={LABEL}>左侧导航栏</div>
-              <div className={DESC}>由标题栏最左侧按钮全局控制，在首页、画布、系统页行为一致；此处不再重复提供开关</div>
-            </div>
-            <span className={tmUI(TM_UI.hint, 'shrink-0')}>标题栏按钮</span>
-          </div>
           <div className={ROW}>
             <div>
               <div className={LABEL}>重置导航与布局偏好</div>
-              <div className={DESC}>恢复默认显示导航栏，不影响知识库数据</div>
+              <div className={DESC}>不影响知识库数据</div>
             </div>
             <button type="button" onClick={resetNavigation} className={BTN}>重置</button>
           </div>
@@ -80,14 +69,8 @@ export default memo(function SettingsPage() {
 
         <div className={`${SECTION} mt-4`} data-tm-settings-accent="">
           <h2 className={SECTION_TITLE}><SunMoon className="h-4 w-4 text-[var(--color-accent)]" />外观</h2>
-          <p className={SECTION_HINT}>
-            主题色统一管理按钮、选中态、链接、焦点环、标题栏激活态与画布高亮；切换深浅主题时会自动派生配套色阶。
-          </p>
           <div className={ROW}>
-            <div>
-              <div className={LABEL}>主题</div>
-              <div className={DESC}>当前：{theme === DARK_THEME ? '深色' : '浅色'}</div>
-            </div>
+            <div className={LABEL}>主题</div>
             <div className="flex shrink-0 gap-1.5">
               <button type="button" onClick={() => setTheme(LIGHT_THEME)} aria-pressed={theme === LIGHT_THEME} className={SEG_BTN(theme === LIGHT_THEME)}>浅色</button>
               <button type="button" onClick={() => setTheme(DARK_THEME)} aria-pressed={theme === DARK_THEME} className={SEG_BTN(theme === DARK_THEME)}>深色</button>
@@ -95,30 +78,23 @@ export default memo(function SettingsPage() {
           </div>
           <div className="py-3">
             <div className={LABEL}>应用主题色</div>
-            <div className={DESC}>选择预设或自定义颜色，修改后立即生效并自动保存；过亮或过艳的颜色会自动微调，保证文字始终清晰</div>
             <AccentColorControl />
           </div>
         </div>
 
-        {/* 画布相关配置已集中到画布页左栏：这里只留可发现性说明，不渲染第二份控件。 */}
+        {/* 画布相关配置已集中到画布页左栏：这里只留入口指引，不渲染第二份控件。 */}
         <div className={`${SECTION} mt-4`} data-tm-settings-canvas-entry="">
           <h2 className={SECTION_TITLE}><SlidersHorizontal className="h-4 w-4 text-[var(--color-accent)]" />画布设置</h2>
-          <p className={SECTION_HINT}>
-            画布视图、格子与节点 / 连线样式已统一迁入画布页左栏的「画布设置」页，
-            可在画布就地调整，修改后立即生效。
-          </p>
           <div className={ROW}>
             <div>
               <div className={LABEL}>入口位置</div>
-              <div className={DESC}>打开任意知识库 → 左侧竖排页面按钮 → 「画布设置」</div>
+              <div className={DESC}>打开任意知识库 → 左侧「画布设置」</div>
             </div>
-            <span className={tmUI(TM_UI.hint, 'shrink-0')}>画布页左栏</span>
           </div>
         </div>
 
         <div className={`${SECTION} mt-4`}>
           <h2 className={SECTION_TITLE}><FolderOpen className="h-4 w-4 text-[var(--color-accent)]" />工作区</h2>
-          <p className={SECTION_HINT}>所有知识库、文档与画布数据都保存在本地工作目录。</p>
           <div className={ROW}>
             <div className="min-w-0">
               <div className={LABEL}>当前工作目录</div>
@@ -133,10 +109,7 @@ export default memo(function SettingsPage() {
             </button>
           </div>
           <div className={ROW}>
-            <div>
-              <div className={LABEL}>账户与工作区信息</div>
-              <div className={DESC}>查看本地数据概览与后续账号能力</div>
-            </div>
+            <div className={LABEL}>账户与工作区信息</div>
             <button
               type="button"
               onClick={() => useTabStore.getState().openSecondaryViewTab({ viewId: HOST_VIEW_IDS.profile, label: '账户与工作区' })}
@@ -149,21 +122,16 @@ export default memo(function SettingsPage() {
 
         <StorageSettingsSection />
 
-        {/* AI 相关配置已整体迁出全局设置页：入口在画布页左栏 AI Agent 页顶部齿轮按钮。
-            与「画布设置」同口径，这里只提供可发现性 + 一键跳回，不渲染第二份控件。 */}
+        {/* AI 相关配置已整体迁出全局设置页：入口在画布页左栏 AI Agent 页顶部齿轮按钮。 */}
         <div className={`${SECTION} mt-4`} data-tm-settings-ai-entry="">
           <h2 className={SECTION_TITLE}><Sparkles className="h-4 w-4 text-[var(--color-accent)]" />AI 设置</h2>
-          <p className={SECTION_HINT}>
-            模型服务与 API Key、对话字号、智能体模板与提示词已统一迁入画布页的覆盖式「AI 设置」窗口，
-            可贴着对话面板边调整边测试，修改后立即生效并自动保存。
-          </p>
           <div className={ROW}>
             <div>
               <div className={LABEL}>入口位置</div>
               <div className={DESC}>
                 {hasKbTab
-                  ? '打开任意知识库 → 左栏「AI Agent」页 → 顶部标题栏第二个齿轮按钮'
-                  : '请先打开一个知识库，再从左栏「AI Agent」页顶部的齿轮按钮进入'}
+                  ? '打开任意知识库 → 左栏「AI Agent」页 → 顶部齿轮按钮'
+                  : '请先打开一个知识库'}
               </div>
             </div>
             <button
@@ -186,7 +154,7 @@ export default memo(function SettingsPage() {
               ['Alt + 1 … 9', '直达第 N 个知识库标签'],
               ['Ctrl + PageUp / PageDown', '前后切换知识库标签'],
               ['Ctrl + F', '画布内搜索节点'],
-              ['Ctrl + Tab', '键盘切换右侧详情面板（界面无手动按钮，仅作可达性保留）'],
+              ['Ctrl + Tab', '切换右侧详情面板'],
             ].map(([key, desc]) => (
               <FragmentRow key={key} shortcut={key} description={desc} />
             ))}
@@ -255,7 +223,6 @@ function AccentColorControl() {
             </button>
           )
         })}
-        <span className="ml-1 text-xs text-[var(--color-text-muted)]">预设</span>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

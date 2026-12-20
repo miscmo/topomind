@@ -107,6 +107,7 @@
     "verify:ai:runtime:phase2": "node ./scripts/verify-ai-runtime-phase2.mjs",
     "verify:ai:runtime:phase3": "node ./scripts/verify-ai-runtime-phase3.mjs",
     "verify:ai:runtime:phase4": "node ./scripts/verify-ai-runtime-phase4.mjs",
+    "verify:ai:context:meter": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-ai-context-meter.mts",
     "verify:ai:session:tree": "node scripts/verify-ai-session-tree.mjs",
     "verify:ai:session:tree:projection": "node scripts/verify-ai-session-tree-projection.mjs",
     "verify:ai:session:tree:lane": "node scripts/verify-ai-session-tree-lane.mjs",
