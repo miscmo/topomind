@@ -1049,8 +1049,9 @@ assert.ok(dbDocumentsSrc.includes('const groupIds = (Array.isArray(options?.grou
   '后端必须支持 options.groupIds 并返回 movedGroups')
 assert.ok(dbDocumentsSrc.includes('!movingIds.has(parentId) && !targetGroups[parentId]'),
   '迁入的组若父组既不在迁移集合里、也不在目标房间里，悬空 parentGroupId 必须摘掉')
-assert.ok(dbDocumentsSrc.includes("ON CONFLICT(room_key) DO UPDATE SET groups_json = excluded.groups_json"),
-  '目标房间可能尚未物化（轻量节点），写组定义必须能 INSERT 而不是只 UPDATE')
+assert.ok(dbDocumentsSrc.includes("UPDATE rooms SET groups_json = ?, updated_at = ? WHERE id = ?")
+  && dbDocumentsSrc.includes('resolveRoomId(workDir, targetRoomPath, true)'),
+  'v3：目标房间由 resolveRoomIdByRef({create:true}) 物化，组定义按 rooms.id 两侧 UPDATE')
 assert.ok(!dbDocumentsCode.includes('OR 1)'),
   '源房间连线删除不得再用恒真条件：旧实现 `... OR 1)` 会把与移动无关的边整片删掉')
 assert.ok(dbDocumentsCode.includes('if (!sourceIn && !targetIn) continue'),

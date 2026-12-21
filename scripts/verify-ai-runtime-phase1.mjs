@@ -225,6 +225,8 @@ try {
   await check('种子夹具：SQLite 知识库 + 图 + 文档可读写；snapshot / getContext 从真源现读且字段保真', async () => {
     assert.equal(core.createWorkDir(WORK).valid, true)
     core.createKbsDir(WORK, ROOM)
+    // v3 文档按 node_id 归属：先落图（节点存在）再建文档，与渲染层真实顺序一致。
+    core.setGraphMeta(WORK, ROOM, seedMeta)
     seedDoc = await docs.createTopoDocument(WORK, `${ROOM}/card-a`, { type: 'smart', title: '量子笔记' })
     await docs.writeTopoDocument(WORK, `${ROOM}/card-a`, seedDoc.id, {
       schema: 'topomind.smart-document', version: 1, title: '量子笔记',

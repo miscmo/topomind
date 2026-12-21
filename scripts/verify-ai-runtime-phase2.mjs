@@ -786,7 +786,7 @@ try {
     // 表与序列化：仍属 schema v2 增量；提案载荷独立序列化，绝不走 clipValue 截断。
     assert.ok(schemaSource.includes('CREATE TABLE IF NOT EXISTS ai_patch_proposals'))
     assert.ok(schemaSource.includes('CREATE INDEX IF NOT EXISTS idx_ai_patch_proposals_session ON ai_patch_proposals(session_id, status)'))
-    assert.equal(SCHEMA_VERSION, 2, '提案表属 schema v2 增量，不得升版本')
+    assert.equal(SCHEMA_VERSION, 3, '提案表已随 v3 纯 ID 模型升级（room_id），不得回退到旧版本')
     assert.ok(runStoreCode.includes('DELETE FROM ai_patch_proposals WHERE session_id = ?'))
     const proposalJsonStart = runStoreCode.indexOf('function proposalJson(value)')
     const proposalJsonEnd = runStoreCode.indexOf('function normalizeRound(', proposalJsonStart)

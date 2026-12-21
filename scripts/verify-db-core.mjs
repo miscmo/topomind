@@ -1,8 +1,9 @@
 /**
- * SQLite 唯一真源核心门禁：真跑仓储层（不用 Electron、不用 COS 凭证）。
+ * SQLite 唯一真源核心门禁（v3 纯 ID 模型）：真跑仓储层（不用 Electron、不用 COS 凭证）。
  *
- * 覆盖：建库 / schema / 事务 / 图往返 / 文档 / 配置 / 回收站 / FTS /
- * 冻结 assetScope / 备份与完整性 / AI 索引派生视图。
+ * 覆盖：建库 / schema v3 / 事务 / 图往返 / 文档 / 配置 / 回收站 / FTS /
+ * 纯 ID 归属（无路径串列）/ 备份与完整性 / AI 索引派生视图。
+ * 过渡期：外部仍传逻辑路径串，门禁断言的是解析后的 id 与派生路径，不再断言路径列。
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -16,6 +17,7 @@ import { createAiIndexService } from '../electron/services/ai-index-service.js'
 import { closeAllDatabases, inspectDatabase, backupDatabase } from '../electron/db/connection.js'
 import { cardTreeKey } from '../electron/services/unified-document-tree-service.js'
 import { graphMetaComparisonKey } from '../electron/services/graph-meta-service.js'
+import { SCHEMA_VERSION } from '../electron/db/schema.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-db-core-'))
 const WORK = path.join(ROOT, 'workdir')
@@ -25,7 +27,7 @@ async function check(name, fn) {
   catch (error) { results.push({ name, ok: false, error: error.message }); console.log(`FAIL  ${name} → ${error.message}`) }
 }
 
-// 内存字节仓替身：COS 接口的 5 项能力，key 逐字节记录以便断言 path-v1 不漂移。
+// 内存字节仓替身：COS 接口的 5 项能力，key 逐字节记录以便断言 v3 key 规则。
 const blobs = new Map()
 const keys = []
 const storage = {
@@ -52,12 +54,31 @@ Object.assign(core, {
   showDialog: async () => [],
 })
 
-await check('createWorkDir 建立 SQLite 知识库且不含 kbs 目录', () => {
+/** v3：图写入前确保逻辑路径首段的知识库已建（房间挂在 kb / 节点下）。 */
+function ensureKb(work, roomPath) {
+  const head = String(roomPath).split('/')[0]
+  if (head && head !== '__ROOT__' && !core.listKBs(work).some((kb) => kb.name === head)) {
+    core.createKbsDir(work, head)
+  }
+}
+function setMeta(work, roomPath, meta) {
+  ensureKb(work, roomPath)
+  return core.setGraphMeta(work, roomPath, meta)
+}
+const roomIdOf = (work, roomPath) => core.resolveRoomId(work, roomPath, false)
+const nodeRow = (work, id) => core.db(work).prepare('SELECT * FROM nodes WHERE id = ? AND deleted_at IS NULL').get(id)
+const liveNodeCount = (work, roomId) => core.db(work).prepare('SELECT COUNT(*) n FROM nodes WHERE room_id = ? AND deleted_at IS NULL').get(roomId).n
+
+await check('createWorkDir 建立 SQLite v3 知识库且不含 kbs 目录', () => {
   const result = core.createWorkDir(WORK)
   assert.equal(result.valid, true)
   assert.ok(fs.existsSync(path.join(WORK, 'topomind.db')))
   assert.ok(!fs.existsSync(path.join(WORK, 'kbs')), '不允许再建 kbs 目录树')
   assert.equal(inspectDatabase(WORK).valid, true)
+  assert.equal(SCHEMA_VERSION, 3)
+  assert.equal(core.db(WORK).prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '3')
+  const tables = core.db(WORK).prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name)
+  for (const t of ['card_assets', 'legacy_orphans']) assert.ok(tables.includes(t), `v3 缺少表 ${t}`)
 })
 
 await check('isValidWorkDir 以 SQLite 为准', () => {
@@ -68,6 +89,12 @@ await check('isValidWorkDir 以 SQLite 为准', () => {
 await check('知识库 / 图写入与读取走 SQL，往返无损', () => {
   core.createKbsDir(WORK, '计算机')
   assert.deepEqual(core.listKBs(WORK), [{ name: '计算机' }])
+  const kb = core.db(WORK).prepare('SELECT id, legacy_id FROM kbs WHERE name = ?').get('计算机')
+  assert.match(kb.id, /^kb_[0-9a-f]{32}$/, 'v3 kbs.id 必须是 uuid')
+  assert.equal(kb.legacy_id, null, '新建 KB 无 legacy_id')
+  const root = core.db(WORK).prepare('SELECT id, kb_id, parent_node_id FROM rooms WHERE kb_id = ?').get(kb.id)
+  assert.match(root.id, /^room_[0-9a-f]{32}$/, 'v3 rooms.id 必须是 uuid')
+  assert.equal(root.parent_node_id, null, 'KB 根房间 parent_node_id 为 NULL')
   const meta = {
     children: {
       'card-a': { name: '节点A', kind: 'knowledge', x: 32, y: 64, width: 4, height: 3,
@@ -82,10 +109,17 @@ await check('知识库 / 图写入与读取走 SQL，往返无损', () => {
   const read = core.getGraphMeta(WORK, '计算机')
   assert.deepEqual(graphMetaComparisonKey(meta), graphMetaComparisonKey(read), '图往返必须逐字段一致')
   assert.deepEqual(core.readCardChildren(WORK, '计算机')['card-a'], meta.children['card-a'])
-  const rows = core.db(WORK).prepare('SELECT scope, template_id, group_id FROM nodes WHERE node_id = ?').all('card-a')
-  assert.equal(rows[0].scope, '计算机/card-a', 'assetScope 必须是冻结的旧 cardPath')
-  assert.equal(rows[0].template_id, 'tpl-1')
-  assert.equal(rows[0].group_id, 'grp-1')
+  const row = core.db(WORK).prepare('SELECT id, room_id, kb_id, template_id, group_id, legacy_scope FROM nodes WHERE id = ?').get('card-a')
+  assert.equal(row.id, 'card-a', 'nodes.id 沿用旧 node_id')
+  assert.equal(row.room_id, root.id, '节点归属根房间 id')
+  assert.equal(row.kb_id, kb.id, '节点 kb_id 是真外键')
+  assert.equal(row.legacy_scope, null, 'v3 新节点不写路径串审计列')
+  assert.equal(row.template_id, 'tpl-1')
+  assert.equal(row.group_id, 'grp-1')
+  const edge = core.db(WORK).prepare('SELECT * FROM edges WHERE id = ?').get('e1')
+  assert.equal(edge.room_id, root.id)
+  assert.equal(edge.source_id, 'card-a')
+  assert.equal(edge.target_id, 'card-b')
 })
 
 await check('节点摘要 / 房间目标由 SQL 聚合得到', () => {
@@ -107,6 +141,10 @@ await check('配置唯一真源是 app_config 表，不混入文件主进程独�
 await check('文档 CRUD + FTS + 双链全部在库内', async () => {
   const item = await docs.createTopoDocument(WORK, '计算机/card-a', { type: 'smart', title: '笔记一' })
   assert.match(item.id, /^doc_[0-9a-f]{32}$/)
+  // v3 doc_links 是真外键：正文里引用的目标必须先有文档行，才能落进派生表。
+  const stamp = Date.now()
+  core.db(WORK).prepare(`INSERT INTO documents(id, node_id, legacy_scope, type, title, sort_order, version, created_at, updated_at, content_json)
+    VALUES ('doc_target', 'card-b', NULL, 'smart', '链接目标', 99, 1, ?, ?, '{}')`).run(stamp, stamp)
   await docs.writeTopoDocument(WORK, '计算机/card-a', item.id, {
     schema: 'topomind.smart-document', version: 1, title: '笔记一',
     blocks: [{ id: 'b1', type: 'paragraph', content: [{ type: 'text', text: '向量数据库 与 拓扑' }] },
@@ -115,8 +153,12 @@ await check('文档 CRUD + FTS + 双链全部在库内', async () => {
   const content = await docs.readTopoDocument(WORK, '计算机/card-a', item.id)
   assert.equal(content.blocks.length, 2)
   assert.equal(content.id, item.id)
-  const fts = core.db(WORK).prepare('SELECT doc_id FROM doc_fts WHERE doc_fts MATCH ?').all('拓扑')
+  const docRow = core.db(WORK).prepare('SELECT node_id, legacy_scope FROM documents WHERE id = ?').get(item.id)
+  assert.equal(docRow.node_id, 'card-a', '文档按 node_id 归属，无 scope 列')
+  assert.equal(docRow.legacy_scope, null)
+  const fts = core.db(WORK).prepare('SELECT doc_id, node_id FROM doc_fts WHERE doc_fts MATCH ?').all('拓扑')
   assert.equal(fts.length, 1)
+  assert.equal(fts[0].node_id, 'card-a', 'doc_fts.node_id 是纯 ID')
   assert.equal(core.db(WORK).prepare('SELECT dst_doc_id FROM doc_links WHERE src_doc_id = ?').get(item.id)?.dst_doc_id, 'doc_target')
   assert.equal(core.listDocumentBacklinks(WORK, 'doc_target')[0].docId, item.id)
   const backlink = core.listDocumentBacklinks(WORK, 'doc_target')[0]
@@ -131,7 +173,8 @@ await check('文档 CRUD + FTS + 双链全部在库内', async () => {
   assert.ok((await core.listUnifiedTreeLevel(WORK, 'root')).nodes.length >= 1)
   const resolution = core.resolveDocumentById(WORK, item.id)
   assert.equal(resolution.status, 'ok')
-  assert.ok(resolution.cardPath && resolution.sourceLabel)
+  assert.equal(resolution.cardPath, '计算机/card-a')
+  assert.ok(resolution.sourceLabel)
   assert.equal(core.resolveDocumentById(WORK, 'doc_missing').status, 'missing')
 })
 
@@ -181,9 +224,10 @@ await check('导入型文档：原样字节 + 只读 + 导出字节一致', asyn
   assert.throws(() => docs.writeTopoDocument(WORK, '计算机/card-a', imported[0].id, { blocks: [] }), /只读/)
   const exported = await docs.exportTopoDocument(WORK, '计算机/card-a', imported[0].id)
   assert.equal(Buffer.from(exported.contentBase64, 'base64').toString('utf8'), fs.readFileSync(source, 'utf8'))
-  const row = core.db(WORK).prepare('SELECT content_bytes, content_json FROM documents WHERE id = ?').get(imported[0].id)
+  const row = core.db(WORK).prepare('SELECT content_bytes, content_json, node_id FROM documents WHERE id = ?').get(imported[0].id)
   assert.ok(row.content_bytes.length > 0)
   assert.match(row.content_json, /topomind.imported-document/)
+  assert.equal(row.node_id, 'card-a')
   const child = await docs.importLocalDocuments(WORK, '计算机/card-a',
     { type: 'html', parentId: imported[0].id, sourcePaths: [source] })
   assert.equal(core.db(WORK).prepare('SELECT parent_id FROM documents WHERE id = ?').get(child[0].id).parent_id, imported[0].id)
@@ -191,36 +235,161 @@ await check('导入型文档：原样字节 + 只读 + 导出字节一致', asyn
     { type: 'html', parentId: 'doc_not_exist', sourcePaths: [source] }), /父文档不存在/)
 })
 
-await check('附件引用进 SQLite、二进制在 COS，key 保持 path-v1', async () => {
+await check('附件引用进 SQLite、二进制在 COS，新 key 走 v3/<uuid>', async () => {
   const ref = await attachments.writeAttachmentBase64(WORK, '计算机/card-a', 'diagram.png', 'image/png', Buffer.from('PNGDATA').toString('base64'))
   assert.equal(ref, '_attach/diagram.png')
-  assert.ok(blobs.has('计算机/card-a/_attach/diagram.png'))
-  assert.equal(core.db(WORK).prepare('SELECT blob_key FROM attachment_refs WHERE ref = ?').get(ref).blob_key, '计算机/card-a/_attach/diagram.png')
+  const row = core.db(WORK).prepare('SELECT node_id, ref, blob_key, size FROM attachment_refs WHERE ref = ?').get(ref)
+  assert.equal(row.node_id, 'card-a', '附件按 node_id 归属，无 scope 列')
+  assert.match(row.blob_key, /^v3\/[0-9a-f]{32}$/, '新上传必须用 v3/<uuid>')
+  assert.equal(row.size, 7)
+  assert.ok(blobs.has(row.blob_key))
   const list = await attachments.listAttachments(WORK, '计算机/card-a')
   assert.equal(list.length, 1)
   assert.equal(list[0].isImage, true)
   const url = await attachments.getAttachmentAbsoluteUrl(WORK, '计算机/card-a', ref)
-  assert.ok(url.includes('计算机/card-a/_attach/diagram.png'))
+  assert.ok(url.includes(row.blob_key), 'URL 必须由库内 blob_key 签发，不再拼路径')
 })
 
-await check('renameKB 不重算 assetScope', () => {
+await check('renameKB 只改显示名，不改任何 id / 归属', () => {
+  const before = core.db(WORK).prepare('SELECT id FROM kbs WHERE name = ?').get('计算机').id
+  const roomBefore = nodeRow(WORK, 'card-a').room_id
   core.renameKB(WORK, '计算机', '计算机科学')
-  const row = core.db(WORK).prepare("SELECT scope FROM nodes WHERE node_id = 'card-a'").get()
-  assert.equal(row.scope, '计算机/card-a')
+  const row = core.db(WORK).prepare('SELECT id, name FROM kbs WHERE id = ?').get(before)
+  assert.equal(row.name, '计算机科学')
+  assert.equal(nodeRow(WORK, 'card-a').room_id, roomBefore, '房间 id 不随改名重算')
+  assert.equal(nodeRow(WORK, 'card-a').kb_id, before)
+  assert.ok(core.listRoomNodeTargets(WORK).some((t) => t.path === '计算机科学/card-a'), '逻辑路径按当前显示名实时合成')
 })
 
-await check('跨房间移动节点冻结 scope 且连线按 SQL 重分配', async () => {
-  core.setGraphMeta(WORK, '目标房间', { children: {}, edges: [] })
-  const before = core.db(WORK).prepare("SELECT scope FROM nodes WHERE node_id = 'card-a'").get().scope
-  const result = await docs.moveTopoNodesToRoom(WORK, '计算机', ['card-a'], '目标房间')
+await check('跨房间移动节点只改 room_id，连线按 SQL 重分配', async () => {
+  setMeta(WORK, '目标房间', { children: {}, edges: [] })
+  const beforeKb = nodeRow(WORK, 'card-a').kb_id
+  const result = await docs.moveTopoNodesToRoom(WORK, '计算机科学', ['card-a'], '目标房间')
   assert.equal(result.moved[0], 'card-a')
-  const after = core.db(WORK).prepare("SELECT scope, room_id FROM nodes WHERE node_id = 'card-a'").get()
-  assert.equal(after.scope, before, 'assetScope 冻结')
-  assert.equal(after.room_id, '目标房间')
+  const after = nodeRow(WORK, 'card-a')
+  assert.equal(after.id, 'card-a')
+  assert.equal(after.room_id, roomIdOf(WORK, '目标房间'), 'room_id 指向目标房间纯 id')
+  assert.notEqual(after.kb_id, beforeKb, '跨 KB 移动同步 kb_id')
+  assert.equal(after.kb_id, core.db(WORK).prepare('SELECT kb_id FROM rooms WHERE id = ?').get(after.room_id).kb_id)
+})
+
+await check('移动后文档与附件按新逻辑路径仍可访问（按 node_id 定位）', async () => {
+  const byOld = await docs.listTopoDocuments(WORK, '计算机科学/card-a')
+  const byNew = await docs.listTopoDocuments(WORK, '目标房间/card-a')
+  assert.ok(byOld.length >= 3, '同一 node_id 下的文档仍在')
+  assert.deepEqual(byNew.map((item) => item.id), byOld.map((item) => item.id),
+    '新逻辑路径解析回同一 node_id，读到同一批文档')
+  assert.equal(core.db(WORK).prepare('SELECT node_id FROM documents WHERE id = ?').get(byNew[0].id).node_id, 'card-a',
+    '文档 node_id 不得随移动重写')
+  const movedAttachments = await attachments.listAttachments(WORK, '目标房间/card-a')
+  assert.equal(movedAttachments.length, 1, '附件列表按新逻辑路径可读')
+  const key = core.db(WORK).prepare('SELECT blob_key FROM attachment_refs WHERE node_id = ? AND ref = ?').get('card-a', movedAttachments[0].path).blob_key
+  const movedUrl = await attachments.getAttachmentAbsoluteUrl(WORK, '目标房间/card-a', movedAttachments[0].path)
+  assert.ok(movedUrl.includes(key), 'blob_key 与节点位置无关，path-v1 规则不漂移')
+  const createdAfterMove = await docs.createTopoDocument(WORK, '目标房间/card-a', { type: 'smart', title: '移动后新建' })
+  assert.equal(core.db(WORK).prepare('SELECT node_id FROM documents WHERE id = ?').get(createdAfterMove.id).node_id, 'card-a',
+    '移动后新建文档落回同一 node_id，不与旧文档分裂')
+  const summary = core.readRoomNodeSummaries(WORK, ['目标房间/card-a'])['目标房间/card-a']
+  assert.equal(summary.hasDetail, true, '节点摘要 hasDetail 按 node_id 命中文档')
+})
+
+await check('跨房间移动携带整棵子房间子树：节点/连线/房间设置/文档/附件随迁且可撤销', async () => {
+  core.createKbsDir(WORK, '子树库')
+  setMeta(WORK, '子树库', { children: { n1: { name: '我的简历' } }, edges: [] })
+  setMeta(WORK, '子树库/n1', {
+    children: { c1: { name: '条目一', x: 10, y: 20 }, c2: { name: '条目二', x: 40, y: 60 } },
+    edges: [{ id: 'sub-e1', source: 'c1', target: 'c2', relation: 'related' }],
+    zoom: 0.65, pan: { x: 12, y: -30 }, grid: { width: 16, height: 16 },
+    groups: { 'sub-g': { id: 'sub-g', name: '子房间组', frame: { col: 0, row: 0, columns: 2, rows: 2 } } },
+  })
+  setMeta(WORK, '子树库/n1/c1', { children: { g1: { name: '孙节点' } }, edges: [] })
+  const subDoc = await docs.createTopoDocument(WORK, '子树库/n1/c1', { type: 'smart', title: '条目一正文' })
+  const subRef = await attachments.writeAttachmentBase64(WORK, '子树库/n1/c1', 'resume.png', 'image/png',
+    Buffer.from('RESUME').toString('base64'))
+  setMeta(WORK, '子树目标', { children: {}, edges: [] })
+  // v3 子房间由 parent_node_id 唯一决定，没有「目标子房间空占位行」这一概念；
+  // 节点移动时子房间自动跟随，无需预先物化目标子房间。
+
+  const subRoomC1 = roomIdOf(WORK, '子树库/n1/c1')
+  const movedSub = await docs.moveTopoNodesToRoom(WORK, '子树库', ['n1'], '子树目标')
+  assert.equal(movedSub.movedSubroomNodes, 3, '子房间 + 嵌套子房间的 3 个节点全部随迁')
+  assert.equal(movedSub.movedSubroomRooms, 2, '两层子房间房间行全部随迁')
+
+  assert.equal(nodeRow(WORK, 'n1').room_id, roomIdOf(WORK, '子树目标'), 'n1 移到目标根房间')
+  assert.equal(nodeRow(WORK, 'c1').room_id, roomIdOf(WORK, '子树目标/n1'), '子房间由 parent_node_id 表达，自动跟随')
+  assert.equal(nodeRow(WORK, 'g1').room_id, roomIdOf(WORK, '子树目标/n1/c1'))
+  assert.equal(roomIdOf(WORK, '子树目标/n1/c1'), subRoomC1, '子房间 id 不因移动重建')
+  const targetKbId = core.db(WORK).prepare('SELECT kb_id FROM rooms WHERE id = ?').get(roomIdOf(WORK, '子树目标')).kb_id
+  for (const id of ['n1', 'c1', 'c2', 'g1']) assert.equal(nodeRow(WORK, id).kb_id, targetKbId, `${id} 的 kb_id 同步到目标 KB`)
+  for (const p of ['子树目标/n1', '子树目标/n1/c1']) {
+    assert.equal(core.db(WORK).prepare('SELECT kb_id FROM rooms WHERE id = ?').get(roomIdOf(WORK, p)).kb_id, targetKbId, `${p} 房间 kb_id 同步`)
+  }
+
+  const newSub = core.getGraphMeta(WORK, '子树目标/n1')
+  assert.deepEqual(Object.keys(newSub.children).sort(), ['c1', 'c2'], '新子房间立即可见原内容')
+  assert.deepEqual(newSub.edges.map((edge) => edge.id), ['sub-e1'], '子房间连线随房间 id 保留')
+  assert.equal(newSub.zoom, 0.65, '房间视口不随节点移动重建')
+  assert.equal(newSub.pan.x, 12)
+  assert.equal(newSub.groups['sub-g'].name, '子房间组', '子房间组定义不丢')
+  assert.deepEqual(Object.keys(core.getGraphMeta(WORK, '子树目标/n1/c1').children), ['g1'], '嵌套子房间内容完整')
+
+  const newDocs = await docs.listTopoDocuments(WORK, '子树目标/n1/c1')
+  assert.deepEqual(newDocs.map((item) => item.id), [subDoc.id], '子房间节点的文档按新逻辑路径可读')
+  assert.equal(core.db(WORK).prepare('SELECT node_id FROM documents WHERE id = ?').get(subDoc.id).node_id, 'c1')
+  const newAttachments = await attachments.listAttachments(WORK, '子树目标/n1/c1')
+  assert.deepEqual(newAttachments.map((item) => item.path), [subRef], '子房间节点的附件按新逻辑路径可读')
+  const subKey = core.db(WORK).prepare('SELECT blob_key FROM attachment_refs WHERE node_id = ? AND ref = ?').get('c1', subRef).blob_key
+  const subUrl = await attachments.getAttachmentAbsoluteUrl(WORK, '子树目标/n1/c1', subRef)
+  assert.ok(subUrl.includes(subKey), '附件 COS key 与节点位置无关')
+  const summaries = core.readRoomNodeSummaries(WORK, ['子树目标/n1', '子树目标/n1/c1'])
+  assert.equal(summaries['子树目标/n1'].childCount, 2)
+  assert.equal(summaries['子树目标/n1/c1'].hasDetail, true)
+  const ownDoc = await docs.createTopoDocument(WORK, '子树目标/n1', { type: 'smart', title: '简历自述' })
+  assert.equal(core.db(WORK).prepare('SELECT node_id FROM documents WHERE id = ?').get(ownDoc.id).node_id, 'n1')
+  assert.equal(core.readRoomNodeSummaries(WORK, ['子树目标/n1'])['子树目标/n1'].hasDetail, true)
+
+  const targets = core.listRoomNodeTargets(WORK)
+  const targetN1 = targets.find((item) => item.path === '子树目标/n1')
+  assert.equal(targetN1?.name, '我的简历', '移动目标清单使用节点当前逻辑路径')
+  assert.ok(!targets.some((item) => item.path === '子树库/n1'), '旧逻辑路径不得继续作为可选目标')
+  assert.ok(targets.find((item) => item.path === '子树目标/n1/c1').breadcrumb.includes('我的简历'),
+    '子节点面包屑按当前房间层级重建')
+
+  // 撤销：整棵子树回到原位，房间设置 / 连线 / 文档 / 附件全部可逆。
+  const undoneSub = await docs.moveTopoNodesToRoom(WORK, '子树目标', ['n1'], '子树库')
+  assert.equal(undoneSub.movedSubroomNodes, 3)
+  assert.equal(nodeRow(WORK, 'c1').room_id, roomIdOf(WORK, '子树库/n1'))
+  assert.equal(nodeRow(WORK, 'g1').room_id, roomIdOf(WORK, '子树库/n1/c1'))
+  assert.equal(core.getGraphMeta(WORK, '子树库/n1').zoom, 0.65, '撤销后房间视口不变')
+  assert.deepEqual(core.getGraphMeta(WORK, '子树库/n1').edges.map((edge) => edge.id), ['sub-e1'])
+  assert.equal((await docs.listTopoDocuments(WORK, '子树库/n1/c1')).length, 1, '撤销后文档回到原逻辑路径可读')
+  assert.equal((await attachments.listAttachments(WORK, '子树库/n1/c1')).length, 1)
+})
+
+await check('子房间合并：目标子房间已有内容时保留目标视图并与来迁组定义合并', async () => {
+  core.createKbsDir(WORK, '占位库')
+  setMeta(WORK, '占位库', { children: { p1: { name: 'P1' } }, edges: [] })
+  setMeta(WORK, '占位库/p1', { children: { k1: { name: 'K1' } }, edges: [], groups: { 'src-g': { id: 'src-g', name: '来源组' } } })
+  setMeta(WORK, '占位目标', { children: {}, edges: [] })
+  // v3：同一 owner 只有一个子房间，两次写入落在同一 rooms.id 上（组定义合并）。
+  setMeta(WORK, '占位目标/p1', {
+    children: { k1: { name: 'K1' }, old1: { name: '原住民' } }, edges: [],
+    zoom: 2, pan: { x: 99, y: 88 },
+    groups: { 'dest-g': { id: 'dest-g', name: '目标组' }, 'src-g': { id: 'src-g', name: '来源组' } },
+  })
+  const p1Room = roomIdOf(WORK, '占位库/p1')
+  assert.equal(p1Room, roomIdOf(WORK, '占位目标/p1'), 'v3 子房间由 parent_node_id 唯一决定')
+  await docs.moveTopoNodesToRoom(WORK, '占位库', ['p1'], '占位目标')
+  const merged = core.getGraphMeta(WORK, '占位目标/p1')
+  assert.deepEqual(Object.keys(merged.children).sort(), ['k1', 'old1'], '已有内容与来迁内容合并')
+  assert.equal(merged.zoom, 2, '已占用的目标子房间保留自己的视口')
+  assert.deepEqual(Object.keys(merged.groups).sort(), ['dest-g', 'src-g'], '两侧组定义合并')
+  assert.equal(nodeRow(WORK, 'k1').room_id, p1Room)
+  assert.equal(liveNodeCount(WORK, p1Room), 2, '合并后真实节点数 = 2')
 })
 
 await check('跨房间移动只处理相关边：与移动无关的边必须原地保留', async () => {
-  core.setGraphMeta(WORK, '边库', {
+  setMeta(WORK, '边库', {
     children: { a: { name: 'A' }, b: { name: 'B' }, c: { name: 'C' }, d: { name: 'D' } },
     edges: [
       { id: 'e-ab', source: 'a', target: 'b' },
@@ -228,7 +397,7 @@ await check('跨房间移动只处理相关边：与移动无关的边必须原�
       { id: 'e-cd', source: 'c', target: 'd' },
     ],
   })
-  core.setGraphMeta(WORK, '边库目标', { children: {}, edges: [] })
+  setMeta(WORK, '边库目标', { children: {}, edges: [] })
   const result = await docs.moveTopoNodesToRoom(WORK, '边库', ['a', 'b'], '边库目标')
   assert.equal(result.keptEdges, 1, '两端都在集合内的边随节点迁走')
   assert.equal(result.droppedEdges, 1, '只有恰好一端在集合内的边算丢弃')
@@ -245,7 +414,7 @@ await check('整组移动：组定义随成员迁移，悬空父指针摘掉、�
     frame: { col: 1, row: 1, columns: 2, rows: 2 },
     parentGroupId: 'grp-outer', showHeader: false,
   }
-  core.setGraphMeta(WORK, '组库', {
+  setMeta(WORK, '组库', {
     children: {
       n1: { name: '内层成员', groupId: 'grp-inner' },
       n2: { name: '外层成员', groupId: 'grp-outer' },
@@ -257,7 +426,7 @@ await check('整组移动：组定义随成员迁移，悬空父指针摘掉、�
       'grp-inner': innerDefinition,
     },
   })
-  core.setGraphMeta(WORK, '组库目标', { children: {}, edges: [] })
+  setMeta(WORK, '组库目标', { children: {}, edges: [] })
 
   // 移动内层组：成员 n1 一起走，父组留在源房间。
   const moved = await docs.moveTopoNodesToRoom(WORK, '组库', ['n1'], '组库目标', { groupIds: ['grp-inner'] })
@@ -286,12 +455,12 @@ await check('整组移动：组定义随成员迁移，悬空父指针摘掉、�
 })
 
 await check('空组（无成员）移动：只迁组定义，节点与连线一律不动', async () => {
-  core.setGraphMeta(WORK, '空组库', {
+  setMeta(WORK, '空组库', {
     children: { m1: { name: 'M1' }, m2: { name: 'M2' } },
     edges: [{ id: 'e-m1-m2', source: 'm1', target: 'm2' }],
     groups: { 'grp-empty': { id: 'grp-empty', name: '空组', frame: { col: 0, row: 0, columns: 2, rows: 2 } } },
   })
-  core.setGraphMeta(WORK, '空组库目标', { children: {}, edges: [] })
+  setMeta(WORK, '空组库目标', { children: {}, edges: [] })
   const result = await docs.moveTopoNodesToRoom(WORK, '空组库', [], '空组库目标', { groupIds: ['grp-empty'] })
   assert.deepEqual(result.moved, [])
   assert.deepEqual(result.movedGroups, ['grp-empty'])
@@ -319,7 +488,7 @@ await check('嵌套子组随父组一起移动：层级关系保留，成员与�
     id: 'nest-parent', name: '父组',
     frame: { col: 0, row: 0, columns: 8, rows: 8 }, frameStyle: 'double',
   }
-  core.setGraphMeta(WORK, '嵌套库', {
+  setMeta(WORK, '嵌套库', {
     children: {
       p1: { name: '父组成员', groupId: 'nest-parent' },
       c1: { name: '子组成员', groupId: 'nest-child' },
@@ -337,7 +506,7 @@ await check('嵌套子组随父组一起移动：层级关系保留，成员与�
       'nest-grand': grandDefinition,
     },
   })
-  core.setGraphMeta(WORK, '嵌套库目标', { children: {}, edges: [] })
+  setMeta(WORK, '嵌套库目标', { children: {}, edges: [] })
 
   // 移动父组：递归展开的后代组（子组 / 孙组）与它们的成员必须一起走。
   const moved = await docs.moveTopoNodesToRoom(WORK, '嵌套库', ['p1', 'c1', 'g1'], '嵌套库目标', {
@@ -384,7 +553,7 @@ await check('嵌套子组随父组一起移动：层级关系保留，成员与�
 })
 
 await check('关联 cardRef / 删节点裁边 / 回收站恢复保持渲染层契约', () => {
-  core.setGraphMeta(WORK, '契约库', {
+  setMeta(WORK, '契约库', {
     children: { 'n-a': { name: 'A' }, 'n-b': { name: 'B' }, 'n-c': { name: 'C' } },
     edges: [
       { id: 'ce-1', source: 'n-a', target: 'n-b', relation: 'related' },
@@ -397,6 +566,9 @@ await check('关联 cardRef / 删节点裁边 / 回收站恢复保持渲染层�
   ])
   assert.deepEqual(links, [{ docId: 'doc_x', cardRef: '契约库/n-b', title: 'X' }])
   assert.equal(core.getGraphMeta(WORK, '契约库').children['n-a'].linkedDocuments[0].cardRef, '契约库/n-b')
+  const stored = core.db(WORK).prepare('SELECT linked_documents_json FROM nodes WHERE id = ?').get('n-a').linked_documents_json
+  assert.match(stored, /"refNodeId":"n-b"/, '库内只存 refNodeId，不存 cardRef 路径串')
+  assert.ok(!stored.includes('cardRef'))
   core.updateNodeLinkedDocuments(WORK, '契约库/n-a', [])
   assert.equal(core.getGraphMeta(WORK, '契约库').children['n-a'].linkedDocuments, undefined,
     '空关联的旧档语义是字段不存在')
@@ -405,15 +577,21 @@ await check('关联 cardRef / 删节点裁边 / 回收站恢复保持渲染层�
   core.deleteKbsDir(WORK, '契约库/n-b', { label: 'B' })
   const cut = core.getGraphMeta(WORK, '契约库').edges.map((edge) => edge.id)
   assert.deepEqual(cut, ['ce-3'])
+  assert.equal(nodeRow(WORK, 'n-b'), undefined, '节点软删后从逻辑图消失')
   const item = core.listTrashKBs(WORK).find((entry) => entry.originalPath === '契约库/n-b')
   assert.ok(item?.trashName)
+  const payload = JSON.parse(core.db(WORK).prepare('SELECT payload_json FROM trash_items WHERE trash_name = ?').get(item.trashName).payload_json)
+  assert.equal(payload.nodeId, 'n-b', '回收站载荷用纯 ID')
+  assert.match(payload.parentRoomId, /^room_/)
+  assert.ok(Array.isArray(payload.softDeletedNodeIds))
   core.restoreTrashKB(WORK, item.trashName)
   assert.deepEqual(core.getGraphMeta(WORK, '契约库').edges.map((edge) => edge.id).sort(),
     ['ce-1', 'ce-2', 'ce-3'], '恢复时连线原样插回')
+  assert.ok(nodeRow(WORK, 'n-b'), '恢复后节点复活')
 })
 
-await check('增量保存补丁：变化节点/软删/边整表或增量，基线校验与 scope 冻结', () => {
-  core.setGraphMeta(WORK, '增量库', {
+await check('增量保存补丁：变化节点/软删/边整表或增量，基线校验与审计列冻结', () => {
+  setMeta(WORK, '增量库', {
     children: { 'iv-a': { name: 'A', x: 1 }, 'iv-b': { name: 'B', x: 2 }, 'iv-c': { name: 'C', x: 3 } },
     edges: [
       { id: 'ie-1', source: 'iv-a', target: 'iv-b', relation: 'related' },
@@ -421,9 +599,10 @@ await check('增量保存补丁：变化节点/软删/边整表或增量，基�
     ],
     zoom: 1, pan: { x: 0, y: 0 }, grid: { width: 32, height: 32 }, groups: {},
   })
-  const roomRow = () => core.db(WORK).prepare('SELECT tm_child_count, extra_json FROM rooms WHERE room_key = ?').get('增量库')
+  const roomId = roomIdOf(WORK, '增量库')
+  const roomRow = () => core.db(WORK).prepare('SELECT extra_json FROM rooms WHERE id = ?').get(roomId)
 
-  // 1) 只改一个节点位置、不传 edges：其余节点/边/组原样保留，视口与计数同步更新
+  // 1) 只改一个节点位置、不传 edges：其余节点/边/组原样保留，视口同步更新
   core.setGraphMeta(WORK, '增量库', {
     patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
     children: { 'iv-a': { name: 'A', x: 99 } },
@@ -437,7 +616,7 @@ await check('增量保存补丁：变化节点/软删/边整表或增量，基�
   assert.equal(patched.zoom, 1.5)
   assert.equal(patched.pan.x, 10)
   assert.equal(patched.patch, undefined, 'patch 标记不得写入 extra_json')
-  assert.equal(roomRow().tm_child_count, 3)
+  assert.equal(liveNodeCount(WORK, roomId), 3)
   assert.ok(!String(roomRow().extra_json ?? '').includes('baseChildCount'), '补丁协议字段不得泄漏进 extra')
 
   // 2) 删除节点（软删）+ 整段替换边
@@ -450,9 +629,9 @@ await check('增量保存补丁：变化节点/软删/边整表或增量，基�
   assert.equal(removed.children['iv-b'], undefined, '删除节点从逻辑图消失')
   assert.deepEqual(Object.keys(removed.children).sort(), ['iv-a', 'iv-c'])
   assert.deepEqual(removed.edges.map((edge) => edge.id), ['ie-3'], '边表整段替换')
-  const deleted = core.db(WORK).prepare('SELECT deleted_at FROM nodes WHERE scope = ?').get('增量库/iv-b')
+  const deleted = core.db(WORK).prepare('SELECT deleted_at FROM nodes WHERE id = ?').get('iv-b')
   assert.ok(deleted?.deleted_at != null, '删除必须是软删（保留回收站语义）')
-  assert.equal(roomRow().tm_child_count, 2)
+  assert.equal(liveNodeCount(WORK, roomId), 2)
 
   // 3) 同 id 重新加入应恢复软删行；新增节点加入；总数回正
   core.setGraphMeta(WORK, '增量库', {
@@ -463,7 +642,8 @@ await check('增量保存补丁：变化节点/软删/边整表或增量，基�
   const revived = core.getGraphMeta(WORK, '增量库')
   assert.equal(revived.children['iv-b'].name, 'B2', '同 id 重新加入恢复并按新值更新')
   assert.equal(revived.children['iv-d'].name, 'D')
-  assert.equal(core.db(WORK).prepare('SELECT scope FROM nodes WHERE node_id = ? AND room_id = ?').get('iv-b', '增量库').scope, '增量库/iv-b')
+  assert.equal(core.db(WORK).prepare('SELECT legacy_scope FROM nodes WHERE id = ? AND room_id = ?').get('iv-b', roomId).legacy_scope, null,
+    'v3 新节点审计列保持 NULL')
 
   // 4) 基线不一致：抛出并整体回滚（不半写）
   assert.throws(() => core.setGraphMeta(WORK, '增量库', {
@@ -480,14 +660,15 @@ await check('增量保存补丁：变化节点/软删/边整表或增量，基�
     baseChildCount: 4, baseEdgeCount: 99, childCount: 4,
   }), /边数已变化/)
 
-  // 5) scope 冻结：已有旧 scope 的行被补丁更新时必须沿用旧 scope
-  core.db(WORK).prepare('UPDATE nodes SET scope = ? WHERE node_id = ? AND room_id = ?').run('legacy-room/iv-c', 'iv-c', '增量库')
+  // 5) 审计列冻结：已有 legacy_scope 的行被补丁更新时必须沿用旧值
+  core.db(WORK).prepare('UPDATE nodes SET legacy_scope = ? WHERE id = ? AND room_id = ?').run('legacy-room/iv-c', 'iv-c', roomId)
   core.setGraphMeta(WORK, '增量库', {
     patch: true, zoom: 1.5, pan: { x: 10, y: 20 }, grid: { width: 32, height: 32 }, groups: {},
     children: { 'iv-c': { name: 'C2', x: 55 } },
     baseChildCount: 4, baseEdgeCount: 1, childCount: 4,
   })
-  assert.equal(core.db(WORK).prepare('SELECT scope FROM nodes WHERE node_id = ? AND room_id = ?').get('iv-c', '增量库').scope, 'legacy-room/iv-c', 'assetScope 冻结不可重算')
+  assert.equal(core.db(WORK).prepare('SELECT legacy_scope FROM nodes WHERE id = ? AND room_id = ?').get('iv-c', roomId).legacy_scope,
+    'legacy-room/iv-c', 'legacy_scope 审计列不可重算')
   assert.equal(core.getGraphMeta(WORK, '增量库').children['iv-c'].name, 'C2')
 
   // 6) 纯视口保存（不传 patch）仍走轻量路径
@@ -547,6 +728,8 @@ await check('备份 / 完整性 / 关闭', () => {
   const target = backupDatabase(WORK, { dir: path.join(ROOT, 'backups') })
   assert.ok(fs.existsSync(target))
   assert.equal(inspectDatabase(WORK).valid, true)
+  const fk = core.db(WORK).prepare('PRAGMA foreign_key_check').all()
+  assert.deepEqual(fk, [], 'v3 真外键零违例')
   closeAllDatabases()
 })
 

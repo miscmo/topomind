@@ -12,6 +12,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { openDatabase, closeAllDatabases } from '../electron/db/connection.js'
+import { newKbId, newRoomId } from '../electron/db/room-ids.js'
 
 // 宿主可插拔：默认 Electron（行为完全不变）；`TOPOMIND_DB_GUI_HOST=tauri`
 // 时启动 rust/tm-app 旁路宿主，复用同一套 13 项断言（阶段 2B-b D1）。
@@ -40,15 +41,19 @@ function setup() {
   fs.writeFileSync(path.join(WORKDIR, '_config.json'), JSON.stringify({ version: 1 }), 'utf8')
   const conn = openDatabase(WORKDIR)
   const db = conn.db
+  const stamp = Date.now()
+  const kbId = newKbId()
+  const roomId = newRoomId()
   db.exec('BEGIN IMMEDIATE')
-  db.prepare('INSERT INTO kbs(id, name, sort_order, created_at) VALUES (?, ?, 0, ?)').run(KB, KB, Date.now())
-  db.prepare('INSERT INTO rooms(room_key, zoom, pan_x, pan_y, tm_child_count, updated_at) VALUES (?, 1, 0, 0, 1, ?)').run(KB, Date.now())
-  db.prepare(`INSERT INTO nodes(scope, node_id, room_id, kb_id, name, kind, position_x, position_y, width, height, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'knowledge', 80, 80, 120, 52, ?, ?)`).run(SCOPE, NODE_ID, KB, KB, 'SQLite 节点', Date.now(), Date.now())
-  db.prepare(`INSERT INTO documents(id, scope, type, title, sort_order, version, created_at, updated_at, content_json)
-    VALUES (?, ?, 'smart', 'SQLite 文档', 0, 1, ?, ?, ?)`)
-    .run(DOC_ID, SCOPE, Date.now(), Date.now(), JSON.stringify({ schema: 'topomind.smart-document', version: 1, title: 'SQLite 文档', blocks: [] }))
-  db.prepare('INSERT INTO doc_fts(doc_id, scope, title, body) VALUES (?, ?, ?, ?)').run(DOC_ID, SCOPE, 'SQLite 文档', 'SQLite 文档')
+  db.prepare('INSERT INTO kbs(id, name, sort_order, created_at, legacy_id) VALUES (?, ?, 0, ?, ?)').run(kbId, KB, stamp, KB)
+  db.prepare('INSERT INTO rooms(id, kb_id, parent_node_id, zoom, pan_x, pan_y, created_at, updated_at) VALUES (?, ?, NULL, 1, 0, 0, ?, ?)')
+    .run(roomId, kbId, stamp, stamp)
+  db.prepare(`INSERT INTO nodes(id, room_id, kb_id, name, kind, position_x, position_y, width, height, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'knowledge', 80, 80, 120, 52, ?, ?)`).run(NODE_ID, roomId, kbId, 'SQLite 节点', stamp, stamp)
+  db.prepare(`INSERT INTO documents(id, node_id, legacy_scope, type, title, sort_order, version, created_at, updated_at, content_json)
+    VALUES (?, ?, NULL, 'smart', 'SQLite 文档', 0, 1, ?, ?, ?)`)
+    .run(DOC_ID, NODE_ID, stamp, stamp, JSON.stringify({ schema: 'topomind.smart-document', version: 1, title: 'SQLite 文档', blocks: [] }))
+  db.prepare('INSERT INTO doc_fts(doc_id, node_id, title, body) VALUES (?, ?, ?, ?)').run(DOC_ID, NODE_ID, 'SQLite 文档', 'SQLite 文档')
   db.exec('COMMIT')
   closeAllDatabases()
 }
@@ -199,8 +204,9 @@ async function main() {
     check('db:writeGraphMeta 事务写入后可读回', write.ok
       && readBack.value?.children?.[NODE_ID]?.name === 'SQLite 节点改'
       && readBack.value?.zoom === 1.5, JSON.stringify(readBack.value ?? '').slice(0, 200))
-    const row = openDatabase(WORKDIR).db.prepare('SELECT scope, position_x FROM nodes WHERE node_id = ?').get(NODE_ID)
-    check('写回后 assetScope 仍冻结', row?.scope === SCOPE && row?.position_x === 160, JSON.stringify(row))
+    const row = openDatabase(WORKDIR).db.prepare('SELECT id, room_id, kb_id, position_x, legacy_scope FROM nodes WHERE id = ?').get(NODE_ID)
+    check('写回后节点纯 ID 归属不变（无路径串列）', row?.id === NODE_ID && row?.position_x === 160
+      && /^room_/.test(row?.room_id ?? '') && row?.legacy_scope == null, JSON.stringify(row))
 
     const content = await invoke(page, 'db:writeTopoDocument', WORKDIR, SCOPE, DOC_ID, {
       schema: 'topomind.smart-document', version: 1, title: 'SQLite 文档',

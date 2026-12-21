@@ -1,8 +1,8 @@
 /**
- * Phase 0 行为测试：AI 运行时事件表（schema v2）+ 主进程 Session 投影 + 渲染层路由契约。
+ * Phase 0 行为测试：AI 运行时事件表（schema v3）+ 主进程 Session 投影 + 渲染层路由契约。
  *
  * 真跑 sqlite（node:sqlite，不启动 Electron）：
- *  - 空库直建 v2 / v1→v2 迁移（先备份、数据保留、重复打开幂等、自愈补表）/ 高于 v2 拒开；
+ *  - 空库直建 v3 / v1→v3 迁移（先备份、数据保留、重复打开幂等、自愈补表）/ 高于 v3 拒开；
  *  - ai-run-store：run 生命周期、事件 seq 单调、裁剪上限、客户端事件白名单；
  *  - sessionView 投影：工具 / 审批 / 计划 / 通知时间线、thinking/text 分片合并、
  *    审批三级解析（approvalId 限本 run / requestId / 最新 pending）、越权 approvalId 不得命中、
@@ -54,12 +54,12 @@ function makeV1Dir(dir) {
 }
 
 try {
-  await check('空库直建 v2：三张 AI 运行时表与索引齐备，meta 种子完整', () => {
+  await check('空库直建 v3：三张 AI 运行时表与索引齐备，meta 种子完整', () => {
     const dir = workDir('fresh')
     const info = openDatabase(dir)
     const version = info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value
     assert.equal(Number(version), SCHEMA_VERSION)
-    assert.equal(SCHEMA_VERSION, 2)
+    assert.equal(SCHEMA_VERSION, 3)
     const tables = tableNames(info)
     for (const name of ['ai_runs', 'ai_run_events', 'ai_approvals']) assert.ok(tables.includes(name), `缺少表 ${name}`)
     const indexes = info.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((row) => row.name)
@@ -80,8 +80,9 @@ try {
     assert.equal(before.needsMigration, true)
 
     const info = openDatabase(dir)
-    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '2')
-    assert.equal(info.db.prepare('SELECT name FROM kbs WHERE id = ?').get('kb-legacy')?.name, '旧库')
+    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '3')
+    assert.equal(info.db.prepare('SELECT name FROM kbs WHERE legacy_id = ?').get('kb-legacy')?.name, '旧库')
+    assert.match(info.db.prepare('SELECT id FROM kbs WHERE legacy_id = ?').get('kb-legacy').id, /^kb_/)
     assert.ok(tableNames(info).includes('ai_run_events'))
     const backups = fs.readdirSync(path.join(dir, 'backups'))
     assert.equal(backups.length, 1, '迁移前必须留一份旧库快照')
@@ -91,28 +92,28 @@ try {
     // 再次打开幂等：版本不变，不再产生第二份备份。
     closeAllDatabases()
     const again = openDatabase(dir)
-    assert.equal(again.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '2')
+    assert.equal(again.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '3')
     assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1)
     assert.equal(inspectDatabase(dir).needsMigration, undefined)
   })
 
-  await check('v2 自愈：表被删后重跑 createSchema 幂等补回，版本仍为 2', () => {
+  await check('v3 自愈：表被删后重跑 createSchema 幂等补回，版本仍为 3', () => {
     const dir = workDir('heal')
     const info = openDatabase(dir)
     info.db.exec('DROP TABLE ai_approvals')
     assert.equal(tableNames(info).includes('ai_approvals'), false)
     createSchema(info.db, {})
     assert.ok(tableNames(info).includes('ai_approvals'))
-    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '2')
+    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '3')
   })
 
-  await check('高于当前版本（v3）的库直接拒开，绝不降级写入', () => {
-    const dir = workDir('v3')
+  await check('高于当前版本（v4）的库直接拒开，绝不降级写入', () => {
+    const dir = workDir('v4')
     fs.mkdirSync(dir, { recursive: true })
     const file = path.join(dir, 'topomind.db')
     const raw = new DatabaseSync(file, { open: true })
     raw.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-    raw.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '3')").run()
+    raw.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '4')").run()
     raw.close()
     assert.equal(inspectDatabase(dir).valid, false)
     assert.throws(() => openDatabase(dir), /不支持的 SQLite schema 版本/)

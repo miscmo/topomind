@@ -67,7 +67,10 @@ function legacyAttachmentKeys() {
         try {
           const text = fs.readFileSync(p, 'utf8')
           for (const match of text.matchAll(/_attach\/[^"\\]+/g)) {
-            const scope = path.relative(kbsDir, path.dirname(p)).split(path.sep).join('/') || '__ROOT__'
+            let scope = path.relative(kbsDir, path.dirname(p)).split(path.sep).join('/') || '__ROOT__'
+            // 文档正文里的 `_attach/` 是相对节点作用域，`_docs` 不算进 scope。
+            if (scope.endsWith('/_docs')) scope = scope.slice(0, -'/_docs'.length)
+            else if (scope === '_docs') scope = '__ROOT__'
             result.add(storageKeyFromAttachmentRef(scope, match[0]))
           }
         } catch { /* 坏档跳过 */ }
@@ -102,7 +105,10 @@ if (args.includes('--verify') && !apply) {
   walkRooms(kbsDir, '')
   const mismatches = rooms.filter((room) =>
     graphMetaComparisonKey(service.readGraphMeta(root, room)) !== graphMetaComparisonKey(readGraphMeta(conn.db, room)))
-  const dbKeys = new Set(conn.db.prepare('SELECT blob_key FROM attachment_refs WHERE deleted_at IS NULL').all().map((r) => r.blob_key))
+  const dbKeys = new Set([
+    ...conn.db.prepare('SELECT blob_key FROM attachment_refs WHERE deleted_at IS NULL').all().map((r) => r.blob_key),
+    ...conn.db.prepare("SELECT blob_key FROM legacy_orphans WHERE kind = 'attachment_ref' AND blob_key IS NOT NULL").all().map((r) => r.blob_key),
+  ])
   const legacyKeys = legacyAttachmentKeys()
   const missing = Array.from(legacyKeys).filter((key) => !dbKeys.has(key))
   console.log(JSON.stringify({ mode: 'verify', workDir: root, rooms: rooms.length,
@@ -138,7 +144,10 @@ const stats = importLegacyWorkspace(root, {
   keyFor: (scope, ref) => storageKeyFromAttachmentRef(scope, ref),
 })
 const conn = openDatabase(root)
-const dbKeys = new Set(conn.db.prepare('SELECT blob_key FROM attachment_refs WHERE deleted_at IS NULL').all().map((row) => row.blob_key))
+const dbKeys = new Set([
+  ...conn.db.prepare('SELECT blob_key FROM attachment_refs WHERE deleted_at IS NULL').all().map((row) => row.blob_key),
+  ...conn.db.prepare("SELECT blob_key FROM legacy_orphans WHERE kind = 'attachment_ref' AND blob_key IS NOT NULL").all().map((row) => row.blob_key),
+])
 const legacyKeys = legacyAttachmentKeys()
 const missing = Array.from(legacyKeys).filter((key) => !dbKeys.has(key))
 console.log(JSON.stringify({

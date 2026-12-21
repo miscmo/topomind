@@ -1,10 +1,11 @@
 /**
  * GUI 门禁专用的「只读旧目录视图」适配层（测试辅助，不是运行时代码）。
  *
- * 历史 GUI 夹具按旧目录路径 setup() 并断言落盘结果；底层真源改成 SQLite 后
- * `kbs/**\/_graph.json`、`_docs/tree.json`、`_docs/_files/*`、`.trash/*` 都不再
- * 是运行时真源。这里把对它们的「读」翻译成 SQL 派生视图，让夹具只需把
- * `import fs from 'node:fs'` 换成 `import fs from './lib/db-gui-fs.mjs'`。
+ * 历史 GUI 夹具按旧目录路径 setup() 并断言落盘结果；底层真源改成 SQLite v3
+ * （纯 ID）后 `kbs/**\/_graph.json`、`_docs/tree.json`、`_docs/_files/*`、
+ * `.trash/*` 都不再是运行时真源。这里把对它们的「读」翻译成 v3 SQL 派生视图：
+ * 路径串只作外部寻址键，库内按 id 查询，反向由当前层级实时合成逻辑 cardPath。
+ * 夹具只需把 `import fs from 'node:fs'` 换成 `import fs from './lib/db-gui-fs.mjs'`。
  *
  * 红线：读只产生 SQL 派生视图；少数「直接改盘」夹具写入也翻译成 SQL 更新，
  * 绝不写回目录，绝不产生第二份真源。其余写入一律透传真实 fs（夹具 setup 与
@@ -14,6 +15,11 @@ import nativeFs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { readGraphMeta, rowToDocItem, writeGraphMeta } from '../../electron/db/util.js'
+import {
+  newKbId, normalizePathRef, pathSegments, findKbByRef, kbPathSegment,
+  findRootRoomRow, ensureRootRoom, logicalRoomPath,
+  docScopeOf, docWhere, docScopeStringOf,
+} from '../../electron/db/room-ids.js'
 
 const DOC_EXTENSIONS = [
   '.tdoc.json', '.tmind.json', '.exdraw.json', '.cardspec.json',
@@ -69,6 +75,34 @@ const dirent = (name, isDir = false) => ({
 const asDir = (names, options, isDir = false) => options?.withFileTypes
   ? names.map((name) => dirent(name, isDir)) : names
 
+/** 逻辑路径 → 该路径对应的房间 id（KB 根房间 / 节点子房间），不存在返回 null。 */
+function roomIdOfPath(database, scope) {
+  const segments = pathSegments(normalizePathRef(scope))
+  if (!segments.length) return null
+  if (segments.length === 1) {
+    const kb = findKbByRef(database, segments[0])
+    return kb ? findRootRoomRow(database, kb.id)?.id ?? null : null
+  }
+  return database.prepare('SELECT id FROM rooms WHERE parent_node_id = ? LIMIT 1')
+    .get(segments[segments.length - 1])?.id ?? null
+}
+
+/** 当前所有文档的逻辑 cardPath（含 '__ROOT__'），供目录前缀投影。 */
+function docScopes(database) {
+  const result = new Set()
+  for (const row of database.prepare('SELECT DISTINCT node_id, legacy_scope FROM documents WHERE deleted_at IS NULL').all()) {
+    result.add(docScopeStringOf(database, row))
+  }
+  return result
+}
+
+/** 逻辑作用域 → 文档行（v3 按 node_id / legacy_scope，无 scope 列）。 */
+function docsOf(database, scope) {
+  const { sql, params } = docWhere(docScopeOf(database, scope))
+  return database.prepare(`SELECT * FROM documents WHERE ${sql} AND deleted_at IS NULL ORDER BY sort_order, created_at`)
+    .all(...params)
+}
+
 /** 旧目录回收站的目录名形如 `<ISO 时间戳>-<原节点 id>`，供历史 GUI 断言按名字辨认。 */
 function trashLegacyName(row) {
   const leaf = String(row.original_path || row.original_name || '').split('/').filter(Boolean).pop() || 'kbs'
@@ -88,18 +122,25 @@ function kbsDirNames(database, rest) {
   const scope = rest.join('/')
   const names = new Set()
   if (!scope) {
-    for (const row of database.prepare('SELECT id FROM kbs WHERE deleted_at IS NULL').all()) names.add(row.id)
+    for (const row of database.prepare('SELECT id, name FROM kbs WHERE deleted_at IS NULL ORDER BY sort_order, name').all()) {
+      names.add(kbPathSegment(row))
+    }
     return Array.from(names)
   }
-  for (const row of database.prepare('SELECT node_id FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(scope)) names.add(row.node_id)
-  const prefix = `${scope}/`
-  for (const [column, table] of [['scope', 'documents'], ['room_key', 'rooms']]) {
-    for (const row of database.prepare(
-      `SELECT DISTINCT ${column} AS value FROM ${table} WHERE substr(${column}, 1, ?) = ?`
-    ).all(prefix.length, prefix)) names.add(String(row.value).slice(prefix.length).split('/')[0])
+  const roomId = roomIdOfPath(database, scope)
+  if (roomId) {
+    for (const row of database.prepare('SELECT id FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(roomId)) names.add(row.id)
   }
-  if (database.prepare('SELECT 1 FROM documents WHERE scope = ? AND deleted_at IS NULL LIMIT 1').get(scope)) names.add('_docs')
-  if (database.prepare('SELECT 1 FROM attachment_refs WHERE scope = ? AND deleted_at IS NULL LIMIT 1').get(scope)) names.add('_attach')
+  const prefix = `${scope}/`
+  for (const scopeStr of docScopes(database)) {
+    if (scopeStr.startsWith(prefix)) names.add(scopeStr.slice(prefix.length).split('/')[0])
+  }
+  if (docsOf(database, scope).length) names.add('_docs')
+  const target = docScopeOf(database, scope)
+  const hasAttach = target.nodeId
+    ? Boolean(database.prepare('SELECT 1 FROM attachment_refs WHERE node_id = ? AND deleted_at IS NULL LIMIT 1').get(target.nodeId))
+    : Boolean(database.prepare("SELECT 1 FROM legacy_orphans WHERE kind = 'attachment_ref' AND legacy_scope = ? LIMIT 1").get(scope))
+  if (hasAttach) names.add('_attach')
   return Array.from(names)
 }
 
@@ -115,15 +156,18 @@ function viewOf(target) {
       if (!view.rest.length) return { type: 'dir', names, isDir: true }
       const [dirName, fileName] = view.rest
       if (!names.includes(dirName)) return { type: 'missing' }
-      const room = database.prepare("SELECT value FROM meta WHERE key = 'last_backup_room'").get()?.value || ''
-      if (fileName === '_backup.json') {
-        return { type: 'json', value: { reason: 'canvas-origin-migration', roomPath: room, createdAt: Date.now() } }
-      }
-      if (fileName === '_graph.json') {
-        const backup = new DatabaseSync(path.join(backupDir, `${dirName}-topomind.db`), { open: true, readOnly: true })
-        try { return { type: 'json', value: readGraphMeta(backup, room) } } finally { backup.close() }
-      }
-      return { type: 'exists' }
+      // v3：备份房间记 last_backup_room_id（+ last_backup_node_id），逻辑路径由当前层级合成。
+      const metaOf = (key) => database.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value || ''
+      const roomId = metaOf('last_backup_room_id')
+      const backup = new DatabaseSync(path.join(backupDir, `${dirName}-topomind.db`), { open: true, readOnly: true })
+      try {
+        const room = roomId ? logicalRoomPath(backup, roomId) : metaOf('last_backup_room')
+        if (fileName === '_backup.json') {
+          return { type: 'json', value: { reason: 'canvas-origin-migration', roomPath: room, createdAt: Date.now() } }
+        }
+        if (fileName === '_graph.json') return { type: 'json', value: readGraphMeta(backup, room) }
+        return { type: 'exists' }
+      } finally { backup.close() }
     }
     if (view.kind === 'config') {
       if (!nativeFs.existsSync(path.join(view.root, '_config.json'))) return { type: 'missing' }
@@ -181,14 +225,13 @@ function viewOf(target) {
     const rest = view.rest
     if (rest.at(-1) === '_graph.json') {
       const room = rest.slice(0, -1).join('/')
-      const exists = database.prepare('SELECT 1 FROM rooms WHERE room_key = ?').get(room)
-      return exists ? { type: 'json', value: readGraphMeta(database, room) } : { type: 'missing' }
+      return roomIdOfPath(database, room) ? { type: 'json', value: readGraphMeta(database, room) } : { type: 'missing' }
     }
     const docsAt = rest.indexOf('_docs')
     if (docsAt >= 0) {
-      const scope = rest.slice(0, docsAt).join('/')
+      const scope = rest.slice(0, docsAt).join('/') || '__ROOT__'
       const tail = rest.slice(docsAt + 1)
-      const rows = () => database.prepare('SELECT * FROM documents WHERE scope = ? AND deleted_at IS NULL ORDER BY sort_order, created_at').all(scope)
+      const rows = () => docsOf(database, scope)
       if (tail.length === 0) {
         return { type: 'dir', names: ['tree.json', ...rows().map((row) => rowToDocItem(row).path)] }
       }
@@ -206,9 +249,12 @@ function viewOf(target) {
         return row ? { type: 'bytes', value: Buffer.from(row.content_bytes) } : { type: 'missing' }
       }
       if (tail[0] === '_attach' && tail.length === 1) {
-        const refs = database.prepare('SELECT ref FROM attachment_refs WHERE scope = ? AND deleted_at IS NULL').all(scope)
-          .map((row) => String(row.ref).split('/').pop())
-        return refs.length ? { type: 'dir', names: refs } : { type: 'missing' }
+        const target = docScopeOf(database, scope)
+        const refs = target.nodeId
+          ? database.prepare('SELECT ref FROM attachment_refs WHERE node_id = ? AND deleted_at IS NULL').all(target.nodeId)
+          : database.prepare("SELECT ref_id AS ref FROM legacy_orphans WHERE kind = 'attachment_ref' AND legacy_scope = ?").all(scope)
+        const names = refs.map((row) => String(row.ref).split('/').pop())
+        return names.length ? { type: 'dir', names } : { type: 'missing' }
       }
       if (tail.length === 1) {
         const id = docIdFromName(tail[0])
@@ -236,12 +282,18 @@ function writeLegacyJson(target, data) {
   if (!view || view.kind !== 'kbs' || !nativeFs.existsSync(view.file)) return false
   const database = new DatabaseSync(view.file, { open: true })
   try {
-    // 「直接改盘」伪造房间：写进 rooms/nodes/edges，绝不写回旧目录真源。
+    // 「直接改盘」伪造房间：写进 kbs / rooms / nodes / edges，绝不写回旧目录真源。
     if (view.rest.at(-1) === '_graph.json') {
       // 顶层 `_graph.json` 在旧目录语义下等价于「新建知识库」，一并在 kbs 表登记。
       if (view.rest.length === 2) {
-        database.prepare('INSERT OR IGNORE INTO kbs(id, name, sort_order, created_at) VALUES (?, ?, ?, ?)')
-          .run(view.rest[0], view.rest[0], database.prepare('SELECT COUNT(*) n FROM kbs').get().n, Date.now())
+        const name = view.rest[0]
+        const existing = findKbByRef(database, name)
+        if (!existing) {
+          const kbId = newKbId()
+          database.prepare('INSERT INTO kbs(id, name, sort_order, created_at, legacy_id) VALUES (?, ?, ?, ?, ?)')
+            .run(kbId, name, database.prepare('SELECT COUNT(*) n FROM kbs').get().n, Date.now(), name)
+          ensureRootRoom(database, kbId, Date.now())
+        }
       }
       writeGraphMeta(database, view.rest.slice(0, -1).join('/'), JSON.parse(String(data)))
       return true
@@ -250,7 +302,8 @@ function writeLegacyJson(target, data) {
     if (docsAt >= 0 && view.rest.length === docsAt + 2 && view.rest.at(-1) === 'tree.json') {
       const scope = view.rest.slice(0, docsAt).join('/') || '__ROOT__'
       const documents = JSON.parse(String(data))?.documents || {}
-      database.prepare('UPDATE documents SET deleted_at = ? WHERE scope = ? AND deleted_at IS NULL').run(Date.now(), scope)
+      const { sql, params } = docWhere(docScopeOf(database, scope))
+      database.prepare(`UPDATE documents SET deleted_at = ? WHERE ${sql} AND deleted_at IS NULL`).run(Date.now(), ...params)
       const restore = database.prepare('UPDATE documents SET deleted_at = NULL, title = ?, sort_order = ?, parent_id = ?, updated_at = ? WHERE id = ?')
       for (const [id, item] of Object.entries(documents)) {
         restore.run(String(item?.title ?? id), Number(item?.sortOrder) || 0, item?.parentId ?? null, Date.now(), id)

@@ -26,6 +26,8 @@ import crypto from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createGraphMetaService, graphMetaComparisonKey } from '../electron/services/graph-meta-service.js'
 import { readGraphMeta } from '../electron/db/util.js'
+import { SCHEMA_VERSION } from '../electron/db/schema.js'
+import { kbPathSegment, logicalRoomPath, docScopeOf } from '../electron/db/room-ids.js'
 import { storageKeyFromAttachmentRef, attachmentRefFromStorageKey } from '../electron/services/storage/storage-key.js'
 
 const args = process.argv.slice(2)
@@ -83,7 +85,9 @@ const tables = Object.fromEntries([
   'trash_items', 'doc_links', 'learning_stats', 'app_config', 'doc_fts',
 ].map((t) => [t, count(t)]))
 if (integrity !== 'ok') fail('db-integrity', { integrity })
-if (meta.schema_version !== '1' && meta.schema_version !== '2') fail('schema-version', { value: meta.schema_version ?? null })
+if (Number(meta.schema_version) < 1 || Number(meta.schema_version) > SCHEMA_VERSION) {
+  fail('schema-version', { value: meta.schema_version ?? null, expected: SCHEMA_VERSION })
+}
 if (meta.asset_key_namespace !== 'path-v1') fail('asset-namespace', { value: meta.asset_key_namespace ?? null })
 if (!meta.legacy_migrated_at) fail('no-migration-stamp', { hint: '没有迁移戳，日后恢复归档会被 legacy-bootstrap 重复导入' })
 info.push({ type: 'database', integrity, migratedAt: meta.legacy_migrated_at ?? null, tables })
@@ -113,7 +117,7 @@ info.push({ type: 'config', appConfigKeys: Object.keys(appConfig).length,
 const legacyKbNames = fs.readdirSync(KBS, { withFileTypes: true })
   .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'images')
   .map((e) => e.name)
-const dbKbNames = db.prepare('SELECT id FROM kbs WHERE deleted_at IS NULL').all().map((r) => r.id)
+const dbKbNames = db.prepare('SELECT id, name, legacy_id FROM kbs WHERE deleted_at IS NULL').all().map(kbPathSegment)
 const missingKbs = legacyKbNames.filter((n) => !dbKbNames.includes(n))
 if (missingKbs.length) fail('kb-missing', { names: cap(missingKbs) })
 info.push({ type: 'kbs', legacy: legacyKbNames.length, database: dbKbNames.length, missing: missingKbs.length })
@@ -130,7 +134,8 @@ const legacyService = createGraphMetaService({
 })
 const rooms = []
 walkScopes((dir, rel) => { if (fs.existsSync(path.join(dir, '_graph.json'))) rooms.push(rel) })
-const dbRoomKeys = new Set(db.prepare('SELECT room_key FROM rooms').all().map((r) => r.room_key))
+// v3：房间层级由 parent_node_id 表达，逻辑房间键由当前层级实时合成。
+const dbRoomKeys = new Set(db.prepare('SELECT id FROM rooms').all().map((r) => logicalRoomPath(db, r.id)))
 const missingRooms = rooms.filter((r) => !dbRoomKeys.has(r))
 if (missingRooms.length) fail('room-missing', { rooms: cap(missingRooms) })
 
@@ -269,8 +274,10 @@ for (const rel of docScopes) {
   }
 }
 const legacyKeys = new Set([...legacyAttach, ...docRefKeys])
-const dbKeys = new Set(db.prepare('SELECT blob_key FROM attachment_refs WHERE deleted_at IS NULL').all()
-  .map((r) => r.blob_key))
+const dbKeys = new Set([
+  ...db.prepare('SELECT blob_key FROM attachment_refs WHERE deleted_at IS NULL').all().map((r) => r.blob_key),
+  ...db.prepare("SELECT blob_key FROM legacy_orphans WHERE kind = 'attachment_ref' AND blob_key IS NOT NULL").all().map((r) => r.blob_key),
+])
 const missingKeys = [...legacyKeys].filter((k) => !dbKeys.has(k))
 if (missingKeys.length && !REPAIR) fail('attachment-key-missing', { count: missingKeys.length, samples: cap(missingKeys) })
 const attachInfo = { type: 'attachments', physicalFiles: legacyAttach.size,
@@ -285,15 +292,19 @@ const manifestData = manifestFile && fs.existsSync(manifestFile) ? readJson(mani
 const manifestItems = Array.isArray(manifestData.items) ? manifestData.items : []
 if (REPAIR && missingKeys.length) {
   const byKey = new Map(manifestItems.map((i) => [i.key, i]))
-  const insert = db.prepare(`INSERT OR IGNORE INTO attachment_refs(scope, ref, blob_key, size, mime, sha256, mtime, deleted_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`)
+  const insert = db.prepare(`INSERT OR IGNORE INTO attachment_refs(node_id, ref, blob_key, size, mime, sha256, mtime, deleted_at, legacy_scope)
+    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`)
+  const insertOrphan = db.prepare(`INSERT INTO legacy_orphans(kind, legacy_scope, ref_id, blob_key, note, src_json, created_at)
+    VALUES ('attachment_ref', ?, ?, ?, ?, ?, ?)`)
   const timestamp = Date.now()
   for (const key of missingKeys) {
     let ref
     try { ref = attachmentRefFromStorageKey(key) } catch { continue }
     const scope = key.slice(0, -(ref.length + 1)) || '__ROOT__'
     const item = byKey.get(key)
-    insert.run(scope, ref, key, item?.size ?? 0, null, item?.sha256 ?? null, timestamp)
+    const nodeId = docScopeOf(db, scope).nodeId
+    if (nodeId) insert.run(nodeId, ref, key, item?.size ?? 0, null, item?.sha256 ?? null, timestamp, scope)
+    else insertOrphan.run(scope, ref, key, 'repair-refs', JSON.stringify({ scope, ref, key }), timestamp)
     repaired += 1
   }
   info.push({ type: 'repair', inserted: repaired, mode: 'INSERT OR IGNORE（不覆盖既有行）' })
