@@ -1,20 +1,25 @@
 /**
- * SQLite 唯一真源：知识库相关能力的仓储实现。
+ * SQLite 唯一真源：知识库相关能力的仓储实现（v3 纯 ID 模型）。
  *
  * 所有能力都是 SQL + 事务；没有任何「目录 / 路径遍历 / JSON 文件真源」。
- * 对外方法形状与旧 fileService 保持一致，让 main.js 的 69 个 db:* handler
- * 只需换数据源；参数里的 cardPath / roomPath 在 DB 语义下是**逻辑作用域键**，
- * 不是文件系统路径（见 util.scopeOf / normalizeRoomKey）。
+ * 对外方法形状与旧 fileService / v2 仓储保持一致，让 main.js 的 68 个 db:* handler
+ * 只需换数据源。参数里的 cardPath / roomPath 在过渡期仍是**逻辑路径串**，
+ * 由 `room-ids.js` 解析成纯 ID（不落库）；反向由 `logical*Path` 实时合成供旧调用方。
  */
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { openDatabase, inspectDatabase, backupDatabase, requireWorkDir } from './connection.js'
 import {
-  now, jsonParse, requireObject, requireArray,
-  normalizeRoomKey, nodeIdFromScope, roomIdFromScope, safeSegment,
-  readGraphMeta, writeGraphMeta, edgeToRow, rowToEdge, ROOT_ASSET_SCOPE,
+  now, jsonParse, requireObject, requireArray, safeSegment,
+  readGraphMeta, writeGraphMeta, rowToEdge, ROOT_ASSET_SCOPE,
 } from './util.js'
+import {
+  newKbId, normalizePathRef, pathSegments, lastSegment,
+  findKbByRef, kbPathSegment, findNodeById, findRootRoomRow, ensureRootRoom,
+  resolveRoomIdByRef, resolveNodeRowByRef, resolveTreeTarget, docScopeOf, docWhere,
+  logicalCardPath, breadcrumbOfRoom, collectNodeSubtree, collectKbScope,
+} from './room-ids.js'
 import { formatDocumentSource, formatDocumentInNodePath, countDocumentLinks, normalizeLinkedDocuments } from '../services/document-id-service.js'
 import { createUnifiedTreeRepository } from './unified-tree.js'
 import { storageKeyFromAttachmentRef, cardAssetStorageKey } from '../services/storage/storage-key.js'
@@ -39,6 +44,12 @@ export function createRepository(options = {}) {
   }
   const storageKeyFor = (scope, ref) => storageKeyFromAttachmentRef(scope, ref)
   const cardKeyFor = (scope, rel) => cardAssetStorageKey(scope, rel)
+
+  // ---------- 过渡期作用域解析（逻辑路径串 → 纯 ID；口径真源在 room-ids.js） ----------
+
+  const resolveDocScope = (workDir, pathRef) => docScopeOf(db(workDir), pathRef)
+  const resolveRoomId = (workDir, roomRef, create = false) =>
+    resolveRoomIdByRef(db(workDir), normalizePathRef(roomRef), { create })
 
   // ---------- 配置（知识库相关字段唯一真源是 app_config 表） ----------
 
@@ -214,89 +225,228 @@ export function createRepository(options = {}) {
   function createKbsDir(workDir, kbName) {
     const name = safeSegment(kbName)
     const database = db(workDir)
-    if (database.prepare('SELECT 1 FROM kbs WHERE id = ?').get(name)) throw new Error(`知识库已存在: ${name}`)
+    if (database.prepare('SELECT 1 FROM kbs WHERE name = ? AND deleted_at IS NULL').get(name)) {
+      throw new Error(`知识库已存在: ${name}`)
+    }
     const c = conn(workDir)
     c.transaction(() => {
+      const timestamp = now()
       c.db.prepare('INSERT INTO kbs(id, name, sort_order, created_at) VALUES (?, ?, ?, ?)')
-        .run(name, name, c.db.prepare('SELECT COUNT(*) n FROM kbs').get().n, now())
-      c.db.prepare('INSERT OR IGNORE INTO rooms(room_key, tm_child_count, updated_at) VALUES (?, 0, ?)').run(name, now())
+        .run(newKbId(), name, c.db.prepare('SELECT COUNT(*) n FROM kbs').get().n, timestamp)
+      const kb = c.db.prepare('SELECT id FROM kbs WHERE name = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1').get(name)
+      if (kb) ensureRootRoom(c.db, kb.id, timestamp)
     })
   }
 
+  /** 软删集合：只收集「删除前仍是 live」的行，恢复时精确复活，不误动此前已独立删除的数据。 */
+  function collectLiveIds(database, ids, table) {
+    if (!ids.length) return []
+    const stmt = database.prepare(`SELECT id FROM ${table} WHERE id = ? AND deleted_at IS NULL`)
+    const result = []
+    for (const id of ids) if (stmt.get(id)) result.push(id)
+    return result
+  }
+  function collectLiveDocs(database, nodeIds, legacyScope) {
+    if (nodeIds.length) {
+      return database.prepare(`SELECT id FROM documents WHERE node_id IN (${nodeIds.map(() => '?').join(',')}) AND deleted_at IS NULL`)
+        .all(...nodeIds).map((row) => row.id)
+    }
+    if (legacyScope) {
+      return database.prepare('SELECT id FROM documents WHERE node_id IS NULL AND legacy_scope = ? AND deleted_at IS NULL')
+        .all(legacyScope).map((row) => row.id)
+    }
+    return []
+  }
+
   function deleteKbsDir(workDir, scope, options = {}) {
-    const key = normalizeScope(scope)
+    const key = normalizePathRef(scope)
     if (!key) throw new Error('不能删除知识库根目录')
     const c = conn(workDir)
     c.transaction(() => {
-      const isKb = !key.includes('/')
-      const parentRoom = isKb ? '' : key.slice(0, key.lastIndexOf('/'))
-      const leaf = nodeIdFromScope(key)
-      // 父房间里指向被删节点的连线也要裁掉；连同子房间连线一起存进回收站载荷，
-      // 恢复时原样插回（旧档是把整份图元数据塞进回收站）。
-      const cutEdges = parentRoom
-        ? c.db.prepare('SELECT * FROM edges WHERE room_id = ? AND (source_id = ? OR target_id = ?)')
-          .all(parentRoom, leaf, leaf).map(rowToEdge)
-        : []
-      const nestEdges = c.db.prepare('SELECT * FROM edges WHERE room_id = ? OR room_id LIKE ?')
-        .all(key, `${key}/%`).map((row) => ({ room: row.room_id, edge: rowToEdge(row) }))
-      if (isKb) {
-        c.db.prepare('UPDATE kbs SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(now(), key)
+      const target = resolveTreeTarget(c.db, key)
+      if (!target || target.kind === 'root') throw new Error(`节点不存在: ${key}`)
+      const stamp = now()
+      let nodeIds
+      let roomIds
+      let parentRoomId
+      let cutEdges = []
+      let nestEdges = []
+      let kbId
+      let nodeId
+      let displayName
+      let originalPath
+      let legacyScope
+      let kind
+
+      if (target.kind === 'kb') {
+        kind = 'kb'
+        kbId = target.kb.id
+        nodeId = null
+        parentRoomId = null
+        displayName = target.kb.name
+        originalPath = kbPathSegment(target.kb)
+        legacyScope = String(target.kb.legacy_id ?? target.kb.name)
+        const collected = collectKbScope(c.db, kbId)
+        nodeIds = collected.nodeIds
+        roomIds = collected.roomIds
+        for (const roomId of roomIds) {
+          for (const row of c.db.prepare('SELECT * FROM edges WHERE room_id = ?').all(roomId)) {
+            nestEdges.push({ roomId, edge: rowToEdge(row) })
+          }
+        }
       } else {
-        c.db.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE scope = ?').run(now(), now(), key)
+        kind = 'card'
+        nodeId = target.node.id
+        kbId = target.kb?.id ?? target.node.kb_id
+        displayName = target.node.name
+        originalPath = logicalCardPath(c.db, target.node) || key
+        legacyScope = target.node.legacy_scope ?? null
+        parentRoomId = target.node.room_id
+        const collected = collectNodeSubtree(c.db, nodeId)
+        nodeIds = collected.nodeIds
+        roomIds = collected.roomIds
+        for (const row of c.db.prepare('SELECT * FROM edges WHERE room_id = ? AND (source_id = ? OR target_id = ?)')
+          .all(parentRoomId, nodeId, nodeId)) {
+          cutEdges.push(rowToEdge(row))
+        }
+        for (const roomId of roomIds) {
+          for (const row of c.db.prepare('SELECT * FROM edges WHERE room_id = ?').all(roomId)) {
+            nestEdges.push({ roomId, edge: rowToEdge(row) })
+          }
+        }
       }
+
+      const softDeletedNodeIds = collectLiveIds(c.db, nodeIds, 'nodes')
+      const softDeletedDocumentIds = kind === 'kb'
+        ? [...collectLiveDocs(c.db, nodeIds, null), ...collectLiveDocs(c.db, [], legacyScope)]
+        : collectLiveDocs(c.db, nodeIds, null)
+
+      const updateNode = c.db.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
+      for (const id of softDeletedNodeIds) updateNode.run(stamp, stamp, id)
+      const updateDoc = c.db.prepare('UPDATE documents SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
+      for (const id of softDeletedDocumentIds) updateDoc.run(stamp, stamp, id)
+
+      // 边按房间 id 精确清理：删掉父房间裁边与子树房间内的全部边，不依赖路径前缀。
+      const edgeIds = new Set()
+      for (const entry of nestEdges) {
+        const row = c.db.prepare('SELECT id FROM edges WHERE room_id = ? AND id = ?').get(entry.roomId, entry.edge.id)
+        if (row) edgeIds.add(row.id)
+      }
+      if (parentRoomId) {
+        for (const row of c.db.prepare('SELECT id FROM edges WHERE room_id = ? AND (source_id = ? OR target_id = ?)')
+          .all(parentRoomId, nodeId, nodeId)) edgeIds.add(row.id)
+      }
+      const deleteEdge = c.db.prepare('DELETE FROM edges WHERE id = ?')
+      for (const id of edgeIds) deleteEdge.run(id)
+
+      if (kind === 'kb') c.db.prepare('UPDATE kbs SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(stamp, kbId)
+
       c.db.prepare(`INSERT INTO trash_items(id, category, trash_name, original_name, original_path, deleted_at, size, is_directory, meta_json, payload_json)
         VALUES (?, 'kbs', ?, ?, ?, ?, 0, 1, ?, ?)`)
-        .run(randomUUID(), trashName('kbs'), nodeIdFromScope(key), key, now(),
-          JSON.stringify({ kind: isKb ? 'kb' : 'card', kbsPath: key, label: options?.label }),
-          JSON.stringify({ scope: key, kind: isKb ? 'kb' : 'card', parentRoom, cutEdges, nestEdges }))
-      // 子树一并软删，层级关系靠 SQL 前缀而不是目录递归。
-      c.db.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE (scope = ? OR scope LIKE ?) AND deleted_at IS NULL')
-        .run(now(), now(), key, `${key}/%`)
-      c.db.prepare('UPDATE documents SET deleted_at = ?, updated_at = ? WHERE (scope = ? OR scope LIKE ?) AND deleted_at IS NULL')
-        .run(now(), now(), key, `${key}/%`)
-      if (parentRoom && cutEdges.length) {
-        c.db.prepare('DELETE FROM edges WHERE room_id = ? AND (source_id = ? OR target_id = ?)').run(parentRoom, leaf, leaf)
-      }
-      c.db.prepare('DELETE FROM edges WHERE room_id = ? OR room_id LIKE ?').run(key, `${key}/%`)
+        .run(randomUUID(), trashName('kbs'), displayName, originalPath, stamp,
+          JSON.stringify({ kind, kbId, nodeId, label: options?.label }),
+          JSON.stringify({ nodeId, legacyScope, kbId, parentRoomId, cutEdges, nestEdges,
+            softDeletedNodeIds, softDeletedDocumentIds }))
     })
   }
 
   function renameKB(workDir, kbPath, newName) {
-    const id = normalizeScope(kbPath).split('/')[0]
+    const ref = firstSegmentOf(normalizePathRef(kbPath))
     const database = db(workDir)
-    const row = database.prepare('SELECT * FROM kbs WHERE id = ? AND deleted_at IS NULL').get(id)
-    if (!row) return null
+    const row = findKbByRef(database, ref)
+    if (!row || row.deleted_at != null) return null
     const name = safeSegment(newName)
-    // 冻结 assetScope：改名只改显示名，绝不改 nodes.scope / rooms.room_key。
-    database.prepare('UPDATE kbs SET name = ? WHERE id = ?').run(name, id)
-    return id
+    // 冻结 legacy_id / rooms / nodes 的归属：改名只改显示名，路径键不再参与寻址。
+    database.prepare('UPDATE kbs SET name = ? WHERE id = ?').run(name, row.id)
+    return row.id
   }
 
   function listTrashKBs(workDir) {
     return trashItems(workDir, 'kbs')
   }
+
+  /** 恢复边：payload 可能是 v3 的 roomId，也可能是旧档逻辑路径（迁移前遗留）。 */
+  function edgeToRow(roomId, edge) {
+    const source = edge && typeof edge === 'object' ? edge : {}
+    const core = new Set(['id', 'source', 'target', 'relation', 'relationLabel', 'weight'])
+    let styles = null
+    for (const key in source) {
+      if (core.has(key) || source[key] === undefined) continue
+      styles ??= {}
+      styles[key] = source[key]
+    }
+    return {
+      id: String(source.id ?? ''), room_id: roomId,
+      source_id: String(source.source ?? ''), target_id: String(source.target ?? ''),
+      relation: source.relation == null ? null : String(source.relation),
+      relation_label: source.relationLabel == null ? null : String(source.relationLabel),
+      weight: source.weight == null ? null : String(source.weight),
+      styles_json: styles ? JSON.stringify(styles) : null,
+      created_at: now(),
+    }
+  }
+  function roomIdOfEntry(database, entry, fallbackRef) {
+    if (typeof entry?.roomId === 'string' && database.prepare('SELECT 1 FROM rooms WHERE id = ?').get(entry.roomId)) return entry.roomId
+    const ref = entry?.room || fallbackRef
+    return ref ? resolveRoomIdByRef(database, normalizePathRef(ref), { create: true }) : null
+  }
+  function collectDeletedDocs(database, nodeIds, legacyScope) {
+    const result = []
+    if (nodeIds.length) {
+      for (const row of database.prepare(`SELECT id FROM documents WHERE node_id IN (${nodeIds.map(() => '?').join(',')}) AND deleted_at IS NOT NULL`).all(...nodeIds)) result.push(row.id)
+    }
+    if (legacyScope) {
+      for (const row of database.prepare('SELECT id FROM documents WHERE node_id IS NULL AND legacy_scope = ? AND deleted_at IS NOT NULL').all(legacyScope)) result.push(row.id)
+    }
+    return result
+  }
+
   function restoreTrashKB(workDir, trashNameValue) {
     const c = conn(workDir)
     return c.transaction(() => {
       const item = c.db.prepare("SELECT * FROM trash_items WHERE category = 'kbs' AND trash_name = ? AND restored_at IS NULL").get(String(trashNameValue))
       if (!item) throw new Error('回收站知识库不存在')
       const payload = jsonParse(item.payload_json, {})
-      const scope = payload.scope || item.original_path
-      if (payload.kind === 'kb') c.db.prepare('UPDATE kbs SET deleted_at = NULL WHERE id = ?').run(scope)
-      else c.db.prepare('UPDATE nodes SET deleted_at = NULL WHERE scope = ?').run(scope)
-      c.db.prepare('UPDATE nodes SET deleted_at = NULL, updated_at = ? WHERE scope LIKE ?').run(now(), `${scope}/%`)
-      c.db.prepare('UPDATE documents SET deleted_at = NULL, updated_at = ? WHERE scope LIKE ?').run(now(), `${scope}/%`)
+      const meta = jsonParse(item.meta_json, {})
+      const kind = payload.kind || meta.kind || (payload.scope && !String(payload.scope).includes('/') ? 'kb' : 'card')
+      const kbId = payload.kbId ?? meta.kbId ?? null
+      const nodeId = payload.nodeId ?? meta.nodeId ?? null
+      const legacyScope = payload.legacyScope ?? payload.scope ?? item.original_path ?? null
+      if (kind === 'kb') {
+        const kb = kbId ? c.db.prepare('SELECT * FROM kbs WHERE id = ?').get(kbId)
+          : findKbByRef(c.db, legacyScope)
+        if (kb) c.db.prepare('UPDATE kbs SET deleted_at = NULL WHERE id = ?').run(kb.id)
+      } else if (nodeId) {
+        c.db.prepare('UPDATE nodes SET deleted_at = NULL, updated_at = ? WHERE id = ?').run(now(), nodeId)
+      }
+      // 精确复活本次删除的 live 行；旧档条目没有 id 列表时回退到子树 / 整库集合。
+      let nodeIds = Array.isArray(payload.softDeletedNodeIds) ? payload.softDeletedNodeIds : []
+      let documentIds = Array.isArray(payload.softDeletedDocumentIds) ? payload.softDeletedDocumentIds : []
+      if (!nodeIds.length) {
+        if (kind === 'kb' && kbId) nodeIds = collectKbScope(c.db, kbId).nodeIds
+        else if (nodeId) nodeIds = collectNodeSubtree(c.db, nodeId).nodeIds
+      }
+      if (!documentIds.length) documentIds = collectDeletedDocs(c.db, nodeIds, legacyScope)
+      const reviveNode = c.db.prepare('UPDATE nodes SET deleted_at = NULL, updated_at = ? WHERE id = ?')
+      for (const id of nodeIds) reviveNode.run(now(), id)
+      const reviveDoc = c.db.prepare('UPDATE documents SET deleted_at = NULL, updated_at = ? WHERE id = ?')
+      for (const id of documentIds) reviveDoc.run(now(), id)
+
       const restoreEdge = c.db.prepare(`INSERT OR IGNORE INTO edges (
         id, room_id, source_id, target_id, relation, relation_label, weight, styles_json, created_at
       ) VALUES (@id, @room_id, @source_id, @target_id, @relation, @relation_label, @weight, @styles_json, @created_at)`)
+      const parentRoomId = roomIdOfEntry(c.db, { roomId: payload.parentRoomId },
+        payload.parentRoom || (legacyScope ? legacyScope.slice(0, legacyScope.lastIndexOf('/')) : ''))
       for (const edge of Array.isArray(payload.cutEdges) ? payload.cutEdges : []) {
-        if (payload.parentRoom) restoreEdge.run(edgeToRow(payload.parentRoom, edge))
+        const roomId = parentRoomId || (nodeId ? c.db.prepare('SELECT room_id FROM nodes WHERE id = ?').get(nodeId)?.room_id : null)
+        if (roomId && edge?.id) restoreEdge.run(edgeToRow(roomId, edge))
       }
       for (const entry of Array.isArray(payload.nestEdges) ? payload.nestEdges : []) {
-        if (entry?.room && entry?.edge) restoreEdge.run(edgeToRow(entry.room, entry.edge))
+        const roomId = roomIdOfEntry(c.db, entry, '')
+        if (roomId && entry?.edge?.id) restoreEdge.run(edgeToRow(roomId, entry.edge))
       }
       c.db.prepare('UPDATE trash_items SET restored_at = ? WHERE id = ?').run(now(), item.id)
-      return scope
+      return item.original_path || ''
     })
   }
   function clearTrashKBs(workDir) {
@@ -315,14 +465,18 @@ export function createRepository(options = {}) {
     return writeGraphMeta(db(workDir), roomPath, meta, conn(workDir))
   }
   function backupRoomGraph(workDir, roomPath) {
-    const room = normalizeRoomKey(roomPath)
+    const ref = normalizePathRef(roomPath)
     const database = db(workDir)
-    if (!database.prepare('SELECT 1 FROM rooms WHERE room_key = ?').get(room) &&
-        !database.prepare('SELECT 1 FROM nodes WHERE room_id = ?').get(room)) {
-      throw new Error(`备份失败：房间不存在: ${room}`)
-    }
+    const direct = ref && database.prepare('SELECT 1 FROM rooms WHERE id = ?').get(ref) ? ref : null
+    const roomId = direct || resolveRoomIdByRef(database, ref, { create: false })
+    if (!roomId) throw new Error(`备份失败：房间不存在: ${roomPath}`)
     const target = backupDatabase(workDir, { dir: nodePath.join(requireWorkDir(workDir), 'backups') })
-    database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_backup_room', ?)").run(room)
+    const room = database.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId)
+    database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_backup_room_id', ?)").run(roomId)
+    if (room?.parent_node_id) {
+      database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_backup_node_id', ?)").run(room.parent_node_id)
+    }
+    database.prepare("DELETE FROM meta WHERE key = 'last_backup_room'").run()
     return target
   }
 
@@ -330,16 +484,34 @@ export function createRepository(options = {}) {
     requireArray(roomPaths, '房间键列表')
     if (roomPaths.length > 20000) throw new Error('单次读取的房间数量过多')
     const database = db(workDir)
-    const nodeStmt = database.prepare('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL')
-    const docStmt = database.prepare('SELECT 1 FROM documents WHERE scope = ? AND deleted_at IS NULL LIMIT 1')
     const result = {}
     for (const raw of roomPaths) {
-      const room = normalizeRoomKey(raw)
-      const rows = nodeStmt.all(room)
+      const segments = pathSegments(normalizePathRef(raw))
+      let roomId = null
+      let nodeId = null
+      let kb = null
+      if (segments.length === 1) {
+        kb = findKbByRef(database, segments[0])
+        roomId = kb ? findRootRoomRow(database, kb.id)?.id ?? null : null
+      } else if (segments.length > 1) {
+        const node = findNodeById(database, segments[segments.length - 1])
+        if (node) {
+          nodeId = node.id
+          roomId = database.prepare('SELECT id FROM rooms WHERE parent_node_id = ? LIMIT 1').get(node.id)?.id ?? null
+        }
+      }
+      const rows = roomId
+        ? database.prepare('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(roomId)
+        : []
       const summary = { childCount: rows.length, hasDetail: false }
       const pos = rows.length === 1 ? rows[0] : null
       if (pos && pos.position_x != null && pos.position_y != null) summary.position = { x: pos.position_x, y: pos.position_y }
-      summary.hasDetail = Boolean(docStmt.get(room))
+      if (nodeId) {
+        summary.hasDetail = Boolean(database.prepare('SELECT 1 FROM documents WHERE node_id = ? AND deleted_at IS NULL LIMIT 1').get(nodeId))
+      } else if (kb) {
+        summary.hasDetail = Boolean(database.prepare('SELECT 1 FROM documents WHERE node_id IS NULL AND legacy_scope = ? AND deleted_at IS NULL LIMIT 1')
+          .get(String(kb.legacy_id ?? kb.name)))
+      }
       result[String(raw)] = summary
     }
     return result
@@ -347,31 +519,32 @@ export function createRepository(options = {}) {
 
   function listRoomNodeTargets(workDir) {
     const database = db(workDir)
-    const rows = database.prepare(`SELECT n.scope, n.name, k.name AS kb_name
-      FROM nodes n LEFT JOIN kbs k ON k.id = n.kb_id
-      WHERE n.deleted_at IS NULL ORDER BY n.scope`).all()
-    const roots = database.prepare('SELECT id, name FROM kbs WHERE deleted_at IS NULL').all()
-      .map((row) => ({ path: row.id, name: row.name, breadcrumb: row.name, isRoot: true }))
-    const byScope = new Map(rows.map((row) => [row.scope, row]))
-    for (const row of rows) {
-      const parent = byScope.get(roomIdFromScope(row.scope))
-      row.breadcrumb = parent ? `${parent.breadcrumb || parent.name} / ${row.name}` : `${row.kb_name || ''} / ${row.name}`.replace(/^ \/ /, '')
-      row.isRoot = false
-    }
-    return [...roots, ...rows.map((row) => ({ path: row.scope, name: row.name, breadcrumb: row.breadcrumb, isRoot: false }))]
+    const roots = database.prepare('SELECT id, name FROM kbs WHERE deleted_at IS NULL ORDER BY sort_order, name').all()
+      .map((row) => ({ path: kbPathSegment(row), name: row.name, breadcrumb: row.name, isRoot: true }))
+    const rows = database.prepare('SELECT * FROM nodes WHERE deleted_at IS NULL ORDER BY id').all()
+    return [...roots, ...rows.map((row) => {
+      const crumbs = breadcrumbOfRoom(database, row.room_id)
+      const breadcrumb = crumbs.length ? `${crumbs.map((crumb) => crumb.name).join(' / ')} / ${row.name}` : row.name
+      return { path: logicalCardPath(database, row), name: row.name, breadcrumb, isRoot: false }
+    })]
   }
 
   function updateNodeLinkedDocuments(workDir, nodePath, links) {
-    const scope = normalizeScope(nodePath)
     // 与旧写入器共用纯函数：关联记录只允许 { docId, cardRef, title } 三项。
     // cardRef 是 O(1) 定位缓存，丢了会让跨节点打开退化成每次全库扫描。
     const normalized = normalizeLinkedDocuments(links, 8)
     const database = db(workDir)
-    const row = database.prepare('SELECT * FROM nodes WHERE scope = ?').get(scope)
-    if (!row) return normalized
+    const node = resolveNodeRowByRef(database, nodePath)
+    if (!node) return normalized
+    // 库内按设计存 { docId, refNodeId, title }：cardRef 末段即全局唯一节点 id。
+    const stored = normalized.map((link) => {
+      const { cardRef, ...rest } = link
+      const refNodeId = cardRef ? lastSegment(String(cardRef).replace(/\\/g, '/')) : ''
+      return refNodeId ? { ...rest, refNodeId } : rest
+    })
     // 空关联必须写 NULL：旧档语义里「没有关联」= 字段不存在，读回来才是 undefined。
-    database.prepare('UPDATE nodes SET linked_documents_json = ?, updated_at = ? WHERE scope = ?')
-      .run(normalized.length ? JSON.stringify(normalized) : null, now(), scope)
+    database.prepare('UPDATE nodes SET linked_documents_json = ?, updated_at = ? WHERE id = ?')
+      .run(stored.length ? JSON.stringify(stored) : null, now(), node.id)
     return normalized
   }
 
@@ -389,33 +562,61 @@ export function createRepository(options = {}) {
     return service
   }
 
+  /** 文档显示归属：节点名取 nodes 表，孤儿 / 根文档回落 legacy_scope 或根节点。 */
+  function documentPlace(database, row) {
+    if (row.node_id) {
+      const node = findNodeById(database, row.node_id)
+      if (node) {
+        const cardPath = logicalCardPath(database, node)
+        const nodeName = node.name || lastSegment(cardPath)
+        return { cardPath, nodeName, breadcrumb: formatDocumentSource(cardPath, nodeName) }
+      }
+    }
+    const legacy = row.legacy_scope && row.legacy_scope !== ROOT_ASSET_SCOPE ? row.legacy_scope : ''
+    const kb = legacy
+      ? database.prepare('SELECT * FROM kbs WHERE legacy_id = ? OR name = ? ORDER BY (deleted_at IS NOT NULL) LIMIT 1').get(legacy, legacy)
+      : null
+    const cardPath = kb ? kbPathSegment(kb) : ROOT_ASSET_SCOPE
+    return { cardPath, nodeName: '', breadcrumb: formatDocumentSource(cardPath, '') }
+  }
+
   function docCandidates(workDir, options = {}) {
     const database = db(workDir)
     // 只取清单 / 面包屑 / 节点内路径需要的元数据列（不再 SELECT * 拉 content_json）；
-    // 按 scope 单趟分组构造节点内文档映射（原实现每个文档都 filter 一遍整表，O(N²)）。
-    const rows = database.prepare(`SELECT d.id, d.scope, d.type, d.title, d.parent_id, d.sort_order, n.name AS node_name
-      FROM documents d LEFT JOIN nodes n ON n.scope = d.scope
-      WHERE d.deleted_at IS NULL ORDER BY d.scope, d.sort_order`).all()
-    const docsByScope = new Map()
-    for (const row of rows) {
-      let list = docsByScope.get(row.scope)
-      if (!list) { list = []; docsByScope.set(row.scope, list) }
-      list.push(row)
+    // 按 node_id 单趟分组构造节点内文档映射（原实现每个文档都 filter 一遍整表，O(N²)）。
+    const rows = database.prepare(`SELECT d.id, d.node_id, d.legacy_scope, d.type, d.title, d.parent_id, d.sort_order, n.name AS node_name
+      FROM documents d LEFT JOIN nodes n ON n.id = d.node_id
+      WHERE d.deleted_at IS NULL ORDER BY d.node_id, d.sort_order`).all()
+    const pathCache = new Map()
+    const placeOf = (row) => {
+      if (row.node_id) {
+        if (!pathCache.has(row.node_id)) pathCache.set(row.node_id, logicalCardPath(database, row.node_id))
+        const cardPath = pathCache.get(row.node_id) || row.node_id
+        return { cardPath, nodeName: row.node_name || lastSegment(cardPath) }
+      }
+      return documentPlace(database, row)
     }
     const pathMaps = new Map()
-    for (const [scope, list] of docsByScope) {
-      pathMaps.set(scope, Object.fromEntries(list.map((item) => [item.id, { title: item.title, parentId: item.parent_id }])))
+    for (const row of rows) {
+      const { cardPath } = placeOf(row)
+      let list = pathMaps.get(cardPath)
+      if (!list) { list = []; pathMaps.set(cardPath, list) }
+      list.push(row)
+    }
+    const docPathMaps = new Map()
+    for (const [scope, list] of pathMaps) {
+      docPathMaps.set(scope, Object.fromEntries(list.map((item) => [item.id, { title: item.title, parentId: item.parent_id }])))
     }
     const result = rows.map((row) => {
-      const nodeName = row.node_name || nodeIdFromScope(row.scope)
+      const { cardPath, nodeName } = placeOf(row)
       return {
         docId: row.id,
         title: row.title,
         type: row.type,
-        cardPath: row.scope,
+        cardPath,
         nodeName,
-        breadcrumb: formatDocumentSource(row.scope, nodeName),
-        documentPathLabel: formatDocumentInNodePath(pathMaps.get(row.scope) || {}, row.id),
+        breadcrumb: formatDocumentSource(cardPath, nodeName),
+        documentPathLabel: formatDocumentInNodePath(docPathMaps.get(cardPath) || {}, row.id),
       }
     })
     if (options.query) {
@@ -458,7 +659,7 @@ export function createRepository(options = {}) {
     const missing = () => ({ status: 'missing', docId: id, cardPath: '', title: '', type: 'smart', nodeName: '', sourceLabel: '未知位置' })
     if (!id) return missing()
     const row = database.prepare(`SELECT d.*, n.name AS node_name FROM documents d
-      LEFT JOIN nodes n ON n.scope = d.scope WHERE d.id = ? AND d.deleted_at IS NULL`).get(id)
+      LEFT JOIN nodes n ON n.id = d.node_id WHERE d.id = ? AND d.deleted_at IS NULL`).get(id)
     if (row) {
       const place = documentPlace(database, row)
       return {
@@ -480,12 +681,6 @@ export function createRepository(options = {}) {
   }
   function resolveUnifiedDocumentPath(workDir, docId) {
     return unifiedTree(workDir).resolveDocumentPath(workDir, docId)
-  }
-  /** 文档显示归属：节点名取 nodes 表，缺失回落作用域末段。 */
-  function documentPlace(database, row) {
-    const nodeName = database.prepare('SELECT name FROM nodes WHERE scope = ?').get(row.scope)?.name
-      || nodeIdFromScope(row.scope)
-    return { cardPath: row.scope, nodeName, breadcrumb: formatDocumentSource(row.scope, nodeName) }
   }
   function referencesIn(row, docId) {
     try { return countDocumentLinks(JSON.parse(row.content_json || 'null'), docId) || 1 } catch { return 1 }
@@ -584,6 +779,7 @@ export function createRepository(options = {}) {
     }
     return false
   }
+  /** 兼容 helper：逻辑路径串规范化（不落库，只供 cardAssetStorageKey 等过渡调用）。 */
   function normalizeScope(value) {
     const raw = String(value ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     if (raw === ROOT_ASSET_SCOPE || raw === '__ROOT__') return ''
@@ -593,6 +789,10 @@ export function createRepository(options = {}) {
       throw new Error(`节点作用域非法: ${raw}`)
     }
     return parts.join('/')
+  }
+  function firstSegmentOf(ref) {
+    const slash = ref.indexOf('/')
+    return slash < 0 ? ref : ref.slice(0, slash)
   }
   function trashName(category) {
     return `${Date.now()}-${category}-${randomUUID().slice(0, 8)}`
@@ -606,6 +806,7 @@ export function createRepository(options = {}) {
   const self = {
     // 文档 / 附件仓储由 db-service 注入（避免循环依赖）
     conn, db, normalizeScope, trashName, getDocRow, trashItems, docCandidates,
+    docScopeOf, docWhere, resolveDocScope, resolveRoomId, documentPlace, edgeToRow,
     requireStorage, storageKeyFor, cardKeyFor, requireWorkDir,
     readAppConfig, writeAppConfig, patchAppConfig,
     readLearningStatsData, readAllLearningStatsData, readLearningStatsSummary, writeLearningStatsData,

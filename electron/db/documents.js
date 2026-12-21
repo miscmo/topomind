@@ -1,17 +1,19 @@
 /**
- * SQLite 唯一真源：文档与节点移动能力（SQL 事务，零目录语义）。
+ * SQLite 唯一真源：文档与节点移动能力（v3 纯 ID 模型，SQL 事务，零目录语义）。
  *
  * 导入型文档（html）= 元数据行 + 引用 JSON（content_json）+ 原样字节（content_bytes）；
  * 字节通过 local-file://tm-db/<docId>/<name> 协议从 SQLite 直接流出，不再有
  * `_docs/_files/` 目录。COS 附件字节仍由 blob_key 指向，见 attachments.js。
+ * 过渡期入参 `scope` 仍是逻辑路径串，由 core.resolveDocScope 解析为 node_id / legacy_scope。
  */
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  now, newDocId, jsonParse, jsonString, isPlainObject, requireObject, normalizeRoomKey,
+  now, newDocId, jsonParse, jsonString, isPlainObject, requireObject,
   safeFileName, rowToDocItem, indexDocumentContent, DOC_EXTENSIONS,
 } from './util.js'
+import { normalizePathRef, collectNodeSubtree } from './room-ids.js'
 
 const SCHEMAS = {
   smart: 'topomind.smart-document',
@@ -36,7 +38,14 @@ const DOC_ITEM_COLUMNS = `id, type, title, parent_id, sort_order, created_at, up
   icon, color, font_size, font_weight, font_style, original_parent_id, original_document_id`
 
 export function createDocumentRepository(core) {
-  const { db, conn, normalizeScope, trashName, getDocRow, requireStorage, storageKeyFor } = core
+  const { db, conn, trashName, getDocRow, requireStorage,
+    resolveDocScope, docWhere, resolveRoomId, documentPlace } = core
+
+  /** 逻辑路径 → 文档作用域 WHERE 片段（不含 deleted_at）。 */
+  const scopeCondition = (workDir, scope) => docWhere(resolveDocScope(workDir, scope))
+  /** 新文档落库时的 legacy_scope：有节点归属时纯 ID（NULL），无归属时标记虚拟目录。 */
+  const legacyScopeOf = (target) => target.nodeId ? null
+    : (target.kind === 'root' ? '__ROOT__' : target.legacyScope)
 
   function initialContent(type, title, timestamp) {
     const base = { schema: SCHEMAS[type], version: 1, title }
@@ -65,22 +74,23 @@ export function createDocumentRepository(core) {
   }
 
   function listTopoDocuments(workDir, scope) {
-    const key = normalizeScope(scope) || '__ROOT__'
-    return db(workDir).prepare(`SELECT ${DOC_ITEM_COLUMNS} FROM documents WHERE scope = ? AND deleted_at IS NULL ORDER BY sort_order, created_at`).all(key)
-      .map(rowToDocItem)
+    const { sql, params } = scopeCondition(workDir, scope)
+    return db(workDir).prepare(`SELECT ${DOC_ITEM_COLUMNS} FROM documents WHERE ${sql} AND deleted_at IS NULL ORDER BY sort_order, created_at`)
+      .all(...params).map(rowToDocItem)
   }
 
   function insertDocument(database, row) {
     database.prepare(`INSERT INTO documents (
-      id, scope, type, title, parent_id, sort_order, icon, color, font_size, font_weight, font_style,
+      id, node_id, legacy_scope, type, title, parent_id, sort_order, icon, color, font_size, font_weight, font_style,
       version, created_at, updated_at, content_json, content_bytes, mime, source_name,
       original_parent_id, original_document_id, deleted_at
     ) VALUES (
-      @id, @scope, @type, @title, @parent_id, @sort_order, @icon, @color, @font_size, @font_weight, @font_style,
+      @id, @node_id, @legacy_scope, @type, @title, @parent_id, @sort_order, @icon, @color, @font_size, @font_weight, @font_style,
       @version, @created_at, @updated_at, @content_json, @content_bytes, @mime, @source_name,
       @original_parent_id, @original_document_id, @deleted_at
     )`).run({
-      id: row.id, scope: row.scope, type: row.type, title: row.title, parent_id: row.parent_id ?? null,
+      id: row.id, node_id: row.node_id ?? null, legacy_scope: row.legacy_scope ?? null,
+      type: row.type, title: row.title, parent_id: row.parent_id ?? null,
       sort_order: row.sort_order ?? 0, icon: row.icon ?? null, color: row.color ?? null,
       font_size: row.font_size ?? null, font_weight: row.font_weight ?? null, font_style: row.font_style ?? null,
       version: row.version ?? 1, created_at: row.created_at ?? now(), updated_at: row.updated_at ?? now(),
@@ -93,20 +103,22 @@ export function createDocumentRepository(core) {
     return rowToDocItem(database.prepare('SELECT * FROM documents WHERE id = ?').get(row.id))
   }
 
+  function maxSortOrder(database, condition) {
+    return database.prepare(`SELECT COALESCE(MAX(sort_order), -1) n FROM documents WHERE ${condition.sql} AND deleted_at IS NULL`)
+      .get(...condition.params).n
+  }
+
   function createTopoDocument(workDir, scope, input) {
-    const key = normalizeScope(scope) || '__ROOT__'
+    const target = resolveDocScope(workDir, scope)
     const type = String(input?.type ?? '')
     if (!CREATABLE.has(type)) throw new Error(`不支持的文档类型: ${type}`)
     const title = String(input?.title ?? '').trim() || '未命名文档'
     const c = conn(workDir)
-    return c.transaction(() => {
-      const maxOrder = c.db.prepare('SELECT COALESCE(MAX(sort_order), -1) n FROM documents WHERE scope = ? AND deleted_at IS NULL').get(key).n
-      return insertDocument(c.db, {
-        id: newDocId(), scope: key, type, title,
-        parent_id: input?.parentId ?? null, sort_order: maxOrder + 1,
-        content_json: JSON.stringify(initialContent(type, title, now())),
-      })
-    })
+    return c.transaction(() => insertDocument(c.db, {
+      id: newDocId(), node_id: target.nodeId, legacy_scope: legacyScopeOf(target), type, title,
+      parent_id: input?.parentId ?? null, sort_order: maxSortOrder(c.db, docWhere(target)) + 1,
+      content_json: JSON.stringify(initialContent(type, title, now())),
+    }))
   }
 
   function readTopoDocument(workDir, scope, documentId) {
@@ -134,7 +146,7 @@ export function createDocumentRepository(core) {
         .run(serialized, now(), row.id)
       // 正文逐字节未变时 FTS 与双链派生表必然不变，跳过重建（版本 / 更新时间仍照常推进）。
       if (row.content_json === serialized) return
-      indexDocumentContent(c.db, { id: row.id, scope: row.scope, title: row.title, content_json: serialized }, normalized)
+      indexDocumentContent(c.db, { id: row.id, node_id: row.node_id, title: row.title, content_json: serialized }, normalized)
     })
   }
 
@@ -170,25 +182,45 @@ export function createDocumentRepository(core) {
 
   function deleteTopoDocument(workDir, scope, documentId) {
     const row = getDocRow(workDir, documentId)
+    const place = documentPlace(db(workDir), row)
     const c = conn(workDir)
     c.transaction(() => {
       c.db.prepare('UPDATE documents SET deleted_at = ?, updated_at = ? WHERE id = ?').run(now(), now(), row.id)
       c.db.prepare(`INSERT INTO trash_items(id, category, trash_name, original_name, original_path, deleted_at, size, is_directory, meta_json, payload_json)
         VALUES (?, 'topo-documents', ?, ?, ?, ?, ?, 0, ?, ?)`)
         .run(randomUUID(), trashName('topo-documents'), `${row.title}.${DOC_EXTENSIONS[row.type] || 'json'}`,
-          row.scope, now(), row.content_bytes?.length ?? 0,
-          JSON.stringify({ documentId: row.id, title: row.title, type: row.type, scope: row.scope, cardPath: row.scope }),
-          JSON.stringify({ documentId: row.id, scope: row.scope, type: row.type, title: row.title }))
+          place.cardPath, now(), row.content_bytes?.length ?? 0,
+          JSON.stringify({ documentId: row.id, title: row.title, type: row.type,
+            nodeId: row.node_id ?? null, legacyScope: row.legacy_scope ?? null, cardPath: place.cardPath }),
+          JSON.stringify({ documentId: row.id, nodeId: row.node_id ?? null,
+            legacyScope: row.legacy_scope ?? null, type: row.type, title: row.title }))
       c.db.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(row.id)
       c.db.prepare('DELETE FROM doc_links WHERE src_doc_id = ?').run(row.id)
     })
   }
 
+  /** 回收站条目的归属键：兼容 v3 payload（nodeId / legacyScope）与迁移前旧档（scope / cardPath）。 */
+  function trashPlaceOf(payload, meta) {
+    const nodeId = payload?.nodeId ?? meta?.nodeId ?? null
+    const legacyScope = payload?.legacyScope ?? payload?.scope ?? meta?.scope ?? meta?.cardPath ?? null
+    return { nodeId: nodeId || null, legacyScope: legacyScope || null }
+  }
+  function trashMatches(place, target) {
+    if (target.nodeId) return place.nodeId === target.nodeId
+    if (target.kind === 'root') return place.nodeId == null && (place.legacyScope == null || place.legacyScope === '__ROOT__')
+    if (place.nodeId) return false
+    return place.legacyScope === target.legacyScope || place.legacyScope === target.cardPath
+  }
+
   function listTrashTopoDocuments(workDir, scope) {
-    const key = normalizeScope(scope) || '__ROOT__'
-    return db(workDir).prepare("SELECT * FROM trash_items WHERE category = 'topo-documents' AND restored_at IS NULL ORDER BY deleted_at DESC").all()
-      .map((row) => ({ ...core.trashItems(workDir, 'topo-documents').find((item) => item.trashName === row.trash_name), meta: jsonParse(row.meta_json, {}) }))
-      .filter((item) => item?.meta?.scope === key)
+    const target = resolveDocScope(workDir, scope)
+    const database = db(workDir)
+    return database.prepare("SELECT * FROM trash_items WHERE category = 'topo-documents' AND restored_at IS NULL ORDER BY deleted_at DESC").all()
+      .map((row) => {
+        const item = core.trashItems(workDir, 'topo-documents').find((entry) => entry.trashName === row.trash_name)
+        return item ? { ...item, meta: jsonParse(row.meta_json, {}), payload: jsonParse(row.payload_json, {}) } : null
+      })
+      .filter((item) => item && trashMatches(trashPlaceOf(item.payload, item.meta), target))
   }
 
   function restoreTrashDocument(workDir, item) {
@@ -212,11 +244,11 @@ export function createDocumentRepository(core) {
   }
 
   function clearTrashTopoDocuments(workDir, scope) {
-    const key = normalizeScope(scope) || '__ROOT__'
-    const rows = db(workDir).prepare("SELECT id, payload_json FROM trash_items WHERE category = 'topo-documents'").all()
+    const target = resolveDocScope(workDir, scope)
+    const rows = db(workDir).prepare("SELECT id, payload_json, meta_json FROM trash_items WHERE category = 'topo-documents'").all()
     const del = db(workDir).prepare('DELETE FROM trash_items WHERE id = ?')
     for (const row of rows) {
-      if (jsonParse(row.payload_json, {})?.scope === key) del.run(row.id)
+      if (trashMatches(trashPlaceOf(jsonParse(row.payload_json, {}), jsonParse(row.meta_json, {})), target)) del.run(row.id)
     }
   }
 
@@ -235,10 +267,10 @@ export function createDocumentRepository(core) {
     return rowToDocItem(db(workDir).prepare('SELECT * FROM documents WHERE id = ?').get(row.id))
   }
 
-  /** 跨节点移动文档：SQL 事务搬迁整棵子文档树 + COS 附件复制（scope 冻结，key 不重算）。 */
+  /** 跨节点移动文档：SQL 事务搬迁整棵子文档树 + COS 附件复制（新对象用 v3/<uuid> key）。 */
   async function moveTopoDocumentToCard(workDir, sourceScope, documentId, targetScope) {
-    const from = normalizeScope(sourceScope) || '__ROOT__'
-    const to = normalizeScope(targetScope) || '__ROOT__'
+    const from = resolveDocScope(workDir, sourceScope)
+    const to = resolveDocScope(workDir, targetScope)
     const row = getDocRow(workDir, documentId)
     const c = conn(workDir)
     const descendants = collectDescendants(c.db, documentId)
@@ -247,30 +279,40 @@ export function createDocumentRepository(core) {
     const storage = await requireStorage(workDir)
     const copyMap = new Map()
     let attachmentCount = 0
+    const attachRow = c.db.prepare('SELECT blob_key FROM attachment_refs WHERE node_id = ? AND ref = ?')
+    const upsertAttach = c.db.prepare(`INSERT INTO attachment_refs(node_id, ref, blob_key, size, mime, sha256, mtime, deleted_at, legacy_scope)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+      ON CONFLICT(node_id, ref) DO UPDATE SET blob_key=excluded.blob_key, size=excluded.size,
+        mime=excluded.mime, sha256=excluded.sha256, mtime=excluded.mtime, deleted_at=NULL`)
     for (const doc of rows) {
       for (const ref of collectAttachmentRefs(doc.content_json)) {
-        const sourceKey = storageKeyFor(from, ref)
+        // 源 key 优先取库内 blob_key（旧 path-v1 原样），行缺失时回退按 legacy_scope 推导。
+        const sourceKey = (from.nodeId ? attachRow.get(from.nodeId, ref)?.blob_key : null)
+          || core.storageKeyFor(from.legacyScope || from.cardPath, ref)
         const buffer = await storage.download(sourceKey).catch(() => null)
         if (!buffer) continue
-        const targetKey = storageKeyFor(to, ref)
+        // 目标无节点归属（根 / KB 根）时 attachment_refs 无法落行，沿用确定性 key 保持可读。
+        const targetKey = to.nodeId
+          ? `v3/${randomUUID().replace(/-/g, '')}`
+          : core.storageKeyFor(to.legacyScope || '__ROOT__', ref)
         await storage.upload(targetKey, buffer)
+        if (to.nodeId) {
+          upsertAttach.run(to.nodeId, ref, targetKey, buffer.length, null,
+            createHash('sha256').update(buffer).digest('hex'), now(), to.legacyScope)
+        }
         copyMap.set(ref, ref)
         attachmentCount += 1
-        c.db.prepare(`INSERT INTO attachment_refs(scope, ref, blob_key, size, mime, mtime, deleted_at)
-          VALUES (?, ?, ?, ?, ?, ?, NULL)
-          ON CONFLICT(scope, ref) DO UPDATE SET blob_key=excluded.blob_key, size=excluded.size, mtime=excluded.mtime, deleted_at=NULL`)
-          .run(to, ref, targetKey, buffer.length, null, now())
       }
     }
     const moved = c.transaction(() => {
       for (const doc of rows) {
-        c.db.prepare('UPDATE documents SET scope = ?, original_parent_id = COALESCE(original_parent_id, parent_id), updated_at = ? WHERE id = ?')
-          .run(to, now(), doc.id)
-        indexDocumentContent(c.db, { ...doc, scope: to })
+        c.db.prepare('UPDATE documents SET node_id = ?, legacy_scope = ?, original_parent_id = COALESCE(original_parent_id, parent_id), updated_at = ? WHERE id = ?')
+          .run(to.nodeId, legacyScopeOf(to), now(), doc.id)
+        indexDocumentContent(c.db, { ...doc, node_id: to.nodeId, legacy_scope: legacyScopeOf(to) })
       }
       return rows.map((doc) => rowToDocItem(c.db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id)))
     })
-    return { moved, targetCardPath: to, movedCount: moved.length, attachmentCount, attachmentCleaned: 0, copyMapSize: copyMap.size }
+    return { moved, targetCardPath: to.cardPath, movedCount: moved.length, attachmentCount, attachmentCleaned: 0, copyMapSize: copyMap.size }
   }
 
   function collectDescendants(database, rootId) {
@@ -354,7 +396,8 @@ export function createDocumentRepository(core) {
 
   /** 外部本地文件导入（读取用户选中的源文件，不是知识库目录语义）。 */
   async function importLocalDocuments(workDir, scope, input) {
-    const key = normalizeScope(scope) || '__ROOT__'
+    const target = resolveDocScope(workDir, scope)
+    const condition = docWhere(target)
     const type = String(input?.type ?? '')
     const spec = IMPORT_SPECS[type]
     if (!spec) throw new Error(`不支持的文件类型: ${type}`)
@@ -377,11 +420,11 @@ export function createDocumentRepository(core) {
     }
     const c = conn(workDir)
     const parentId = input?.parentId ? String(input.parentId) : null
-    if (parentId && !c.db.prepare('SELECT 1 FROM documents WHERE id = ? AND scope = ? AND deleted_at IS NULL').get(parentId, key)) {
+    if (parentId && !c.db.prepare(`SELECT 1 FROM documents WHERE id = ? AND ${condition.sql} AND deleted_at IS NULL`).get(parentId, ...condition.params)) {
       throw new Error('父文档不存在')
     }
     return c.transaction(() => {
-      let order = c.db.prepare('SELECT COALESCE(MAX(sort_order), -1) n FROM documents WHERE scope = ? AND deleted_at IS NULL').get(key).n
+      let order = maxSortOrder(c.db, condition)
       const result = []
       for (const item of prepared) {
         const id = newDocId()
@@ -393,7 +436,8 @@ export function createDocumentRepository(core) {
         }
         order += 1
         result.push(insertDocument(c.db, {
-          id, scope: key, type, title: item.title, parent_id: parentId, sort_order: order,
+          id, node_id: target.nodeId, legacy_scope: legacyScopeOf(target), type, title: item.title,
+          parent_id: parentId, sort_order: order,
           content_json: JSON.stringify(descriptor), content_bytes: item.bytes,
           mime: spec.mimeType, source_name: item.sourceName, created_at: timestamp, updated_at: timestamp,
         }))
@@ -422,40 +466,39 @@ export function createDocumentRepository(core) {
   }
 
   /**
-   * 跨房间移动节点：assetScope 冻结（只改 room_id），SQL 事务重分配内部连线。
+   * 跨房间移动节点：v3 只改 nodes.room_id（+ 跨 KB 时同步子树 kb_id），
+   * SQL 事务重分配内部连线；子房间层级由 rooms.parent_node_id 表达，自动跟随。
    *
-   * options.positionsByNode：撤销时按目标 basename 精确写回原坐标。
-   * options.groupIds（2026-12-16）：整组移动时把**组定义**（rooms.groups_json）一起迁到目标房间。
-   *   组定义与节点归属是两份落盘真源：节点行只改 room_id，group_id 列原样保留，
-   *   所以组定义必须同步迁移，否则目标房间会出现「节点 groupId 指向不存在的组」。
-   * options.groupSnapshots：撤销时用移动前冻结的定义重建（保留原 parentGroupId），
-   *   缺省时以源房间当前定义为准。
+   * options.positionsByNode：撤销时按节点 id 精确写回原坐标。
+   * options.groupIds：整组移动时把组定义（rooms.groups_json）一起迁到目标房间。
+   * options.groupSnapshots：撤销时用移动前冻结的定义重建（保留原 parentGroupId）。
    */
   function moveTopoNodesToRoom(workDir, sourceRoomPath, nodeIds, targetRoomPath, options = {}) {
-    const source = normalizeRoomKey(sourceRoomPath)
-    const target = normalizeRoomKey(targetRoomPath)
+    const sourceId = resolveRoomId(workDir, sourceRoomPath, false)
+    const targetId = resolveRoomId(workDir, targetRoomPath, true)
+    if (!sourceId) throw new Error(`节点不存在: ${(Array.isArray(nodeIds) ? nodeIds : [])[0] ?? ''}`)
+    if (!targetId) throw new Error(`目标房间不存在: ${targetRoomPath}`)
     const ids = (Array.isArray(nodeIds) ? nodeIds : []).map(String)
     const groupIds = (Array.isArray(options?.groupIds) ? options.groupIds : []).map(String).filter(Boolean)
     const groupSnapshots = isPlainObject(options?.groupSnapshots) ? options.groupSnapshots : null
     const c = conn(workDir)
     const result = c.transaction(() => {
+      const sourceRoom = c.db.prepare('SELECT * FROM rooms WHERE id = ?').get(sourceId)
+      const targetRoom = c.db.prepare('SELECT * FROM rooms WHERE id = ?').get(targetId)
+      const targetKbId = targetRoom.kb_id
       const rows = []
       for (const id of ids) {
-        const row = c.db.prepare('SELECT * FROM nodes WHERE room_id = ? AND node_id = ? AND deleted_at IS NULL').get(source, id)
+        const row = c.db.prepare('SELECT * FROM nodes WHERE room_id = ? AND id = ? AND deleted_at IS NULL').get(sourceId, id)
         if (!row) throw new Error(`节点不存在: ${id}`)
         rows.push(row)
       }
       const idSet = new Set(ids)
-      const edges = c.db.prepare('SELECT * FROM edges WHERE room_id = ?').all(source)
+      const edges = c.db.prepare('SELECT * FROM edges WHERE room_id = ?').all(sourceId)
       /**
-       * 【2026-12-16 修复】只处理与被移动集合**相关**的边：
+       * 只处理与被移动集合**相关**的边：
        *   - 两端都在集合内 → 随节点迁到目标房间（kept）；
        *   - 恰好一端在集合内 → 跨边界，丢弃（dropped）；
        *   - 两端都与集合无关 → **必须原地保留**。
-       *
-       * 旧实现是 `DELETE FROM edges WHERE room_id = ? AND (source_id NOT IN (...) OR 1)`：
-       * 条件里的 `OR 1` 恒真，等于把源房间的边整片删掉 —— 移动一个节点就会清空整个房间的连线，
-       * `droppedEdges` 也因此把「与移动无关的边」算成了丢弃（与类型注释矛盾）。
        * edges.id 是全局主键，所以必须先删后插，迁过去的边才不会被 INSERT OR IGNORE 吞掉。
        */
       const kept = []
@@ -465,46 +508,58 @@ export function createDocumentRepository(core) {
         const sourceIn = idSet.has(edge.source_id)
         const targetIn = idSet.has(edge.target_id)
         if (!sourceIn && !targetIn) continue
-        deleteEdge.run(source, edge.id)
+        deleteEdge.run(sourceId, edge.id)
         if (sourceIn && targetIn) kept.push(edge)
         else dropped.push(edge)
       }
       const positions = {}
       const renamed = {}
       for (const row of rows) {
-        const existing = c.db.prepare('SELECT 1 FROM nodes WHERE room_id = ? AND node_id = ? AND scope <> ?').get(target, row.node_id, row.scope)
-        if (existing) renamed[row.node_id] = row.node_id
-        positions[row.node_id] = row.position_x != null && row.position_y != null ? { x: row.position_x, y: row.position_y } : null
-        if (options?.positionsByNode && Object.prototype.hasOwnProperty.call(options.positionsByNode, row.node_id)) {
-          const pos = options.positionsByNode[row.node_id]
-          c.db.prepare('UPDATE nodes SET room_id = ?, kb_id = ?, position_x = ?, position_y = ?, updated_at = ? WHERE scope = ?')
-            .run(target, target.split('/')[0] || null, pos?.x ?? null, pos?.y ?? null, now(), row.scope)
+        positions[row.id] = row.position_x != null && row.position_y != null ? { x: row.position_x, y: row.position_y } : null
+        if (options?.positionsByNode && Object.prototype.hasOwnProperty.call(options.positionsByNode, row.id)) {
+          const pos = options.positionsByNode[row.id]
+          c.db.prepare('UPDATE nodes SET room_id = ?, kb_id = ?, position_x = ?, position_y = ?, updated_at = ? WHERE id = ?')
+            .run(targetId, targetKbId, pos?.x ?? null, pos?.y ?? null, now(), row.id)
         } else {
-          c.db.prepare('UPDATE nodes SET room_id = ?, kb_id = ?, updated_at = ? WHERE scope = ?')
-            .run(target, target.split('/')[0] || null, now(), row.scope)
+          c.db.prepare('UPDATE nodes SET room_id = ?, kb_id = ?, updated_at = ? WHERE id = ?')
+            .run(targetId, targetKbId, now(), row.id)
         }
       }
       const insertEdge = c.db.prepare(`INSERT OR IGNORE INTO edges(id, room_id, source_id, target_id, relation, relation_label, weight, styles_json, created_at)
         VALUES (@id, @room_id, @source_id, @target_id, @relation, @relation_label, @weight, @styles_json, @created_at)`)
-      for (const edge of kept) insertEdge.run({ ...edge, room_id: target })
-      // 子节点随父房间一起迁移（只改 room_id，scope 冻结）。
-      for (const row of rows) {
-        c.db.prepare('UPDATE nodes SET room_id = ?, kb_id = ?, updated_at = ? WHERE room_id = ? AND deleted_at IS NULL')
-          .run(row.scope, row.scope.split('/')[0], now(), row.scope)
+      for (const edge of kept) insertEdge.run({ ...edge, room_id: targetId })
+
+      // 跨 KB：子房间与后代节点的 kb_id 必须同步，否则逻辑路径派生 / 整库范围会错乱。
+      let movedSubroomNodes = 0
+      let movedSubroomRooms = 0
+      if (sourceRoom?.kb_id !== targetKbId) {
+        const subtreeNodeIds = new Set()
+        const subtreeRoomIds = new Set()
+        for (const row of rows) {
+          const subtree = collectNodeSubtree(c.db, row.id)
+          for (const id of subtree.nodeIds) subtreeNodeIds.add(id)
+          for (const id of subtree.roomIds) subtreeRoomIds.add(id)
+        }
+        const descendants = [...subtreeNodeIds].filter((id) => !idSet.has(id))
+        const updateRoomKb = c.db.prepare('UPDATE rooms SET kb_id = ?, updated_at = ? WHERE id = ?')
+        for (const id of subtreeRoomIds) updateRoomKb.run(targetKbId, now(), id)
+        const updateNodeKb = c.db.prepare('UPDATE nodes SET kb_id = ?, updated_at = ? WHERE id = ?')
+        for (const id of descendants) updateNodeKb.run(targetKbId, now(), id)
+        movedSubroomNodes = descendants.length
+        movedSubroomRooms = subtreeRoomIds.size
       }
 
       // ── 组定义随节点迁移（整组移动）──────────────────────────────────────
       // 组定义按房间存在 rooms.groups_json；节点归属存在 nodes.group_id。
-      // 只搬组定义、不搬节点会让成员变成「归属悬空」，只搬节点、不搬组定义同理。
       let movedGroups = []
       if (groupIds.length) {
-        const readGroups = (room) => {
-          const row = c.db.prepare('SELECT groups_json FROM rooms WHERE room_key = ?').get(room)
+        const readGroups = (roomId) => {
+          const row = c.db.prepare('SELECT groups_json FROM rooms WHERE id = ?').get(roomId)
           const parsed = jsonParse(row?.groups_json, null)
           return isPlainObject(parsed) ? parsed : {}
         }
-        const sourceGroups = readGroups(source)
-        const targetGroups = readGroups(target)
+        const sourceGroups = readGroups(sourceId)
+        const targetGroups = readGroups(targetId)
         const moving = {}
         for (const groupId of groupIds) {
           // 撤销时优先用冻结快照重建（保留移动前的 parentGroupId / 样式 / header 显隐）。
@@ -526,19 +581,18 @@ export function createDocumentRepository(core) {
             }
             targetGroups[groupId] = next
           }
-          // 源房间只 UPDATE（行不存在就说明本来没有组定义，不该凭空造一行）；
-          // 目标房间可能尚未物化（轻量节点），必须能 INSERT。
-          c.db.prepare('UPDATE rooms SET groups_json = ?, updated_at = ? WHERE room_key = ?')
-            .run(jsonString(sourceGroups), now(), source)
-          c.db.prepare(`INSERT INTO rooms (room_key, groups_json, updated_at) VALUES (?, ?, ?)
-            ON CONFLICT(room_key) DO UPDATE SET groups_json = excluded.groups_json, updated_at = excluded.updated_at`)
-            .run(target, jsonString(targetGroups), now())
+          // 目标房间已由 resolveRoomIdByRef({create:true}) 物化，直接 UPDATE 两侧即可。
+          c.db.prepare('UPDATE rooms SET groups_json = ?, updated_at = ? WHERE id = ?')
+            .run(jsonString(sourceGroups), now(), sourceId)
+          c.db.prepare('UPDATE rooms SET groups_json = ?, updated_at = ? WHERE id = ?')
+            .run(jsonString(targetGroups), now(), targetId)
           movedGroups = [...movingIds]
         }
       }
 
-      return { moved: rows.map((row) => row.node_id), keptEdges: kept.length, droppedEdges: dropped.length,
-        targetRoomPath: target, sourceRoomPath: source, renamed, positions, movedGroups }
+      return { moved: rows.map((row) => row.id), keptEdges: kept.length, droppedEdges: dropped.length,
+        targetRoomPath: normalizePathRef(targetRoomPath), sourceRoomPath: normalizePathRef(sourceRoomPath),
+        renamed, positions, movedGroups, movedSubroomNodes, movedSubroomRooms }
     })
     return result
   }

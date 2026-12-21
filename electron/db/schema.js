@@ -1,26 +1,30 @@
 /**
- * SQLite 唯一真源：schema 单一定义 + 版本迁移。
+ * SQLite 唯一真源：schema 总装 + 版本迁移。
  *
- * 语义说明（彻底去掉目录语义）：
- *  - `nodes.scope` 是节点的**不可变逻辑作用域标识**，同时是主键与附件命名空间
- *    （assetScope）。它的值恰好长得像旧目录路径，是为了让已上云的 3942 个 COS
- *    对象零搬迁；任何改名/移动/层级调整都不得重算它。
- *  - `rooms.room_key` 是房间的逻辑键，不是文件系统路径；子节点通过
- *    `nodes.room_id` 外键式引用（显式关系代替目录嵌套）。
- *  - `documents.id` = doc_<32hex> 是全库主键；正文存 content_json，
- *    导入型文档的原样字节存 content_bytes，不再有 `_docs/*.json` 文件。
- *  - 附件二进制不入库：`attachment_refs.blob_key` 指向 COS 对象 key。
- *  - `meta.workspace_id` 为将来的多设备同步预留稳定库标识，当前不参与任何逻辑。
+ * v3 纯 ID 模型（设计真源 docs/design/db-v3-pure-id.md）：
+ *  - kbs.id / rooms.id 为 uuid；nodes.id 沿用旧 node_id；documents.id 沿用 doc_<hex>；
+ *  - 房间层级只由 rooms.parent_node_id → nodes.id 表达（NULL = 知识库根房间）；
+ *  - 所有跨表关系是真外键；legacy_* 列只作迁移审计，绝不参与业务寻址；
+ *  - 附件 / 卡片资源的 COS key 存 blob_key（旧 path-v1 原样保留，新写入 v3/<uuid>），
+ *    不再由作用域路径拼接；导入型文档原样字节存 documents.content_bytes BLOB。
+ *
+ * DDL 真源在 `schema-v3.js`（`SCHEMA_V3_STATEMENTS`），本文件负责：
+ *  公共表（meta / app_config / learning_stats）、AI 运行时表、meta 种子、版本迁移编排。
+ *  v2 兼容 DDL 只用于「v1 旧库补齐到 v2 结构」这条迁移前置路径。
+ *  `meta.workspace_id` 为将来的多设备同步预留稳定库标识，当前不参与任何逻辑。
  */
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { SCHEMA_V3_STATEMENTS } from './schema-v3.js'
+import { migrateV2ToV3 } from './migrations/v2-to-v3.js'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 /** 本程序仍可直接打开并迁移的最低 schema 版本；inspectDatabase 用它放行待迁移旧库。 */
 export const MIN_SCHEMA_VERSION = 1
 
-const BASE_STATEMENTS = [
+/** 与版本无关的公共表：meta / app_config / learning_stats（幂等补齐）。 */
+const COMMON_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -30,6 +34,18 @@ const BASE_STATEMENTS = [
     value_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS learning_stats (
+    date_key TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+]
+
+/**
+ * v1 旧库补齐到 v2 结构：只为让 v2→v3 迁移引擎能读到全套旧表（含空表）。
+ * 真实 v1 库本来就带这些表，CREATE TABLE IF NOT EXISTS 不会动已有行。
+ */
+const V2_COMPAT_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS kbs (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -138,17 +154,10 @@ const BASE_STATEMENTS = [
     kind TEXT NOT NULL DEFAULT 'inline',
     PRIMARY KEY (src_doc_id, dst_doc_id, kind)
   )`,
-  `CREATE TABLE IF NOT EXISTS learning_stats (
-    date_key TEXT PRIMARY KEY,
-    payload_json TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-  )`,
   `CREATE INDEX IF NOT EXISTS idx_nodes_room ON nodes(room_id)`,
   `CREATE INDEX IF NOT EXISTS idx_nodes_kb ON nodes(kb_id)`,
   `CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(room_id, tree_order)`,
   `CREATE INDEX IF NOT EXISTS idx_edges_room ON edges(room_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id)`,
   `CREATE INDEX IF NOT EXISTS idx_docs_scope ON documents(scope)`,
   `CREATE INDEX IF NOT EXISTS idx_docs_parent ON documents(scope, parent_id)`,
   `CREATE INDEX IF NOT EXISTS idx_attach_scope ON attachment_refs(scope)`,
@@ -160,12 +169,13 @@ const BASE_STATEMENTS = [
 ]
 
 /**
- * AI 运行时事件表（schema v2，Phase 0）：
- *  - `ai_runs`：一次主会话 run 的生命周期（id 复用 renderer 的 taskId）；
- *  - `ai_run_events`：应用侧一等事件（过程时间线 / 工具 / 审批 / 计划 / 通知），
- *    LLM transcript 仍归 pi JSONL，二者按 `session_id` 关联、由 SessionViewModel 投影；
- *  - `ai_approvals`：变更建议（Patch）审批记录，事件表驱动状态、此表便于按会话查待办。
- * 只追加不覆盖；正文与工具结果在写入前做长度裁剪，避免把整篇文档塞进事件表。
+ * AI 运行时事件表（只追加不覆盖，正文与工具结果写入前裁剪长度）。
+ *  - ai_runs：一次主会话 run 的生命周期（id 复用 renderer 的 taskId）；
+ *  - ai_run_events：应用侧一等事件，LLM transcript 仍归 pi JSONL；
+ *  - ai_approvals：变更建议审批记录；
+ *  - ai_policy_grants：跨会话生效的工具级授权；
+ *  - ai_patch_proposals：未决提案载荷（room_id 是 v3 真源；room_path 仅过渡期兼容列，
+ *    供尚未切到 id 的 agent-runtime 生成物重建 runCtx，迭代 2 删除）。
  */
 const AI_RUNTIME_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS ai_runs (
@@ -204,10 +214,6 @@ const AI_RUNTIME_STATEMENTS = [
     created_at INTEGER NOT NULL,
     resolved_at INTEGER
   )`,
-  // Phase 2：审批记忆（工具级授权键 tool:<capabilityId>）。与 ai_approvals 分开存：
-  // 审批行是「每次提案的一条历史」，这里是「用户显式记住、跨会话生效的授权」，
-  // 由 PolicyEngine 的 grantedKeys 消费，可在设置页撤销。仍属 schema v2 增量表
-  // （CREATE TABLE IF NOT EXISTS 幂等，v2 自愈与 v1→v2 迁移都会补建）。
   `CREATE TABLE IF NOT EXISTS ai_policy_grants (
     key TEXT PRIMARY KEY,
     capability_id TEXT NOT NULL,
@@ -215,15 +221,11 @@ const AI_RUNTIME_STATEMENTS = [
     source_session_id TEXT,
     source_run_id TEXT
   )`,
-  // Phase 2（②）：Patch 提案持久化（requestId → patch / plan / 策略快照）。
-  // 让未决提案跨 run dispose 与进程重启保留：重启后仍可人工审批提交，不再随内存
-  // pendingPatches 一起丢失；与 ai_approvals 通过 request_id 关联（审批行记状态，
-  // 本表存可提交载荷）。仍属 schema v2 增量表（CREATE TABLE IF NOT EXISTS 幂等，
-  // v2 自愈与 v1→v2 迁移都会补建）。
   `CREATE TABLE IF NOT EXISTS ai_patch_proposals (
     request_id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
     run_id TEXT NOT NULL,
+    room_id TEXT,
     room_path TEXT,
     policy_action TEXT,
     policy_mode TEXT,
@@ -243,9 +245,30 @@ const AI_RUNTIME_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_ai_patch_proposals_session ON ai_patch_proposals(session_id, status)`,
 ]
 
-const MIGRATIONS = [
-  { from: 1, to: 2, apply: (database) => { for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement) } },
+/** v3 核心表名：建库/迁移后自检，杜绝「版本号到位但表没建全」的半迁移库。 */
+const V3_CORE_TABLES = [
+  'app_config', 'kbs', 'rooms', 'nodes', 'edges', 'documents', 'attachment_refs',
+  'card_assets', 'trash_items', 'doc_links', 'legacy_orphans', 'learning_stats', 'doc_fts',
 ]
+
+function healAiRuntimeTables(database) {
+  for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement)
+}
+
+function assertV3Tables(database) {
+  const found = new Set(database.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all()
+    .map((row) => String(row.name)))
+  for (const table of V3_CORE_TABLES) {
+    if (!found.has(table)) throw new Error(`v3 schema 缺少表: ${table}`)
+  }
+}
+
+function seedMeta(database, options) {
+  database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
+  const workspaceId = String(options.workspaceId || '').trim() || `ws_${randomUUID().replace(/-/g, '')}`
+  database.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('workspace_id', ?)").run(workspaceId)
+  database.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('asset_key_namespace', 'path-v1')").run()
+}
 
 /** 迁移前用 VACUUM INTO 留一份旧库快照，绝不覆盖已有备份。 */
 function backupBeforeMigration(database, backupDir, fromVersion) {
@@ -264,55 +287,55 @@ function backupBeforeMigration(database, backupDir, fromVersion) {
 
 /**
  * 建表 + 版本迁移。可在空库、已建库上重复调用（幂等）。
- *  - 空库：直接按最新版建全量表并把 schema_version 记为 SCHEMA_VERSION；
- *  - 旧库（1）：先备份再顺序执行迁移（幂等：全部 CREATE TABLE IF NOT EXISTS），成功后更新版本；
- *  - 新库（> SCHEMA_VERSION）：直接抛错，拒绝被旧版本误开破坏数据。
+ *  - 空库：直接按 v3 DDL 建全量表并写 schema_version = 3；
+ *  - 旧库（1 / 2）：先备份，再补齐结构并调用 v2→v3 迁移引擎（单事务、失败整体回滚）；
+ *  - 新库（> 3）：直接抛错，拒绝被旧版本误开破坏数据。
  */
 export function createSchema(database, options = {}) {
-  for (const statement of BASE_STATEMENTS) database.exec(statement)
+  for (const statement of COMMON_STATEMENTS) database.exec(statement)
   const version = Number(database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value ?? 0)
   if (version === 0) {
     database.exec('BEGIN IMMEDIATE')
     try {
-      for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement)
-      database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
-      const workspaceId = String(options.workspaceId || '').trim() || `ws_${randomUUID().replace(/-/g, '')}`
-      database.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('workspace_id', ?)").run(workspaceId)
-      database.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('asset_key_namespace', 'path-v1')").run()
+      for (const statement of SCHEMA_V3_STATEMENTS) database.exec(statement)
+      healAiRuntimeTables(database)
+      seedMeta(database, options)
+      assertV3Tables(database)
       database.exec('COMMIT')
       return SCHEMA_VERSION
     } catch (error) {
-      database.exec('ROLLBACK')
+      try { database.exec('ROLLBACK') } catch { /* 回滚失败保留原异常 */ }
       throw error
     }
   }
   if (version === SCHEMA_VERSION) {
     // 自愈：即使版本号已是最新，也补齐缺失的 AI 运行时表（幂等）。
-    for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement)
+    healAiRuntimeTables(database)
     return version
   }
   if (version > SCHEMA_VERSION) {
     throw new Error(`不支持的 SQLite schema 版本: ${version}（本程序支持 ${SCHEMA_VERSION}）`)
   }
-  backupBeforeMigration(database, options.backupDir, version)
-  database.exec('BEGIN IMMEDIATE')
-  try {
-    let current = version
-    for (const migration of MIGRATIONS) {
-      if (current !== migration.from) continue
-      migration.apply(database)
-      current = migration.to
+  // v1 旧库：先把结构补齐到 v2（不动已有行），迁移引擎才能读到全套旧表。
+  if (version === 1) {
+    database.exec('BEGIN IMMEDIATE')
+    try {
+      for (const statement of V2_COMPAT_STATEMENTS) database.exec(statement)
+      healAiRuntimeTables(database)
+      database.prepare("UPDATE meta SET value = '2' WHERE key = 'schema_version'").run()
+      database.exec('COMMIT')
+    } catch (error) {
+      try { database.exec('ROLLBACK') } catch { /* 回滚失败保留原异常 */ }
+      throw error
     }
-    if (current !== SCHEMA_VERSION) {
-      throw new Error(`缺少 SQLite schema 迁移路径: ${version} → ${SCHEMA_VERSION}`)
-    }
-    database.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION))
-    database.exec('COMMIT')
-    return SCHEMA_VERSION
-  } catch (error) {
-    try { database.exec('ROLLBACK') } catch { /* 回滚失败保留原异常 */ }
-    throw error
   }
+  backupBeforeMigration(database, options.backupDir, version)
+  // migrateV2ToV3 独占连接、自管 BEGIN/COMMIT 与 foreign_keys 开关，内部失败整体回滚。
+  migrateV2ToV3(database)
+  // 迁移后补建 v3 版 AI 运行时表（幂等；迁移引擎已在待审提案表里重建 room_id 列）。
+  healAiRuntimeTables(database)
+  assertV3Tables(database)
+  return SCHEMA_VERSION
 }
 
 /** 可进全文索引的纯文本键（每次复用同一集合，避免每个对象分支新建 Set）。 */
@@ -322,8 +345,8 @@ const PLAIN_TEXT_KEYS = new Set(['text', 'content', 'title', 'label', 'name', 'p
 export function reindexDocument(database, doc, parsedContent) {
   database.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(doc.id)
   const body = parsedContent === undefined ? extractPlainText(doc.content_json) : collectPlainText(parsedContent)
-  database.prepare('INSERT INTO doc_fts(doc_id, scope, title, body) VALUES (?, ?, ?, ?)')
-    .run(doc.id, doc.scope ?? '', doc.title ?? '', body)
+  database.prepare('INSERT INTO doc_fts(doc_id, node_id, title, body) VALUES (?, ?, ?, ?)')
+    .run(doc.id, doc.node_id ?? '', doc.title ?? '', body)
 }
 
 /**

@@ -424,6 +424,10 @@ export interface MoveTopoNodesToRoomResult {
   positions: Record<string, { x: number; y: number } | null>
   /** 随节点一起迁到目标房间的组 id（整组移动；未传 groupIds 时为空数组） */
   movedGroups: string[]
+  /** 随节点整棵子房间子树迁走的节点数（含多层后代子房间内的节点） */
+  movedSubroomNodes: number
+  /** 随节点整棵子房间子树迁走 / 合并的子房间数（含嵌套子房间） */
+  movedSubroomRooms: number
 }
 
 export interface AttachmentItem {

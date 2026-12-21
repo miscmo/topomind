@@ -38,6 +38,7 @@ const STEPS = [
   'verify:ipc:contracts',
   'verify:arch:boundaries',
   'verify:db:core',
+  'verify:db:v3',
   'verify:layout:settlement',
   'verify:fixture:contracts',
   'verify:room:summary',

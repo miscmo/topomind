@@ -36,6 +36,7 @@
     "verify:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-ai-agent-contracts.mts",
     "verify:design": "node scripts/verify-design-system.mjs",
     "verify:db:core": "node scripts/verify-db-core.mjs",
+    "verify:db:v3": "node scripts/verify-db-v3-migration.mjs",
     "verify:db:contracts": "node scripts/verify-db-contracts.mjs",
     "verify:storage": "node scripts/verify-storage-pluggable.mjs",
     "verify:storage:credentials": "node scripts/verify-storage-credentials.mjs",

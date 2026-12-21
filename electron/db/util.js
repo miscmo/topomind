@@ -1,14 +1,16 @@
 /**
- * SQLite 仓储层通用工具：行 ↔ 业务 DTO 的唯一转换口径。
+ * SQLite 仓储层通用工具：行 ↔ 业务 DTO 的唯一转换口径（v3 纯 ID 模型）。
  *
- * 业务 DTO（FSBGraphMeta 形状）刻意保持与旧渲染层一致：这样 69 个 db:* 能力
- * 换的是数据源与能力语义，不是让 44 个业务文件重写。字段白名单集中在这里，
- * 未知字段进 extra_json / styles_json，保证往返无损（历史上「缺一即刷新丢」）。
+ *  - nodes 以 `id`（沿用旧 node_id，如 card-…）为主键；`room_id` / `kb_id` 为真外键；
+ *  - rooms 以 `id`（room_<uuid>）为主键，层级由 `parent_node_id → nodes.id` 表达；
+ *  - 附件 / 卡片资源走 `attachment_refs(node_id, ref, blob_key)` / `card_assets(node_id, rel, blob_key)`，
+ *    `blob_key` 是不透明 COS key，不再由作用域路径拼接；
+ *  - 业务 DTO（children / edges / meta）形状保持与旧渲染层一致，字段白名单集中在本文件。
  */
 import { randomUUID } from 'node:crypto'
 import { reindexDocument } from './schema.js'
+import { resolveRoomIdByRef, logicalCardPathOfId, lastSegment } from './room-ids.js'
 
-export const ROOT_ROOM_KEY = ''
 export const ROOT_ASSET_SCOPE = '__ROOT__'
 
 export const now = () => Date.now()
@@ -35,66 +37,6 @@ export function requireArray(value, label = '内容') {
   return value
 }
 
-/** 逐码点判断 ASCII 控制字符（避开正则控制字符类的 no-control-regex 告警）。 */
-function hasAsciiControlChar(value) {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1f || code === 0x7f) return true
-  }
-  return false
-}
-
-/** 逻辑房间键：不是文件系统路径，只作不可变层级标识；空串代表根房间。 */
-let lastRoomKeyInput
-let lastRoomKeyNormalized = ''
-export function normalizeRoomKey(value) {
-  // 单值 memo：一次整图写盘里每个节点/边都会以同一个房间键调用，
-  // 命中时直接返回，省掉逐个节点的 trim/split/逐段校验。
-  if (typeof value === 'string' && value === lastRoomKeyInput) return lastRoomKeyNormalized
-  const raw = String(value ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  let normalized
-  if (raw === '__ROOT__' || !raw) {
-    normalized = ROOT_ROOM_KEY
-  } else {
-    const parts = raw.split('/')
-    if (parts.some((part) => !part || part === '.' || part === '..' || hasAsciiControlChar(part))) {
-      throw new Error(`房间逻辑键非法: ${raw}`)
-    }
-    normalized = parts.join('/')
-  }
-  if (typeof value === 'string') {
-    lastRoomKeyInput = value
-    lastRoomKeyNormalized = normalized
-  }
-  return normalized
-}
-
-/** 节点标识规整：常见合法字符串走零分配快路，脏值仍按旧口径清洗/拒绝。 */
-function normalizeNodeId(nodeId) {
-  if (typeof nodeId === 'string' && nodeId
-    && nodeId === nodeId.trim()
-    && nodeId.indexOf('\\') === -1 && nodeId.indexOf('/') === -1
-    && nodeId !== '.' && nodeId !== '..') return nodeId
-  const id = String(nodeId ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  if (!id || id.includes('/') || id === '.' || id === '..') throw new Error(`节点标识非法: ${nodeId}`)
-  return id
-}
-
-/** 节点作用域（= 冻结的旧 cardPath，COS key 的命名空间），永不重算。 */
-export function scopeOf(roomKey, nodeId) {
-  const room = normalizeRoomKey(roomKey)
-  const id = normalizeNodeId(nodeId)
-  return room ? `${room}/${id}` : id
-}
-export function nodeIdFromScope(scope) {
-  const parts = String(scope ?? '').split('/')
-  return parts[parts.length - 1] || ''
-}
-export function roomIdFromScope(scope) {
-  const parts = String(scope ?? '').split('/')
-  return parts.slice(0, -1).join('/')
-}
-
 export function safeSegment(name) {
   // eslint-disable-next-line no-control-regex -- 安全校验：有意过滤控制字符
   const s = String(name || '').trim().replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').replace(/[. ]+$/g, '')
@@ -105,6 +47,7 @@ export function safeFileName(name) {
   return s.length > 180 ? s.slice(0, 180) : s
 }
 
+/** 节点 DTO 字段白名单：内部键 → 列名。 */
 const NODE_COLUMNS = {
   name: 'name', kind: 'kind', x: 'position_x', y: 'position_y',
   width: 'width', height: 'height', widthMode: 'width_mode', heightMode: 'height_mode',
@@ -127,18 +70,45 @@ function scalarColumnValue(value) {
 }
 
 /**
- * 行构造的内部实现：房间键与 kb_id 由调用方预先算好，避免逐节点重复规整。
- * 字段语义与旧版「初始化默认行 + 遍历 source 覆盖」完全一致。
+ * 过渡期 DTO 适配：渲染层给的是 `{docId, cardRef, title}`（cardRef 为逻辑路径串），
+ * 库内按设计只存 `{docId, refNodeId, title}`（末段即全局唯一节点 id）。
+ * 读回时 `readGraphMeta` 用当前层级把 refNodeId 合成为 cardRef，见下方 `linkedDocumentsToDto`。
  */
-function childToRowInRoom(room, kbId, nodeId, child) {
+function linkedDocumentsToStorage(value) {
+  if (!Array.isArray(value)) return value
+  return value.map((item) => {
+    if (!isPlainObject(item)) return item
+    const { cardRef, refNodeId, ...rest } = item
+    const nodeId = typeof refNodeId === 'string' && refNodeId ? refNodeId
+      : (typeof cardRef === 'string' && cardRef ? lastSegment(cardRef) : '')
+    return nodeId ? { ...rest, refNodeId: nodeId } : rest
+  })
+}
+function linkedDocumentsToDto(database, value) {
+  if (!Array.isArray(value)) return value
+  return value.map((item) => {
+    if (!isPlainObject(item) || typeof item.refNodeId !== 'string') return item
+    const { refNodeId, ...rest } = item
+    const cardRef = logicalCardPathOfId(database, refNodeId)
+    return cardRef ? { ...rest, cardRef } : rest
+  })
+}
+
+/**
+ * 行构造：节点 id / 所在房间 roomId / 知识库 kbId 由调用方预先解析好。
+ * 字段语义与旧版「初始化默认行 + 遍历 source 覆盖」完全一致。
+ *
+ * assetScope 冻结：NODE_UPSERT_SQL 不含 legacy_scope 列，已有行（旧档 existing?.scope /
+ * existing.scope 口径）的审计值永不被重算；新行只写 NULL。path-v1 规则不漂移。
+ */
+function childToRowInRoom(roomId, kbId, nodeId, child) {
   const source = isPlainObject(child) ? child : {}
   const created = now()
   /** @type {Record<string, any>} */
   const row = {
-    scope: scopeOf(room, nodeId),
-    node_id: String(nodeId),
-    room_id: room,
-    kb_id: kbId ?? String(nodeId),
+    id: String(nodeId),
+    room_id: roomId,
+    kb_id: kbId,
     name: String(source.name ?? nodeId),
     kind: scalarColumnValue(source.kind),
     position_x: scalarColumnValue(source.x),
@@ -154,7 +124,7 @@ function childToRowInRoom(room, kbId, nodeId, child) {
     primary_document_id: scalarColumnValue(source.primaryDocumentId),
     group_id: scalarColumnValue(source.groupId),
     container_json: jsonString(source.container),
-    linked_documents_json: jsonString(source.linkedDocuments),
+    linked_documents_json: jsonString(linkedDocumentsToStorage(source.linkedDocuments)),
     extra_json: null,
     created_at: created,
     updated_at: created,
@@ -172,20 +142,15 @@ function childToRowInRoom(room, kbId, nodeId, child) {
   return row
 }
 
-export function childToRow(roomKey, nodeId, child) {
-  const room = normalizeRoomKey(roomKey)
-  return childToRowInRoom(room, room ? room.split('/')[0] : null, nodeId, child)
-}
-
 export function rowToChild(row) {
   if (!row) return undefined
-  const child = { name: row.name ?? row.node_id }
+  const child = { name: row.name ?? row.id }
   for (const [key, column] of Object.entries(NODE_COLUMNS)) {
     if (key === 'name') continue
     const value = row[column]
     if (value == null) continue
     const decoded = NODE_JSON_COLUMNS.has(column) ? jsonParse(value, undefined)
-      : (typeof value === 'string' && (value.startsWith('[') || value.startsWith('{')) ? jsonParse(value, value) : value)
+      : (typeof value === 'string' && (value.startsWith('[') || value.startsWith('{'))) ? jsonParse(value, value) : value
     // 旧档语义：没有关联时字段不存在，而不是空数组（右栏/GUI 都按 undefined 判定）。
     if (key === 'linkedDocuments' && Array.isArray(decoded) && !decoded.length) continue
     child[key] = decoded
@@ -196,7 +161,7 @@ export function rowToChild(row) {
 }
 
 const EDGE_CORE = new Set(['id', 'source', 'target', 'relation', 'relationLabel', 'weight'])
-function edgeToRowInRoom(room, edge) {
+function edgeToRowInRoom(roomId, edge) {
   const source = isPlainObject(edge) ? edge : {}
   let styles = null
   for (const key in source) {
@@ -208,7 +173,7 @@ function edgeToRowInRoom(room, edge) {
   }
   return {
     id: String(source.id ?? ''),
-    room_id: room,
+    room_id: roomId,
     source_id: String(source.source ?? ''),
     target_id: String(source.target ?? ''),
     relation: source.relation == null ? null : String(source.relation),
@@ -217,9 +182,6 @@ function edgeToRowInRoom(room, edge) {
     styles_json: styles ? JSON.stringify(styles) : null,
     created_at: now(),
   }
-}
-export function edgeToRow(roomKey, edge) {
-  return edgeToRowInRoom(normalizeRoomKey(roomKey), edge)
 }
 export function rowToEdge(row) {
   const edge = {
@@ -236,17 +198,17 @@ export function rowToEdge(row) {
 }
 
 export const NODE_UPSERT_SQL = `INSERT INTO nodes (
-  scope, node_id, room_id, kb_id, name, kind, position_x, position_y, width, height,
+  id, room_id, kb_id, name, kind, position_x, position_y, width, height,
   width_mode, height_mode, style_json, template_id, emojis_json, tree_order,
   primary_document_id, group_id, container_json, linked_documents_json, extra_json,
   created_at, updated_at, deleted_at
 ) VALUES (
-  @scope, @node_id, @room_id, @kb_id, @name, @kind, @position_x, @position_y, @width, @height,
+  @id, @room_id, @kb_id, @name, @kind, @position_x, @position_y, @width, @height,
   @width_mode, @height_mode, @style_json, @template_id, @emojis_json, @tree_order,
   @primary_document_id, @group_id, @container_json, @linked_documents_json, @extra_json,
   @created_at, @updated_at, @deleted_at
-) ON CONFLICT(scope) DO UPDATE SET
-  node_id=excluded.node_id, room_id=excluded.room_id, kb_id=excluded.kb_id,
+) ON CONFLICT(id) DO UPDATE SET
+  room_id=excluded.room_id, kb_id=excluded.kb_id,
   name=excluded.name, kind=excluded.kind, position_x=excluded.position_x, position_y=excluded.position_y,
   width=excluded.width, height=excluded.height, width_mode=excluded.width_mode, height_mode=excluded.height_mode,
   style_json=excluded.style_json, template_id=excluded.template_id, emojis_json=excluded.emojis_json,
@@ -255,15 +217,39 @@ export const NODE_UPSERT_SQL = `INSERT INTO nodes (
   linked_documents_json=excluded.linked_documents_json, extra_json=excluded.extra_json,
   updated_at=excluded.updated_at, deleted_at=NULL`
 
-/** 读房间逻辑图：一次 SQL 组装，替代 v1/v2 分片与 16 次 IO。 */
-export function readGraphMeta(database, roomKey) {
-  const room = normalizeRoomKey(roomKey)
-  const roomRow = database.prepare('SELECT * FROM rooms WHERE room_key = ?').get(room)
+/**
+ * 解析房间参数：优先当作 room id；否则按过渡期逻辑路径解析（读路径不创建）。
+ * 兼容旧调用（db-gui-fs / 验证脚本）仍以逻辑路径传入房间键。
+ */
+function resolveRoomForRead(database, roomRef) {
+  const raw = String(roomRef ?? '').trim()
+  if (!raw) return null
+  if (database.prepare('SELECT 1 FROM rooms WHERE id = ?').get(raw)) return raw
+  return resolveRoomIdByRef(database, raw, { create: false })
+}
+function resolveRoomForWrite(database, roomRef) {
+  const raw = String(roomRef ?? '').trim()
+  if (!raw) throw new Error('房间引用不能为空')
+  if (database.prepare('SELECT 1 FROM rooms WHERE id = ?').get(raw)) return raw
+  const resolved = resolveRoomIdByRef(database, raw, { create: true })
+  if (!resolved) throw new Error(`房间不存在或无法解析: ${roomRef}`)
+  return resolved
+}
+
+/** 读房间逻辑图：一次 SQL 组装（纯 ID 查询）。 */
+export function readGraphMeta(database, roomRef) {
+  const roomId = resolveRoomForRead(database, roomRef)
+  const empty = { children: {}, edges: [] }
+  if (!roomId) return empty
+  const roomRow = database.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId)
   const children = {}
-  for (const row of database.prepare('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(room)) {
-    children[row.node_id] = rowToChild(row)
+  for (const row of database.prepare('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(roomId)) {
+    const child = rowToChild(row)
+    if (!child) continue
+    if (Array.isArray(child.linkedDocuments)) child.linkedDocuments = linkedDocumentsToDto(database, child.linkedDocuments)
+    children[row.id] = child
   }
-  const edges = database.prepare('SELECT * FROM edges WHERE room_id = ? ORDER BY rowid').all(room).map(rowToEdge)
+  const edges = database.prepare('SELECT * FROM edges WHERE room_id = ? ORDER BY rowid').all(roomId).map(rowToEdge)
   const extra = jsonParse(roomRow?.extra_json, {})
   // 只输出真实存在的顶层字段：多余的 null 键会让 graphMetaComparisonKey
   // 把「空房间」误判为字段漂移（旧档读法里根本没有 groups / grid 这些键）。
@@ -279,7 +265,7 @@ export function readGraphMeta(database, roomKey) {
 }
 
 const NODE_DIFF_COLUMNS = [
-  'scope', 'node_id', 'room_id', 'kb_id', 'name', 'kind', 'position_x', 'position_y',
+  'id', 'room_id', 'kb_id', 'name', 'kind', 'position_x', 'position_y',
   'width', 'height', 'width_mode', 'height_mode', 'style_json', 'template_id', 'emojis_json',
   'tree_order', 'primary_document_id', 'group_id', 'container_json', 'linked_documents_json', 'extra_json',
 ]
@@ -299,15 +285,8 @@ const GRAPH_META_KNOWN_KEYS = new Set([
 ])
 const NODE_DIFF_SELECT = NODE_DIFF_COLUMNS.concat(['deleted_at']).join(', ')
 const EDGE_DIFF_SELECT = EDGE_DIFF_COLUMNS.join(', ')
-const ROOM_VIEWPORT_UPSERT_SQL = `INSERT INTO rooms (room_key, zoom, pan_x, pan_y, updated_at)
-  VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT(room_key) DO UPDATE SET zoom=excluded.zoom, pan_x=excluded.pan_x, pan_y=excluded.pan_y,
-    updated_at=excluded.updated_at`
-const ROOM_META_UPSERT_SQL = `INSERT INTO rooms (room_key, zoom, pan_x, pan_y, grid_json, groups_json, extra_json, tm_child_count, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(room_key) DO UPDATE SET zoom=excluded.zoom, pan_x=excluded.pan_x, pan_y=excluded.pan_y,
-    grid_json=excluded.grid_json, groups_json=excluded.groups_json, extra_json=excluded.extra_json,
-    tm_child_count=excluded.tm_child_count, updated_at=excluded.updated_at`
+const ROOM_VIEWPORT_UPSERT_SQL = `UPDATE rooms SET zoom = ?, pan_x = ?, pan_y = ?, updated_at = ? WHERE id = ?`
+const ROOM_META_UPDATE_SQL = `UPDATE rooms SET zoom = ?, pan_x = ?, pan_y = ?, grid_json = ?, groups_json = ?, extra_json = ?, updated_at = ? WHERE id = ?`
 const EDGE_INSERT_SQL = `INSERT OR REPLACE INTO edges (
   id, room_id, source_id, target_id, relation, relation_label, weight, styles_json, created_at
 ) VALUES (@id, @room_id, @source_id, @target_id, @relation, @relation_label, @weight, @styles_json, @created_at)`
@@ -319,18 +298,18 @@ ON CONFLICT(id) DO UPDATE SET room_id=excluded.room_id, source_id=excluded.sourc
   relation=excluded.relation, relation_label=excluded.relation_label, weight=excluded.weight, styles_json=excluded.styles_json`
 
 /** 增量补丁写盘：只触碰变化节点、删除节点与（有变化时的）边表，基线不符则抛错回退全量。 */
-function writeGraphMetaPatch(database, room, kbId, meta, extra, hasExtra) {
+function writeGraphMetaPatch(database, roomId, kbId, meta, extra, hasExtra) {
   const run = () => {
     // 基线校验：房间节点/边数量必须与渲染层快照一致，否则补丁可能落在被其他入口改过的数据上。
     if (typeof meta.baseChildCount === 'number') {
-      const live = database.prepare('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL').get(room)
+      const live = database.prepare('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL').get(roomId)
       if (Number(live?.count ?? 0) !== meta.baseChildCount) {
         throw new Error('增量保存基线不一致：房间节点数已变化')
       }
     }
     const hasEdges = Array.isArray(meta.edges)
     if (!hasEdges && typeof meta.baseEdgeCount === 'number') {
-      const live = database.prepare('SELECT COUNT(*) AS count FROM edges WHERE room_id = ?').get(room)
+      const live = database.prepare('SELECT COUNT(*) AS count FROM edges WHERE room_id = ?').get(roomId)
       if (Number(live?.count ?? 0) !== meta.baseEdgeCount) {
         throw new Error('增量保存基线不一致：房间边数已变化')
       }
@@ -344,42 +323,27 @@ function writeGraphMetaPatch(database, room, kbId, meta, extra, hasExtra) {
         if (typeof id === 'string' && id) removedIds.push(id)
       }
     }
-    // 旧 scope 映射：变化节点冻结已有 scope（与全量写同口径），删除节点按旧 scope 软删。
-    /** @type {Map<string, string>} */
-    const scopeByNodeId = new Map()
-    if (changedEntries.length > 0 || removedIds.length > 0) {
-      const lookup = new Set()
-      for (const [id] of changedEntries) lookup.add(String(id))
-      for (const id of removedIds) lookup.add(id)
-      const ids = Array.from(lookup)
-      const placeholders = ids.map(() => '?').join(', ')
-      const rows = database.prepare(`SELECT node_id, scope FROM nodes WHERE room_id = ? AND node_id IN (${placeholders})`).all(room, ...ids)
-      for (const row of rows) {
-        if (!scopeByNodeId.has(row.node_id)) scopeByNodeId.set(row.node_id, row.scope)
-      }
-    }
     if (changedEntries.length > 0) {
       const upsertNode = database.prepare(NODE_UPSERT_SQL)
       for (const [id, child] of changedEntries) {
-        const row = childToRowInRoom(room, kbId, id, child)
-        const frozenScope = scopeByNodeId.get(row.node_id)
-        if (frozenScope) row.scope = frozenScope
+        const row = childToRowInRoom(roomId, kbId, id, child)
+        // 跨房间移入的已有节点保留原 created_at，只更新内容列。
+        const previous = database.prepare('SELECT created_at FROM nodes WHERE id = ?').get(row.id)
+        if (previous?.created_at != null) row.created_at = previous.created_at
         upsertNode.run(row)
       }
     }
     if (removedIds.length > 0) {
-      const softDelete = database.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE scope = ? AND deleted_at IS NULL')
+      const softDelete = database.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
       const stamp = now()
-      for (const id of removedIds) {
-        softDelete.run(stamp, stamp, scopeByNodeId.get(id) || scopeOf(room, id))
-      }
+      for (const id of removedIds) softDelete.run(stamp, stamp, id)
     }
     if (hasEdges) {
       // 边有变化：整段替换（与全量写语义一致，保持数组顺序与 rowid 顺序）。
-      database.prepare('DELETE FROM edges WHERE room_id = ?').run(room)
+      database.prepare('DELETE FROM edges WHERE room_id = ?').run(roomId)
       const insertEdge = database.prepare(EDGE_INSERT_SQL)
       for (const edge of meta.edges) {
-        const row = edgeToRowInRoom(room, edge)
+        const row = edgeToRowInRoom(roomId, edge)
         if (row.id) insertEdge.run(row)
       }
     } else {
@@ -388,35 +352,28 @@ function writeGraphMetaPatch(database, room, kbId, meta, extra, hasExtra) {
       if (removedEdgeIds.length > 0) {
         const removeEdge = database.prepare('DELETE FROM edges WHERE id = ? AND room_id = ?')
         for (const id of removedEdgeIds) {
-          if (typeof id === 'string' && id) removeEdge.run(id, room)
+          if (typeof id === 'string' && id) removeEdge.run(id, roomId)
         }
       }
       const changedEdges = Array.isArray(meta.changedEdges) ? meta.changedEdges : []
       if (changedEdges.length > 0) {
         const upsertEdge = database.prepare(EDGE_PATCH_UPSERT_SQL)
         for (const edge of changedEdges) {
-          const row = edgeToRowInRoom(room, edge)
+          const row = edgeToRowInRoom(roomId, edge)
           if (row.id) upsertEdge.run(row)
         }
       }
     }
-    let childCount
-    if (typeof meta.childCount === 'number' && Number.isFinite(meta.childCount)) {
-      childCount = meta.childCount
-    } else {
-      childCount = Number(database.prepare('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL').get(room)?.count ?? 0)
-    }
-    database.prepare(ROOM_META_UPSERT_SQL)
-      .run(room, meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null,
+    database.prepare(ROOM_META_UPDATE_SQL)
+      .run(meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null,
         jsonString(meta.grid), jsonString(meta.groups), hasExtra ? JSON.stringify(extra) : null,
-        childCount, now())
+        now(), roomId)
   }
   return run
 }
 
-/** 写房间逻辑图：单事务差量写盘（未变化的节点/边不产生写放大），替代全量重写。 */
-export function writeGraphMeta(database, roomKey, meta, conn) {
-  const room = normalizeRoomKey(roomKey)
+/** 写房间逻辑图：单事务差量写盘（未变化的节点/边不产生写放大）。roomRef 可为 room id 或逻辑路径。 */
+export function writeGraphMeta(database, roomRef, meta, conn) {
   requireObject(meta, '图元数据')
   const extra = {}
   for (const [key, value] of Object.entries(meta)) {
@@ -431,65 +388,64 @@ export function writeGraphMeta(database, roomKey, meta, conn) {
     && meta.grid === undefined && meta.groups === undefined
     && meta.version === undefined && meta.tmSummary === undefined && !hasExtra
   if (viewportOnly) {
-    return database.prepare(ROOM_VIEWPORT_UPSERT_SQL)
-      .run(room, meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null, now())
+    return conn?.transaction ? conn.transaction(() => {
+      const roomId = resolveRoomForWrite(database, roomRef)
+      database.prepare(ROOM_VIEWPORT_UPSERT_SQL).run(meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null, now(), roomId)
+    }) : (() => {
+      const roomId = resolveRoomForWrite(database, roomRef)
+      return database.prepare(ROOM_VIEWPORT_UPSERT_SQL).run(meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null, now(), roomId)
+    })()
   }
-  const kbId = room ? room.split('/')[0] : null
-  if (isPatch) {
-    const runPatch = writeGraphMetaPatch(database, room, kbId, meta, extra, hasExtra)
-    return conn?.transaction ? conn.transaction(runPatch) : runPatch()
-  }
-  const children = isPlainObject(meta.children) ? meta.children : {}
-  const edges = Array.isArray(meta.edges) ? meta.edges : []
   const run = () => {
-    const upsertNode = database.prepare(NODE_UPSERT_SQL)
-    // assetScope 冻结：房间内已有同 id 的节点（例如从别的房间移入）必须复用旧 scope，
-    // 绝不按新房间键重算，否则已上云的 COS 对象全部失配。
-    // 一次预读整间房的行同时承担「旧 scope 映射」与「差量比对」，把 N 次 SELECT 降为 1 次。
-    // 只取差量比对与 scope 映射需要的列，跳过 created_at / updated_at 等无关大列。
-    const existingNodes = database.prepare(`SELECT ${NODE_DIFF_SELECT} FROM nodes WHERE room_id = ?`).all(room)
-    /** @type {Map<string, any>} */
-    const existingByNodeId = new Map()
-    /** @type {Map<string, any>} */
-    const rowByScope = new Map()
-    for (const row of existingNodes) {
-      if (!existingByNodeId.has(row.node_id)) existingByNodeId.set(row.node_id, row)
-      rowByScope.set(row.scope, row)
+    const roomId = resolveRoomForWrite(database, roomRef)
+    const roomRow = database.prepare('SELECT kb_id FROM rooms WHERE id = ?').get(roomId)
+    if (!roomRow) throw new Error(`房间不存在: ${roomRef}`)
+    const kbId = roomRow.kb_id
+    if (isPatch) {
+      writeGraphMetaPatch(database, roomId, kbId, meta, extra, hasExtra)()
+      return
     }
-    const wantedScopes = new Set()
+    const children = isPlainObject(meta.children) ? meta.children : {}
+    const edges = Array.isArray(meta.edges) ? meta.edges : []
+    const upsertNode = database.prepare(NODE_UPSERT_SQL)
+    // 一次预读整间房的行同时承担「差量比对」与「删除判定」，把 N 次 SELECT 降为 1 次。
+    const existingNodes = database.prepare(`SELECT ${NODE_DIFF_SELECT} FROM nodes WHERE room_id = ?`).all(roomId)
+    /** @type {Map<string, any>} */
+    const existingById = new Map()
+    for (const row of existingNodes) existingById.set(row.id, row)
+    const wantedIds = new Set()
     for (const [id, child] of Object.entries(children)) {
-      const row = childToRowInRoom(room, kbId, id, child)
-      const existing = existingByNodeId.get(row.node_id)
-      if (existing?.scope) row.scope = existing.scope
-      wantedScopes.add(row.scope)
-      const previous = rowByScope.get(row.scope)
+      const row = childToRowInRoom(roomId, kbId, id, child)
+      wantedIds.add(row.id)
+      const previous = existingById.get(row.id)
+      if (previous?.created_at != null) row.created_at = previous.created_at
       // 未变化且未软删的节点跳过 UPSERT：避免每次保存都重写全部行。
       if (previous && previous.deleted_at == null && sameRowColumns(previous, row, NODE_DIFF_COLUMNS)) continue
       upsertNode.run(row)
     }
-    const drop = database.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE scope = ?')
+    const drop = database.prepare('UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id = ?')
     for (const row of existingNodes) {
-      if (row.deleted_at == null && !wantedScopes.has(row.scope)) drop.run(now(), now(), row.scope)
+      if (row.deleted_at == null && !wantedIds.has(row.id)) drop.run(now(), now(), row.id)
     }
     const nextEdges = []
     for (const edge of edges) {
-      const row = edgeToRowInRoom(room, edge)
+      const row = edgeToRowInRoom(roomId, edge)
       if (row.id) nextEdges.push(row)
     }
     // 边差量：全部边字段一致时整段跳过（原实现每次全删全插，且重写 created_at 与 rowid 顺序）。
-    const existingEdges = database.prepare(`SELECT ${EDGE_DIFF_SELECT} FROM edges WHERE room_id = ? ORDER BY rowid`).all(room)
+    const existingEdges = database.prepare(`SELECT ${EDGE_DIFF_SELECT} FROM edges WHERE room_id = ? ORDER BY rowid`).all(roomId)
     const edgesUnchanged = existingEdges.length === nextEdges.length && existingEdges.every(
       (row, index) => sameRowColumns(row, nextEdges[index], EDGE_DIFF_COLUMNS),
     )
     if (!edgesUnchanged) {
-      database.prepare('DELETE FROM edges WHERE room_id = ?').run(room)
+      database.prepare('DELETE FROM edges WHERE room_id = ?').run(roomId)
       const insertEdge = database.prepare(EDGE_INSERT_SQL)
       for (const row of nextEdges) insertEdge.run(row)
     }
-    database.prepare(ROOM_META_UPSERT_SQL)
-      .run(room, meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null,
+    database.prepare(ROOM_META_UPDATE_SQL)
+      .run(meta.zoom ?? null, meta.pan?.x ?? null, meta.pan?.y ?? null,
         jsonString(meta.grid), jsonString(meta.groups), hasExtra ? JSON.stringify(extra) : null,
-        Object.keys(children).length, now())
+        now(), roomId)
   }
   return conn?.transaction ? conn.transaction(run) : run()
 }
@@ -521,7 +477,7 @@ export const DOC_EXTENSIONS = Object.fromEntries(
   Object.entries(DOCUMENT_EXTENSIONS).map(([type, ext]) => [type, ext.replace(/^\./, '')])
 )
 
-/** 维护 FTS 与双链派生表：SQL 能力替代 .topomind 里的三份索引文件。 */
+/** 维护 FTS 与双链派生表：doc_fts 记录 node_id（孤儿/未归属文档为空串）。 */
 export function indexDocumentContent(database, docRow, parsedContent) {
   // 正文只解析一次：写盘方已持有解析后的对象时直接传入，避免 3 次全树 parse。
   let parsed = parsedContent
@@ -530,14 +486,18 @@ export function indexDocumentContent(database, docRow, parsedContent) {
   }
   reindexDocument(database, {
     id: docRow.id,
-    scope: docRow.scope,
+    node_id: docRow.node_id ?? null,
     title: docRow.title,
     content_json: docRow.content_json,
   }, parsed)
   database.prepare('DELETE FROM doc_links WHERE src_doc_id = ?').run(docRow.id)
   const targets = collectLinkTargets(parsed)
+  // v3 doc_links 两端是真外键：指向尚不存在文档的引用只记在正文里，不落派生表。
+  const docExists = database.prepare('SELECT 1 FROM documents WHERE id = ?')
   const insert = database.prepare("INSERT OR IGNORE INTO doc_links(src_doc_id, dst_doc_id, kind) VALUES (?, ?, 'inline')")
-  for (const target of targets) insert.run(docRow.id, target)
+  for (const target of targets) {
+    if (docExists.get(target)) insert.run(docRow.id, target)
+  }
 }
 
 function collectLinkTargets(value, depth = 0) {
