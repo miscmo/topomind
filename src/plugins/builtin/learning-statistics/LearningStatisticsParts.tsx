@@ -157,7 +157,7 @@ export function DistributionCard({
           {displayItems.map((item) => (
             <div key={`${title}-${item.key}`}>
               <div className="flex items-center justify-between gap-2 text-[length:var(--font-size-base)]">
-                <span className="min-w-0 truncate" title={item.key}>{item.label}</span>
+                <span className="min-w-0 truncate" title={item.label}>{item.label}</span>
                 <span className={`shrink-0 font-medium ${MUTED_CLASS}`}>
                   {formatDurationCompact(item.duration)}
                 </span>

@@ -11,6 +11,7 @@ import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import AiMarkdown from '../AiMarkdown'
 import AgentTimelineView from '../components/AgentTimelineView'
 import type { AgentTimelineEntry } from '../model/agentSessionStore'
+import type { DisplayLabelLookup } from '../model/displayLabels'
 import type { FeedbackRating } from '../model/agentFeedback'
 
 const BUBBLE_BASE = 'rounded-lg border px-3 py-2'
@@ -23,6 +24,8 @@ export interface AgentMessageListProps {
   targetMessageId: string | null
   references: AiReference[]
   ratings: Map<string, FeedbackRating>
+  /** 工具详情的内部 id → 业务名映射（未命中给类别兜底）。 */
+  labelOf?: DisplayLabelLookup
   onReask: (messageId: string, text: string) => void
   onOpenRef: (ref: number) => void
   onRemember: (text: string) => void
@@ -37,6 +40,7 @@ export default function AgentMessageList({
   targetMessageId,
   references,
   ratings,
+  labelOf,
   onReask,
   onOpenRef,
   onRemember,
@@ -124,6 +128,7 @@ export default function AgentMessageList({
                   references={references}
                   onOpenRef={onOpenRef}
                   streaming={message.streaming === true}
+                  labelOf={labelOf}
                 />
               ) : (
                 <AiMarkdown
@@ -131,6 +136,7 @@ export default function AgentMessageList({
                   placeholder={message.streaming ? '正在生成…' : undefined}
                   references={references}
                   onOpenRef={onOpenRef}
+                  labelOf={labelOf}
                 />
               )}
               {/* P1-5：记忆只由用户显式触发；流式期间不给按钮，避免记住半截内容。 */}

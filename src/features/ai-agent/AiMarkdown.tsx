@@ -20,6 +20,7 @@ import type { ReactNode } from 'react'
 import type { AiReference } from '@/core/ai-types'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { parseReferenceToken } from './model/contextBuilder'
+import { humanizeDisplayText, type DisplayLabelLookup } from './model/displayLabels'
 
 const HEADING_RE = /^(#{1,6})\s+(.+)$/
 const UL_RE = /^[-*+]\s+(.+)$/
@@ -389,18 +390,21 @@ interface AiMarkdownProps {
   /** P3：本轮 kb.ask 返回的引用映射；只有编号存在时才渲染成可点按钮。 */
   references?: readonly AiReference[]
   onOpenRef?: (ref: number) => void
+  /** 有值时把回答里的内部 id 换成业务名（模型输出规范的渲染层兜底）。 */
+  labelOf?: DisplayLabelLookup
 }
 
-export default function AiMarkdown({ content, placeholder, references, onOpenRef }: AiMarkdownProps) {
-  if (!content.trim()) {
+export default function AiMarkdown({ content, placeholder, references, onOpenRef, labelOf }: AiMarkdownProps) {
+  const displayContent = labelOf ? humanizeDisplayText(content, labelOf) : content
+  if (!displayContent.trim()) {
     return <span className={TM_UI.hint}>{placeholder ?? ''}</span>
   }
   const refs = new Map((references ?? []).map((item) => [item.ref, item]))
   const ctx: InlineContext | undefined = refs.size > 0 ? { onOpenRef, refs } : undefined
   return (
     <div className="break-words leading-relaxed">
-      {renderBlocks(content, ctx)}
-      {ctx && <ReferenceSources content={content} refs={refs} onOpenRef={onOpenRef} />}
+      {renderBlocks(displayContent, ctx)}
+      {ctx && <ReferenceSources content={displayContent} refs={refs} onOpenRef={onOpenRef} />}
     </div>
   )
 }

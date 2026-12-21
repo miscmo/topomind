@@ -20,6 +20,7 @@ import { Bot, Brain, ChevronRight, CircleAlert, Info, ListChecks, Loader2, Shiel
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import type { AiReference } from '@/core/ai-types'
 import AiMarkdown from '../AiMarkdown'
+import { humanizeDisplayText, type DisplayLabelLookup } from '../model/displayLabels'
 import type { AgentTimelineEntry, TimelineNoteEntry, TimelineToolEntry } from '../model/agentSessionStore'
 
 interface AgentTimelineViewProps {
@@ -28,6 +29,8 @@ interface AgentTimelineViewProps {
   onOpenRef: (ref: number) => void
   /** 任务是否仍在进行：用于区分「思考中」与「已思考完」。 */
   streaming: boolean
+  /** 当前工作区的 id → 业务名映射；未命中时按实体类别给可读兜底。 */
+  labelOf?: DisplayLabelLookup
 }
 
 const OUTCOME_LABEL: Record<TimelineToolEntry['outcome'], string> = {
@@ -62,7 +65,7 @@ function DetailBlock({ label, content }: { label: string; content: string }) {
   )
 }
 
-function ToolEntry({ entry }: { entry: TimelineToolEntry }) {
+function ToolEntry({ entry, labelOf }: { entry: TimelineToolEntry; labelOf?: DisplayLabelLookup }) {
   const running = entry.status === 'running'
   const failed = entry.status === 'error'
   const Icon = running ? Loader2 : failed ? CircleAlert : Wrench
@@ -95,9 +98,9 @@ function ToolEntry({ entry }: { entry: TimelineToolEntry }) {
         <span className="truncate">{OUTCOME_LABEL[entry.outcome]}</span>
         {duration && <span className="ml-auto shrink-0 tabular-nums text-[var(--color-text-muted)]">{duration}</span>}
       </summary>
-      <DetailBlock label="入参" content={entry.args} />
-      <DetailBlock label="返回结果" content={entry.result} />
-      <DetailBlock label="变更内容" content={opsText} />
+      <DetailBlock label="入参" content={humanizeDisplayText(entry.args, labelOf)} />
+      <DetailBlock label="返回结果" content={humanizeDisplayText(entry.result, labelOf)} />
+      <DetailBlock label="变更内容" content={humanizeDisplayText(opsText, labelOf)} />
     </details>
   )
 }
@@ -141,6 +144,7 @@ export default function AgentTimelineView({
   references,
   onOpenRef,
   streaming,
+  labelOf,
 }: AgentTimelineViewProps) {
   const rounds = new Set(entries.map((item) => item.round))
   const showRoundDividers = rounds.size > 1
@@ -165,13 +169,14 @@ export default function AgentTimelineView({
             {entry.kind === 'thinking' && (
               <ThinkingEntry text={entry.text} done={entry.done || !streaming} />
             )}
-            {entry.kind === 'tool' && <ToolEntry entry={entry} />}
+            {entry.kind === 'tool' && <ToolEntry entry={entry} labelOf={labelOf} />}
             {entry.kind === 'note' && <NoteEntry entry={entry} />}
             {entry.kind === 'text' && (
               <AiMarkdown
                 content={entry.text}
                 references={references as AiReference[]}
                 onOpenRef={onOpenRef}
+                labelOf={labelOf}
               />
             )}
           </div>

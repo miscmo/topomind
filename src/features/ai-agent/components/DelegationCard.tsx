@@ -39,7 +39,6 @@ export default function DelegationCard({ record }: DelegationCardProps) {
       <div className="tm-hint mt-1 break-words" data-tm-ai-delegation-meta="">
         耗时 {record.elapsedMs}ms · 工具轮次 {record.rounds} · 只读工具 {record.toolIds.length} 项
         {record.modelId ? ` · 模型 ${record.modelId}` : ''}
-        {record.taskId ? ` · 任务 ${record.taskId}` : ''}
         {record.failureClass ? ` · ${failureClassLabel(record.failureClass)}` : ''}
         {record.code ? ` · ${record.code}` : ''}
       </div>

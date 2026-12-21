@@ -74,6 +74,7 @@ const STEPS = [
   'verify:ai:runtime:phase3',
   'verify:ai:runtime:phase4',
   'verify:ai:context:meter',
+  'verify:display:labels',
   'verify:document:session:flush',
   'verify:html:import',
   'verify:markdown:import',

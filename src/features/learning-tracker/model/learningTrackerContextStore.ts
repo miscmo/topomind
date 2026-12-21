@@ -24,6 +24,8 @@ export interface LearningSessionContext {
   kbPath?: string
   roomPath?: string
   documentId?: string
+  /** 业务名称：随会话落盘，学习统计据此展示文档名而不是内部 documentId。 */
+  documentTitle?: string
   selectedNodeId?: string
   rightPanelTab?: RightPanelTab
 }
@@ -71,6 +73,21 @@ const resolveKbPageType = (
   return 'graph'
 }
 
+/**
+ * 用右栏已缓存的文档清单把 documentId 解析成业务标题。
+ * 找不到（旧工作区 / 缓存未加载 / 文档已删）时返回 undefined，展示层走「未命名文档」
+ * 兜底，绝不把内部 id 显示给用户。
+ */
+const resolveDocumentTitle = (documentId: string | null): string | undefined => {
+  if (!documentId) return undefined
+  const lists = useDetailPanelStore.getState().documentListsByNodePath
+  for (const documents of Object.values(lists)) {
+    const hit = documents.find(item => item.id === documentId)
+    if (hit?.title) return hit.title
+  }
+  return undefined
+}
+
 export const resolveLearningSessionContext = (): LearningSessionContext => {
   const { view } = useWorkspaceStore.getState()
   if (view === 'setup') {
@@ -115,6 +132,7 @@ export const resolveLearningSessionContext = (): LearningSessionContext => {
   const documentId = topoDocumentIdFromPath(activeDocumentPath)
   const kbPath = graphSession.kbPath || activeTab.kbPath
   const roomPath = graphSession.roomPath || activeTab.currentRoomPath || kbPath
+  const documentTitle = resolveDocumentTitle(documentId)
 
   return {
     pageType: resolveKbPageType(roomPath, kbPath, selectedNodeId, rightPanelCollapsed, rightPanelTab, documentId),
@@ -123,6 +141,7 @@ export const resolveLearningSessionContext = (): LearningSessionContext => {
     kbPath,
     roomPath,
     documentId: documentId || undefined,
+    ...(documentTitle ? { documentTitle } : {}),
     selectedNodeId: selectedNodeId || undefined,
     rightPanelTab,
   }

@@ -330,7 +330,7 @@ export default function AgentComposer({
           <div className={tmUI(TM_UI.composerChips, 'min-w-0 flex-1 py-0.5')}>
             {pinned.map((target) => (
               <span key={target.id} className="inline-flex shrink-0 items-center gap-0.5">
-                <span className={TM_UI.chipButton} title={`${target.kind}: ${target.id}`}>
+                <span className={TM_UI.chipButton} title={`引用：${target.label}`}>
                   {target.label}
                 </span>
                 <button
@@ -348,7 +348,7 @@ export default function AgentComposer({
             {documentId ? (
               <button
                 type="button"
-                title={`附加当前文档 ${documentId}`}
+                title={`附加当前文档「${documentTitle || '未命名文档'}」`}
                 onClick={pinCurrentDocument}
                 className={TM_UI.chipButton}
                 data-tm-ai-selection-pin-document=""

@@ -72,6 +72,8 @@ export interface LearningSessionContextSnapshot {
   kbPath?: string
   roomPath?: string
   documentId?: string
+  /** 业务名称：统计页展示用，避免把内部 documentId 直接给用户看。 */
+  documentTitle?: string
   selectedNodeId?: string
   rightPanelTab?: string
 }

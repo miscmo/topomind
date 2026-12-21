@@ -26,6 +26,8 @@ export interface LearningSessionContext {
   kbPath?: string
   roomPath?: string
   documentId?: string
+  /** 业务名称：随会话一起落盘，展示层用它代替内部 documentId。 */
+  documentTitle?: string
   selectedNodeId?: string
   rightPanelTab?: string
 }
@@ -232,28 +234,61 @@ export const hasActiveContextFilter = (filter: ContextFilter) => (
   filter.pageType !== 'all' || filter.kbPath !== 'all'
 )
 
-const formatContextLabel = (dimension: 'pageType' | 'kbPath' | 'documentId', key: string) => {
+/** 旧会话只落了 documentId、没有业务名称时的可读兜底（绝不回显内部 id）。 */
+export const UNNAMED_DOCUMENT_LABEL = '未命名文档'
+
+/** 业务名称清洗：只看会话里随附的标题，控制字符与超长串一律剔除。 */
+const cleanContextLabel = (raw: unknown): string => {
+  if (typeof raw !== 'string') return ''
+  let out = ''
+  for (const ch of raw) {
+    const code = ch.charCodeAt(0)
+    if (code < 32 || code === 127) continue
+    out += ch
+  }
+  return out.trim().slice(0, 120)
+}
+
+/**
+ * 分布项的展示名。**documentId 维度永不回显 id**：只取会话随附的业务标题；
+ * 历史数据没有标题时由 finalizeContextDistribution 补可读兜底。
+ * kbPath 本身就是知识库名（业务名），允许原样展示。
+ */
+const formatContextLabel = (
+  dimension: 'pageType' | 'kbPath' | 'documentId',
+  key: string,
+  labels?: ReadonlyMap<string, string>,
+) => {
   if (dimension === 'pageType') {
     if (key === UNKNOWN_PAGE_TYPE) return '未记录页面'
     return PAGE_TYPE_LABELS[key as LearningPageType] || key
   }
-  if (dimension === 'kbPath') return key
-  return key.length > 12 ? `#${key.slice(0, 8)}` : key
+  if (dimension === 'kbPath') return labels?.get(key) || key
+  return labels?.get(key) || UNNAMED_DOCUMENT_LABEL
 }
 
 const finalizeContextDistribution = (
   dimension: 'pageType' | 'kbPath' | 'documentId',
   entries: Map<string, { duration: number; sessionCount: number }>,
   totalDuration: number,
+  labels?: ReadonlyMap<string, string>,
 ) => {
+  let unnamedIndex = 0
   return [...entries.entries()]
-    .map(([key, value]) => ({
-      key,
-      label: formatContextLabel(dimension, key),
-      duration: value.duration,
-      sessionCount: value.sessionCount,
-      ratio: totalDuration > 0 ? value.duration / totalDuration : 0,
-    }))
+    .map(([key, value]) => {
+      const base = formatContextLabel(dimension, key, labels)
+      // 多篇无标题的历史文档用展示序号区分，序号不是内部 id。
+      const label = dimension === 'documentId' && base === UNNAMED_DOCUMENT_LABEL && entries.size > 1
+        ? `${UNNAMED_DOCUMENT_LABEL} ${++unnamedIndex}`
+        : base
+      return {
+        key,
+        label,
+        duration: value.duration,
+        sessionCount: value.sessionCount,
+        ratio: totalDuration > 0 ? value.duration / totalDuration : 0,
+      }
+    })
     .sort((a, b) => (b.duration - a.duration) || (b.sessionCount - a.sessionCount))
 }
 
@@ -445,6 +480,8 @@ export const computeContextAnalyticsFromSessions = (sessions: LearningSession[])
   const pageTypeBuckets = new Map<string, { duration: number; sessionCount: number }>()
   const kbBuckets = new Map<string, { duration: number; sessionCount: number }>()
   const documentBuckets = new Map<string, { duration: number; sessionCount: number }>()
+  /** documentId → 业务标题；展示层唯一名称来源，key 仍只用于聚合去重。 */
+  const documentLabels = new Map<string, string>()
   let totalSessionDuration = 0
   let sessionsWithContext = 0
   let sessionsWithoutContext = 0
@@ -480,6 +517,9 @@ export const computeContextAnalyticsFromSessions = (sessions: LearningSession[])
 
     if (context?.documentId) {
       documentTrackedDuration += duration
+      const title = cleanContextLabel(context.documentTitle)
+      // 后写的标题覆盖旧值：文档改名后统计展示最新业务名。
+      if (title) documentLabels.set(context.documentId, title)
       const currentDocument = documentBuckets.get(context.documentId) || { duration: 0, sessionCount: 0 }
       documentBuckets.set(context.documentId, {
         duration: currentDocument.duration + duration,
@@ -497,7 +537,7 @@ export const computeContextAnalyticsFromSessions = (sessions: LearningSession[])
     documentTrackedDuration,
     pageTypeDistribution: finalizeContextDistribution('pageType', pageTypeBuckets, totalSessionDuration),
     kbDistribution: finalizeContextDistribution('kbPath', kbBuckets, kbTrackedDuration),
-    documentDistribution: finalizeContextDistribution('documentId', documentBuckets, documentTrackedDuration),
+    documentDistribution: finalizeContextDistribution('documentId', documentBuckets, documentTrackedDuration, documentLabels),
   }
 }
 

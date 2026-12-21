@@ -11,6 +11,7 @@
 import { useEffect } from 'react'
 import { TM_UI } from '@/shared/ui/controlStyles'
 import { recordUser } from '@/core/observe'
+import { humanizeDisplayText, type DisplayLabelLookup } from '../model/displayLabels'
 import type { PatchPlan, PatchPreviewItem, PatchRisk } from '@/application/ai/patch/agentPatchTypes'
 
 export interface PatchPreviewProps {
@@ -27,6 +28,8 @@ export interface PatchPreviewProps {
   rememberKeys?: string[]
   remember?: boolean
   onToggleRemember?: () => void
+  /** 变更详情里的内部 id → 业务名映射；未命中按实体类别给可读兜底。 */
+  labelOf?: DisplayLabelLookup
 }
 
 const RISK_LABEL: Record<PatchRisk, string> = {
@@ -49,13 +52,15 @@ function riskBadge(risk: PatchRisk): string {
 }
 
 function PreviewItem({
-  item, checked, onToggle,
+  item, checked, onToggle, labelOf,
 }: {
   item: PatchPreviewItem
   checked: boolean
   onToggle: (opId: string) => void
+  labelOf?: DisplayLabelLookup
 }) {
   const disabled = item.status !== 'ready'
+  const summary = humanizeDisplayText(item.summary, labelOf)
   return (
     <li
       className="rounded-lg border border-[var(--color-border-light)] bg-[var(--color-surface)] p-2"
@@ -67,21 +72,21 @@ function PreviewItem({
           checked={checked && !disabled}
           disabled={disabled}
           onChange={() => onToggle(item.opId)}
-          aria-label={`选择 ${item.summary}`}
+          aria-label={`选择 ${summary}`}
         />
         <span className={`${TM_UI.badge} text-xs`}>{item.op}</span>
         <span className={`${riskBadge(item.risk)} text-xs`}>{RISK_LABEL[item.risk]}风险</span>
         <span className="text-xs text-[var(--color-text-secondary)]">影响 {item.affectedCount} 项</span>
       </div>
-      <div className="mt-1 text-sm">{item.summary}</div>
+      <div className="mt-1 text-sm">{summary}</div>
       {disabled && (
         <div className={`${TM_UI.hint} mt-1 text-xs`}>
-          不可提交：{item.blockedReason ?? 'blocked'}
+          不可提交：{humanizeDisplayText(item.blockedReason ?? 'blocked', labelOf)}
         </div>
       )}
       <div className="mt-1 grid gap-1 text-xs text-[var(--color-text-secondary)]">
-        <div>前：<code>{compact(item.before)}</code></div>
-        <div>后：<code>{compact(item.after)}</code></div>
+        <div>前：<code>{humanizeDisplayText(compact(item.before), labelOf)}</code></div>
+        <div>后：<code>{humanizeDisplayText(compact(item.after), labelOf)}</code></div>
       </div>
     </li>
   )
@@ -89,7 +94,7 @@ function PreviewItem({
 
 export default function PatchPreview({
   plan, selectedOpIds, onToggle, onApply, onReject, busy = false,
-  rememberKeys, remember = false, onToggleRemember,
+  rememberKeys, remember = false, onToggleRemember, labelOf,
 }: PatchPreviewProps) {
   useEffect(() => {
     void recordUser('ai.patch_preview', {
@@ -126,7 +131,7 @@ export default function PatchPreview({
 
       {plan.warnings.length > 0 && (
         <ul className={`${TM_UI.hint} text-xs`}>
-          {plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          {plan.warnings.map((warning) => <li key={warning}>{humanizeDisplayText(warning, labelOf)}</li>)}
         </ul>
       )}
 
@@ -137,6 +142,7 @@ export default function PatchPreview({
             item={item}
             checked={selectedOpIds.includes(item.opId)}
             onToggle={onToggle}
+            labelOf={labelOf}
           />
         ))}
       </ul>

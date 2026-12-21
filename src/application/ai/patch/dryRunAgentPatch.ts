@@ -275,7 +275,7 @@ export function computeGraphDelta(
         after: { id, source: op.source, target: op.target, relation: op.relation, weight: op.weight ?? 'main' },
         affectedCount: 1,
         risk: 'medium',
-        summary: `新增连线 ${op.source} → ${op.target}`,
+        summary: `新增连线「${source.label}」→「${target.label}」`,
         targetId: id,
       }
     }
@@ -288,7 +288,7 @@ export function computeGraphDelta(
         after: null,
         affectedCount: 1,
         risk: 'high',
-        summary: `删除连线 ${edge.source} → ${edge.target}`,
+        summary: `删除连线「${state.nodes.find((node) => node.id === edge.source)?.label ?? '未知节点'}」→「${state.nodes.find((node) => node.id === edge.target)?.label ?? '未知节点'}」`,
         targetId: op.edgeId,
       }
     }

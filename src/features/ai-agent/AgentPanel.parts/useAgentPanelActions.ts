@@ -59,6 +59,16 @@ import {
 const CONTINUE_AFTER_TRUNCATION_PROMPT =
   '上一条回答因为达到最大输出长度被截断了。请从被截断的地方接着写完，不要重复已经写过的内容，也不要重新开头。'
 
+/**
+ * 面向用户的输出规范（只随本轮外发信封注入，不写进会话正文 / 不落盘）。
+ *
+ * 选中信封、资源信封、工具返回结果里必然带 docId / nodeId 等稳定主键，
+ * 模型常会照抄进回答。这里明确把「工具定位用 id」与「给用户看用业务名称」
+ * 分开，从源头上减少回答里冒出内部标识的情况。
+ */
+const USER_FACING_NAMING_RULE =
+  '[输出规范] 定位实体与调用工具时必须使用随附的 id；面向用户的回答一律用文档标题、节点名称等业务名称指代对象，不要输出任何内部标识（如 docId / nodeId / blockId / 任务 id / 内部路径），也不要向用户解释这些 id。'
+
 type AgentSessionSnapshot = ReturnType<typeof useAgentSessionStore.getState>
 
 /**
@@ -196,7 +206,7 @@ export function useAgentPanelActions({
           readDocument: (docId) => runtime.read.readDocument(docId),
         })
         : ''
-      const outboundText = [text, envelope, contentEnvelope, resourceEnvelope]
+      const outboundText = [text, envelope, contentEnvelope, resourceEnvelope, USER_FACING_NAMING_RULE]
         .filter((part): part is string => Boolean(part))
         .join('\n\n')
       if (abortIfSwitched()) return

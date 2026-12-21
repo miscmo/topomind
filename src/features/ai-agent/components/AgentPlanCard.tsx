@@ -10,10 +10,13 @@
  */
 import { CheckCircle2, Circle, CircleSlash, Loader2 } from 'lucide-react'
 import { tmUI } from '@/shared/ui/controlStyles'
+import { humanizeDisplayText, type DisplayLabelLookup } from '../model/displayLabels'
 import { planProgress, type TaskPlanStep } from '../plan/taskPlan'
 
 interface AgentPlanCardProps {
   steps: readonly TaskPlanStep[]
+  /** 计划标题里的内部 id → 业务名兜底。 */
+  labelOf?: DisplayLabelLookup
 }
 
 function StatusIcon({ status }: { status: TaskPlanStep['status'] }) {
@@ -23,7 +26,7 @@ function StatusIcon({ status }: { status: TaskPlanStep['status'] }) {
   return <Circle className="h-3.5 w-3.5 shrink-0 text-[color:var(--color-text-muted)]" />
 }
 
-export default function AgentPlanCard({ steps }: AgentPlanCardProps) {
+export default function AgentPlanCard({ steps, labelOf }: AgentPlanCardProps) {
   if (steps.length === 0) return null
   const progress = planProgress(steps)
   return (
@@ -55,7 +58,7 @@ export default function AgentPlanCard({ steps }: AgentPlanCardProps) {
             data-tm-ai-plan-step={step.status}
           >
             <StatusIcon status={step.status} />
-            <span className={step.status === 'skipped' ? 'line-through' : undefined}>{step.title}</span>
+            <span className={step.status === 'skipped' ? 'line-through' : undefined}>{humanizeDisplayText(step.title, labelOf)}</span>
           </li>
         ))}
       </ol>

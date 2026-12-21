@@ -37,6 +37,8 @@ import { ensurePiEventBridge } from './pi/piEventAdapter'
 import { ensurePiToolEndpoint, registerPiToolRuntime } from './pi/piToolEndpoint'
 import { buildContextFingerprint, contextFingerprintKey, diffContextFingerprint, type ContextFingerprint } from './model/contextDrift'
 import { useAiSelectionStore } from './model/aiSelectionStore'
+import type { DisplayLabelLookup } from './model/displayLabels'
+import { humanizeDisplayText } from './model/displayLabels'
 import { useGraphStoreApi } from '@/stores/graphStore'
 import { tabStore } from '@/stores/tabs/tabStore'
 import { useDetailPanelStore } from '@/features/right-panel/model/detailPanelStore'
@@ -89,6 +91,19 @@ export default function AgentPanel() {
   /** 实时上下文指纹；只在内容真的变了时才换对象，避免无谓重渲染。 */
   const [liveContext, setLiveContext] = useState<ContextFingerprint | null>(null)
   const graphStoreApi = useGraphStoreApi()
+  /**
+   * 工具详情展示用：把 docId / nodeId 换成当前工作区的业务名称。
+   * 只在渲染时按 id 现查（不订阅、不落盘），查不到由展示层给类别名兜底。
+   */
+  const displayLabelOf: DisplayLabelLookup = useCallback((id: string) => {
+    const nodeLabel = graphStoreApi.getState().nodesMap.get(id)?.data?.label?.trim()
+    if (nodeLabel) return nodeLabel
+    for (const documents of Object.values(useDetailPanelStore.getState().documentListsByNodePath)) {
+      const hit = documents.find(item => item.id === id)
+      if (hit?.title?.trim()) return hit.title.trim()
+    }
+    return undefined
+  }, [graphStoreApi])
   const selectedOpIds = useAgentSessionStore((state) => state.selectedOpIds)
   const fontSize = useAgentPreferencesStore((state) => state.fontSize)
   const settingsOpen = useAgentSettingsWindowStore((state) => state.open)
@@ -331,6 +346,7 @@ export default function AgentPanel() {
             targetMessageId={targetMessageId}
             references={references}
             ratings={ratings}
+            labelOf={displayLabelOf}
             onReask={(messageId, text) => { void reaskFrom(messageId, text) }}
             onOpenRef={(nextRef) => { void openRef(nextRef) }}
             onRemember={(text) => { void remember(text) }}
@@ -367,6 +383,7 @@ export default function AgentPanel() {
                 rememberKeys={pendingPatchMeta?.approvalKeys}
                 remember={rememberApproval}
                 onToggleRemember={() => useAgentSessionStore.getState().setRememberApproval(!rememberApproval)}
+                labelOf={displayLabelOf}
               />
             </div>
           )}
@@ -384,7 +401,7 @@ export default function AgentPanel() {
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
           <span className="tm-hint flex-1 break-words" data-tm-ai-error-message="">
             {error.failureClass ? `${failureClassLabel(error.failureClass)}：` : ''}
-            {error.message}
+            {humanizeDisplayText(error.message, displayLabelOf)}
           </span>
           <button type="button" title="关闭提示" aria-label="关闭提示" onClick={() => useAgentSessionStore.getState().clearError()} className={TM_UI.iconButton}>
             <X className="h-3 w-3" />
@@ -405,7 +422,7 @@ export default function AgentPanel() {
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
           <span className="tm-hint min-w-0 flex-1 break-words" data-tm-ai-recovery-text="">
-            {recovery.message ?? `上次运行未完成（${failureClassLabel(recovery.failureClass)}）`}
+            {humanizeDisplayText(recovery.message ?? `上次运行未完成（${failureClassLabel(recovery.failureClass)}）`, displayLabelOf)}
             {` · 已完成 ${recovery.completedSteps} 步`}
             {recovery.pendingApprovals > 0 ? ` · ${recovery.pendingApprovals} 项审批待处理` : ''}
             {recovery.pendingProposalRequestId ? ' · 有待确认的变更建议' : ''}
@@ -454,7 +471,7 @@ export default function AgentPanel() {
         </div>
       ) : null}
 
-      <AgentPlanCard steps={taskPlan} />
+      <AgentPlanCard steps={taskPlan} labelOf={displayLabelOf} />
 
       {/* 上下文漂移：发问后用户换了选中 / 房间 / 标签页，模型这一轮仍按冻结的快照工作。 */}
       {contextDrift.changed ? (
