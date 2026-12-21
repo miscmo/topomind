@@ -22,9 +22,12 @@ export const CONTEXT_METER_DANGER_RATIO = 0.85
 /** hover 轻提示延迟，防止扫过圆环时误触闪现。 */
 export const CONTEXT_METER_TOOLTIP_DELAY_MS = 100
 
-/** 环形触发器几何：外径 20px / 线宽 2px；圆心 (10,10)，半径 9 → 描边外缘刚好 20px。 */
-export const CONTEXT_RING_SIZE = 20
-export const CONTEXT_RING_STROKE = 2
+/**
+ * 环形触发器几何：外径 16px / 线宽 1.75px，与底栏 14px 线性图标的视觉重量对齐；
+ * 圆心 (8,8)，半径 7.125 → 描边外缘刚好 16px。
+ */
+export const CONTEXT_RING_SIZE = 16
+export const CONTEXT_RING_STROKE = 1.75
 export const CONTEXT_RING_RADIUS = (CONTEXT_RING_SIZE - CONTEXT_RING_STROKE) / 2
 export const CONTEXT_RING_CENTER = CONTEXT_RING_SIZE / 2
 export const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS

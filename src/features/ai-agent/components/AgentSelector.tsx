@@ -117,7 +117,7 @@ export default function AgentSelector() {
           aria-label="查看当前 Pi 会话树"
           aria-pressed={treeOpen}
           onClick={toggleTreeWindow}
-          className={treeOpen ? TM_UI.buttonActive : TM_UI.iconButton}
+          className={treeOpen ? TM_UI.iconButtonActive : TM_UI.iconButton}
           data-tm-ai-tree-toggle=""
         >
           <GitBranch className="h-3.5 w-3.5" />
@@ -128,7 +128,7 @@ export default function AgentSelector() {
           aria-label="查看本次最终提示词"
           aria-pressed={showPrompt}
           onClick={() => setShowPrompt((value) => !value)}
-          className={showPrompt ? TM_UI.buttonActive : TM_UI.iconButton}
+          className={showPrompt ? TM_UI.iconButtonActive : TM_UI.iconButton}
         >
           <Eye className="h-3.5 w-3.5" />
         </button>

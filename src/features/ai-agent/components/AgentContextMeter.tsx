@@ -3,7 +3,7 @@
  *
  * 【为什么改成环形】旧用量条（标题行 + 注入清单 + 堆叠条 + 图例 + 自动压缩 + 统计行）
  * 常驻在输入框上方，占了 5~6 行高度，但用户 90% 的时间只需要一个「还剩多少」的读数。
- * 现在收进输入区底栏的 20px 甜甜圈：常态只占一个图标位，hover 出轻提示，
+ * 现在收进输入区底栏的 16px 甜甜圈：常态只占一个图标位，hover 出轻提示，
  * 点击才展开 280px 明细浮窗（汇总 / 三色阈值进度条 / 6 分项 / 压缩与原始上下文）。
  *
  * 【口径】数据来源仍是主进程 `estimateContextUsage()`（字符数 / 4，与 pi 的
@@ -62,9 +62,9 @@ import {
 const POPOVER_OWNED_SELECTORS = ['[data-tm-ai-context-popover]'] as const
 
 /**
- * 20px 环形图形：12 点钟方向起顺时针。
+ * 16px 环形图形：12 点钟方向起顺时针，线宽与线性图标一致，环内不再塞百分比文字。
  * SVG 圆默认从 3 点钟起画，用 rotate(-90) 把起点转到 12 点；
- * dashoffset = C * (1 - ratio) 控制已画比例，>100% 时按满环封顶但文字如实显示。
+ * dashoffset = C * (1 - ratio) 控制已画比例，>100% 时按满环封顶但浮窗与提示仍如实显示。
  */
 function ContextRingGlyph({ summary }: { summary: ContextMeterSummary }) {
   const { phase, ringColor } = summary
@@ -75,15 +75,18 @@ function ContextRingGlyph({ summary }: { summary: ContextMeterSummary }) {
     fill: 'none',
     strokeWidth: CONTEXT_RING_STROKE,
   } as const
+  const svgProps = {
+    width: CONTEXT_RING_SIZE,
+    height: CONTEXT_RING_SIZE,
+    viewBox: `0 0 ${CONTEXT_RING_SIZE} ${CONTEXT_RING_SIZE}`,
+    'aria-hidden': true,
+  } as const
 
   if (phase === 'loading') {
     return (
       <svg
-        width={CONTEXT_RING_SIZE}
-        height={CONTEXT_RING_SIZE}
-        viewBox={`0 0 ${CONTEXT_RING_SIZE} ${CONTEXT_RING_SIZE}`}
+        {...svgProps}
         className="animate-spin motion-reduce:animate-none"
-        aria-hidden="true"
         data-tm-ai-context-ring="loading"
       >
         <circle {...circleBase} stroke="var(--color-border)" />
@@ -101,36 +104,18 @@ function ContextRingGlyph({ summary }: { summary: ContextMeterSummary }) {
   if (phase === 'empty') {
     return (
       <svg
-        width={CONTEXT_RING_SIZE}
-        height={CONTEXT_RING_SIZE}
-        viewBox={`0 0 ${CONTEXT_RING_SIZE} ${CONTEXT_RING_SIZE}`}
+        {...svgProps}
         className="opacity-60"
-        aria-hidden="true"
         data-tm-ai-context-ring="empty"
       >
         <circle {...circleBase} stroke={ringColor} />
-        <text
-          x={CONTEXT_RING_CENTER}
-          y={CONTEXT_RING_CENTER}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={8}
-          fill="var(--color-text-muted)"
-        >
-          –
-        </text>
       </svg>
     )
   }
 
-  // 20px 环内居中百分比：2~3 字符用 6.8px，4 字符以上（如 100% / 118%）缩到 5.4px 保证不溢出内圆。
-  const labelSize = summary.ringLabel.length >= 4 ? 5.4 : 6.8
   return (
     <svg
-      width={CONTEXT_RING_SIZE}
-      height={CONTEXT_RING_SIZE}
-      viewBox={`0 0 ${CONTEXT_RING_SIZE} ${CONTEXT_RING_SIZE}`}
-      aria-hidden="true"
+      {...svgProps}
       data-tm-ai-context-ring="ready"
       data-tm-ai-context-tone={summary.tone}
     >
@@ -146,18 +131,6 @@ function ContextRingGlyph({ summary }: { summary: ContextMeterSummary }) {
           transition: 'stroke-dashoffset 320ms cubic-bezier(0.16, 1, 0.3, 1), stroke 200ms ease',
         }}
       />
-      <text
-        x={CONTEXT_RING_CENTER}
-        y={CONTEXT_RING_CENTER}
-        textAnchor="middle"
-        dominantBaseline="central"
-        fontSize={labelSize}
-        fontWeight={600}
-        fill={ringColor}
-        style={{ fontVariantNumeric: 'tabular-nums', transition: 'fill 200ms ease' }}
-      >
-        {summary.ringLabel}
-      </text>
     </svg>
   )
 }

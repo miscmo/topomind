@@ -588,7 +588,7 @@ export default function AgentComposer({
               aria-haspopup="menu"
               aria-expanded={showAttachMenu}
               onClick={() => { setShowAttachMenu((prev) => !prev); setShowModels(false); setShowHistory(false) }}
-              className={showAttachMenu ? TM_UI.buttonActive : TM_UI.iconButton}
+              className={showAttachMenu ? TM_UI.iconButtonActive : TM_UI.iconButton}
               data-tm-ai-attach-toggle=""
             >
               <Plus className="h-3.5 w-3.5" />
@@ -631,7 +631,7 @@ export default function AgentComposer({
               setShowAttachMenu(false)
               setShowModels(false)
             }}
-            className={showHistory ? TM_UI.buttonActive : TM_UI.iconButton}
+            className={showHistory ? TM_UI.iconButtonActive : TM_UI.iconButton}
             data-tm-ai-input-history-toggle=""
           >
             <History className="h-3.5 w-3.5" />

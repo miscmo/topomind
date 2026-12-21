@@ -159,6 +159,17 @@
 .tm-icon-btn:active:not(:disabled) { background-color: var(--color-active-bg); color: var(--color-accent); }
 .tm-icon-btn:disabled { opacity: var(--control-disabled-opacity); cursor: var(--control-disabled-cursor); }
 .tm-icon-btn--outlined { border-color: var(--color-border-light); background: var(--color-surface); }
+/* 选中 / 展开态只换底色与前景色，不改宽高与内边距，避免从 .tm-btn--active 切类时挤压同排按钮。 */
+.tm-icon-btn--active {
+  border-color: transparent;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.tm-icon-btn--active:hover:not(:disabled),
+.tm-icon-btn--active:active:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
 .tm-icon-btn--round { border-radius: var(--control-radius-pill); }
 /* 全局导航栏的大号图标按钮（36px），与画布上的 24px 图标按钮区分。 */
 .tm-icon-btn--lg { width: var(--control-height-xl); height: var(--control-height-xl); }

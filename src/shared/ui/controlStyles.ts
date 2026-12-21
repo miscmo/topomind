@@ -31,6 +31,7 @@ export const TM_UI = {
   buttonGhost: 'tm-btn tm-btn--ghost',
   buttonPrimaryLg: 'tm-btn tm-btn--lg tm-btn--primary',
   iconButton: 'tm-icon-btn',
+  iconButtonActive: 'tm-icon-btn tm-icon-btn--active',
   iconButtonOutlined: 'tm-icon-btn tm-icon-btn--outlined',
   iconButtonRound: 'tm-icon-btn tm-icon-btn--round',
   iconButtonLg: 'tm-icon-btn tm-icon-btn--lg',

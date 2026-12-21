@@ -197,12 +197,12 @@ await check('三色阈值边界：<65% 绿、65%~85% 琥珀、>=85% 红（含 >1
   assert.equal(meter.contextToneColor('danger'), 'var(--color-danger)')
 })
 
-await check('环形几何：20px 外径 / 2px 线宽 / 12 点起顺时针的 dashOffset', () => {
-  assert.equal(meter.CONTEXT_RING_SIZE, 20)
-  assert.equal(meter.CONTEXT_RING_STROKE, 2)
-  assert.equal(meter.CONTEXT_RING_RADIUS, 9)
-  assert.equal(meter.CONTEXT_RING_CENTER, 10)
-  assert.ok(Math.abs(meter.CONTEXT_RING_CIRCUMFERENCE - 2 * Math.PI * 9) < 1e-9)
+await check('环形几何：16px 外径 / 1.75px 线宽 / 12 点起顺时针的 dashOffset', () => {
+  assert.equal(meter.CONTEXT_RING_SIZE, 16)
+  assert.equal(meter.CONTEXT_RING_STROKE, 1.75)
+  assert.equal(meter.CONTEXT_RING_RADIUS, 7.125)
+  assert.equal(meter.CONTEXT_RING_CENTER, 8)
+  assert.ok(Math.abs(meter.CONTEXT_RING_CIRCUMFERENCE - 2 * Math.PI * 7.125) < 1e-9)
   assert.equal(meter.contextRingDashOffset(0), meter.CONTEXT_RING_CIRCUMFERENCE)
   assert.ok(Math.abs(meter.contextRingDashOffset(0.5) - meter.CONTEXT_RING_CIRCUMFERENCE / 2) < 1e-9)
   assert.equal(meter.contextRingDashOffset(1), 0)
@@ -390,6 +390,12 @@ await check('接线：AgentComposer 底栏插槽 + 旧大块渲染已移除 + st
   assert.ok(storeSrc.includes('contextUsageLoading: false'), '初始 / 清空 / hydrate 必须复位加载态')
   assert.ok(actionsSrc.includes('setContextUsageLoading(true)'), '检视开始置加载态')
   assert.ok(actionsSrc.includes('setContextUsageLoading(false)'), '检视结束（含失败）复位加载态')
+})
+
+await check('底栏图标按钮展开态保持 24px 命中区，不切换 .tm-btn 挤压同排按钮', () => {
+  assert.ok(composerSrc.includes('showAttachMenu ? TM_UI.iconButtonActive : TM_UI.iconButton'))
+  assert.ok(composerSrc.includes('showHistory ? TM_UI.iconButtonActive : TM_UI.iconButton'))
+  assert.ok(!composerSrc.includes('TM_UI.buttonActive'), '底栏图标按钮不得切到带左右 padding 的 .tm-btn--active')
 })
 
 await check('分项色令牌三套主题齐备 + 门禁已登记 verify-all 与 package.json', () => {
