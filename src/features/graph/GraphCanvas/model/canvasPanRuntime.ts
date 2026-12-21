@@ -1,5 +1,5 @@
 /**
- * 「固定左上角」缩放动作的单一运行时入口（无 React，无 store 依赖）。
+ * 「固定左上角」缩放动作的单一运行时入口（无 React；归属键只从 tabStore 读活跃 tab）。
  *
  * 为什么需要它：放大动作的真正实现在 CanvasScrollFrame 里（它持有原生滚动容器、
  * 内容包围盒和 xyflow 实例，才能做「视口左上角锚定」）；而调用方有两个——
@@ -13,22 +13,49 @@
  * 它们原本直接 setCenter / setViewport，绕过了滚动条真源，能写出
  * viewport.x > 0 这类非法偏移。统一走下面的 applyFixedViewport，
  * 由外壳把目标世界点换算成合法 scroll offset 再投影成 viewport（无动画直达）。
+ *
+ * 【2026-12-21 按画布归属】画布常驻挂载后多个 tab 同时存活，单例 applier 会被
+ * 后挂载（或后台重渲染）的 CanvasScrollFrame 覆盖：在 A tab 点缩放，动作落到 B 的
+ * 外壳上，A 的真实 transform 不动；而读数通道是全局单例，B 的 onMove 会把 A 的
+ * 比例控件也刷成新值 —— 用户看到的正是「读数变了、画布没缩放」。
+ * 三个入口统一按 tabId 存归属表（与 rawZoomAppliers 同构），没显式传 tabId 时
+ * 一律按当前活跃 tab 路由：产品侧缩放控件、GUI 桥、程序化定位都只可能作用于活跃画布。
  */
+import { useTabStore } from '../../../../stores/tabs/tabStore'
+
+/** 解析动作归属：显式 tabId 优先，否则取当前活跃标签页。 */
+function resolveTabId(explicit?: string): string {
+  return explicit || useTabStore.getState().activeTabId || ''
+}
+
+/** 有按 tab 归属表时严格按表命中，绝不回落到单例，避免动作串到别的画布。 */
+function pickApplier<T>(table: Map<string, T>, fallback: T | null, tabId?: string): T | null {
+  if (table.size > 0) {
+    const key = resolveTabId(tabId)
+    return key ? table.get(key) ?? null : null
+  }
+  return fallback
+}
+
 export type CanvasZoomApplier = (displayPercent: number) => void
 
 let applier: CanvasZoomApplier | null = null
+const zoomAppliers = new Map<string, CanvasZoomApplier>()
 
-export function registerCanvasZoomApplier(next: CanvasZoomApplier): () => void {
+export function registerCanvasZoomApplier(next: CanvasZoomApplier, tabId?: string): () => void {
   applier = next
+  if (tabId) zoomAppliers.set(tabId, next)
   return () => {
     if (applier === next) applier = null
+    if (tabId && zoomAppliers.get(tabId) === next) zoomAppliers.delete(tabId)
   }
 }
 
 /** 返回是否由滚动外壳接管；false 表示外壳尚未挂载，调用方走自己的路径。 */
-export function applyCanvasZoomPercent(displayPercent: number): boolean {
-  if (!applier) return false
-  applier(displayPercent)
+export function applyCanvasZoomPercent(displayPercent: number, tabId?: string): boolean {
+  const target = pickApplier(zoomAppliers, applier, tabId)
+  if (!target) return false
+  target(displayPercent)
   return true
 }
 
@@ -58,11 +85,11 @@ export function registerCanvasRawZoomApplier(next: CanvasRawZoomApplier, tabId?:
   }
 }
 
-/** 返回是否由滚动外壳接管；false 表示外壳尚未挂载。传 tabId 时只走该画布自己的 applier。 */
+/** 返回是否由滚动外壳接管；false 表示外壳尚未挂载。按 tabId 严格归属，不串到别的画布。 */
 export function applyCanvasRawZoom(rawZoom: number, tabId?: string): boolean {
-  const applier = tabId ? rawZoomAppliers.get(tabId) : rawZoomApplier
-  if (!applier) return false
-  applier(rawZoom)
+  const target = pickApplier(rawZoomAppliers, rawZoomApplier, tabId)
+  if (!target) return false
+  target(rawZoom)
   return true
 }
 
@@ -77,17 +104,21 @@ export interface FixedViewportTarget {
 export type FixedViewportApplier = (target: FixedViewportTarget) => void
 
 let viewportApplier: FixedViewportApplier | null = null
+const viewportAppliers = new Map<string, FixedViewportApplier>()
 
-export function registerFixedViewportApplier(next: FixedViewportApplier): () => void {
+export function registerFixedViewportApplier(next: FixedViewportApplier, tabId?: string): () => void {
   viewportApplier = next
+  if (tabId) viewportAppliers.set(tabId, next)
   return () => {
     if (viewportApplier === next) viewportApplier = null
+    if (tabId && viewportAppliers.get(tabId) === next) viewportAppliers.delete(tabId)
   }
 }
 
 /** 返回是否由滚动外壳接管；false 时调用方回落到 xyflow 的 setCenter / setViewport。 */
-export function applyFixedViewport(target: FixedViewportTarget): boolean {
-  if (!viewportApplier) return false
-  viewportApplier(target)
+export function applyFixedViewport(target: FixedViewportTarget, tabId?: string): boolean {
+  const applier = pickApplier(viewportAppliers, viewportApplier, tabId)
+  if (!applier) return false
+  applier(target)
   return true
 }

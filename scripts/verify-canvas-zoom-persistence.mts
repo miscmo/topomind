@@ -176,6 +176,29 @@ check('applier 未注册时下一帧重试一次，仍未接管就放弃',
 check('raw zoom applier 按 tab 归属，多 tab 常驻时不互相覆盖',
   panRuntime.includes('rawZoomAppliers') && frameSrc.includes('}, tabId), [applyLegalViewport, store, tabId])'))
 
+// ---- 3.6) 【2026-12-21 第三轮根因】缩放入口按画布归属：读数变了不等于画布动了 ----
+// 画布常驻挂载后单例 applier 会被后挂载 / 后台重渲染的 CanvasScrollFrame 覆盖：
+// 在 A tab 点缩放，动作落到 B 的外壳上，A 的真实 transform 不动；而读数通道是
+// 全局单例并给所有宿主写同一个值，B 的 onMove 会把 A 的比例控件也刷成新值。
+// 修复：三个入口统一按 tabId 存归属表，没显式传 tabId 时按活跃 tab 路由。
+check('三个缩放入口都按 tabId 归属（百分比 / raw / 程序化定位）',
+  panRuntime.includes('zoomAppliers') && panRuntime.includes('rawZoomAppliers')
+  && panRuntime.includes('viewportAppliers') && panRuntime.includes('pickApplier('))
+check('归属解析显式 tabId 优先，否则按当前活跃 tab 路由',
+  panRuntime.includes('resolveTabId(') && panRuntime.includes('useTabStore.getState().activeTabId'))
+check('有归属表时严格按表命中，不回落到单例（防动作串到别的画布）',
+  /table\.size > 0[\s\S]{0,200}return key \? table\.get\(key\)/.test(panRuntime))
+check('固定外壳把百分比入口与定位入口都按自己的 tabId 注册',
+  /registerCanvasZoomApplier\([\s\S]{0,600}, tabId\), \[applyLegalViewport, store, tabId\]/.test(frameSrc)
+  && /registerFixedViewportApplier\([\s\S]{0,800}, tabId\), \[applyLegalViewport, store, tabId\]/.test(frameSrc))
+check('读数通道只镜像当前活跃画布，后台画布不得刷活跃画布的比例读数',
+  read('src/features/graph/GraphCanvas/model/useGraphCanvasModel.parts/useCanvasViewportGesture.ts')
+    .includes('if (isCanvasActive) publishCanvasZoom(nextZoom)'))
+check('按房间独立缩放的 GUI 门禁已登记（GUI 冒烟另跑，不进 verify-all STEPS）',
+  read('package.json').includes('verify:canvas:room:zoom:gui')
+  && readFileSync(path.join(ROOT, 'scripts/verify-canvas-room-zoom-gui.mjs'), 'utf8')
+    .includes('CANVAS_ROOM_ZOOM_GUI_VERIFIED'))
+
 // ---- 4) 门禁自身接入全量链 ----
 check('新门禁登记进 package.json', read('package.json').includes('verify:canvas:zoom:persistence'))
 check('新门禁登记进 verify-all.mjs', read('scripts/verify-all.mjs').includes('verify:canvas:zoom:persistence'))

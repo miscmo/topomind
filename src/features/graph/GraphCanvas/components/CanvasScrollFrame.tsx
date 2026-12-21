@@ -433,7 +433,7 @@ export default function CanvasScrollFrame({
     if (Math.abs(toZoom - fromZoom) < 0.0005) return
     const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
     applyLegalViewport(next.viewport)
-  }), [applyLegalViewport, store])
+  }, tabId), [applyLegalViewport, store, tabId])
 
   // 【按房间恢复落盘倍率 2026-12-09】挂载后把本房间 _graph.json 的 raw zoom 原值
   // 贴回画布。必须走 raw 而不是百分比入口：百分比入口会四舍五入，0.9326 会被压成
@@ -469,7 +469,7 @@ export default function CanvasScrollFrame({
       y: anchorY - target.world.y * zoom,
       zoom,
     })
-  }), [applyLegalViewport, store])
+  }, tabId), [applyLegalViewport, store, tabId])
 
   // 【空白拖拽平移 2026-12-12】手势只写 scrollLeft/scrollTop，镜头仍由滚动条真源驱动，
   // 范围由浏览器 + syncFromScroll 的 clampScrollOffset / clampFixedViewport 钳死；

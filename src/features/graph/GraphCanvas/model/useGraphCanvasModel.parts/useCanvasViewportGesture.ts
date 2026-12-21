@@ -89,7 +89,10 @@ export function useCanvasViewportGesture({
     }
     if (Math.abs(zoomLevelRef.current - nextZoom) <= 0.001) return
     zoomLevelRef.current = nextZoom
-    publishCanvasZoom(nextZoom)
+    // 读数通道是模块级单例，只镜像「当前活跃画布」：后台常驻画布的 transform 变化
+    // 绝不能把活跃画布的比例读数 / data 属性刷成别人的值。切回活跃时由
+    // resetCanvasZoom 强制对齐一次。
+    if (isCanvasActive) publishCanvasZoom(nextZoom)
   }, [isCanvasActive])
 
   // 区分"缩放"和"平移"：只有缩放会让大批节点进出视口，需要降级渲染。

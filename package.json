@@ -69,6 +69,7 @@
     "verify:canvas:pan:gui": "node scripts/verify-canvas-pan-mode-gui.mjs",
     "verify:canvas:zoom:persistence": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-zoom-persistence.mts",
     "verify:canvas:zoom:persistence:gui": "node scripts/verify-canvas-zoom-persistence-gui.mjs",
+    "verify:canvas:room:zoom:gui": "node scripts/verify-canvas-room-zoom-gui.mjs",
     "verify:canvas:ruler": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-ruler.mts",
     "verify:canvas:scrollbar": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-scrollbar.mts",
     "verify:canvas:detail-budget": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-detail-budget.mts",
