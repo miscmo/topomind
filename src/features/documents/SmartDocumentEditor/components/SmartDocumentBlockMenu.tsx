@@ -4,7 +4,7 @@ import { AlignCenter, AlignLeft, AlignRight, IndentDecrease, IndentIncrease } fr
 import { ChevronRight, Copy, CopyPlus, Palette, Plus, Scissors, Trash2 } from 'lucide-react'
 import { useComponentsContext, useExtensionState } from '@blocknote/react'
 import { useSmartBlockNoteEditor, type SmartDocumentPartialBlock } from '../smartDocumentEditorTypes'
-import { SideMenuExtension } from '@blocknote/core/extensions'
+import { SmartDocumentSideMenuExtension } from '../model/smartSideMenuExtension'
 import { SMART_DOCUMENT_TEXT_ACTIONS, SMART_DOCUMENT_MEDIA_ACTIONS } from '../constants'
 import type {
   SmartDocumentBlockMenuAction,
@@ -51,7 +51,7 @@ function createTableBlock() {
 export function SmartDocumentBlockMenu({ mode, children }: { mode: SmartDocumentBlockMenuMode, children?: ReactNode }) {
   const Components = useComponentsContext()
   const editor = useSmartBlockNoteEditor()
-  const block = useExtensionState(SideMenuExtension, {
+  const block = useExtensionState(SmartDocumentSideMenuExtension, {
     editor,
     selector: (state) => state?.block,
   })

@@ -14,6 +14,7 @@ import { containsMathDelimiters, containsMarkdownDelimiters, convertMixedHtmlToH
 import { smartDocumentSchema } from '../smartDocumentSchema'
 import { currentBlockHighlightExtension } from '../currentBlockHighlightExtension'
 import { blockLastModifiedExtension } from '../blockLastModifiedExtension'
+import { SmartDocumentSideMenuExtension } from './smartSideMenuExtension'
 import { resolveBlockLastModified } from '../blockLastModifiedTime'
 import { emitEditorLinkClick, shouldInterceptLink } from '../editorLinkInterceptor'
 import type { SmartDocumentEditorProps } from '../types'
@@ -377,7 +378,12 @@ export function useSmartDocumentEditorModel({
 
       return defaultPasteHandler()
     },
+    // 用项目自管的侧栏扩展替换 BlockNote 内置 sideMenu：内置实现挂在 document
+    // 捕获阶段监听 mousemove 且用 elementsFromPoint 穿透上层浮层找块，是块菜单
+    // 穿透浮窗的根因（详见 model/smartSideMenuExtension.ts）。拖拽能力随扩展迁出。
+    disableExtensions: ['sideMenu'],
     extensions: [
+      SmartDocumentSideMenuExtension(),
       mathBlockShortcutExtension(),
       currentBlockHighlightExtension(),
       quoteEnterExtension(),

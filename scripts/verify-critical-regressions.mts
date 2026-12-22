@@ -1246,16 +1246,58 @@ import {
 
   const smartEditorSource = readGalaxyText(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx', import.meta.url))
   assert.ok(smartEditorSource.includes('persistScrollTop()'), '智能文档滚动 debounce 在卸载时必须同步 flush 最后位置')
-  assert.ok(sidebarSource.includes('data-document-sidebar-root'), '文档侧栏必须提供稳定 DOM 边界供编辑器隔离鼠标事件')
-  assert.ok(smartEditorSource.includes("event.target.closest('[data-document-sidebar-root]')"), '块侧边菜单只能在鼠标明确进入文档侧栏时由项目主动隐藏')
-  assert.ok(smartEditorSource.includes("editor.getExtension(SideMenuExtension)?.hideMenuIfNotFrozen()"), '鼠标移动到文档侧栏时必须关闭块侧边菜单')
-  assert.equal(smartEditorSource.includes('isWithinEditor(event.target)'), false, '不能对所有编辑器外区域立即隐藏，否则正文到块按钮之间的空隙会导致按钮消失')
-  assert.equal(smartEditorSource.includes('editorRoot.contains(event.target)'), false, '块侧边菜单边界不能只依赖 editorRoot，否则 portal 浮层会被误判为外部区域')
-  assert.equal(smartEditorSource.includes('<SideMenuController sideMenu={SmartDocumentSideMenu} portalElement={null} />'), false, '块侧边菜单必须使用编辑器专属 portal，才能被 BlockNote 识别为内部浮层')
+  assert.ok(sidebarSource.includes('data-document-sidebar-root'), '文档侧栏必须提供稳定 DOM 边界')
+  // 块侧栏归属改为「输入总线 + 顶层命中归属」：不再在 SmartDocumentEditor 里对文档侧栏
+  // 单独挂 mousemove 补丁，也不再用 BlockNote 内置 SideMenuExtension / SideMenuController。
+  assert.equal(smartEditorSource.includes("event.target.closest('[data-document-sidebar-root]')"), false, '块侧边菜单不得再依赖文档侧栏专用 mousemove 症状补丁，由顶层归属判定统一抢占')
+  assert.equal(smartEditorSource.includes('SideMenuExtension'), false, 'SmartDocumentEditor 不得再引用 BlockNote 内置 SideMenuExtension')
+  assert.equal(smartEditorSource.includes('<SideMenuController'), false, '不得使用内置 SideMenuController（其状态源写死为已停用的内置扩展）')
+  assert.ok(smartEditorSource.includes('<SmartDocumentSideMenuController'), '智能文档必须接入项目自建侧栏控制器')
+  const smartEditorModelSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/model/useSmartDocumentEditorModel.ts', import.meta.url), 'utf-8')
+  assert.ok(smartEditorModelSource.includes("disableExtensions: ['sideMenu']")
+    && smartEditorModelSource.includes('SmartDocumentSideMenuExtension()'),
+  '编辑器模型必须停用内置 sideMenu 扩展并注册项目自建扩展')
+  const smartSideMenuControllerSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/components/SmartDocumentSideMenuController.tsx', import.meta.url), 'utf-8')
+  assert.ok(smartSideMenuControllerSource.includes('SmartDocumentSideMenuExtension')
+    && smartSideMenuControllerSource.includes('BlockPopover')
+    && !smartSideMenuControllerSource.includes("from '@blocknote/core/extensions'"),
+  '侧栏控制器必须读取自建扩展状态并用 BlockPopover 挂载，不得依赖内置 SideMenuExtension')
+  const smartSideMenuExtensionSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/model/smartSideMenuExtension.ts', import.meta.url), 'utf-8')
+  const smartSideMenuStateSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/model/smartSideMenuState.ts', import.meta.url), 'utf-8')
+  assert.ok(smartSideMenuExtensionSource.includes("subscribeInput<PointerEvent>")
+    && smartSideMenuExtensionSource.includes("types: ['pointermove']")
+    && smartSideMenuExtensionSource.includes('classifySideMenuPointerTarget')
+    && smartSideMenuExtensionSource.includes('registerOverlay(')
+    && !smartSideMenuExtensionSource.includes("addEventListener('mousemove'")
+    && !smartSideMenuExtensionSource.includes('elementsFromPoint('),
+  '侧栏扩展必须经输入总线接收指针事件、按顶层归属判定显隐并登记浮层栈，不得再挂 document mousemove')
+  assert.ok(smartSideMenuStateSource.includes('SIDE_MENU_OWNED_SELECTOR')
+    && smartSideMenuStateSource.includes('if (target.closest(SIDE_MENU_OWNED_SELECTOR)) return \'menu\'')
+    && smartSideMenuStateSource.includes('if (!editable.contains(element)) continue')
+    && !smartSideMenuStateSource.includes('document.addEventListener'),
+  '顶层归属必须用真实事件目标判定菜单/编辑器表面归属，块命中只接受正文 DOM 内的元素')
+  const smartDragHandleSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/components/SmartDocumentDragHandleButton.tsx', import.meta.url), 'utf-8')
+  assert.ok(smartDragHandleSource.includes('SmartDocumentSideMenuExtension')
+    && /<MantineMenu[\s\S]{0,600}withinPortal[\s>]/.test(smartDragHandleSource)
+    && !smartDragHandleSource.includes('withinPortal={false}'),
+  '块编辑菜单必须经 Mantine portal 到 body 脱离侧栏层叠上下文，并使用自建侧栏扩展')
+  const smartBlockMenuSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/components/SmartDocumentBlockMenu.tsx', import.meta.url), 'utf-8')
+  assert.ok(smartBlockMenuSource.includes('SmartDocumentSideMenuExtension')
+    && !smartBlockMenuSource.includes("from '@blocknote/core/extensions'"),
+  '块编辑菜单必须读取自建侧栏扩展状态')
   const smartSideMenuSource = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/components/SmartDocumentSideMenu.tsx', import.meta.url), 'utf-8')
-  assert.ok(smartSideMenuSource.includes('referenceX: state.referencePos.x'), '块侧边按钮必须读取 BlockNote 的固定操作列横坐标，不能随块缩进移动')
+  assert.ok(smartSideMenuSource.includes('referenceX: state.referencePos.x'), '块侧边按钮必须读取固定操作列横坐标，不能随块缩进移动')
   assert.ok(smartSideMenuSource.includes('blockElement.getBoundingClientRect().x - sideMenuState.referenceX'), '块侧边菜单必须计算当前块相对固定操作列的缩进量')
   assert.ok(smartSideMenuSource.includes('style={{ paddingRight: `${blockIndent + SIDE_MENU_TEXT_GAP}px` }}'), '块侧边菜单命中区域必须覆盖固定按钮与缩进内容之间的空白通道，并额外留出防误触缓冲')
+  assert.equal(smartSideMenuSource.includes('AddBlockButton'), false, '已去掉 + 号按钮，空行只保留拖拽手柄，避免左槽宽度越界')
+  assert.equal(smartSideMenuSource.includes('data-tm-side-menu-outside'), false, '不得再用越界标记症状补丁隐藏侧栏，越界锚点应在状态源头被拒绝')
+  assert.ok(smartSideMenuStateSource.includes('export const SIDE_MENU_BUTTON_SIZE_PX = 26')
+    && smartSideMenuStateSource.includes('export const SIDE_MENU_TEXT_GAP_PX = 10')
+    && smartSideMenuStateSource.includes('export const EDITOR_LEFT_GUTTER_PX = SIDE_MENU_BUTTON_SIZE_PX + SIDE_MENU_TEXT_GAP_PX + 4')
+    && smartSideMenuSource.includes('SIDE_MENU_TEXT_GAP_PX')
+    && smartEditorSource.includes('EDITOR_LEFT_GUTTER_PX')
+    && smartEditorSource.includes("'--tm-editor-left-gutter': `${EDITOR_LEFT_GUTTER_PX}px`"),
+  '左侧留白槽必须由模型常量单一真源驱动：按钮 26 + 间距 10 + 内缩 4 = 40px')
   const smartEditorStyles = fsSync.readFileSync(new URL('../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.css', import.meta.url), 'utf-8')
   assert.ok(smartEditorStyles.includes('.bn-formatting-toolbar .bn-select,'), '格式工具栏的块类型下拉必须直接获得实体浮层背景，不能依赖缺失的 bn-mantine 祖先')
   assert.ok(smartEditorStyles.includes('.bn-formatting-toolbar .mantine-Menu-item:hover'), '格式工具栏下拉项必须有悬停背景')
@@ -7857,10 +7899,12 @@ import {
   '【首块 H1 留白】卸载时必须退订并取消待执行帧，避免切文档后误滚')
 }
 
-// --- 第 54 组：块编辑侧栏不得压在文档层级面包屑栏上 ---
-// 侧栏是 portal 到 body 的浮层，不受正文滚动容器裁剪：贴顶块的侧栏/块菜单会
-// 越过正文上边界压住面包屑栏，展开后还会以更高 z-index 穿透面包屑下拉列表。
-// 修复口径：越界直接隐藏且不可点；面包屑下拉展开期间整条侧栏让位。
+// --- 第 54 组：块编辑侧栏不得压在文档层级面包屑栏上 / 不得穿透上层浮窗 ---
+// 旧实现靠「量矩形 + 150ms 去抖 + CSS 标记」和 body:has 症状补丁隐藏越界/面包屑时的
+// 侧栏；根因是内置 SideMenuView 在 document 捕获阶段用 elementsFromPoint 穿透浮层命中块。
+// 新架构：自建 SmartDocumentSideMenuExtension 经输入总线接收 pointermove，按真实事件
+// 目标判定顶层归属；锚点越过正文滚动区上界直接在状态源头拒绝显示；菜单本身同步登记
+// 浮层栈。因此不再需要任何 CSS 隐藏补丁。
 {
   const side54 = await readFile(new URL(
     '../src/features/documents/SmartDocumentEditor/components/SmartDocumentSideMenu.tsx', import.meta.url,
@@ -7871,34 +7915,38 @@ import {
   const crumb54 = await readFile(new URL(
     '../src/features/right-panel/components/DetailTab/DocumentBreadcrumb.tsx', import.meta.url,
   ), 'utf8')
+  const state54 = await readFile(new URL(
+    '../src/features/documents/SmartDocumentEditor/model/smartSideMenuState.ts', import.meta.url,
+  ), 'utf8')
+  const ext54 = await readFile(new URL(
+    '../src/features/documents/SmartDocumentEditor/model/smartSideMenuExtension.ts', import.meta.url,
+  ), 'utf8')
 
-  assert.ok(side54.includes('function useSideMenuTopBoundGuard(')
-    && side54.includes("closest<HTMLElement>('.tm-smart-editor-scroll')")
-    && side54.includes("const scrollerTop = scroller.getBoundingClientRect().top")
-    && side54.includes('const rect = area.getBoundingClientRect()')
-    && side54.includes('rect.height > 0 && rect.top > 0 && rect.top < scrollerTop - 1')
-    // 铁律：越界判据只能看侧栏手柄 area，绝不能把展开的块菜单算进来。
-    // 块菜单向上 flip 越过顶部是正常弹层行为，把它当越界会让菜单一闪而过。
+  assert.ok(side54.includes('export function SmartDocumentSideMenu')
+    && !side54.includes('useSideMenuTopBoundGuard')
+    && !side54.includes('data-tm-side-menu-outside')
     && !side54.includes("document.querySelector<HTMLElement>('.tm-smart-block-menu')")
-    && !side54.includes("area.querySelector<HTMLElement>('.tm-smart-block-menu')")
-    && !side54.includes('menuObserver'),
-  '【块侧栏越界】只按滚动区上边界判断侧栏手柄本身，绝不把展开菜单纳入越界判据')
-  assert.ok(side54.includes('data-tm-side-menu-outside={outsideTopBound ? \'true\' : undefined}')
-    && side54.includes('setTimeout(() => evaluate(true), 150)')
-    && side54.includes('const check = () => evaluate(false)')
-    && side54.includes("scroller.addEventListener('scroll', check, { passive: true })")
-    && side54.includes('raf = requestAnimationFrame(tick)')
-    && side54.includes('cancelAnimationFrame(raf)'),
-  '【块侧栏越界】必须逐帧复算并去抖确认，避免隐藏状态粘滞')
-  assert.ok(css54.includes('.tm-smart-side-menu-hit-area[data-tm-side-menu-outside="true"],')
-    && css54.includes('body:has([data-tm-breadcrumb-dropdown-open="true"]) .tm-smart-side-menu-hit-area,')
-    && css54.includes('body:has([data-tm-breadcrumb-dropdown-open="true"]) .tm-smart-block-menu {')
-    && css54.includes('visibility: hidden !important;')
-    && css54.includes('pointer-events: none !important;'),
-  '【块侧栏越界】越界/面包屑下拉期间必须视觉隐藏且完全不接收鼠标')
+    && !side54.includes("area.querySelector<HTMLElement>('.tm-smart-block-menu')"),
+  '【块侧栏越界】侧栏组件不得再持有逐帧测量 / 越界标记症状补丁，也不得把展开菜单纳入越界判据')
+  assert.ok(state54.includes('export function isSideMenuAnchorWithinScroller(')
+    && state54.includes("editable.closest<HTMLElement>('.tm-smart-editor-scroll')")
+    && state54.includes('return blockRect.height > 0 && blockRect.top >= scrollerRect.top - 1')
+    && ext54.includes('if (!isSideMenuAnchorWithinScroller(hit.node, editable))'),
+  '【块侧栏越界】锚点越过滚动区上界必须在状态发布前拒绝显示（单一几何判定，无逐帧轮询）')
+  assert.ok(ext54.includes("types: ['pointermove']")
+    && ext54.includes("types: ['scroll']")
+    && ext54.includes('if (!state || frozen) return')
+    && ext54.includes('if (owner === \'menu\') return'),
+  '【块侧栏越界】滚动/按键收起与冻结态锚定统一在新扩展内处理，菜单区域不触发收起')
+  assert.ok(!css54.includes('data-tm-side-menu-outside')
+    && !css54.includes('body:has([data-tm-breadcrumb-dropdown-open="true"])')
+    && css54.includes('.tm-smart-side-menu-popover {')
+    && css54.includes('pointer-events: none;')
+    && css54.includes('padding-left: var(--tm-editor-left-gutter, 40px) !important;'),
+  '【块侧栏越界】必须移除越界/面包屑的 CSS 隐藏补丁，左槽宽度只引用单一几何变量')
   assert.ok(crumb54.includes("data-tm-breadcrumb-dropdown-open={openDropdownId ? 'true' : 'false'}")
     && crumb54.includes('data-tm-breadcrumb-dropdown=""'),
-  '【面包屑下拉】必须暴露开关标记，供 body 级 :has 规则关掉块编辑侧栏')
+  '【面包屑下拉】保留状态标记供诊断 / GUI 夹具识别')
 }
 
 // --- 第 55 组：斜杠菜单 / 空行 + 号菜单（SuggestionMenu）样式与边界 ---
@@ -8435,7 +8483,7 @@ import {
     '【选中文字复制】右栏失焦白名单必须纳入 BlockNote 浮层（格式化工具条是 role=toolbar），且两处判定共用同一常量，否则点复制会把右栏误折叠')
   const fmtCtrl64 = editor64.slice(
     editor64.indexOf('<FormattingToolbarController'),
-    editor64.indexOf('<SideMenuController'),
+    editor64.indexOf('<SmartDocumentSideMenuController'),
   )
   assert.ok(fmtCtrl64.includes('onMouseDownCapture')
     && fmtCtrl64.includes('input, textarea, [contenteditable="true"]')

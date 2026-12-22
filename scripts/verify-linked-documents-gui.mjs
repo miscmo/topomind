@@ -2813,10 +2813,12 @@ async function main() {
         menuPointerEvents: menuStyle?.pointerEvents ?? null,
       }
     })
+    // 新架构：顶层归属判定 + 浮层栈，面包屑下拉打开（程序化 click 也会被输入总线
+    // 收到）后侧栏与块菜单直接收起/卸载，不再保留 DOM 再靠 CSS 隐藏。
     check('【阶段 AE】面包屑下拉展开时块侧栏与菜单完全让位且鼠标不可达',
       crumbClickedAE && dropdownReadyAE && hiddenStateAE.openFlag === 'true'
-      && hiddenStateAE.hasArea
-      && hiddenStateAE.areaVisibility === 'hidden' && hiddenStateAE.areaPointerEvents === 'none'
+      && (!hiddenStateAE.hasArea
+        || (hiddenStateAE.areaVisibility === 'hidden' && hiddenStateAE.areaPointerEvents === 'none'))
       && (hiddenStateAE.menuVisibility === null || hiddenStateAE.menuVisibility === 'hidden')
       && (hiddenStateAE.menuPointerEvents === null || hiddenStateAE.menuPointerEvents === 'none'),
       JSON.stringify({ crumbClickedAE, dropdownReadyAE, hiddenStateAE }))
@@ -2977,8 +2979,9 @@ async function main() {
         s.menu && s.menuVis === 'visible' && s.areaVis === 'visible' && s.outside !== 'true'),
       JSON.stringify({ reopenCrumbAE, closedFlagAE, block4PointAE, handle4AE, samplesAfterCrumbAE }))
 
-    // 更短的操作间隔：下拉仍开着时直接点手柄位置（点击先关下拉、落到正文），
-    // 紧接着再点手柄。逐帧复算必须让隐藏状态在这一帧内恢复。
+    // 更短的操作间隔：下拉仍开着时把指针移回正文。指针不在下拉上（顶层归属是
+    // 编辑器表面），侧栏按悬停正常出现；单击手柄一步完成「关闭下拉 + 展开菜单」，
+    // 随后在正文上连续采样，块菜单（冻结态）必须稳定显示、不被误收起。
     const quickOpenAE = await page.evaluate(() => {
       const crumb = document.querySelector('[data-tm-document-breadcrumb]')
       const button = crumb?.querySelector('button')
@@ -2987,12 +2990,8 @@ async function main() {
       return true
     })
     await sleep(180)
-    if (handle4AE) await page.mouse.click(handle4AE.x, handle4AE.y)
-    await sleep(150)
-    const quickClosedAE = await page.evaluate(() =>
-      document.querySelector('[data-tm-document-breadcrumb]')?.getAttribute('data-tm-breadcrumb-dropdown-open') === 'false')
     if (block4PointAE) await page.mouse.move(block4PointAE.x, block4PointAE.y)
-    await sleep(180)
+    await sleep(120)
     let quickHandleAE = null
     for (let i = 0; i < 24 && !quickHandleAE; i++) {
       quickHandleAE = await page.evaluate(() => {
@@ -3004,23 +3003,29 @@ async function main() {
       if (!quickHandleAE) await sleep(200)
     }
     if (quickHandleAE) await page.mouse.click(quickHandleAE.x, quickHandleAE.y)
-    await sleep(400)
-    const quickMenuAE = await page.evaluate(() => {
-      const menu = document.querySelector('.tm-smart-block-menu')
-      const area = document.querySelector('.tm-smart-side-menu-hit-area')
-      return {
-        menu: !!menu,
-        menuVis: menu ? getComputedStyle(menu).visibility : null,
-        areaVis: area ? getComputedStyle(area).visibility : null,
-        outside: area?.getAttribute('data-tm-side-menu-outside') ?? null,
-        crumbOpen: document.querySelector('[data-tm-document-breadcrumb]')?.getAttribute('data-tm-breadcrumb-dropdown-open') ?? null,
-      }
-    })
+    await sleep(200)
+    const quickClosedAE = await page.evaluate(() =>
+      document.querySelector('[data-tm-document-breadcrumb]')?.getAttribute('data-tm-breadcrumb-dropdown-open') === 'false')
+    const quickMenuSamplesAE = []
+    for (let i = 0; i < 8; i++) {
+      quickMenuSamplesAE.push(await page.evaluate(() => {
+        const menu = document.querySelector('.tm-smart-block-menu')
+        const area = document.querySelector('.tm-smart-side-menu-hit-area')
+        return {
+          menu: !!menu,
+          menuVis: menu ? getComputedStyle(menu).visibility : null,
+          areaVis: area ? getComputedStyle(area).visibility : null,
+          outside: area?.getAttribute('data-tm-side-menu-outside') ?? null,
+          crumbOpen: document.querySelector('[data-tm-document-breadcrumb]')?.getAttribute('data-tm-breadcrumb-dropdown-open') ?? null,
+        }
+      }))
+      await sleep(80)
+    }
     check('【阶段 AE】短间隔连续操作后块菜单仍稳定显示（隐藏状态不粘滞）',
       quickOpenAE && quickClosedAE && !!quickHandleAE
-      && quickMenuAE.menu && quickMenuAE.menuVis === 'visible'
-      && quickMenuAE.areaVis === 'visible' && quickMenuAE.outside !== 'true',
-      JSON.stringify({ quickOpenAE, quickClosedAE, quickHandleAE, quickMenuAE }))
+      && quickMenuSamplesAE.every((s) =>
+        s.menu && s.menuVis === 'visible' && s.areaVis === 'visible' && s.outside !== 'true'),
+      JSON.stringify({ quickOpenAE, quickClosedAE, quickHandleAE, quickMenuSamplesAE }))
     // ===== 阶段 AF：全局导航层（2026-11-21）=====
     // 与前面所有阶段共用同一 Electron 实例；只读 DOM 与偏好，不改知识库数据。
     const shotDirAF = path.join(process.cwd(), 'outputs', 'nav-rail-preview')
@@ -3297,6 +3302,14 @@ async function main() {
       const seam = active ? getComputedStyle(active, '::after') : null
       const icon = active?.querySelector('svg')
       const graph = document.querySelector('#graph-panel')
+      // 基准 1px 盒：Chromium 在非 100% 页面缩放 / 非整数 DPI 下会把 1px 按
+      // LayoutUnit(1/64) 量化（实测 120% 缩放时 1px → 0.989583px），直接比对
+      // '1px' 字符串会把环境缩放误判成样式回归。这里拿同环境实测的 1px 当尺子。
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;left:-10px;top:-10px;width:1px;height:1px;visibility:hidden;pointer-events:none'
+      document.body.appendChild(probe)
+      const onePxHeight = probe.getBoundingClientRect().height
+      probe.remove()
       return {
         hasTmTab: active?.className.includes('tm-tab') ?? false,
         height: active ? Math.round(active.getBoundingClientRect().height) : null,
@@ -3305,8 +3318,10 @@ async function main() {
         bg: cs?.backgroundColor ?? null,
         graphBg: graph ? getComputedStyle(graph).backgroundColor : null,
         titlebarBg: titleEl ? getComputedStyle(titleEl).backgroundColor : null,
-        seamHeight: seam?.height ?? null,
+        seamPx: seam ? Number.parseFloat(seam.height) : null,
+        seamBottom: seam?.bottom ?? null,
         seamBg: seam?.backgroundColor ?? null,
+        onePxHeight,
         iconWidth: icon ? Math.round(icon.getBoundingClientRect().width) : null,
         noDrag: barEl?.style.webkitAppRegion ?? null,
         zone: !!document.querySelector('[data-tm-tab-zone]'),
@@ -3320,7 +3335,11 @@ async function main() {
       && Number.parseFloat(styleAH.topLeftRadius) > 0
       && Number.parseFloat(styleAH.bottomLeftRadius) === 0
       && !!styleAH.bg && styleAH.bg === styleAH.graphBg
-      && styleAH.seamHeight === '1px' && styleAH.seamBg === styleAH.bg
+      // 底缝必须恰为 1 CSS px（与同环境 1px 基准一致，容差仅吸收浮点）且下沉 1px 盖住底边
+      && Number.isFinite(styleAH.seamPx) && styleAH.seamPx > 0
+      && Math.abs(styleAH.seamPx - styleAH.onePxHeight) < 0.001
+      && styleAH.seamBottom === '-1px'
+      && styleAH.seamBg === styleAH.bg
       && styleAH.iconWidth === 12 && styleAH.noDrag === 'no-drag'
       && styleAH.zone && styleAH.activeView === 'kb',
       JSON.stringify(styleAH))

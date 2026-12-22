@@ -9,8 +9,8 @@ import {
   DragHandleMenu,
   type SideMenuProps,
 } from '@blocknote/react'
-import { SideMenuExtension } from '@blocknote/core/extensions'
 import { useSmartBlockNoteEditor } from '../smartDocumentEditorTypes'
+import { SmartDocumentSideMenuExtension } from '../model/smartSideMenuExtension'
 
 // 复刻 BlockNote 的 DragHandleButton，但用自定义的 <MantineMenu> 包裹，以便覆盖
 // BlockNote 在 @blocknote/mantine/src/menu/Menu.tsx 里写死的 middlewares
@@ -30,9 +30,9 @@ export function SmartDocumentDragHandleButton(
 ) {
   const Components = useComponentsContext()!
   const dict = useDictionary()
-  const sideMenu = useExtension(SideMenuExtension)
+  const sideMenu = useExtension(SmartDocumentSideMenuExtension)
   const editor = useSmartBlockNoteEditor()
-  const block = useExtensionState(SideMenuExtension, {
+  const block = useExtensionState(SmartDocumentSideMenuExtension, {
     selector: (state) => state?.block,
   })
 
@@ -49,7 +49,11 @@ export function SmartDocumentDragHandleButton(
 
   return (
     <MantineMenu
-      withinPortal={false}
+      // 块菜单必须 portal 到 body：留在侧栏浮层内会被父级 z-index(20) 的层叠上下文
+      // 锁死，无法真正盖到标题栏 / 面包屑之上（旧 z-index:4000 只在内层生效）。
+      // 指针归属由 smartSideMenuState 的 SIDE_MENU_OWNED_SELECTOR 按类名识别，
+      // 浮层栈同步登记，所以 menu 展开后不会被判为外部点击而误关。
+      withinPortal
       position={'left'}
       onChange={(open: boolean) => {
         if (open) {

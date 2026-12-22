@@ -534,31 +534,26 @@
   border-color: var(--color-border-subtle) !important;
 }
 
+/* 侧栏浮层（BlockNote portal 包装层）。显隐与「上层浮窗抢占」由输入总线的顶层
+   归属判定（smartSideMenuState.classifySideMenuPointerTarget）与 overlayStack
+   统一负责：指针真实命中的上层浮窗元素不在编辑器表面内，侧栏立即收起并解除
+   冻结，不再需要任何 body:has(...) / data-* 症状级隐藏规则。
+   外层 pointer-events:none 让路径上的空白透传，命中区自己恢复 auto。 */
 .tm-smart-side-menu-popover {
   pointer-events: none;
-}
-
-/* 侧栏是 portal 到 body 的浮层，不受正文滚动容器裁剪；文档层级面包屑栏在它上方、
-   且处在更高层叠上下文。两种情况下必须让位，既不能视觉穿透也不能接收鼠标：
-   1) 侧栏/展开的块菜单越过正文滚动区上边界（贴顶块）——由 JS 打标记；
-   2) 面包屑下拉正在展开——从 body 用 :has 感知（下拉是面包屑的子节点）。
-   菜单项本身也单独列一条，避免它被别的 portal 挂到命中区之外。 */
-.tm-smart-side-menu-hit-area[data-tm-side-menu-outside="true"],
-body:has([data-tm-breadcrumb-dropdown-open="true"]) .tm-smart-side-menu-hit-area,
-body:has([data-tm-breadcrumb-dropdown-open="true"]) .tm-smart-block-menu {
-  visibility: hidden !important;
-  pointer-events: none !important;
 }
 
 .tm-smart-side-menu-hit-area {
   display: flex;
   /* 常态必须可交互（!important 覆盖 BlockNote 默认给 .bn-side-menu 设的 pointer-events:none）。
-     块编辑菜单 withinPortal={false}，渲染在命中区内部，命中区若 none 菜单项会穿透下方 UI、
-     按钮也会彻底点不动。拖选期间的临时禁用由 body.tm-text-selecting 规则（同样 !important）负责。 */
+     块编辑菜单已 portal 到 body，命中区只需承载自身按钮；拖选期间的临时禁用由
+     body.tm-text-selecting 规则（同样 !important）负责。 */
   pointer-events: auto !important;
 }
 
 .tm-smart-side-menu-hit-area .bn-side-menu {
+  display: flex;
+  align-items: center;
   flex: none;
   pointer-events: auto !important;
 }
@@ -971,8 +966,8 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
   overscroll-behavior: contain;
   color: var(--color-text-primary);
   font-family: var(--font-family);
-  /* BlockNote 的 Mantine 菜单 withinPortal={false}，内联在编辑器 DOM 内，
-     默认 popover z-index（~300）会被 z-[3000] 的标题栏盖住上沿，这里抬到标题栏之上。 */
+  /* 块编辑菜单已 portal 到 body（脱离侧栏浮层的层叠上下文），此 z-index 才真正
+     生效：高于标题栏(z-3000) / 面包屑下拉，低于编辑器 popover(10000)。 */
   z-index: 4000 !important;
 }
 
@@ -1658,7 +1653,9 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
   background: transparent !important;
 }
 .smart-document-content .bn-container {
-  padding-left: 2rem !important;     /* pl-8 */
+  /* 左侧留白槽唯一真源：--tm-editor-left-gutter 由 SmartDocumentEditor 从
+     EDITOR_LEFT_GUTTER_PX(40 = 26 按钮 + 10 间距 + 4 内缩) 写入；按钮永远在槽内。 */
+  padding-left: var(--tm-editor-left-gutter, 40px) !important;
   padding-right: 1rem !important;    /* pr-4 */
   padding-top: 0 !important;
   padding-bottom: 0 !important;

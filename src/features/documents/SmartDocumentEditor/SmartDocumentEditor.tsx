@@ -3,10 +3,9 @@ import { TextSelection } from '@tiptap/pm/state'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, ChevronUp, Copy, Link2, Paperclip, WrapText, X } from 'lucide-react'
 import { BlockNoteView } from '@blocknote/mantine'
-import { FormattingToolbarController, SideMenuController, SuggestionMenuController, getDefaultReactSlashMenuItems, type DefaultReactSuggestionItem } from '@blocknote/react'
+import { FormattingToolbarController, SuggestionMenuController, getDefaultReactSlashMenuItems, type DefaultReactSuggestionItem } from '@blocknote/react'
 import { getMultiColumnSlashMenuItems } from '@blocknote/xl-multi-column'
 import { filterSuggestionItems } from '@blocknote/core'
-import { SideMenuExtension } from '@blocknote/core/extensions'
 import { insertMermaid } from 'blocknote-mermaid'
 import { autoUpdate, flip, offset, shift, size } from '@floating-ui/react'
 
@@ -17,6 +16,8 @@ import { SmartDocumentFormattingToolbar } from './components/SmartDocumentFormat
 import { ImageAlignToolbar } from './components/ImageAlignToolbar'
 import { ExcalidrawBlockToolbar } from './components/ExcalidrawBlockToolbar'
 import { SmartDocumentSideMenu } from './components/SmartDocumentSideMenu'
+import { SmartDocumentSideMenuController } from './components/SmartDocumentSideMenuController'
+import { EDITOR_LEFT_GUTTER_PX } from './model/smartSideMenuState'
 import { EditorTopToolbar } from './components/EditorTopToolbar'
 import { customCodeBlockOptions } from './components/CustomCodeBlock'
 import { getImagePreviewScale } from './imagePreview'
@@ -624,22 +625,6 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
     }
   }, [])
 
-  useEffect(() => {
-    const editorRoot = editorRootRef.current
-    if (!editorRoot) return
-
-    const ownerDocument = editorRoot.ownerDocument
-    const hideSideMenuOverDocumentSidebar = (event: MouseEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest('[data-document-sidebar-root]')) return
-      editor.getExtension(SideMenuExtension)?.hideMenuIfNotFrozen()
-    }
-
-    ownerDocument.addEventListener('mousemove', hideSideMenuOverDocumentSidebar)
-    return () => {
-      ownerDocument.removeEventListener('mousemove', hideSideMenuOverDocumentSidebar)
-    }
-  }, [editor])
-
   /**
    * 【2026-12-18】焦点移出编辑器时把 ProseMirror 选区与 DOM 选区一起收成一致。
    * 右栏固定+锁定时编辑器常驻挂载，点画布只让 contenteditable 失焦、不卸载编辑器；
@@ -1199,7 +1184,10 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
         <div
           ref={editorRootRef}
         className="smart-document-content relative min-h-full"
-        style={{ color: 'var(--color-text-primary)' }}
+        style={{
+          color: 'var(--color-text-primary)',
+          '--tm-editor-left-gutter': `${EDITOR_LEFT_GUTTER_PX}px`,
+        } as CSSProperties}
       >
         <BlockNoteView
           editor={editor}
@@ -1277,7 +1265,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
               },
             }}
           />
-          <SideMenuController
+          <SmartDocumentSideMenuController
             sideMenu={SmartDocumentSideMenu}
             floatingUIOptions={{
               elementProps: {

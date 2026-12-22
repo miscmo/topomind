@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { AddBlockButton, SideMenu, type SideMenuProps, useExtensionState } from '@blocknote/react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import { type SideMenuProps, useExtensionState } from '@blocknote/react'
 import { useSmartBlockNoteEditor } from '../smartDocumentEditorTypes'
-import { SideMenuExtension } from '@blocknote/core/extensions'
+import { SmartDocumentSideMenuExtension } from '../model/smartSideMenuExtension'
+import { SIDE_MENU_TEXT_GAP_PX } from '../model/smartSideMenuState'
 import { SmartDocumentBlockMenu } from './SmartDocumentBlockMenu'
 import { SmartDocumentDragHandleButton } from './SmartDocumentDragHandleButton'
 
@@ -9,11 +10,10 @@ export function SmartDocumentDragHandleMenu({ children }: { children?: React.Rea
   return <SmartDocumentBlockMenu mode="edit">{children}</SmartDocumentBlockMenu>
 }
 
-// 块编辑按钮（＋ / ⠿）与正文开头之间的水平缓冲。编辑器自身有 54px 左内边距
-// （侧边菜单就活在这条槽里），但原本 hit-area 对顶层块只算了嵌套缩进
-// blockIndent（顶层块为 0），导致按钮紧贴文本左缘，鼠标想在开头插入时极易误触。
-// 这里补一个固定 gap，把按钮整体往槽里推远，留出安全的点击空白区。
-const SIDE_MENU_TEXT_GAP = 10
+// 块编辑按钮（⠿）与正文开头之间的水平缓冲。几何唯一真源在 smartSideMenuState：
+// SIDE_MENU_BUTTON_SIZE_PX + SIDE_MENU_TEXT_GAP_PX + 4 = EDITOR_LEFT_GUTTER_PX，
+// .bn-container 的 padding-left 引用同一个值，按钮永远落在左槽内不越界。
+const SIDE_MENU_TEXT_GAP = SIDE_MENU_TEXT_GAP_PX
 
 /** 只有「文字流」块的侧栏才对齐到第一行文字；图片/文件/表格等块仍贴块顶部，
     否则按钮会跟着 caption（它同样是 .bn-inline-content）跑到图片下方去。 */
@@ -97,88 +97,9 @@ function useSideMenuVerticalNudge(
   }, [referenceY, blockElement, blockType])
 }
 
-/**
- * 侧栏（以及展开后的块菜单）是 portal 到 body 的浮层，不受编辑器滚动容器裁剪。
- * 当块贴着正文顶部时，浮层会越过滚动区上边界，压在文档层级面包屑栏上；
- * 面包屑下拉展开后，菜单还会以更高 z-index 穿透下拉列表。
- * 这里只判断上边界：向下超出正文底部不挡面包屑，仍可正常使用。
- * 命中的浮层保留 DOM（只加标记由 CSS 隐藏），这样滚动/菜单收起后能自动恢复。
- */
-function useSideMenuTopBoundGuard(
-  areaRef: React.RefObject<HTMLDivElement | null>,
-  editor: ReturnType<typeof useSmartBlockNoteEditor>,
-  referenceY: number | undefined,
-  blockId: string | undefined,
-) {
-  const [outside, setOutside] = useState(false)
-
-  useLayoutEffect(() => {
-    const area = areaRef.current
-    const scroller = editor.domElement?.closest<HTMLElement>('.tm-smart-editor-scroll')
-    if (!area || !scroller || referenceY == null || !blockId) {
-      setOutside((prev) => (prev ? false : prev))
-      return
-    }
-
-    // 只判断侧栏命中区（＋/⠿ 手柄）本身是否越过正文上边界：贴顶 / 滚出顶部的
-    // 块手柄才会压在面包屑栏上。绝不能把展开后的块菜单（.tm-smart-block-menu）
-    // 算进来——它是 400px+ 的大浮层，点击靠近视口底部的块时 floating-ui 会把它
-    // 向上 flip，顶部自然越过 scrollerTop，这是正常弹层行为；旧实现把它当越界，
-    // 150ms 后隐藏，正是用户看到的「菜单一闪而过」（与面包屑下拉无关）。
-    // 面包屑下拉展开期间的让位由 CSS 的 body:has(...) 规则单独负责。
-    const measure = () => {
-      const scrollerTop = scroller.getBoundingClientRect().top
-      const rect = area.getBoundingClientRect()
-      // rect.top ≈ 0 是 floating-ui 尚未落位的临时坐标，跳过，避免误判越界。
-      return rect.height > 0 && rect.top > 0 && rect.top < scrollerTop - 1
-    }
-
-    // 越界需持续一段时间才隐藏，避开 floating-ui 落位 / scroll 的中间态；
-    // 不再越界立即恢复。逐帧复算保证状态不粘滞。
-    let pendingTimer: ReturnType<typeof setTimeout> | null = null
-    const evaluate = (confirmed: boolean) => {
-      if (!measure()) {
-        if (pendingTimer !== null) {
-          clearTimeout(pendingTimer)
-          pendingTimer = null
-        }
-        setOutside((prev) => (prev ? false : prev))
-        return
-      }
-      if (confirmed) {
-        pendingTimer = null
-        setOutside((prev) => (prev ? prev : true))
-        return
-      }
-      if (pendingTimer === null) {
-        pendingTimer = setTimeout(() => evaluate(true), 150)
-      }
-    }
-
-    const check = () => evaluate(false)
-    let raf = 0
-    const tick = () => {
-      check()
-      raf = requestAnimationFrame(tick)
-    }
-
-    check()
-    raf = requestAnimationFrame(tick)
-    scroller.addEventListener('scroll', check, { passive: true })
-
-    return () => {
-      cancelAnimationFrame(raf)
-      if (pendingTimer !== null) clearTimeout(pendingTimer)
-      scroller.removeEventListener('scroll', check)
-    }
-  }, [areaRef, editor, referenceY, blockId])
-
-  return outside
-}
-
 export function SmartDocumentSideMenu(props: SideMenuProps) {
   const editor = useSmartBlockNoteEditor()
-  const sideMenuState = useExtensionState(SideMenuExtension, {
+  const sideMenuState = useExtensionState(SmartDocumentSideMenuExtension, {
     editor,
     selector: (state) => state ? {
       block: state.block,
@@ -195,11 +116,29 @@ export function SmartDocumentSideMenu(props: SideMenuProps) {
   const blockIndent = blockElement && sideMenuState
     ? Math.max(0, blockElement.getBoundingClientRect().x - sideMenuState.referenceX)
     : 0
-  const isEmptyBlock = Array.isArray(block?.content) && block.content.length === 0
+
+  // 与 BlockNote SideMenu 相同的数据属性：供样式与诊断按块类型/标题级别/文件块
+  // 识别当前侧栏锚定的块。Root 不自带这些属性，改用受控 div 透传。
+  const sideMenuAttrs = useMemo(() => {
+    if (!block) return undefined
+    const blockSpecs = editor.schema.blockSpecs as Record<
+      string,
+      { implementation?: { meta?: { fileBlockAccept?: unknown } } }
+    >
+    const fileBlockAccept = Boolean(blockSpecs[block.type]?.implementation?.meta?.fileBlockAccept)
+    return {
+      'data-block-type': block.type,
+      'data-level': block.type === 'heading'
+        ? String((block.props as { level?: number } | undefined)?.level ?? 1)
+        : undefined,
+      'data-url': fileBlockAccept
+        ? ((block.props as { url?: string } | undefined)?.url ? 'true' : 'false')
+        : undefined,
+    } as const
+  }, [block, editor.schema.blockSpecs])
 
   const areaRef = useRef<HTMLDivElement | null>(null)
   useSideMenuVerticalNudge(sideMenuState?.referenceY, blockElement, block?.type, areaRef)
-  const outsideTopBound = useSideMenuTopBoundGuard(areaRef, editor, sideMenuState?.referenceY, block?.id)
 
   if (!block) {
     return null
@@ -210,13 +149,11 @@ export function SmartDocumentSideMenu(props: SideMenuProps) {
       ref={areaRef}
       className="tm-smart-side-menu-hit-area"
       data-smart-document-side-menu
-      data-tm-side-menu-outside={outsideTopBound ? 'true' : undefined}
       style={{ paddingRight: `${blockIndent + SIDE_MENU_TEXT_GAP}px` }}
     >
-      <SideMenu {...props}>
-        {isEmptyBlock ? <AddBlockButton /> : null}
+      <div className="bn-side-menu" {...sideMenuAttrs}>
         <SmartDocumentDragHandleButton {...props} dragHandleMenu={SmartDocumentDragHandleMenu} />
-      </SideMenu>
+      </div>
     </div>
   )
 }
