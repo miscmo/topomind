@@ -39,11 +39,14 @@ function check(name, ok, detail = '') {
 function setupWorkDir() {
   if (!ROOT.includes('tm-gui-canvas-zoom-persistence')) throw new Error('拒绝重建非测试目录: ' + ROOT)
   if (fs.existsSync(ROOT)) fs.rmSync(ROOT, { recursive: true, force: true })
-  for (const name of [KB_A, KB_B]) {
+  for (const [kbIndex, name] of [KB_A, KB_B].entries()) {
+    // SQLite v3 纯 ID 模型下节点 id 是全局主键：两个库必须用不同的节点 id，
+    // 否则后导入的库会占用前一个库的节点，A 库房间变成空画布（openKb 等不到节点）。
+    const prefix = kbIndex === 0 ? 'zoom-a' : 'zoom-b'
     fs.mkdirSync(path.join(WORKDIR, 'kbs', name), { recursive: true })
     fs.writeFileSync(graphPath(name), JSON.stringify({
-      children: { 'zoom-node-a': { name: '原点节点', kind: 'knowledge', x: 0, y: 0 },
-        'zoom-node-b': { name: '远处节点', kind: 'knowledge', x: 1200, y: 800 } },
+      children: { [`${prefix}-node-a`]: { name: '原点节点', kind: 'knowledge', x: 0, y: 0 },
+        [`${prefix}-node-b`]: { name: '远处节点', kind: 'knowledge', x: 1200, y: 800 } },
       edges: [], zoom: 1, pan: { x: 0, y: 0 },
     }, null, 2), 'utf8')
   }

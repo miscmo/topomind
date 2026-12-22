@@ -403,8 +403,9 @@ export interface MoveTopoDocumentToCardResult {
   moved: TopoDocumentManifestItem[]
   targetCardPath: string
   movedCount: number
+  /** 随文档迁移的附件引用数量（引用行复用同一 blob_key，附件二进制不搬迁） */
   attachmentCount: number
-  /** 源节点中被清理的孤儿附件数量（被移动文档引用、且其他活动文档不再引用） */
+  /** 源节点中被清理的孤儿附件引用行数量（被移动文档引用、且其他活动文档不再引用） */
   attachmentCleaned: number
 }
 

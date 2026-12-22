@@ -250,6 +250,120 @@ await check('附件引用进 SQLite、二进制在 COS，新 key 走 v3/<uuid>',
   assert.ok(url.includes(row.blob_key), 'URL 必须由库内 blob_key 签发，不再拼路径')
 })
 
+await check('跨节点移动文档：引用行复用同一 blob_key，零上传零下载且支持往返/共享/冲突', async () => {
+  const MOVE = path.join(ROOT, 'movework')
+  core.createWorkDir(MOVE)
+  core.createKbsDir(MOVE, '迁移库')
+  setMeta(MOVE, '迁移库', {
+    children: {
+      'src-node': { name: '存储' }, 'dst-node': { name: 'Mysql' }, 'shared-node': { name: '共享' },
+      'conflict-src': { name: '冲突源' }, 'conflict-dst': { name: '冲突目标' },
+    },
+    edges: [],
+  })
+  const attachRowOf = (nodeId, ref) => core.db(MOVE).prepare(
+    'SELECT blob_key, size, mime, sha256, deleted_at FROM attachment_refs WHERE node_id = ? AND ref = ?').get(nodeId, ref)
+  const docNodeOf = (docId) => core.db(MOVE).prepare('SELECT node_id FROM documents WHERE id = ?').get(docId).node_id
+
+  const srcDoc = await docs.createTopoDocument(MOVE, '迁移库/src-node', { type: 'smart', title: 'MySQL' })
+  const srcChild = await docs.createTopoDocument(MOVE, '迁移库/src-node',
+    { type: 'smart', title: 'MySQL 子文档', parentId: srcDoc.id })
+  const imgRef = await attachments.writeAttachmentBase64(MOVE, '迁移库/src-node', 'mysql-er.png', 'image/png',
+    Buffer.from('PNGDATA').toString('base64'))
+  const mediaRef = await attachments.writeAttachmentBase64(MOVE, '迁移库/src-node', 'demo.mp4', 'video/mp4',
+    Buffer.from('MP4DATA').toString('base64'))
+  assert.equal(imgRef, '_attach/mysql-er.png')
+  assert.equal(mediaRef, '_attach/demo.mp4')
+  // 图片块持久化 url，媒体块只持久化 attachmentRef —— 两种引用写法都必须被移动逻辑收集。
+  await docs.writeTopoDocument(MOVE, '迁移库/src-node', srcDoc.id, {
+    schema: 'topomind.smart-document', version: 1, title: 'MySQL',
+    blocks: [
+      { type: 'image', props: { name: 'mysql-er.png', url: imgRef } },
+      { type: 'file', props: { name: 'demo.mp4', attachmentRef: mediaRef } },
+    ],
+  })
+  const srcImgRow = attachRowOf('src-node', imgRef)
+  const srcMediaRow = attachRowOf('src-node', mediaRef)
+  assert.match(srcImgRow.blob_key, /^v3\/[0-9a-f]{32}$/)
+
+  let downloads = 0
+  const originalDownload = storage.download
+  storage.download = async (key) => { downloads += 1; return originalDownload(key) }
+  try {
+    // 1) 整体迁移：整棵子文档树随迁；引用行复制到目标并复用同一个 blob_key，零 IO。
+    const uploadsBefore = keys.length
+    const moved = await docs.moveTopoDocumentToCard(MOVE, '迁移库/src-node', srcDoc.id, '迁移库/dst-node')
+    assert.equal(moved.movedCount, 2, '父文档与子文档一起移动')
+    assert.equal(moved.attachmentCount, 2, 'url 与 attachmentRef 两种引用写法都要迁移')
+    assert.equal(moved.attachmentCleaned, 2, '源节点已无活动文档引用 → 清理两条源引用行')
+    assert.equal(keys.length, uploadsBefore, '移动不得上传新 blob')
+    assert.equal(downloads, 0, '移动不得下载附件二进制')
+    assert.equal(docNodeOf(srcDoc.id), 'dst-node')
+    assert.equal(docNodeOf(srcChild.id), 'dst-node')
+    assert.equal(attachRowOf('dst-node', imgRef)?.blob_key, srcImgRow.blob_key, '目标引用行复用同一个 blob_key')
+    assert.equal(attachRowOf('dst-node', mediaRef)?.blob_key, srcMediaRow.blob_key)
+    assert.equal(attachRowOf('dst-node', imgRef).sha256, srcImgRow.sha256, 'sha256 等元数据随行迁移')
+    assert.equal(attachRowOf('src-node', imgRef), undefined, '源节点孤儿引用行已清理')
+    assert.ok((await attachments.getAttachmentAbsoluteUrl(MOVE, '迁移库/dst-node', imgRef)).includes(srcImgRow.blob_key),
+      '移动后附件地址仍解析到原 blob_key')
+
+    // 2) 原路迁回：blob_key 保持不变（历史实现每次都重写为全新 v3 key）。
+    const movedBack = await docs.moveTopoDocumentToCard(MOVE, '迁移库/dst-node', srcDoc.id, '迁移库/src-node')
+    assert.equal(movedBack.attachmentCount, 2)
+    assert.equal(movedBack.attachmentCleaned, 2)
+    assert.equal(attachRowOf('src-node', imgRef)?.blob_key, srcImgRow.blob_key, '迁回后仍复用原 blob_key')
+    assert.equal(attachRowOf('dst-node', imgRef), undefined)
+    assert.equal(keys.length, uploadsBefore, '迁回同样零上传')
+    assert.equal(downloads, 0, '迁回同样零下载')
+
+    // 3) 同一 ref 仍被源节点其他活动文档引用：保留源行，与目标共享同一 blob_key。
+    const sharedRef = await attachments.writeAttachmentBase64(MOVE, '迁移库/shared-node', 'diagram.png', 'image/png',
+      Buffer.from('SHARED').toString('base64'))
+    const uploadsBeforeShare = keys.length
+    const sharedKey = attachRowOf('shared-node', sharedRef).blob_key
+    const docA = await docs.createTopoDocument(MOVE, '迁移库/shared-node', { type: 'smart', title: 'A' })
+    const docB = await docs.createTopoDocument(MOVE, '迁移库/shared-node', { type: 'smart', title: 'B' })
+    for (const doc of [docA, docB]) {
+      await docs.writeTopoDocument(MOVE, '迁移库/shared-node', doc.id, {
+        schema: 'topomind.smart-document', version: 1, title: doc.title,
+        blocks: [{ type: 'image', props: { url: sharedRef } }],
+      })
+    }
+    const shareOnce = await docs.moveTopoDocumentToCard(MOVE, '迁移库/shared-node', docA.id, '迁移库/dst-node')
+    assert.equal(shareOnce.attachmentCount, 1)
+    assert.equal(shareOnce.attachmentCleaned, 0, '源节点仍有活动文档引用 → 不得清理源行')
+    assert.equal(attachRowOf('shared-node', sharedRef).blob_key, sharedKey)
+    assert.equal(attachRowOf('dst-node', sharedRef).blob_key, sharedKey, '两个节点共享同一 blob_key')
+    const shareTwice = await docs.moveTopoDocumentToCard(MOVE, '迁移库/shared-node', docB.id, '迁移库/dst-node')
+    assert.equal(shareTwice.attachmentCleaned, 1, '源节点最后一个活动文档迁走后清理源行')
+    assert.equal(attachRowOf('shared-node', sharedRef), undefined)
+    assert.equal(attachRowOf('dst-node', sharedRef).blob_key, sharedKey, '目标已有同对象行 → 复用不覆盖')
+    assert.equal(keys.length, uploadsBeforeShare, '共享场景同样零上传')
+
+    // 4) 目标节点同名附件内容不同：预检报错，文档与引用都不动。
+    const conflictSrcRef = await attachments.writeAttachmentBase64(MOVE, '迁移库/conflict-src', 'logo.png', 'image/png',
+      Buffer.from('SRC-LOGO').toString('base64'))
+    const conflictDstRef = await attachments.writeAttachmentBase64(MOVE, '迁移库/conflict-dst', 'logo.png', 'image/png',
+      Buffer.from('DST-LOGO').toString('base64'))
+    assert.equal(conflictSrcRef, '_attach/logo.png')
+    assert.equal(conflictDstRef, '_attach/logo.png')
+    const dstLogoKey = attachRowOf('conflict-dst', conflictDstRef).blob_key
+    const conflictDoc = await docs.createTopoDocument(MOVE, '迁移库/conflict-src', { type: 'smart', title: '冲突' })
+    await docs.writeTopoDocument(MOVE, '迁移库/conflict-src', conflictDoc.id, {
+      schema: 'topomind.smart-document', version: 1, title: '冲突',
+      blocks: [{ type: 'image', props: { url: conflictSrcRef } }],
+    })
+    await assert.rejects(
+      () => docs.moveTopoDocumentToCard(MOVE, '迁移库/conflict-src', conflictDoc.id, '迁移库/conflict-dst'),
+      /同名附件/)
+    assert.equal(docNodeOf(conflictDoc.id), 'conflict-src', '冲突时文档不得移动')
+    assert.equal(attachRowOf('conflict-dst', conflictDstRef).blob_key, dstLogoKey, '目标已有附件不得被覆盖')
+    assert.ok(attachRowOf('conflict-src', conflictSrcRef), '源引用行保持原样')
+  } finally {
+    storage.download = originalDownload
+  }
+})
+
 await check('renameKB 只改显示名，不改任何 id / 归属', () => {
   const before = core.db(WORK).prepare('SELECT id FROM kbs WHERE name = ?').get('计算机').id
   const roomBefore = nodeRow(WORK, 'card-a').room_id

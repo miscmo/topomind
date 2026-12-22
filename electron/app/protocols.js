@@ -2,9 +2,10 @@
 /**
  * 自定义协议：topomind://（渲染层静态资源）与 local-file://（受限本地文件访问）。
  *
- * - local-file:// 只服务三类请求：tm-card（HTML 卡片文档，走渲染层同一份模板真源）、
- *   tm-db（导入型文档字节，从 SQLite 的 documents.content_bytes 流出）、以及工作目录
- *   内白名单路径（_attach / _docs/_files / _docs/assets）的普通文件。
+ * - local-file:// 只服务四类请求：tm-card（HTML 卡片文档，走渲染层同一份模板真源）、
+ *   tm-db（导入型文档字节，从 SQLite 的 documents.content_bytes 流出）、
+ *   tm-blob（远程存储的本地回源缓存，经存储门面授权只读取缓存根内普通文件）、
+ *   以及工作目录内白名单路径（_attach / _docs/_files / _docs/assets）的普通文件。
  * - topomind:// 以同源标准 scheme 提供 dist/，规避 file:// 下 ES module 被 CORS 拦截。
  */
 import { app, protocol, net } from 'electron';
@@ -12,6 +13,9 @@ import nodePath from 'path';
 import nodeFs from 'fs';
 import { pathToFileURL } from 'url';
 import { getActiveDatabase, openDatabase } from '../db-service.js';
+import { getCachedStorageFacade } from '../services/storage/storage-runtime.js';
+import { BLOB_URL_HOST, parseBlobCacheUrl } from '../services/storage/storage-cache.js';
+import { sniffBlobMimeType } from '../services/blob-mime.js';
 import LogService from '../log-service.js';
 import { buildHtmlCardSrcDoc, HTMLCARD_CSP, HTMLCARD_SANDBOX } from '../htmlcard-srcdoc.generated.js';
 import {
@@ -134,6 +138,43 @@ export function registerProtocolHandlers() {
       // SQLite 字节协议：local-file://tm-db/<docId>/<name> 直接由库里的
       // documents.content_bytes 流出，不对应任何物理目录（导入型文档只读阅读器）。
       const parsedUrl = new URL(request.url);
+      // 回源缓存协议：local-file://tm-blob/<storeId>/<key>。缓存路径按 blob_key 落盘
+      // （v3/<uuid> 不含 _attach 段），不能走工作目录白名单；授权边界收口在存储门面
+      // resolveCachedBlobPath —— 只允许缓存根内的普通文件（拒绝越界 / 符号链接 / 非缓存 key）。
+      if (parsedUrl.hostname === BLOB_URL_HOST) {
+        const currentWorkDir = LogService.getCurrentWorkDir();
+        if (!currentWorkDir) return new Response('Access denied', { status: 403 });
+        const parsedBlob = parseBlobCacheUrl(request.url);
+        if (!parsedBlob) return new Response('Access denied', { status: 403 });
+        const facade = getCachedStorageFacade();
+        const blobPath = facade?.resolveCachedBlobPath?.(parsedBlob.storeId, parsedBlob.key) || null;
+        if (!blobPath) return new Response('Not found', { status: 404 });
+        try {
+          // 魔数优先判定 Content-Type：v3 blob key 无扩展名，不能靠路径猜。
+          const head = Buffer.alloc(512);
+          const fd = nodeFs.openSync(blobPath, 'r');
+          let bytesRead = 0;
+          try {
+            bytesRead = nodeFs.readSync(fd, head, 0, head.length, 0);
+          } finally {
+            nodeFs.closeSync(fd);
+          }
+          const contentType = sniffBlobMimeType(head.subarray(0, bytesRead), parsedBlob.key);
+          const res = await net.fetch(pathToFileURL(blobPath).href);
+          if (!res.ok || !res.body) return new Response('Not found', { status: 404 });
+          return new Response(res.body, {
+            status: 200,
+            headers: {
+              'content-type': contentType,
+              'cache-control': 'private, max-age=3600',
+            },
+          });
+        } catch (blobErr) {
+          // eslint-disable-next-line no-console -- 主进程协议兜底日志：异常时日志服务未必可用，console 是最后可见信号
+          console.error('tm-blob protocol error', blobErr);
+          return new Response('Not found', { status: 404 });
+        }
+      }
       // HTML 卡片文档：local-file://tm-card/<docId>?v=<version>。
       //
       // 【为什么必须是协议而不是 srcdoc / blob: / data:】这三类都是本地 scheme，浏览器会让

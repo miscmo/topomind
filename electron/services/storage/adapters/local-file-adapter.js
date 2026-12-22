@@ -150,6 +150,28 @@ export function createLocalFileAdapter(options = {}) {
       }
     },
 
+    /**
+     * 校验 key 指向根目录内的普通文件（非符号链接、realpath 不逃逸）并返回绝对路径；
+     * 不存在或不是可读普通文件时返回 null。供协议层安全地按需流式读取，不做内容读取。
+     */
+    resolveExistingFile(key) {
+      const { normalized, target } = absolutePathOf(key);
+      try {
+        const stat = nodeFs.lstatSync(target);
+        if (stat.isSymbolicLink() || !stat.isFile()) return null;
+        const realRoot = nodeFs.realpathSync(rootDir);
+        const realTarget = nodeFs.realpathSync(target);
+        const relative = nodePath.relative(realRoot, realTarget);
+        if (!relative || relative === '..' || relative.startsWith('..' + nodePath.sep) || nodePath.isAbsolute(relative)) {
+          return null;
+        }
+        return realTarget;
+      } catch (error) {
+        if (error && error.code === 'ENOENT') return null;
+        throw guard(error, normalized);
+      }
+    },
+
     /** 通用可选能力：列出 prefix 下的文件元数据，供附件面板使用。 */
     async list(prefix) {
       const relativePrefix = prefix ? normalizeStorageKey(prefix) : '';

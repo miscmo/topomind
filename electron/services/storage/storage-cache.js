@@ -17,8 +17,58 @@ import { joinStorageKey, normalizeStorageKey } from './storage-key.js';
 const EVICT_INTERVAL_MS = 60_000;
 const EVICT_WRITE_THRESHOLD = 20;
 
+/** 本地回源缓存通过独立 host 暴露：`local-file://tm-blob/<storeId>/<key>`。 */
+export const BLOB_URL_HOST = 'tm-blob';
+const BLOB_URL_PREFIX = `local-file://${BLOB_URL_HOST}/`;
+
 function sanitizeId(id) {
   return String(id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'unknown';
+}
+
+/**
+ * 缓存 blob 的稳定访问地址。
+ * 独立 host 让 local-file 协议能只对「缓存根内的普通文件」放行，
+ * 既不用扩大 `isAllowedLocalFilePath` 的工作目录白名单，也不暴露真实绝对路径。
+ */
+export function buildBlobCacheUrl(storeId, key) {
+  const store = sanitizeId(storeId);
+  const normalizedKey = normalizeStorageKey(key);
+  const encodedKey = normalizedKey.split('/').map(encodeURIComponent).join('/');
+  return `${BLOB_URL_PREFIX}${encodeURIComponent(store)}/${encodedKey}`;
+}
+
+/**
+ * 解析 tm-blob 地址 → { storeId, key }；任何非法形态（越界段、未规范 key、
+ * 非法转义、非缓存 store 标识）一律返回 null，由协议层拒绝。
+ */
+export function parseBlobCacheUrl(urlString) {
+  let url;
+  try {
+    url = new URL(String(urlString ?? ''));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'local-file:' || url.hostname !== BLOB_URL_HOST) return null;
+  const rawParts = url.pathname.split('/').filter(Boolean);
+  if (rawParts.length < 2) return null;
+  let storeId;
+  let key;
+  try {
+    storeId = decodeURIComponent(rawParts[0]);
+    key = rawParts.slice(1).map(decodeURIComponent).join('/');
+  } catch {
+    return null;
+  }
+  if (!/^[a-z0-9_-]+$/.test(storeId)) return null;
+  try {
+    if (normalizeStorageKey(key) !== key) return null;
+    // 规范形态必须与生成器逐字节一致：拒绝重复斜杠、尾斜杠、多余转义等非规范地址。
+    if (url.search || url.hash) return null;
+    if (buildBlobCacheUrl(storeId, key) !== url.href) return null;
+  } catch {
+    return null;
+  }
+  return { storeId, key };
 }
 
 /**
@@ -104,6 +154,20 @@ export function createStorageCache(options = {}) {
 
     getAccessUrl(cacheKey) {
       return local.getAccessUrl(cacheKey);
+    },
+
+    /**
+     * tm-blob 授权解析：把 (storeId, key) 还原成缓存根内的普通文件绝对路径。
+     * 路径越界 / 符号链接逃逸 / 文件不存在都返回 null；缓存失败由协议层回 404。
+     */
+    resolveBlobPath(storeId, key) {
+      try {
+        if (sanitizeId(storeId) !== storeId) return null;
+        if (normalizeStorageKey(key) !== key) return null;
+        return local.resolveExistingFile(keyOf(storeId, key));
+      } catch {
+        return null;
+      }
     },
 
     async has(storeId, key) {

@@ -22,10 +22,12 @@ import {
 } from '../electron/services/storage/storage-registry.js';
 import { createStorageFacade } from '../electron/services/storage/storage-facade.js';
 import { createLocalFileAdapter } from '../electron/services/storage/adapters/local-file-adapter.js';
+import { sniffBlobMimeType, mimeTypeFromKey } from '../electron/services/blob-mime.js';
 import { createCosAdapter } from '../electron/services/storage/adapters/cos-adapter.js';
 import { createAttachmentService } from '../scripts/legacy-fixtures/electron/services/attachment-service.js';
-import { createStorageCache } from '../electron/services/storage/storage-cache.js';
-import { fileURLToPath } from 'node:url';
+import {
+  createStorageCache, BLOB_URL_HOST, buildBlobCacheUrl, parseBlobCacheUrl,
+} from '../electron/services/storage/storage-cache.js';
 import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs';
 
 let passed = 0;
@@ -255,6 +257,12 @@ async function main() {
     await facade.upload('缓存测试/_attach/a.png', Buffer.from('cached-bytes'));
     const url = await facade.getAccessUrl('缓存测试/_attach/a.png');
     assert.match(url, /^local-file:\/\//);
+    assert.match(url, /^local-file:\/\/tm-blob\//, '缓存地址必须走 tm-blob 授权模型，不暴露缓存真实路径');
+    const parsedUrl = parseBlobCacheUrl(url);
+    assert.equal(parsedUrl?.key, '缓存测试/_attach/a.png', 'tm-blob 地址可还原业务 key');
+    const cachedBlobPath = facade.resolveCachedBlobPath(parsedUrl.storeId, parsedUrl.key);
+    assert.ok(cachedBlobPath && nodeFs.statSync(cachedBlobPath).isFile(),
+      '门面可按 (storeId, key) 授权解析出缓存根内普通文件');
     assert.equal(gets, 0, 'write-through 后首次取地址不应回源');
     assert.equal(await facade.getAccessUrl('缓存测试/_attach/a.png'), url);
     assert.equal((await facade.download('缓存测试/_attach/a.png')).toString(), 'cached-bytes');
@@ -278,7 +286,14 @@ async function main() {
     const urls = await Promise.all([facade.getAccessUrl(key), facade.getAccessUrl(key)]);
     assert.equal(urls[0], urls[1]);
     assert.equal(gets, 1, '同一 key 并发回源必须合并');
-    const localPath = fileURLToPath(urls[0].replace(/^local-file:\/\//, 'file://'));
+    const cachedPathOf = (facade, url) => {
+      const parsed = parseBlobCacheUrl(url);
+      assert.ok(parsed, `URL 必须是合法的 tm-blob 缓存地址: ${url}`);
+      const resolved = facade.resolveCachedBlobPath(parsed.storeId, parsed.key);
+      assert.ok(resolved, 'tm-blob 授权解析必须命中缓存根内的普通文件');
+      return resolved;
+    };
+    const localPath = cachedPathOf(facade, urls[0]);
     assert.equal(nodeFs.readFileSync(localPath).toString(), 'remote-bytes');
     // 换桶/换配置后是另一个存储实例，缓存目录必须不同
     const freshConfig = baseConfig('cos', cosPrivate(other));
@@ -286,9 +301,10 @@ async function main() {
     await facade.reload(freshConfig);
     const otherUrl = await facade.getAccessUrl(key);
     assert.notEqual(otherUrl, urls[0]);
-    assert.equal(nodeFs.readFileSync(fileURLToPath(otherUrl.replace(/^local-file:\/\//, 'file://'))).toString(), 'other-bytes');
+    const otherLocalPath = cachedPathOf(facade, otherUrl);
+    assert.equal(nodeFs.readFileSync(otherLocalPath).toString(), 'other-bytes');
     await facade.remove(key);
-    assert.equal(nodeFs.existsSync(fileURLToPath(otherUrl.replace(/^local-file:\/\//, 'file://'))), false);
+    assert.equal(nodeFs.existsSync(otherLocalPath), false);
     assert.equal(other.data.has(key), false);
     await facade.dispose();
   });
@@ -304,6 +320,76 @@ async function main() {
     assert.match(registry, /SIGNED_URL_REFRESH_MS/);
     assert.match(registry, /pruneExpiredAttachmentUrls/);
     await facade.dispose();
+  });
+  await check('tm-blob 授权模型：地址编解码、拒绝越界/符号链接/非缓存路径', async () => {
+    assert.equal(BLOB_URL_HOST, 'tm-blob');
+    assert.equal(buildBlobCacheUrl('cos-abc', 'v3/abc123'), 'local-file://tm-blob/cos-abc/v3/abc123');
+    assert.deepEqual(
+      parseBlobCacheUrl(buildBlobCacheUrl('cos-abc', '计算机/_attach/图 1.png')),
+      { storeId: 'cos-abc', key: '计算机/_attach/图 1.png' },
+      'tm-blob 地址编解码可往返（含中文与空格段）'
+    );
+    for (const bad of [
+      'local-file://tm-card/doc_x/a.html',
+      'local-file://tm-blob/cos-abc',
+      'local-file://tm-blob/Bad%20Store/a.png',
+      'local-file://tm-blob/cos-abc/a.png/',
+      'local-file://tm-blob/cos-abc/a//b',
+      'local-file://tm-blob/cos-abc/a%5Cb',
+      'local-file://tm-blob/cos-abc/a.png?x=1',
+      'local-file://tm-blob/cos-abc/a.png#frag',
+    ]) {
+      assert.equal(parseBlobCacheUrl(bad), null, `非法 tm-blob 地址必须拒绝: ${bad}`);
+    }
+
+    const facade = await createStorageFacade({ config: baseConfig('cos', cosPrivate(fakeCosClient())), workDir: tmp });
+    await facade.upload('授权测试/_attach/a.png', Buffer.from('auth-bytes'));
+    const blobUrl = await facade.getAccessUrl('授权测试/_attach/a.png');
+    const parsed = parseBlobCacheUrl(blobUrl);
+    assert.ok(parsed, 'getAccessUrl 必须产出 tm-blob 地址');
+    const resolved = facade.resolveCachedBlobPath(parsed.storeId, parsed.key);
+    assert.equal(nodeFs.readFileSync(resolved).toString(), 'auth-bytes');
+    // 缓存缺失 / 跨 store / 越界 key 一律 null（协议层据此回 404 或 403）。
+    assert.equal(facade.resolveCachedBlobPath(parsed.storeId, '授权测试/_attach/missing.png'), null);
+    assert.equal(facade.resolveCachedBlobPath('cross-store', parsed.key), null);
+    assert.equal(facade.resolveCachedBlobPath(parsed.storeId, '../outside.txt'), null);
+    assert.equal(facade.resolveCachedBlobPath('../escape', parsed.key), null);
+    await facade.dispose();
+
+    const cache = createStorageCache({ workDir: tmp, dir: 'cache-symlink' });
+    const storeDir = nodePath.join(cache.rootDir, 's1');
+    nodeFs.mkdirSync(nodePath.join(storeDir, 'sub'), { recursive: true });
+    nodeFs.writeFileSync(nodePath.join(storeDir, 'ok.png'), 'ok');
+    assert.ok(cache.resolveBlobPath('s1', 'ok.png'), '缓存根内普通文件必须可解析');
+    assert.equal(cache.resolveBlobPath('s1', 'sub'), null, '目录不得当文件读取');
+    const outside = nodePath.join(tmp, 'outside-secret.txt');
+    nodeFs.writeFileSync(outside, 'secret');
+    let linkMade = true;
+    try {
+      nodeFs.symlinkSync(outside, nodePath.join(storeDir, 'link.png'));
+    } catch {
+      linkMade = false; // Windows 无创建符号链接权限时跳过该子断言
+    }
+    if (linkMade) {
+      assert.equal(cache.resolveBlobPath('s1', 'link.png'), null, '符号链接不得经 tm-blob 读取');
+    }
+
+    // Content-Type 判定：v3 key 无扩展名，必须魔数优先、key 扩展名兜底。
+    const pngHead = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+    assert.equal(sniffBlobMimeType(pngHead, 'v3/abcdef0123456789'), 'image/png');
+    assert.equal(sniffBlobMimeType(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'v3/abcdef0123456789'), 'image/jpeg');
+    assert.equal(sniffBlobMimeType(Buffer.from([1, 2, 3, 4]), 'v3/abcdef0123456789'), 'application/octet-stream');
+    assert.equal(sniffBlobMimeType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'v3/x'), 'image/svg+xml');
+    assert.equal(sniffBlobMimeType(Buffer.from([1, 2, 3, 4]), '_attach/a.jpg'), 'image/jpeg');
+    assert.equal(mimeTypeFromKey('v3/abcdef0123456789'), null);
+
+    // 协议层接线：tm-blob 分支经存储门面授权解析，不把缓存目录放进工作目录白名单。
+    const protocolsSource = nodeFs.readFileSync(nodePath.join(process.cwd(), 'electron/app/protocols.js'), 'utf8');
+    assert.match(protocolsSource, /parsedUrl\.hostname === BLOB_URL_HOST/, 'local-file 协议必须处理 tm-blob host');
+    assert.match(protocolsSource, /resolveCachedBlobPath/, 'tm-blob 授权必须收口在存储门面 resolveCachedBlobPath');
+    assert.match(protocolsSource, /sniffBlobMimeType\(/, 'tm-blob 必须调用魔数 Content-Type 判定');
+    const securitySource = nodeFs.readFileSync(nodePath.join(process.cwd(), 'electron/app/security.js'), 'utf8');
+    assert.ok(!securitySource.includes('.topomind'), '回源缓存目录不得进入工作目录白名单');
   });
   await check('缓存容量淘汰与原子写无残留', async () => {
     const cache = createStorageCache({ workDir: tmp, dir: 'cache-evict', maxBytes: 3, maxFileBytes: 1024 });

@@ -168,9 +168,15 @@ export function createAttachmentRepository(core) {
     const rows = database.prepare("SELECT * FROM trash_items WHERE category = 'attachments' AND restored_at IS NULL").all()
       .filter((row) => trashMatches(trashTargetOf(jsonParse(row.payload_json, {}), jsonParse(row.meta_json, {})), target))
     const storage = await requireStorage(workDir)
+    const otherRef = database.prepare(`SELECT 1 FROM attachment_refs WHERE blob_key = ? AND deleted_at IS NULL
+      AND NOT (node_id = ? AND ref = ?) LIMIT 1`)
     for (const row of rows) {
       const payload = JSON.parse(row.payload_json || '{}')
-      try { await storage.remove(payload.blobKey) } catch { /* 云端已删不影响回收站清理 */ }
+      // blob_key 可被多行共享（跨节点移动复用同一 COS 对象）：只有没有其它活引用时才删对象。
+      const shared = payload.nodeId && payload.ref ? Boolean(otherRef.get(payload.blobKey, payload.nodeId, payload.ref)) : false
+      if (!shared) {
+        try { await storage.remove(payload.blobKey) } catch { /* 云端已删不影响回收站清理 */ }
+      }
       if (payload.nodeId) database.prepare('DELETE FROM attachment_refs WHERE node_id = ? AND ref = ?').run(payload.nodeId, payload.ref)
       database.prepare('DELETE FROM trash_items WHERE id = ?').run(row.id)
     }

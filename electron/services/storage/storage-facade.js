@@ -8,7 +8,7 @@
  *   - 配置热切换：reload(config) 重新装配适配器。
  */
 import { resolveStorageConfig, getDriverPrivateOptions } from './storage-config.js';
-import { createStorageCache } from './storage-cache.js';
+import { createStorageCache, buildBlobCacheUrl } from './storage-cache.js';
 import { installBuiltinStorageDrivers, createStorageAdapter } from './storage-registry.js';
 import { hasExtension } from './storage-adapter.js';
 import { joinStorageKey, normalizeStorageKey } from './storage-key.js';
@@ -140,14 +140,23 @@ export async function createStorageFacade(options = {}) {
       const prefixed = withPrefix(key);
       if (!fileCache || !cacheable(adapter)) return adapter.getAccessUrl(prefixed, urlOptions);
       try {
-        const cacheKey = await fileCache.ensure(identityOf(adapter), prefixed,
-          () => adapter.download(prefixed, urlOptions));
-        // 稳定本地地址：渲染层无需感知签名 URL 与其过期时间。
-        return await fileCache.getAccessUrl(cacheKey);
+        const storeId = identityOf(adapter);
+        await fileCache.ensure(storeId, prefixed, () => adapter.download(prefixed, urlOptions));
+        // 稳定本地地址：走 tm-blob host，不把缓存真实路径交给渲染层；由协议层校验授权。
+        return buildBlobCacheUrl(storeId, prefixed);
       } catch {
         // 回源失败或缓存不可用时退回签名 URL，由渲染层的 TTL 负责刷新。
         return adapter.getAccessUrl(prefixed, urlOptions);
       }
+    },
+
+    /**
+     * 供 local-file://tm-blob 协议解析缓存文件：只允许当前工作区缓存根内的普通文件。
+     * 未启用回源缓存 / 非法 key / 路径越界都返回 null。
+     */
+    resolveCachedBlobPath(storeId, key) {
+      if (!fileCache) return null;
+      return fileCache.resolveBlobPath(storeId, key);
     },
 
     async exists(key, routeOptions = {}) {

@@ -267,7 +267,27 @@ export function createDocumentRepository(core) {
     return rowToDocItem(db(workDir).prepare('SELECT * FROM documents WHERE id = ?').get(row.id))
   }
 
-  /** 跨节点移动文档：SQL 事务搬迁整棵子文档树 + COS 附件复制（新对象用 v3/<uuid> key）。 */
+  const ATTACHMENT_MIME_BY_EXT = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon',
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4',
+    pdf: 'application/pdf', zip: 'application/zip',
+  }
+  const attachmentMimeOf = (ref) => {
+    const name = String(ref ?? '')
+    const dot = name.lastIndexOf('.')
+    return dot > 0 ? (ATTACHMENT_MIME_BY_EXT[name.slice(dot + 1).toLowerCase()] || null) : null
+  }
+
+  /**
+   * 跨节点移动文档：SQL 事务内搬迁整棵子文档树，附件只迁「引用行」不搬二进制。
+   *
+   * v3 的文档只持久化相对引用 `_attach/<name>`，节点通过 attachment_refs 行把它映射到
+   * 不透明 blob_key。同一份 blob 可被多个节点行共享：移动时把引用行复制到目标节点并
+   * 复用同一个 blob_key（零下载 / 零上传），目标节点解析到的仍是原 COS 对象。
+   * 目标无节点归属（根 / KB 根）时无法落行，才退回确定性 path-v1 key（唯一有 IO 的分支）。
+   */
   async function moveTopoDocumentToCard(workDir, sourceScope, documentId, targetScope) {
     const from = resolveDocScope(workDir, sourceScope)
     const to = resolveDocScope(workDir, targetScope)
@@ -276,43 +296,120 @@ export function createDocumentRepository(core) {
     const descendants = collectDescendants(c.db, documentId)
     const ids = new Set([row.id, ...descendants.map((item) => item.id)])
     const rows = c.db.prepare(`SELECT * FROM documents WHERE id IN (${Array.from(ids).map(() => '?').join(',')})`).all(...ids)
-    const storage = await requireStorage(workDir)
-    const copyMap = new Map()
-    let attachmentCount = 0
-    const attachRow = c.db.prepare('SELECT blob_key FROM attachment_refs WHERE node_id = ? AND ref = ?')
+
+    // 同一 node_id 内移动不改变附件归属；源无节点归属时目标 key 才需要重定位。
+    const sameNode = Boolean(from.nodeId) && from.nodeId === to.nodeId
+    const movedRefs = sameNode ? []
+      : Array.from(new Set(rows.flatMap((doc) => collectAttachmentRefs(doc.content_json))))
+
+    const findAttach = c.db.prepare('SELECT blob_key, size, mime, sha256, deleted_at FROM attachment_refs WHERE node_id = ? AND ref = ?')
     const upsertAttach = c.db.prepare(`INSERT INTO attachment_refs(node_id, ref, blob_key, size, mime, sha256, mtime, deleted_at, legacy_scope)
       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
       ON CONFLICT(node_id, ref) DO UPDATE SET blob_key=excluded.blob_key, size=excluded.size,
         mime=excluded.mime, sha256=excluded.sha256, mtime=excluded.mtime, deleted_at=NULL`)
-    for (const doc of rows) {
-      for (const ref of collectAttachmentRefs(doc.content_json)) {
-        // 源 key 优先取库内 blob_key（旧 path-v1 原样），行缺失时回退按 legacy_scope 推导。
-        const sourceKey = (from.nodeId ? attachRow.get(from.nodeId, ref)?.blob_key : null)
-          || core.storageKeyFor(from.legacyScope || from.cardPath, ref)
-        const buffer = await storage.download(sourceKey).catch(() => null)
-        if (!buffer) continue
-        // 目标无节点归属（根 / KB 根）时 attachment_refs 无法落行，沿用确定性 key 保持可读。
-        const targetKey = to.nodeId
-          ? `v3/${randomUUID().replace(/-/g, '')}`
-          : core.storageKeyFor(to.legacyScope || '__ROOT__', ref)
-        await storage.upload(targetKey, buffer)
-        if (to.nodeId) {
-          upsertAttach.run(to.nodeId, ref, targetKey, buffer.length, null,
-            createHash('sha256').update(buffer).digest('hex'), now(), to.legacyScope)
+    const reviveAttach = c.db.prepare('UPDATE attachment_refs SET deleted_at = NULL, mtime = ? WHERE node_id = ? AND ref = ?')
+    const deleteAttach = c.db.prepare('DELETE FROM attachment_refs WHERE node_id = ? AND ref = ?')
+
+    // 先算清每个引用的目标归宿（含冲突预检），再决定是否需要 IO / 写行。
+    const plans = []
+    const conflicts = []
+    for (const ref of movedRefs) {
+      const sourceRow = from.nodeId ? findAttach.get(from.nodeId, ref) : null
+      const blobKey = sourceRow?.blob_key || core.storageKeyFor(from.legacyScope || from.cardPath, ref)
+      const plan = {
+        ref, sourceRow, blobKey,
+        size: Number(sourceRow?.size) || 0,
+        mime: sourceRow?.mime || attachmentMimeOf(ref),
+        sha256: sourceRow?.sha256 || null,
+        action: 'insert',
+        targetKey: '',
+      }
+      if (to.nodeId) {
+        const targetRow = findAttach.get(to.nodeId, ref)
+        if (!targetRow) {
+          plan.action = 'insert'
+        } else if (targetRow.blob_key === blobKey
+          || (plan.sha256 && targetRow.sha256 && plan.sha256 === targetRow.sha256)) {
+          // 目标已有同一对象或同内容对象：直接复用目标行（若它在回收站里就复活）。
+          plan.action = targetRow.deleted_at == null ? 'reuse' : 'revive'
+        } else if (targetRow.deleted_at != null) {
+          // 目标同名行已在回收站（当前无有效引用）：由迁移覆盖。
+          plan.action = 'insert'
+        } else {
+          conflicts.push(ref)
+          continue
         }
-        copyMap.set(ref, ref)
-        attachmentCount += 1
+      } else {
+        // 目标无节点归属：没有行可落，沿用确定性 path-v1 key；key 相同无需动作。
+        plan.targetKey = core.storageKeyFor(to.legacyScope || '__ROOT__', ref)
+        plan.action = plan.targetKey === blobKey ? 'in-place' : 'copy'
+      }
+      plans.push(plan)
+    }
+    if (conflicts.length) {
+      throw new Error(`目标节点已存在同名附件且内容不同，无法移动: ${conflicts.join('、')}`)
+    }
+
+    // 唯一需要 IO 的分支：搬到无节点归属（根 / KB 根）且目标 path-v1 key 与源 key 不同的附件。
+    if (plans.some((plan) => plan.action === 'copy')) {
+      const storage = await requireStorage(workDir)
+      for (const plan of plans) {
+        if (plan.action !== 'copy') continue
+        if (await storage.exists(plan.targetKey)) continue
+        try {
+          const buffer = await storage.download(plan.blobKey)
+          await storage.upload(plan.targetKey, buffer)
+        } catch {
+          plan.action = 'missing'
+        }
       }
     }
-    const moved = c.transaction(() => {
+
+    const outcome = c.transaction(() => {
+      // 源节点剩余活动文档（排除随迁的整棵子树）仍引用的 ref：这些源行必须保留，与目标共享 blob_key。
+      let remainingRefs = null
+      const stillReferencedAtSource = (ref) => {
+        if (!from.nodeId) return false
+        if (remainingRefs === null) {
+          remainingRefs = new Set()
+          const placeholders = Array.from(ids).map(() => '?').join(',')
+          const remainingDocs = c.db.prepare(`SELECT content_json FROM documents WHERE node_id = ? AND deleted_at IS NULL AND id NOT IN (${placeholders})`).all(from.nodeId, ...ids)
+          for (const remaining of remainingDocs) {
+            for (const kept of collectAttachmentRefs(remaining.content_json)) remainingRefs.add(kept)
+          }
+        }
+        return remainingRefs.has(ref)
+      }
+      let count = 0
+      let cleaned = 0
+      for (const plan of plans) {
+        if (plan.action === 'missing') continue
+        count += 1
+        if (to.nodeId) {
+          if (plan.action === 'insert') {
+            upsertAttach.run(to.nodeId, plan.ref, plan.blobKey, plan.size, plan.mime, plan.sha256, now(), to.legacyScope)
+          } else if (plan.action === 'revive') {
+            reviveAttach.run(now(), to.nodeId, plan.ref)
+          }
+        }
+        // 源行清理：被移动文档引用、且源节点其他活动文档不再引用 → 删行（blob 不删，可能被其它节点共享）。
+        if (from.nodeId && plan.sourceRow && plan.sourceRow.deleted_at == null && !stillReferencedAtSource(plan.ref)) {
+          deleteAttach.run(from.nodeId, plan.ref)
+          cleaned += 1
+        }
+      }
       for (const doc of rows) {
         c.db.prepare('UPDATE documents SET node_id = ?, legacy_scope = ?, original_parent_id = COALESCE(original_parent_id, parent_id), updated_at = ? WHERE id = ?')
           .run(to.nodeId, legacyScopeOf(to), now(), doc.id)
         indexDocumentContent(c.db, { ...doc, node_id: to.nodeId, legacy_scope: legacyScopeOf(to) })
       }
-      return rows.map((doc) => rowToDocItem(c.db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id)))
+      return {
+        moved: rows.map((doc) => rowToDocItem(c.db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id))),
+        attachmentCount: count,
+        attachmentCleaned: cleaned,
+      }
     })
-    return { moved, targetCardPath: to.cardPath, movedCount: moved.length, attachmentCount, attachmentCleaned: 0, copyMapSize: copyMap.size }
+    return { ...outcome, targetCardPath: to.cardPath, movedCount: outcome.moved.length }
   }
 
   function collectDescendants(database, rootId) {
@@ -332,12 +429,17 @@ export function createDocumentRepository(core) {
 
   function collectAttachmentRefs(contentJson) {
     const refs = new Set()
+    const add = (value) => {
+      if (typeof value === 'string' && /^_attach\//.test(value)) refs.add(value)
+    }
     const value = jsonParse(contentJson, null)
     const scan = (item, depth) => {
       if (depth > 24 || item == null) return
       if (Array.isArray(item)) { item.forEach((v) => scan(v, depth + 1)); return }
       if (typeof item !== 'object') return
-      if (typeof item.url === 'string' && /^_attach\//.test(item.url)) refs.add(item.url)
+      // 媒体块持久化只写 attachmentRef（file/video/audio 块删掉了 url），图片块写 url；两处都要扫描。
+      add(item.url)
+      add(item.attachmentRef)
       for (const v of Object.values(item)) if (typeof v === 'object') scan(v, depth + 1)
     }
     scan(value, 0)
