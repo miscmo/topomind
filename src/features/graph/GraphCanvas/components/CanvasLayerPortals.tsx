@@ -77,7 +77,7 @@ export function CanvasEdgeLabelPortal({ children }: { children: ReactNode }) {
   return createPortal(children, containers.edgeLabel)
 }
 
-/** 世界坐标覆盖层（选区 / 平移预览 / 编组框 / 组感知淡色面）的 portal，替代 ViewportPortal。 */
+/** 世界坐标覆盖层（选区 / 平移预览 / 编组框）的 portal，替代 ViewportPortal。 */
 export function CanvasViewportPortal({ children }: { children: ReactNode }) {
   const containers = useContext(CanvasLayerPortalsContext)
   if (!containers?.viewport) return null

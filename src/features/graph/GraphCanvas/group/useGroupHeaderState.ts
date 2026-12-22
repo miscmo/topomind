@@ -29,6 +29,7 @@ import {
 } from '../../../../domain/graph/nodeGroups'
 import { subscribeGroupHover } from './groupHoverTracker'
 import { GROUP_HEADER_HEIGHT } from './GroupHeader'
+import { isCanvasReadingModeActive } from '../model/canvasReadingMode'
 
 export interface GroupHeaderState {
   /** 指针当前落在哪个组内（最内层）；null = 不在任何组内。 */
@@ -56,6 +57,9 @@ export function useGroupHeaderState(options: {
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
   useEffect(() => subscribeGroupHover((point) => {
     if (!point) return null
+    // 阅读模式：节点 / 组覆盖层整层不接指针（CSS pointer-events:none），
+    // 隐藏态 header 不参与 hover 浮出，避免读取期间视觉闪动。
+    if (isCanvasReadingModeActive()) return null
     const latest = latestRef.current
     // 【2026-12-19 热帧降本】screenToFlowPosition 每次都要读画布包围盒，而 hover
     // 跟踪器在拖节点 / 平移期间每帧 rAF 都会调用一次；空组房间直接判不命中。

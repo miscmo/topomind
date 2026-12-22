@@ -17,7 +17,7 @@
  * 退化为 `below`：标题仍画在框外下方，描边为下 / 左 / 右三边。
  *
  * 【显隐】缺省**常驻**（与节点 header 一致）；组表里显式 `showHeader === false` 时
- * 回到浮出态（指针进组 / 已选中 / 按住层级键才出现），由 `visible` 表达。
+ * 回到浮出态（指针进组 / 已选中才出现），由 `visible` 表达。
  *
  * 【隐藏态为什么用 visibility】`NodeHeader` 内部带 `pointer-events-auto` 的段，
  * 父级 `pointer-events: none` 挡不住它们；`visibility: hidden` 才能让整棵子树
@@ -67,11 +67,11 @@ export interface GroupHeaderProps {
   bandHeight: number
   /** 放置：由编排层按显示框与落盘 frame 是否同源判定传入（header 不自己算）。 */
   placement: GroupHeaderPlacement
-  /** 指针在组内 / 组已选中 / 按住层级键时为 true。 */
+  /** 指针在组内 / 组已选中时为 true。 */
   visible: boolean
   /** 描边颜色：与组框外线 / 内线同一个值（编排层算好传入，header 不自己判断状态）。 */
   stroke: string
-  /** 外线宽度：与组框外线**同一个数**（含 scoped / 拖入高亮的加粗），header 不自己算。 */
+  /** 外线宽度：与组框外线**同一个数**（含拖入高亮的加粗），header 不自己算。 */
   lineWidth: number
   /** 内线宽度：与组框内线同一个数（由全局编组样式模板换算，header 不自己算）。 */
   innerWidth: number

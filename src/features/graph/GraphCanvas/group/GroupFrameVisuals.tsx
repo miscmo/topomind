@@ -66,7 +66,6 @@ export default memo(function GroupFrameVisuals({
   groups,
   grid,
   selectedGroupId,
-  scopeActive,
   moving,
   resizePreview,
   hoveredGroupId,
@@ -77,8 +76,6 @@ export default memo(function GroupFrameVisuals({
   groups: Readonly<Record<string, NodeGroup>>
   grid: GridSizeLike
   selectedGroupId: string | null
-  /** 层级选择态：所有组边框主题色高亮加粗，明确「现在按下就能选组」。 */
-  scopeActive: boolean
   moving: boolean
   resizePreview: ResizePreview | null
   /** 指针当前落在哪个组内（宿主几何 hover，最内层）；null = 不在任何组内。 */
@@ -155,13 +152,13 @@ export default memo(function GroupFrameVisuals({
           /** 外观唯一解析入口：模板给默认，组表显式 frameStyle 覆盖。 */
           const appearance = resolveGroupAppearance(groupStyleTemplate, group)
           const frameStyle = appearance.frameStyle
-          const stroke = isSelected || scopeActive || isDropTarget
+          const stroke = isSelected || isDropTarget
             ? 'var(--color-accent)'
             : appearance.borderColor
           const outerWidth = appearance.outerWidth
           const innerWidth = appearance.innerWidth
-          // header 外线与组框外线共用同一个数（含 scoped / 拖入高亮的加粗），不各算各的。
-          const lineWidth = scopeActive || isDropTarget ? outerWidth + 1 : outerWidth
+          // header 外线与组框外线共用同一个数（含拖入高亮的加粗），不各算各的。
+          const lineWidth = isDropTarget ? outerWidth + 1 : outerWidth
           return (
             <div key={group.id}>
               {/* 拖入提示：目标组整块泛起浅主题色 + 外线加粗，与松手落盘共用同一判定。
@@ -245,14 +242,14 @@ export default memo(function GroupFrameVisuals({
                 画在**显示框内的顶部标题区**（方案 3）：标题区透明、只画底边分界线，
                 不占组外空间，因此组可以贴到世界原点（row 0）。
                 缺省**常驻**（与节点 header 一致）；只有组表里显式 showHeader === false
-                才回到「指针进组 / 已选中 / 按住层级键才浮出」的临时态。
+                才回到「指针进组 / 已选中才浮出」的临时态。
               */}
               <GroupHeader
                 group={group}
                 frame={frame}
                 bandHeight={bandHeight}
                 placement={placement}
-                visible={isGroupHeaderPinned(group) || isSelected || scopeActive || hoveredGroupId === group.id}
+                visible={isGroupHeaderPinned(group) || isSelected || hoveredGroupId === group.id}
                 stroke={stroke}
                 lineWidth={lineWidth}
                 innerWidth={innerWidth}

@@ -11,9 +11,9 @@
  *  - 组不进 children（children 的 key 是磁盘目录名，组没有目录）；
  *  - 组表进 undo（矩形是用户能改的东西）；
  *  - 落盘放行点缺一即「画面生效、刷新即丢」；
- *  - 【2026-12-11 选择层级】组不靠瞄准边框选中：normal / scoped（Space）/ selected
- *    三级状态机，scoped 下任意落点由 resolveGroupAtPoint 解析所属最内层组，
- *    与内容密度、缩放、组外空白无关；组对内容布局和展示零影响。
+ *  - 【2026-12-21 选择层级】组不靠瞄准边框选中：scoped（按住 Space 的组感知态）已整体
+ *    下线（空格让给画布阅读模式），只剩 normal / selected 两态：header 显式入口进入
+ *    选中模态，模态内命中面由 isPointInsideGroup 按显示框判定；组对内容布局零影响。
  */
 import { readGalaxyText } from './lib/source-galaxy.mjs'
 import assert from 'node:assert/strict'
@@ -271,27 +271,15 @@ const doubleThickness = NODE_GROUP_FRAME_OUTER_WIDTH + NODE_GROUP_FRAME_DOUBLE_G
 assert.ok(doubleThickness <= NODE_GROUP_FRAME_BAND,
   '双线总厚度必须落在边框带内（全部向内，组外一像素都不占）')
 
-// ─────────────────── 2b. 选择层级状态机（真跑，纯函数） ───────────────────
-const {
-  INITIAL_GROUP_SCOPE,
-  resolveGroupScope,
-  reduceGroupScope,
-} = await loadBundled('../src/features/graph/GraphCanvas/group/scope.ts')
-assert.equal(resolveGroupScope(INITIAL_GROUP_SCOPE), 'normal', '默认 normal：组对画布零影响')
-const held = reduceGroupScope(INITIAL_GROUP_SCOPE, { kind: 'scopeDown' })
-assert.equal(resolveGroupScope(held), 'scoped', '按住层级键进入 scoped')
-assert.equal(reduceGroupScope(held, { kind: 'scopeDown' }), held, '重复 keydown 幂等，不触发重渲染')
-const picked = reduceGroupScope(held, { kind: 'select', groupId: 'grp-outer' })
-assert.equal(resolveGroupScope(picked), 'selected', 'scoped 下点击落点进入组选中模态')
-assert.equal(picked.scopeHeld, true, '进入模态时仍记录空格按住状态')
-const released = reduceGroupScope(picked, { kind: 'scopeUp' })
-assert.equal(resolveGroupScope(released), 'selected', '松开空格不退出模态')
-assert.equal(resolveGroupScope(reduceGroupScope(released, { kind: 'exit' })), 'normal', '模态单击退出回 normal')
-assert.equal(resolveGroupScope(reduceGroupScope(held, { kind: 'exit' })), 'scoped',
-  '空格仍按着时退出模态应回到 scoped，不跳回 normal')
-assert.equal(reduceGroupScope(picked, { kind: 'blur' }).scopeHeld, false, '窗口失焦复位按住态')
-assert.equal(resolveGroupScope(reduceGroupScope(picked, { kind: 'blur' })), 'selected',
-  '窗口失焦不误退出已选中的组')
+// ───────────────────── 2b. scoped 层级状态机已下线（2026-12-21） ─────────────────────
+// 空格让给画布阅读模式后，组选择只剩 header 显式入口 + selected 模态：
+// 旧 scope.ts / useGroupScopeKey.ts / GroupScopeTint.tsx 必须彻底删除，不留半套旧语义。
+{
+  const groupDirNames = await readdir(new URL('../src/features/graph/GraphCanvas/group/', import.meta.url))
+  assert.ok(!groupDirNames.includes('scope.ts') && !groupDirNames.includes('useGroupScopeKey.ts')
+    && !groupDirNames.includes('GroupScopeTint.tsx'),
+    'scoped 层级状态机 / 空格层级键 / 淡色面模块必须整体删除，不得留下死代码')
+}
 
 // ───────────────────────── 3. 编组 / 平移 ─────────────────────────
 
@@ -656,11 +644,11 @@ assert.ok(/boxSizing: 'border-box'/.test(framesSrc),
 assert.ok(framesSrc.includes('NODE_GROUP_FRAME_DOUBLE_GAP')
   && framesSrc.includes('resolveGroupAppearance'),
   '内线偏移必须由领域常量算（间隙），线宽 / 颜色必须由「编组样式」模板解析，不得在组件里另写魔法数字')
-assert.ok(framesSrc.includes('.react-flow__handle'), '连线手柄在任何层级都必须优先放行')
+assert.ok(framesSrc.includes('.react-flow__handle'), '连线手柄在组层任何状态下都必须优先放行')
 assert.ok(framesSrc.includes('isOverHandle') && framesSrc.includes('getBoundingClientRect'),
-  'scoped 下看得见的连线手柄必须按几何优先放行（pointer-events:none 时 target 祖先链命中不到）')
+  '看得见的连线手柄必须按几何优先放行（pointer-events:none 时 target 祖先链命中不到）')
 assert.ok(framesSrc.includes('resolveGroupPointerTarget') && framesSrc.includes('resolveGroupAtPoint'),
-  '落点分发必须收敛到唯一真源，由领域层按面积最小解析所属组（不瞄准边框）')
+  '落点分发必须收敛到唯一真源；hover 命中按面积最小解析所属组（不瞄准边框）')
 assert.ok(framesSrc.includes('DRAG_THRESHOLD_PX'),
   '必须区分「拖动 = 移动整组」与「只点击 = 退出组模态」')
 assert.ok(framesSrc.includes('data-tm-group-menu') && framesSrc.includes('data-tm-group-menu-dissolve'),
@@ -695,31 +683,23 @@ assert.ok(!/background:\s*['"](?:#|rgba?\()/.test(framesSrc),
 assert.ok(framesSrc.includes('NODE_GROUP_FRAME_RADIUS_PX')
   && !/borderRadius:\s*(?:[1-9]|['"])/.test(framesSrc)
   && framesSrc.includes('zIndex: 2'),
-  '外线 / 内线 / 蒙版 / 拖入高亮 / 淡色面 / 角手柄必须统一走领域直角常量（不得留任何圆角字面量），且边框线画在蒙版之上保持主题色清晰')
-assert.equal((framesSrc.match(/borderRadius: NODE_GROUP_FRAME_RADIUS_PX/g) ?? []).length, 9,
-  '九处组覆盖层圆角必须全部消费同一直角真源（外线、内线、蒙版、拖入高亮、角手柄、淡色面、header 外线、header 内线）')
+  '外线 / 内线 / 蒙版 / 拖入高亮 / 角手柄必须统一走领域直角常量（不得留任何圆角字面量），且边框线画在蒙版之上保持主题色清晰')
+assert.equal((framesSrc.match(/borderRadius: NODE_GROUP_FRAME_RADIUS_PX/g) ?? []).length, 8,
+  '八处组覆盖层圆角必须全部消费同一直角真源（外线、内线、蒙版、拖入高亮、角手柄、header 外线、header 内线）')
 assert.ok(framesSrc.includes("cursor: moving ? 'grabbing' : 'grab'") && framesSrc.includes('setMoving(true)'),
   '选中后光标恒 grab，真正拖动时切 grabbing')
 assert.ok(framesSrc.includes('zIndex: 1') && framesSrc.includes('zIndex: 2'),
   '角手柄层级必须高于蒙版，否则拉框手势会被蒙版吃掉')
-assert.ok(framesSrc.includes("GROUP_SCOPE_KEY_CODE = 'Space'")
-  && framesSrc.includes("event.code !== GROUP_SCOPE_KEY_CODE"),
-  '层级切换键必须是 Space，且只在键盘层监听（不与指针命中耦合）')
+assert.ok(!framesSrc.includes('GROUP_SCOPE_KEY_CODE') && !framesSrc.includes('scopeHeld'),
+  'scoped 空格层级键已整体删除：组层不得残留 scopeHeld / GroupScope 状态机')
 assert.ok(canvasSrc.includes('panActivationKeyCode={null}')
   && panModeVerifySrc.includes('panActivationKeyCode={null}'),
-  '空格必须从 xyflow 临时平移激活键让出，否则拖组与平移视口同时触发')
-assert.ok(framesSrc.includes('event.stopPropagation()') && framesSrc.includes('elementSelectionKeys'),
-  '层级键必须在 window 捕获阶段停传播：xyflow 的 elementSelectionKeys 含空格，会顺手选中节点')
-assert.ok(framesSrc.includes('data-tm-group-scope')
-  && baseCssSrc.includes(".react-flow[data-tm-group-scope='true']")
-  && baseCssSrc.includes('cursor:grab!important'),
-  'scoped 层级必须给出全局 grab 光标反馈：此刻按下作用于组而不是节点')
-assert.ok(framesSrc.includes('data-tm-group-scope-tint')
-  && framesSrc.includes('pointer-events-none')
-  && framesSrc.includes("zIndex: 'var(--z-group-scope-tint)'"),
-  '组感知态淡色面必须是独立 portal 且不接指针事件')
-assert.ok(/--z-group-scope-tint:\s*-1/.test(tokensCssSrc),
-  '淡色面层级必须为负值，稳定落在节点层之下，不受 portal DOM 顺序影响')
+  '空格已用于画布阅读模式，必须从 xyflow 临时平移激活键让出，否则按空格会同时触发 xyflow 平移')
+assert.ok(!framesSrc.includes('data-tm-group-scope')
+  && !baseCssSrc.includes('data-tm-group-scope')
+  && !framesSrc.includes('data-tm-group-scope-tint')
+  && !/--z-group-scope-tint/.test(tokensCssSrc),
+  'scoped 的全局 grab 光标标记与淡色面 token 必须一并清除（不留与阅读模式属性互相干扰的旧选择器）')
 assert.ok(!baseCssSrc.includes('data-tm-group-border-hover'),
   '不得保留旧「瞄准边框线」的 hover 标记：反馈与命中必须同为新层级口径')
 assert.ok(framesSrc.includes('data-tm-group-menu-parent'),
@@ -788,9 +768,9 @@ assert.ok(pointerMoveBody.includes('DRAG_THRESHOLD_PX')
   && pointerMoveBody.includes('graphRef.current.beginGroupMove'),
   '拖组事务必须推迟到超过拖动阈值才开启')
 assert.ok(pointerDownBody.includes('resolveGroupPointerTarget') && pointerDownBody.includes("if (hit.kind === 'exit')"),
-  'pointerdown 必须走统一落点分发：正常放行 / scoped 解析组 / 模态内或组外由真源决定')
-assert.ok(pointerDownBody.includes('suppressClickRef.current = {') && pointerDownBody.includes('snapshot'),
-  '接管的手势要登记 click 抑制，且层级与组表都在事件发生时读最新值')
+  'pointerdown 必须走统一落点分发：header 显式入口 / selected 模态命中 / 组外退出由真源决定')
+assert.ok(pointerDownBody.includes('suppressClickRef.current = {') && pointerDownBody.includes('selectedIdRef.current'),
+  '接管的手势要登记 click 抑制，且选中态与组表都在事件发生时读最新值')
 assert.ok(framesSrc.includes("case 'contextmenu': onContextMenu(")
   && !framesSrc.includes('onContextMenu={() => setSelectedGroupId(null)}'),
   '右键菜单必须由输入总线的手势订阅接管，且不得改变组选中状态')
@@ -807,7 +787,7 @@ assert.ok(useGraphSrc.includes('applyGroupMove: edit(ops.applyGroupMove, noBool)
 // ───────────────── 11. 架构拆分与性能契约（2026-12-11） ─────────────────
 
 assert.ok(groupModules.length >= 6,
-  '组层必须按职责拆成单一职责模块（状态机 / 落点分发 / 键盘 / 手势 / 渲染 / 菜单），不得塞回巨型组件')
+  '组层必须按职责拆成单一职责模块（落点分发 / 手势 / 渲染 / header / 菜单 / 悬停），不得塞回巨型组件')
 assert.ok(orchestratorSrc.split('\n').length < 140,
   '编排组件必须保持薄：只做组装，不重新长成 700 行的上帝组件')
 // 手势主监听：单独读 useGroupGesture.ts（framesSrc 是整个 group/ 目录的拼接，
@@ -821,12 +801,10 @@ assert.ok(/const openDragSession = useCallback\(\(\) => \{[\s\S]*?\}, \[\]\)/.te
 assert.ok(groupGestureMainSrc.includes('beginCanvasDragSession()') && groupGestureMainSrc.includes('endCanvasDragSession()')
   && groupGestureMainSrc.includes('openDragSession()') && groupGestureMainSrc.includes('closeDragSession()'),
   '组 move / resize 必须开关全局拖拽会话（贴边自动滚 + 拖拽期间包围盒不缩小）')
-assert.ok(framesSrc.includes('scopeRef.current = { scopeHeld, selectedGroupId }'),
-  '最新层级通过 ref 在 effect 里同步，监听不依赖层级状态')
+assert.ok(groupGestureMainSrc.includes('selectedIdRef.current = selectedGroupId'),
+  '最新选中态通过 ref 在 layout effect 里同步，监听不依赖选中状态')
 assert.ok(!framesSrc.includes('onHoverMove') && !framesSrc.includes('document.elementsFromPoint'),
-  'pointermove 不得做 DOM 命中：感知态视觉由层级切换渲染一次，无高频逐帧开销')
-assert.ok(framesSrc.includes('if (!active) return null'),
-  'scoped 淡色面只在按住层级键时存在，默认零视觉占用、不影响内容展示')
+  'pointermove 不得做 DOM 命中：组覆盖层视觉按状态渲染，无高频逐帧开销')
 assert.ok(framesSrc.includes('data-tm-group-drop-target')
   && framesSrc.includes('useSyncExternalStore')
   && framesSrc.includes('getGroupDropTargets'),
@@ -901,8 +879,8 @@ assert.ok(!/border(?:Top|Left|Right|Bottom)?:\s*['"]?(?:#|rgba?\()/.test(headerC
   'header 描边不得写死色值：必须跟随组框 stroke（主题 / 选中 / 拖入高亮一起变）')
 assert.ok(headerCode.includes('data-tm-group-header-frame') && headerCode.includes('data-tm-group-header-frame-inner'),
   'header 的外线 / 内线必须是独立描边层（可被门禁单独断言几何与颜色）')
-assert.ok(framesSrc.includes('visible={isGroupHeaderPinned(group) || isSelected || scopeActive || hoveredGroupId === group.id}'),
-  '组 header 缺省常驻；只有组表显式 showHeader === false 才回到「指针进组 / 已选中 / 按住层级键才浮出」')
+assert.ok(framesSrc.includes('visible={isGroupHeaderPinned(group) || isSelected || hoveredGroupId === group.id}'),
+  '组 header 缺省常驻；只有组表显式 showHeader === false 才回到「指针进组 / 已选中才浮出」')
 assert.ok(headerSrc.includes("visibility: visible ? 'visible' : 'hidden'")
   && headerSrc.includes("pointerEvents: visible ? 'auto' : 'none'"),
   '隐藏态必须 visibility:hidden + pointer-events:none：NodeHeader 内部带 pointer-events-auto 段，父级 none 挡不住')
@@ -927,14 +905,15 @@ assert.ok(headerBranch.includes("closest?.('input, textarea')")
 assert.ok(headerBranch.includes('isOverHandle(context.clientX, context.clientY)'),
   'header 浮出时会盖住上方邻居的连线手柄：看得见的手柄仍必须按几何优先放行')
 
-// 手势层：header = 显式入口（单击选中、拖动移动），组内落点语义不变。
+// 手势层：header = 显式入口（单击选中、拖动移动），模态内组内单击 = 退出模态。
 assert.ok(gestureSrc.includes('via: hit.via') && gestureSrc.includes("via: 'point' | 'header'"),
   '移动会话必须记录入口来源：header 与组内落点的收尾语义不同')
 assert.ok(gestureSrc.includes("if (session.via === 'header') dispatch({ kind: 'select', groupId: session.groupId })")
-  && gestureSrc.includes("else if (!scopeRef.current.scopeHeld) dispatch({ kind: 'exit' })"),
+  && gestureSrc.includes("else dispatch({ kind: 'exit' })"),
   '点 header = 选中组；点组内落点仍沿用「单击退出模态」')
-assert.ok(gestureSrc.includes("if (hit.via === 'point' && hit.groupId !== snapshot.selectedGroupId)"),
-  'header 入口不得当场切层级：拖动只移动、单击才选中（由 finishMove 决定）')
+assert.ok(!gestureSrc.includes('scopeHeld')
+  && !gestureSrc.includes('if (hit.via === \'point\' && hit.groupId !=='),
+  'scoped 即时切层级已删除：header 入口不得当场切选中，拖动只移动、单击才选中（由 finishMove 决定）')
 assert.ok(gestureSrc.indexOf('suppressClickRef.current = { x: event.clientX, y: event.clientY }')
   < gestureSrc.indexOf('via: hit.via'),
   '按 header 的这一下同样必须登记 click 抑制，否则节点会被顺手选中')
@@ -1162,7 +1141,7 @@ const hitGroups = { g: { id: 'g', name: 'G', frame: { col: 0, row: 4, columns: 4
 assert.equal(resolveGroupAtPoint({ x: 10, y: 60 }, hitGroups, GRID), undefined,
   '缺省 headerRows = 0：标题区（row 2~3）不算组内')
 assert.equal(resolveGroupAtPoint({ x: 10, y: 60 }, hitGroups, GRID, 2), 'g',
-  '传 headerRows = 2：标题区算组内（scoped 落点 / hover / 选中模态都按显示框判定）')
+  '传 headerRows = 2：标题区算组内（hover / 选中模态都按显示框判定）')
 assert.equal(isPointInsideGroup({ x: 10, y: 60 }, hitGroups.g, GRID, 2), true,
   '选中模态的命中面同样用显示框：标题区也在蒙版范围内')
 assert.equal(isPointInsideGroup({ x: 10, y: 60 }, hitGroups.g, GRID), false,
@@ -1218,10 +1197,9 @@ assert.ok(framesSrc.includes('onStartResize(event, group.id, corner, cells)'),
   '拉框手势必须继续喂**落盘 frame**：dRow / dCol 语义与写回层不变（显示框只存在于渲染 / 命中层）')
 assert.ok(framesSrc.includes('resolveDisplay(') && framesSrc.includes('headerPlacements?.get('),
   '显示框派生必须收敛成渲染层唯一一处 resolveDisplay：边框 / header / 选中蒙版不各算各的')
-assert.ok(pointerTargetSrc.split('context.headerRows ?? 0').length - 1 >= 2
-  && pointerTargetSrc.includes('isPointInsideGroup(context.flowPoint, selected, context.grid, context.headerRows ?? 0)')
-  && pointerTargetSrc.includes('resolveGroupAtPoint('),
-  '落点分发必须按显示框判定（标题区也算「组的一部分」）：scoped 选组与 selected 模态两处命中面都要传 headerRows，才与视觉一致')
+assert.ok(pointerTargetSrc.includes('context.headerRows ?? 0')
+  && pointerTargetSrc.includes('isPointInsideGroup(context.flowPoint, selected, context.grid, context.headerRows ?? 0)'),
+  '落点分发必须按显示框判定（标题区也算「组的一部分」）：selected 模态命中面要传 headerRows，才与视觉一致')
 assert.ok(groupGestureSrc.includes('planGroupHeaderBandRows(grid)')
   && groupGestureSrc.includes('clampGroupShiftDelta('),
   '手势层必须用标题区行数（恒 1 行）+ 位移钳制：预览与落点高亮不能与写回层分叉')
@@ -1418,4 +1396,4 @@ assert.ok(framesSrc.includes('headerFontSize={appearance.headerFontSize}')
 assert.ok(framesSrc.includes('data-tm-group-menu-style-follow') && framesSrc.includes('onFollowTemplate'),
   '组菜单必须提供「跟随模板」入口，否则显式覆盖无法撤销')
 
-console.log('NODE_GROUPS_VERIFIED  矩形与归属双真源 / 显式单父 / 显式父子链与环检测 / 三种写入动作 / 拖出解除 / 最小框钳制 / 组不进 children / 组表进 undo / 六处白名单 / 落点→组选择层级 / 三级状态机真跑 / Space 让出 xyflow 平移 / 拖入高亮与落盘同源 / 浅主题色蒙版 / click 穿透根治 / 组 header 统一两段式（复用 NodeHeader·缺省常驻·showHeader 可隐藏·角手柄优先·几何 hover 单例）/ 模块拆分与性能契约 / 拖组事务真跑（取消零历史·松手一条·零位移可撤销）/ 整组移动到房间（显式归属展开·组定义同事务迁移·悬空父指针摘掉·撤销恢复）/ 嵌套子组随父组一起移动（后代 BFS 真跑·层级指针保留）/ header 永不覆盖本组内容（above·below 两种放置 + 逐轴位移钳制 + header 行下限）/ 【方案 3】标题进显示框（落盘 frame 语义零改动·显示框纯派生·整格等价性·命中面含标题区）/ header 放置会话期冻结（拖拽途中不翻转）+ 写回拒绝即整条手势作废（不提交空历史）/ 【编组样式】全局单例预设（不可删除只能编辑·默认零跳变·线宽不超边框带·组级显式覆盖优先·落盘白名单全链路）')
+console.log('NODE_GROUPS_VERIFIED  矩形与归属双真源 / 显式单父 / 显式父子链与环检测 / 三种写入动作 / 拖出解除 / 最小框钳制 / 组不进 children / 组表进 undo / 六处白名单 / 落点→组选择层级（scoped 已下线）/ Space 让出 xyflow 平移 / 拖入高亮与落盘同源 / 浅主题色蒙版 / click 穿透根治 / 组 header 统一两段式（复用 NodeHeader·缺省常驻·showHeader 可隐藏·角手柄优先·几何 hover 单例）/ 模块拆分与性能契约 / 拖组事务真跑（取消零历史·松手一条·零位移可撤销）/ 整组移动到房间（显式归属展开·组定义同事务迁移·悬空父指针摘掉·撤销恢复）/ 嵌套子组随父组一起移动（后代 BFS 真跑·层级指针保留）/ header 永不覆盖本组内容（above·below 两种放置 + 逐轴位移钳制 + header 行下限）/ 【方案 3】标题进显示框（落盘 frame 语义零改动·显示框纯派生·整格等价性·命中面含标题区）/ header 放置会话期冻结（拖拽途中不翻转）+ 写回拒绝即整条手势作废（不提交空历史）/ 【编组样式】全局单例预设（不可删除只能编辑·默认零跳变·线宽不超边框带·组级显式覆盖优先·落盘白名单全链路）')

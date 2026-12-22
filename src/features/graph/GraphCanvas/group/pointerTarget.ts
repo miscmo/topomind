@@ -7,10 +7,12 @@
  *
  * 【性能】只读 event.target 的祖先链与 O(组数) 的纯几何，不做 elementsFromPoint、
  * 不遍历节点 / 手柄；组数量级远小于节点数，且只在 pointerdown 这类低频事件上执行。
+ *
+ * 【2026-12-21】scoped（按住 Space 的组感知态）随空格让给阅读模式整体下线：
+ * 组选中只剩 header 显式入口 + selected 模态两条路径，落点判定不再读空格状态。
  */
 import {
   isPointInsideGroup,
-  resolveGroupAtPoint,
   type GridSizeLike,
   type NodeGroup,
 } from '../../../../domain/graph/nodeGroups'
@@ -20,8 +22,8 @@ export type GroupPointerTarget =
   | { kind: 'passthrough' }
   /**
    * 组层接管：选中该组，或开启「移动整组」会话。
-   * via = 'header'：指针落在组 header 上（**显式入口，normal 层级也接管**）；
-   * via = 'point'：按层级与落点几何解析出来的组。
+   * via = 'header'：指针落在组 header 上（**显式入口，任何层级都接管**）；
+   * via = 'point'：selected 模态内命中选中组（拖整组 / 单击退出）。
    */
   | { kind: 'group'; groupId: string; via: 'point' | 'header' }
   /** 点在选中组之外：退出模态并放行这一次点击。 */
@@ -40,8 +42,6 @@ export interface GroupPointerContext {
    * 标题区也算「组的一部分」。缺省 0 = 按落盘 frame（老调用点口径不变）。
    */
   headerRows?: number
-  /** 空格是否按住（scoped 态）。 */
-  scopeHeld: boolean
   selectedGroupId: string | null
 }
 
@@ -58,7 +58,7 @@ function isOverControl(target: Element | null): boolean {
 /**
  * 连线手柄的几何判定：手柄可能因 isConnectable 关闭而 pointer-events:none，
  * 那样的元素不会出现在 target 祖先链里，但用户看到的手柄仍然在边框带上。
- * 只在 scoped 态的 pointerdown 上跑一次（低频），不做 elementsFromPoint、不遍历节点。
+ * 只在 pointerdown 上跑一次（低频），不做 elementsFromPoint、不遍历节点。
  */
 function isOverHandle(clientX: number, clientY: number): boolean {
   if (typeof document === 'undefined') return false
@@ -73,12 +73,10 @@ function isOverHandle(clientX: number, clientY: number): boolean {
 
 /**
  * 分发规则（唯一分支，按层级顺序）：
- *  0. **角手柄**：任何层级都放行（它与 header 带重叠，必须先判）；
- *  1. **组 header（显式入口）**：指针落在 header 上即接管，**无视当前层级** ——
- *     header 内的控件（成员徽章 / 编辑态输入框）与看得见的连线手柄放行给控件自己；
- *  1. 控件优先，任何层级都放行；
- *  2. scoped（空格按住）：忽略已有选中态，落点按面积最小取最内层组 —— 这一条同时
- *     覆盖了「组外空白」「内容密集」「嵌套层级导航」三种情况，几何靶子不再退化；
+ *  0. **角手柄**：任何状态都放行（它与 header 带重叠，必须先判）；
+ *  1. **组 header（显式入口）**：指针落在 header 上即接管，**无视选中态** ——
+ *     header 内的控件（编辑态输入框）与看得见的连线手柄放行给控件自己；
+ *  2. 控件优先，任何状态都放行；
  *  3. selected（组模态）：落在选中组**显示框**内 = 拖整组 / 单击退出，组外 = 退出并放行；
  *  4. normal：完全放行，组对画布零影响。
  */
@@ -86,7 +84,7 @@ export function resolveGroupPointerTarget(
   target: Element | null,
   context: GroupPointerContext,
 ): GroupPointerTarget {
-  // 角手柄永远最优先：header 画在框外上方，nw / ne 手柄的上半格正好落在 header 带里，
+  // 角手柄永远最优先：header 画在框内顶部标题区，nw / ne 手柄正好落在标题区里，
   // 若先判 header，「拉边框」会被误当成「拖整组」。
   if (target?.closest?.('[data-tm-group-resize-handle]')) return PASSTHROUGH
 
@@ -106,18 +104,6 @@ export function resolveGroupPointerTarget(
   }
 
   if (isOverControl(target)) return PASSTHROUGH
-
-  if (context.scopeHeld) {
-    // 看得见的连线手柄优先：scoped 态也不能把「点手柄连线」变成「选中组」。
-    if (isOverHandle(context.clientX, context.clientY)) return PASSTHROUGH
-    const groupId = resolveGroupAtPoint(
-      context.flowPoint,
-      context.groups,
-      context.grid,
-      context.headerRows ?? 0,
-    )
-    return groupId ? { kind: 'group', groupId, via: 'point' } : PASSTHROUGH
-  }
 
   const selected = context.selectedGroupId ? context.groups[context.selectedGroupId] : undefined
   if (!selected) return PASSTHROUGH

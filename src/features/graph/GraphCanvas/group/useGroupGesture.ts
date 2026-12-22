@@ -5,9 +5,11 @@
  * 渲染层从这里的返回值派生视觉，菜单 / 角手柄 / 蒙版都不反向耦合到手势实现。
  *
  * 【性能】监听 effect 不依赖 selectedGroupId / groups / pointermove 高频状态：
- * 最新层级与组表一律通过 ref / storeApi.getState() 在事件发生时读，
- * 所以选组、切层级、拖组逐帧改组表都不会重建监听器，也不会打断正在进行的手势。
- * 组感知态的 pointermove 不做任何命中计算（淡色面由层级变化渲染一次）。
+ * 最新选中态与组表一律通过 ref / storeApi.getState() 在事件发生时读，
+ * 所以选组、拖组逐帧改组表都不会重建监听器，也不会打断正在进行的手势。
+ *
+ * 【2026-12-21】scoped（空格层级键）下线：组选中只剩 header 显式入口 + selected 模态，
+ * 组选中状态自持在本 hook 内；空格让给画布阅读模式（见 canvasReadingMode）。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
@@ -39,8 +41,12 @@ import {
   beginCanvasDragSession,
   endCanvasDragSession,
 } from '../model/canvasDragSession'
-import type { GroupScopeController } from './useGroupScopeKey'
 import type { ResizeCorner } from './resize'
+
+/** 组选中模态的唯二状态迁移：选中某组 / 退出模态（旧 scope 状态机已下线）。 */
+export type GroupSelectionAction =
+  | { kind: 'select'; groupId: string }
+  | { kind: 'exit' }
 
 /** 按下后移动超过这么多像素才算拖动，否则算点击。 */
 export const DRAG_THRESHOLD_PX = 4
@@ -93,7 +99,7 @@ interface MoveSession {
    */
   startPlacements: Map<string, GroupHeaderPlacement>
   dragging: boolean
-  /** 入口来源：header 是显式入口（单击 = 选中组），point 仍走「组内单击 = 退出模态」。 */
+  /** 入口来源：header 是显式入口（单击 = 选中组），point 只在已选中模态内命中。 */
   via: 'point' | 'header'
 }
 
@@ -122,6 +128,10 @@ export interface ResizePreview {
 }
 
 export interface GroupGesture {
+  /** 组选中模态当前选中的组；null = 不在模态。 */
+  selectedGroupId: string | null
+  /** 选中 / 退出模态的唯一入口（编排层菜单与解散收口共用）。 */
+  dispatch: (action: GroupSelectionAction) => void
   moving: boolean
   menu: GroupMenuState | null
   setMenu: (menu: GroupMenuState | null) => void
@@ -139,24 +149,26 @@ export interface GroupGesture {
   ) => void
 }
 
-export function useGroupGesture(options: {
-  grid: GridSizeLike
-  dispatch: GroupScopeController['dispatch']
-  scopeHeld: boolean
-  selectedGroupId: string | null
-}): GroupGesture {
-  const { grid, dispatch, scopeHeld, selectedGroupId } = options
+export function useGroupGesture(options: { grid: GridSizeLike }): GroupGesture {
+  const { grid } = options
   const graph = useGraphContext()
   const storeApi = useGraphStoreApi()
   const reactFlow = useReactFlow()
   const graphRef = useRef(graph)
   useEffect(() => { graphRef.current = graph }, [graph])
-  // 最新层级只在 effect 里同步进 ref：手势 effect 因此可以完全不依赖层级状态，
-  // 选组 / 按松空格 / 拖组逐帧改组表都不会重建监听器，也不会打断手势。
-  const scopeRef = useRef({ scopeHeld, selectedGroupId })
-  useEffect(() => {
-    scopeRef.current = { scopeHeld, selectedGroupId }
-  }, [scopeHeld, selectedGroupId])
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
+  const dispatch = useCallback((action: GroupSelectionAction) => {
+    setSelectedGroupId((previous) => {
+      if (action.kind === 'exit') return previous === null ? previous : null
+      return previous === action.groupId ? previous : action.groupId
+    })
+  }, [])
+  // 最新选中态只在 effect 里同步进 ref：手势 effect 因此可以完全不依赖选中态，
+  // 选组 / 拖组逐帧改组表都不会重建监听器，也不会打断手势。
+  const selectedIdRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    selectedIdRef.current = selectedGroupId
+  }, [selectedGroupId])
   const sessionRef = useRef<MoveSession | ResizeSession | null>(null)
   const resizePreviewRef = useRef<ResizePreview | null>(null)
   /**
@@ -202,9 +214,9 @@ export function useGroupGesture(options: {
         return
       }
       // header 是显式入口：点它 = 选中组（幂等，已选中则保持）；
-      // 组内落点仍沿用既有语义「单击 = 退出模态」（空格仍按着时不退出）。
+      // selected 模态内组内落点仍沿用既有语义「单击 = 退出模态」。
       if (session.via === 'header') dispatch({ kind: 'select', groupId: session.groupId })
-      else if (!scopeRef.current.scopeHeld) dispatch({ kind: 'exit' })
+      else dispatch({ kind: 'exit' })
       setMoving(false)
       return
     }
@@ -228,7 +240,7 @@ export function useGroupGesture(options: {
       cancelActiveSession()
       setGroupDropTargets([])
       if (event.button !== 0) return
-      const snapshot = scopeRef.current
+      const selectedId = selectedIdRef.current
       const flowPoint = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
       const hit = resolveGroupPointerTarget(event.target as Element | null, {
         clientX: event.clientX,
@@ -237,8 +249,7 @@ export function useGroupGesture(options: {
         groups: storeApi.getState().groups,
         grid,
         headerRows,
-        scopeHeld: snapshot.scopeHeld,
-        selectedGroupId: snapshot.selectedGroupId,
+        selectedGroupId: selectedId,
       })
       if (hit.kind === 'passthrough') return
       if (hit.kind === 'exit') {
@@ -263,12 +274,6 @@ export function useGroupGesture(options: {
       ctx.requestNativeStop()
       ctx.requestPreventDefault()
       suppressClickRef.current = { x: event.clientX, y: event.clientY }
-      // scoped 态按落点可以切换层级（点子组区域选子组、点父组区域选父组），
-      // 且「按住空格直接拖」当场就能移动刚选中的组，不需要二次点击。
-      // header 入口不立刻切层级：拖动只移动、单击才选中（由 finishMove 决定）。
-      if (hit.via === 'point' && hit.groupId !== snapshot.selectedGroupId) {
-        dispatch({ kind: 'select', groupId: hit.groupId })
-      }
       // 事务推迟到真正开始拖动时才开：单击不该暂停撤销历史，也不该占用会话。
       // 位移钳制的参与框 = 本组 + 全部后代组的矩形 **+ 全部成员节点的格矩形**
       // （与写回层拖组事务的 baseline 完全同源，预览与落点不会分叉）。
@@ -469,16 +474,16 @@ export function useGroupGesture(options: {
           return
         }
       }
-      const snapshot = scopeRef.current
-      if (!snapshot.selectedGroupId) return
-      const selected = storeApi.getState().groups[snapshot.selectedGroupId]
+      const selectedId = selectedIdRef.current
+      if (!selectedId) return
+      const selected = storeApi.getState().groups[selectedId]
       if (!selected) return
       const point = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
       if (!isPointInsideGroup(point, selected, grid, headerRows)) return
       ctx.consume('group-gesture:contextmenu')
       ctx.requestNativeStop()
       ctx.requestPreventDefault()
-      setMenu({ groupId: snapshot.selectedGroupId, x: event.clientX, y: event.clientY })
+      setMenu({ groupId: selectedId, x: event.clientX, y: event.clientY })
     }
 
     /**
@@ -559,5 +564,14 @@ export function useGroupGesture(options: {
     openDragSession()
   }, [grid, reactFlow, storeApi, openDragSession])
 
-  return { moving, menu, setMenu, resizePreview, headerPlacements, startResize }
+  return {
+    selectedGroupId,
+    dispatch,
+    moving,
+    menu,
+    setMenu,
+    resizePreview,
+    headerPlacements,
+    startResize,
+  }
 }

@@ -17,7 +17,7 @@
  *       按住 header 拖动整组并落盘 / 拖动途中 Esc 回原位零落盘 /
  *       双击 header 标题改名并落盘 /
  *       右键「隐藏标题栏」→ 落盘 showHeader === false → 隐藏且不可命中 →
- *       指针进组浮出（最内层命中）/ 指针移到 header 上不闪没 / Space 层级键浮出 →
+ *       指针进组浮出（最内层命中）/ 指针移到 header 上不闪没 / 按住 Space 不浮出（空格让给阅读模式）→
  *       右键「显示标题栏」→ 字段消失回到缺省常驻 / 右键 header 不改选中态。
  */
 import puppeteer from 'puppeteer'
@@ -596,17 +596,17 @@ async function main() {
       !(await headerInfo(page, 'grp-outer')).visible && (await headerInfo(page, 'grp-inner')).visible,
       JSON.stringify({ outer: (await headerInfo(page, 'grp-outer')).visible, inner: (await headerInfo(page, 'grp-inner')).visible }))
 
-    // Space 层级键：隐藏态也浮出
+    // 【2026-12-21】Space 已让给画布阅读模式：不再是组层级键，隐藏态 header 不因 Space 浮出。
     await page.mouse.move(blank3.x, blank3.y)
     await sleep(450)
     await page.keyboard.down(' ')
     await sleep(400)
-    check('按住 Space → 隐藏的 header 也浮出',
-      (await headerInfo(page, 'grp-outer')).visible && (await headerInfo(page, 'grp-inner')).visible,
+    check('按住 Space 不浮出隐藏的 header（空格已让给阅读模式）',
+      !(await headerInfo(page, 'grp-outer')).visible && (await headerInfo(page, 'grp-inner')).visible,
       JSON.stringify({ outer: (await headerInfo(page, 'grp-outer')).visible, inner: (await headerInfo(page, 'grp-inner')).visible }))
     await page.keyboard.up(' ')
     await sleep(450)
-    check('松开 Space 且指针不在组内 → 隐藏的 header 收起',
+    check('松开 Space 后隐藏的 header 仍收起（指针不在组内）',
       !(await headerInfo(page, 'grp-outer')).visible)
 
     // ── 9. 右键「显示标题栏」→ 字段消失回到缺省常驻 ──

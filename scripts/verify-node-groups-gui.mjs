@@ -14,14 +14,14 @@
  *   node-e     col 3..6   / row 4..7    —— 贴着 outer 左上角：它的连线手柄落在边框带里
  *   node-c/d   row 15..18               —— 组外
  *
- * 【选择层级契约 2026-12-11】组不再靠瞄准边框选中：normal 下组完全退场；
- * 按住 Space 进入 scoped，任意落点（含节点表面）解析成所属最内层组；
- * 点击后进入 selected 模态，单击退出。夹具统一用 withScope / selectGroup 表达层级切换。
+ * 【选择层级契约 2026-12-21】scoped（按住 Space 的组感知态）已整体下线，空格让给阅读模式：
+ * normal 下组完全退场；组选中只剩 header 显式入口（点 header = 选中组）+ selected 模态，
+ * 模态内单击退出。夹具统一用 selectGroup（点 header）表达选组。
  *
  * 覆盖：边框渲染 / 双线向内 / 成员归属 / Handle 优先 / 常态零视觉占用 /
- *       Space 层级反馈（淡色面 + grab 光标）/ 节点表面直接选组（内容密集不退化）/
- *       浅主题色选中蒙版 / 蒙版下节点无 hover / 嵌套取最内层 / 组内单击退出模态 /
- *       组内拖动整组 / 组内空白右键新建节点不受影响 / 拖角手柄 / 层级导航 / 解散。
+ *       浅主题色选中蒙版 / 蒙版下节点无 hover / header 显式选组 / 组内单击退出模态 /
+ *       组内拖动整组 / 空格让给阅读模式（不再选组 / 移动节点）/ 组内空白右键新建节点不受影响 /
+ *       拖角手柄 / 层级导航 / 解散。
  */
 import puppeteer from 'puppeteer'
 import fs from './lib/db-gui-fs.mjs'
@@ -210,18 +210,14 @@ const groupOverlayCursor = (page) => page.evaluate(() =>
 const selectedNodeIds = (page) => page.evaluate(() =>
   [...document.querySelectorAll('.react-flow__node.selected')].map((el) => el.getAttribute('data-id')))
 const hoveredNodeCount = (page) => page.evaluate(() => document.querySelectorAll('.react-flow__node:hover').length)
-const scopeActive = (page) => page.evaluate(() =>
-  !!document.querySelector('.react-flow[data-tm-group-scope="true"]'))
 const scopeTintCount = (page) => page.evaluate(() => document.querySelectorAll('[data-tm-group-tint]').length)
+const readingModeActive = (page) => page.evaluate(() =>
+  !!document.querySelector('.tm-canvas-scroll-host[data-tm-canvas-reading="true"]'))
 const paneCursor = (page) => page.evaluate(() =>
   getComputedStyle(document.querySelector('.react-flow__pane')).cursor)
-const nodeCursor = (page) => page.evaluate(() => {
-  const el = document.querySelector('.react-flow__node')
-  return el ? getComputedStyle(el).cursor : null
-})
 
-/** 按住 Space 切到 scoped 层级执行动作，结束后必定松开（finally 保证不污染后续用例）。 */
-async function withScope(page, action) {
+/** 按住 Space（阅读模式）执行动作，结束后必定松开（finally 保证不污染后续用例）。 */
+async function withSpace(page, action) {
   await page.keyboard.down(' ')
   await sleep(150)
   try {
@@ -233,13 +229,19 @@ async function withScope(page, action) {
 }
 
 /**
- * 选中组 = 按住层级键点击组内任意落点（不瞄准边框）。
- * scoped 态忽略已有选中态、直接按落点解析目标组，所以一次点击即可切组，无需重试。
+ * 选中组 = 点击该组 header（显式入口，normal 态直接生效；拖动 header 才是移动整组）。
+ * 点 header 左侧 40px，避开右侧嵌套子组 header 的覆盖区域。
  */
-async function selectGroup(page, id, xOrPoint, y) {
+async function selectGroup(page, id) {
   if ((await selectedGroupId(page)) === id) return true
-  const point = typeof xOrPoint === 'object' ? xOrPoint : { x: xOrPoint, y }
-  await withScope(page, () => page.mouse.click(Math.round(point.x), Math.round(point.y)))
+  const headerPoint = await page.evaluate((gid) => {
+    const el = document.querySelector(`[data-tm-group-header="${gid}"]`)
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.x + Math.min(40, r.width / 2), y: r.y + r.height / 2 }
+  }, id)
+  if (!headerPoint) return false
+  await page.mouse.click(Math.round(headerPoint.x), Math.round(headerPoint.y))
   await sleep(250)
   /**
    * 选中蒙版 = 「拖整组」的唯一命中面：必须等它真正挂上（cursor=grab）再返回。
@@ -316,8 +318,8 @@ async function main() {
     check('c / d 不落在任何边框内',
       !inRect(rects['node-c'], outer) && !inRect(rects['node-d'], outer))
 
-    // ── 4. Handle 在任何层级都优先放行 ──
-    // node-e 的左侧手柄贴近 outer 边框：normal 与 scoped 下点它都不能选中组。
+    // ── 4. Handle 在任何状态下都优先放行 ──
+    // node-e 的左侧手柄贴近 outer 边框：normal 下点它不能选中组。
     const handlePoint = await page.evaluate(() => {
       const el = document.querySelector('.react-flow__node[data-id="node-e"] .react-flow__handle')
       if (!el) return null
@@ -329,47 +331,18 @@ async function main() {
       check('夹具：node-e 手柄确实贴近组边框', distToEdge <= 8, `距边框 ${distToEdge.toFixed(1)}px`)
       await page.mouse.click(Math.round(handlePoint.x), Math.round(handlePoint.y))
       await sleep(400)
-      check('normal 下点连线手柄不会选中组', (await handleCount(page)) === 0)
-      await withScope(page, () => page.mouse.click(Math.round(handlePoint.x), Math.round(handlePoint.y)))
-      check('scoped 下点连线手柄仍放行（Handle 优先于组）', (await handleCount(page)) === 0)
+      check('normal 下点连线手柄不会选中组（Handle 优先于组）', (await handleCount(page)) === 0)
     } else {
       check('夹具：node-e 手柄可定位', false, '未找到 .react-flow__handle')
     }
 
-    // ── 4b. 层级反馈 + 常态零视觉占用 ──
+    // ── 4b. 常态零视觉占用 + 组覆盖层语义标记已清除 ──
     // 上边框中点不压任何节点 / 手柄，后续用它作为「组内干净落点」。
-    const topEdgePoint = (frame) => ({ x: Math.round(frame.x + frame.w / 2), y: Math.round(frame.y + 2) })
-    const cleanBorder = topEdgePoint(outer)
-    check('normal：无层级标记', !(await scopeActive(page)))
     check('normal：无淡色面（组不占空间、不影响内容展示）', (await scopeTintCount(page)) === 0)
+    check('normal：无 scoped 旧标记（空格已让给阅读模式）', await page.evaluate(() =>
+      !document.querySelector('[data-tm-group-scope]') && !document.querySelector('.react-flow[data-tm-group-scope="true"]')))
     check('normal：pane 光标保持 default', (await paneCursor(page)) === 'default',
       String(await paneCursor(page)))
-    const scopeFeedback = await withScope(page, () => page.evaluate(() => {
-      const tint = document.querySelector('[data-tm-group-tint]')
-      const r = tint?.getBoundingClientRect()
-      const hit = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null
-      return {
-        active: !!document.querySelector('.react-flow[data-tm-group-scope="true"]'),
-        tints: document.querySelectorAll('[data-tm-group-tint]').length,
-        pane: getComputedStyle(document.querySelector('.react-flow__pane')).cursor,
-        node: getComputedStyle(document.querySelector('.react-flow__node')).cursor,
-        tintPointerEvents: tint ? getComputedStyle(tint).pointerEvents : null,
-        tintRadius: tint ? getComputedStyle(tint).borderRadius : null,
-        hitIsTint: !!hit?.closest('[data-tm-group-tint]'),
-      }
-    }))
-    check('按住 Space → 进入 scoped 层级', scopeFeedback.active)
-    check('按住 Space → 所有组都铺了淡色面', scopeFeedback.tints === 2, String(scopeFeedback.tints))
-    check('按住 Space → pane 光标变 grab', scopeFeedback.pane === 'grab', String(scopeFeedback.pane))
-    check('按住 Space → 节点光标变 grab（此刻按下作用于组）', scopeFeedback.node === 'grab',
-      String(scopeFeedback.node))
-    check('淡色面不接指针事件、不遮节点内容',
-      scopeFeedback.tintPointerEvents === 'none' && !scopeFeedback.hitIsTint,
-      JSON.stringify(scopeFeedback))
-    check('层级淡色面也是直角（与组边框轮廓重合）', scopeFeedback.tintRadius === '0px',
-      String(scopeFeedback.tintRadius))
-    check('松开 Space → 层级标记与淡色面一起收起',
-      !(await scopeActive(page)) && (await scopeTintCount(page)) === 0)
 
     // 成员 node-e 内部靠左上角的一点（方案 3 后框顶上方 BAND_HEIGHT 是标题区，不能再当"成员贴边点"）。
     const nodeInsideBand = { x: Math.round(rects['node-e'].x + 2), y: Math.round(rects['node-e'].y + 2) }
@@ -384,8 +357,8 @@ async function main() {
     await sleep(300)
     check('夹具：点组外空白已清空节点选中', (await selectedNodeIds(page)).length === 0)
 
-    // ── 5. scoped 落点选组 = 进入组选中模态，且不误选组内节点 ──
-    check('按住 Space 点组内落点 → 选中外层', await selectGroup(page, 'grp-outer', cleanBorder),
+    // ── 5. header 显式入口选组 = 进入组选中模态，且不误选组内节点 ──
+    check('点组 header → 选中外层', await selectGroup(page, 'grp-outer'),
       String(await selectedGroupId(page)))
     check('选中组不会顺带选中组内节点（click 穿透已根治）',
       (await selectedNodeIds(page)).length === 0, JSON.stringify(await selectedNodeIds(page)))
@@ -428,13 +401,13 @@ async function main() {
     await sleep(350)
     check('组选中时组内任意位置单击 = 退出模态', (await selectedGroupId(page)) === null,
       String(await selectedGroupId(page)))
-    check('按住 Space 点节点表面 → 选中内层（最内层 + 无空白不退化）',
-      await selectGroup(page, 'grp-inner', nestedPoint), String(await selectedGroupId(page)))
+    check('点子组 header → 选中内层（嵌套组各走各的 header 入口）',
+      await selectGroup(page, 'grp-inner'), String(await selectedGroupId(page)))
     check('选组不会顺带选中该节点（click 穿透已根治）',
       !(await selectedNodeIds(page)).includes('node-b'), JSON.stringify(await selectedNodeIds(page)))
 
     // ── 6. 组内拖动 = 移动整组 ──
-    await selectGroup(page, 'grp-outer', cleanBorder.x, cleanBorder.y)
+    await selectGroup(page, 'grp-outer')
     const dragFrom = { x: Math.round(rects['node-a'].cx), y: Math.round(rects['node-a'].cy) }
     await page.mouse.move(dragFrom.x, dragFrom.y)
     await page.mouse.down()
@@ -466,7 +439,7 @@ async function main() {
     const outerAfterFirstDrag = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
     const clickNode = await readRect(page, '.react-flow__node[data-id="node-a"]')
     if (outerAfterFirstDrag && clickNode) {
-      await selectGroup(page, 'grp-outer', topEdgePoint(outerAfterFirstDrag))
+      await selectGroup(page, 'grp-outer')
       await page.mouse.click(Math.round(clickNode.cx), Math.round(clickNode.cy))
       await sleep(350)
       check('组内只点击 → 取消组选中（不产生拖动事务）', (await handleCount(page)) === 0)
@@ -475,7 +448,7 @@ async function main() {
       const outerForRetry = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
       const beforeRetry = await readRect(page, '.react-flow__node[data-id="node-a"]')
       if (outerForRetry && beforeRetry) {
-        await selectGroup(page, 'grp-outer', topEdgePoint(outerForRetry))
+        await selectGroup(page, 'grp-outer')
         await page.mouse.move(Math.round(beforeRetry.cx), Math.round(beforeRetry.cy))
         await page.mouse.down()
         await page.mouse.move(Math.round(beforeRetry.cx) + 60, Math.round(beforeRetry.cy) + 48, { steps: 10 })
@@ -492,7 +465,7 @@ async function main() {
     // ── 6c. 回归：组已选中时按在边框带上也能拖动整组 ──
     const outerForBorderDrag = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
     if (outerForBorderDrag) {
-      await selectGroup(page, 'grp-outer', topEdgePoint(outerForBorderDrag))
+      await selectGroup(page, 'grp-outer')
       // 取左边框靠下位置：避开贴着左上角的 node-e 连线手柄与四个角手柄。
       const borderStart = {
         x: Math.round(outerForBorderDrag.x + 3),
@@ -513,29 +486,73 @@ async function main() {
       }
     }
 
-    // ── 6d. scoped 态在节点表面直接按下拖动 = 移动整组（无需先选中组）──
-    // 同时断言视口 transform 不变：空格已从 xyflow 的 panActivationKeyCode 让出，
-    // 否则这一下会同时平移镜头并移动整组。
-    const nodeForScopeDrag = await readRect(page, '.react-flow__node[data-id="node-a"]')
-    if (nodeForScopeDrag) {
-      const viewportBefore = await page.evaluate(() =>
-        document.querySelector('.react-flow__viewport')?.style.transform ?? null)
-      await withScope(page, async () => {
-        await page.mouse.move(Math.round(nodeForScopeDrag.cx), Math.round(nodeForScopeDrag.cy))
+    // ── 6d. 阅读模式（按住 Space）：任意落点都是可拖表面，节点 / 组覆盖层整层不接指针 ──
+    // 空格已从 xyflow 的 panActivationKeyCode 与组层级键让出，只服务阅读模式。
+    const readHostScroll = () => page.evaluate(() => {
+      const host = document.querySelector('.tm-canvas-scroll-host')
+      if (!host) return null
+      return {
+        left: host.scrollLeft,
+        top: host.scrollTop,
+        maxLeft: Math.max(0, host.scrollWidth - host.clientWidth),
+        maxTop: Math.max(0, host.scrollHeight - host.clientHeight),
+      }
+    })
+    const nodeForReadingDrag = await readRect(page, '.react-flow__node[data-id="node-a"]')
+    if (nodeForReadingDrag) {
+      const nodeGraphBefore = readGraph().children?.['node-a']
+      let readingDuringSpace = false
+      let paneCursorDuringSpace = null
+      let panDraggingDuringSpace = null
+      let grabbingCursorDuringSpace = null
+      let selectionDuringSpace = null
+      await withSpace(page, async () => {
+        readingDuringSpace = await readingModeActive(page)
+        paneCursorDuringSpace = await paneCursor(page)
+        await page.mouse.move(Math.round(nodeForReadingDrag.cx), Math.round(nodeForReadingDrag.cy))
         await page.mouse.down()
-        await page.mouse.move(Math.round(nodeForScopeDrag.cx) + 60,
-          Math.round(nodeForScopeDrag.cy) + 48, { steps: 10 })
+        await page.mouse.move(
+          Math.round(nodeForReadingDrag.cx) - 70,
+          Math.round(nodeForReadingDrag.cy) - 56,
+          { steps: 10 },
+        )
+        await sleep(120)
+        panDraggingDuringSpace = await page.evaluate(() =>
+          document.querySelector('.tm-canvas-scroll-host')?.getAttribute('data-tm-canvas-pan-dragging'))
+        grabbingCursorDuringSpace = await paneCursor(page)
+        selectionDuringSpace = {
+          group: await selectedGroupId(page),
+          nodes: await selectedNodeIds(page),
+        }
         await page.mouse.up()
       })
-      await sleep(700)
-      const afterScopeDrag = await readRect(page, '.react-flow__node[data-id="node-a"]')
-      check('按住 Space 在节点上直接拖 → 整组移动',
-        !!afterScopeDrag && Math.abs(afterScopeDrag.x - nodeForScopeDrag.x) > 20,
-        `${nodeForScopeDrag.x.toFixed(0)}→${afterScopeDrag ? afterScopeDrag.x.toFixed(0) : 'n/a'}`)
-      const viewportAfter = await page.evaluate(() =>
-        document.querySelector('.react-flow__viewport')?.style.transform ?? null)
-      check('按住 Space 拖组不平移视口（空格已让出 xyflow 平移激活键）',
-        viewportBefore === viewportAfter, `${viewportBefore} → ${viewportAfter}`)
+      await sleep(500)
+      const dragScrollAfter = await readHostScroll()
+      check('按住 Space → 滚动宿主挂上阅读模式标记', readingDuringSpace)
+      check('阅读模式：pane 光标为 grab', paneCursorDuringSpace === 'grab', String(paneCursorDuringSpace))
+      check('松开 Space → 退出阅读模式', !(await readingModeActive(page)))
+      check('阅读模式在节点表面左键按下拖动 → 接管平移手势（拖拽标记 + grabbing 光标）',
+        panDraggingDuringSpace === 'true' && grabbingCursorDuringSpace === 'grabbing',
+        JSON.stringify({ panDraggingDuringSpace, grabbingCursorDuringSpace, dragScrollAfter }))
+      check('阅读模式拖拽不改动节点坐标（拖节点不再移动节点 / 整组，只动镜头）',
+        !!nodeGraphBefore && Math.abs(readGraph().children?.['node-a'].x - nodeGraphBefore.x) < 1
+          && Math.abs(readGraph().children?.['node-a'].y - nodeGraphBefore.y) < 1)
+      check('阅读模式拖拽保持原有组选中态 / 不误选节点',
+        !!selectionDuringSpace && selectionDuringSpace.group === 'grp-outer'
+          && selectionDuringSpace.nodes.length === 0,
+        JSON.stringify(selectionDuringSpace))
+      // 单击节点表面（不拖动）也必须完全惰性：不选节点、不触发组模态变化。
+      const nodeForInertClick = await readRect(page, '.react-flow__node[data-id="node-c"]')
+      if (nodeForInertClick) {
+        await withSpace(page, async () => {
+          await page.mouse.click(Math.round(nodeForInertClick.cx), Math.round(nodeForInertClick.cy))
+        })
+        await sleep(300)
+        check('阅读模式单击节点不选中节点',
+          (await selectedNodeIds(page)).length === 0, JSON.stringify(await selectedNodeIds(page)))
+        check('阅读模式单击节点不改变组选中态', (await selectedGroupId(page)) === 'grp-outer',
+          String(await selectedGroupId(page)))
+      }
     }
 
     // ── 7. 新建节点落在框内 → 自动算成员（拖整组时它跟着走）──
@@ -547,7 +564,12 @@ async function main() {
     // 【方案 3】框顶那 BAND_HEIGHT(24px) 是标题区（右键会开组菜单），落点必须落在标题区之下的成员区。
     const blankY = Math.round(outerNow.y + BAND_HEIGHT + (outerNow.h - BAND_HEIGHT) * 0.2)
     // 组选中时组内任意位置按下 = 拖整组；先点组外取消选中，再走右键菜单新建。
-    await page.mouse.click(Math.round(rects['node-c'].cx), Math.round(rects['node-c'].cy + 160))
+    const cNowForBlank = await readRect(page, '.react-flow__node[data-id="node-c"]')
+    if (cNowForBlank) {
+      await page.mouse.click(Math.round(cNowForBlank.cx), Math.round(cNowForBlank.cy + 160))
+    } else {
+      await page.mouse.click(Math.round(outerNow.x - 40), Math.round(outerNow.y + outerNow.h + 40))
+    }
     await sleep(400)
     check('点组外取消组选中', (await handleCount(page)) === 0)
     await page.mouse.click(blankX, blankY, { button: 'right' })
@@ -582,7 +604,7 @@ async function main() {
       await waitForGraph(() => nodeOwner(newId) === 'grp-outer', 10000), String(nodeOwner(newId)))
 
     // 重新选中外层并拖动：新节点必须跟着走（= 它是成员）。
-    await selectGroup(page, 'grp-outer', topEdgePoint(outerNow2))
+    await selectGroup(page, 'grp-outer')
     const before2 = await waitStable(page, [...NODE_IDS, newId])
     await page.mouse.move(Math.round(before2['node-a'].cx), Math.round(before2['node-a'].cy))
     await page.mouse.down()
@@ -599,7 +621,7 @@ async function main() {
 
     // ── 8. 拖角手柄改边框大小 ──
     const outerBeforeResize = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
-    await selectGroup(page, 'grp-outer', topEdgePoint(outerBeforeResize))
+    await selectGroup(page, 'grp-outer')
     const nwHandle = await page.evaluate(() => {
       const el = document.querySelector('[data-tm-group-resize-handle][data-tm-group-id="grp-outer"]')
       if (!el) return null
@@ -630,7 +652,7 @@ async function main() {
         x: Math.round(innerFrame.x + innerFrame.w / 2),
         y: Math.round(innerFrame.y + innerFrame.h / 2),
       }
-      check('按住 Space 点子组区域 → 选中内层', await selectGroup(page, 'grp-inner', innerPoint),
+      check('点子组 header → 选中内层', await selectGroup(page, 'grp-inner'),
         String(await selectedGroupId(page)))
       await page.mouse.click(innerPoint.x, innerPoint.y, { button: 'right' })
       await sleep(450)
@@ -645,7 +667,7 @@ async function main() {
     // ── 9. 组选中后右键 → 组管理菜单 ──
     const outerMenu = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
     if (!outerMenu) return
-    await selectGroup(page, 'grp-outer', topEdgePoint(outerMenu))
+    await selectGroup(page, 'grp-outer')
     await page.mouse.click(Math.round(outerMenu.x + outerMenu.w / 2), Math.round(outerMenu.y + outerMenu.h / 2), { button: 'right' })
     await sleep(450)
     check('右键弹出组管理菜单', await waitFor(page, () => !!document.querySelector('[data-tm-group-menu]'), 5000))
@@ -773,7 +795,7 @@ async function main() {
     // 第 10 步要直接点解散按钮：撤销后重新选中外层组并打开菜单。
     const outerForDissolve = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-outer"]')
     if (outerForDissolve) {
-      await selectGroup(page, 'grp-outer', topEdgePoint(outerForDissolve))
+      await selectGroup(page, 'grp-outer')
       await page.mouse.click(Math.round(outerForDissolve.x + outerForDissolve.w / 2),
         Math.round(outerForDissolve.y + outerForDissolve.h / 2), { button: 'right' })
       await sleep(450)
@@ -798,10 +820,7 @@ async function main() {
     // 再验「明确拖入」——这才是零留白下真实可用的操作路径。
     const innerBeforeExpand = await readRect(page, '[data-tm-group-frame][data-tm-group-id="grp-inner"]')
     if (innerBeforeExpand) {
-      await selectGroup(page, 'grp-inner', {
-        x: Math.round(innerBeforeExpand.x + innerBeforeExpand.w / 2),
-        y: Math.round(innerBeforeExpand.y + innerBeforeExpand.h / 2),
-      })
+      await selectGroup(page, 'grp-inner')
       const innerNw = await page.evaluate(() => {
         const el = document.querySelector('[data-tm-group-resize-handle][data-tm-group-id="grp-inner"]')
         if (!el) return null
@@ -866,7 +885,7 @@ async function main() {
     const dBefore = await readRect(page, '.react-flow__node[data-id="node-d"]')
     if (innerForMove && dBefore) {
       const from = { x: Math.round(innerForMove.x + innerForMove.w / 2), y: Math.round(innerForMove.y + innerForMove.h / 2) }
-      await selectGroup(page, 'grp-inner', from)
+      await selectGroup(page, 'grp-inner')
       await page.mouse.move(from.x, from.y)
       await page.mouse.down()
       await page.mouse.move(Math.round(dBefore.cx), Math.round(dBefore.cy), { steps: 12 })
@@ -934,7 +953,7 @@ async function main() {
         x: Math.round(innerMoveFrame.x + innerMoveFrame.w / 2),
         y: Math.round(innerMoveFrame.y + innerMoveFrame.h / 2),
       }
-      await selectGroup(page, 'grp-inner', movePoint)
+      await selectGroup(page, 'grp-inner')
       await page.mouse.click(movePoint.x, movePoint.y, { button: 'right' })
       await sleep(450)
       const moveEntryReady = await waitFor(page, () => !!document.querySelector('[data-tm-group-menu-move-room]'), 5000)
@@ -1000,6 +1019,96 @@ async function main() {
           }
         }
       }
+    }
+
+    // ── 13. 阅读模式滚轮缩放 + 中键平移（只改镜头不改图；松开 Space 镜头保持）──
+    const readViewportView = () => page.evaluate(() => {
+      const el = document.querySelector('.tm-canvas-scroll-host .react-flow__viewport')
+      if (!el) return null
+      const computed = getComputedStyle(el).transform
+      const matrix = computed && computed !== 'none' ? new DOMMatrixReadOnly(computed) : null
+      return { scale: matrix ? matrix.a : 1, transform: computed }
+    })
+    const nodeForWheel = await readRect(page, '.react-flow__node[data-id="node-a"]')
+    if (nodeForWheel) {
+      const viewBefore = await readViewportView()
+      let zoomedScaleDuringSpace = viewBefore ? viewBefore.scale : null
+      await withSpace(page, async () => {
+        await page.mouse.move(Math.round(nodeForWheel.cx), Math.round(nodeForWheel.cy))
+        // 连滚放大到接近 200% 上限：内容尺寸 × 缩放后超过视口，才有可滚余量验证拖拽平移。
+        for (let i = 0; i < 14; i += 1) {
+          await page.mouse.wheel({ deltaY: -240 })
+          await sleep(180)
+          const current = await readViewportView()
+          if (current) zoomedScaleDuringSpace = current.scale
+          if (current && current.scale >= 1.98) break
+        }
+      })
+      await sleep(350)
+      const viewAfterRelease = await readViewportView()
+      check('阅读模式滚轮向上 → 放大视口（可连续放大到上限）',
+        !!viewBefore && zoomedScaleDuringSpace > viewBefore.scale + 0.5,
+        JSON.stringify({ before: viewBefore, during: zoomedScaleDuringSpace }))
+      check('松开 Space 后缩放保持（退出模式不复位镜头）',
+        !!viewAfterRelease && Math.abs(viewAfterRelease.scale - (zoomedScaleDuringSpace ?? 0)) < 0.001,
+        JSON.stringify({ during: zoomedScaleDuringSpace, after: viewAfterRelease }))
+    }
+    // 放大后可滚余量 > 0：在画布中央（任意落点）按住 Space 左键拖拽 = 视口真实平移。
+    const canvasCenter = await page.evaluate(() => {
+      const host = document.querySelector('.tm-canvas-scroll-host')
+      if (!host) return null
+      const r = host.getBoundingClientRect()
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+    })
+    if (canvasCenter) {
+      const scrollBeforeDrag = await readHostScroll()
+      const dragDx = scrollBeforeDrag && scrollBeforeDrag.left + 72 <= scrollBeforeDrag.maxLeft ? -70 : 70
+      const dragDy = scrollBeforeDrag && scrollBeforeDrag.top + 58 <= scrollBeforeDrag.maxTop ? -56 : 56
+      await withSpace(page, async () => {
+        await page.mouse.move(canvasCenter.x, canvasCenter.y)
+        await page.mouse.down()
+        await page.mouse.move(canvasCenter.x + dragDx, canvasCenter.y + dragDy, { steps: 10 })
+        await sleep(150)
+        await page.mouse.up()
+      })
+      await sleep(500)
+      const scrollAfterDrag = await readHostScroll()
+      check('阅读模式在画布任意落点左键拖拽 → 视口随拖拽平移',
+        !!scrollBeforeDrag && !!scrollAfterDrag
+          && Math.abs((scrollAfterDrag.left - scrollBeforeDrag.left) + dragDx) <= 2
+          && Math.abs((scrollAfterDrag.top - scrollBeforeDrag.top) + dragDy) <= 2,
+        JSON.stringify({ before: scrollBeforeDrag, after: scrollAfterDrag, dragDx, dragDy }))
+      await sleep(300)
+      const scrollSettled = await readHostScroll()
+      check('松开 Space 后视口位置保持（退出模式不复位镜头）',
+        !!scrollAfterDrag && !!scrollSettled
+          && scrollSettled.left === scrollAfterDrag.left && scrollSettled.top === scrollAfterDrag.top,
+        JSON.stringify({ afterDrag: scrollAfterDrag, settled: scrollSettled }))
+    }
+    // 中键拖拽平移（用户确认项）：任意落点（含节点表面）可拖镜头，浏览器自动滚动被拦下。
+    const nodeForMiddlePan = await readRect(page, '.react-flow__node[data-id="node-a"]')
+      ?? await readRect(page, '.react-flow__node')
+    if (nodeForMiddlePan) {
+      const panBefore = await readHostScroll()
+      const graphBeforeMiddle = JSON.stringify(readGraph().children ?? {})
+      const panDx = panBefore && panBefore.left + 60 <= panBefore.maxLeft ? -60
+        : (panBefore && panBefore.left >= 60 ? 60 : 0)
+      const panDy = panBefore && panBefore.top + 48 <= panBefore.maxTop ? -48
+        : (panBefore && panBefore.top >= 48 ? 48 : 0)
+      await page.mouse.move(Math.round(nodeForMiddlePan.cx), Math.round(nodeForMiddlePan.cy))
+      await page.mouse.down({ button: 'middle' })
+      await page.mouse.move(Math.round(nodeForMiddlePan.cx) + panDx,
+        Math.round(nodeForMiddlePan.cy) + panDy, { steps: 8 })
+      await sleep(120)
+      await page.mouse.up({ button: 'middle' })
+      await sleep(400)
+      const panAfter = await readHostScroll()
+      check('中键在节点表面拖拽 → 平移视口', !!panBefore && !!panAfter
+        && (panDx !== 0 || panDy !== 0)
+        && Math.abs((panAfter.left - panBefore.left) + panDx) <= 2
+        && Math.abs((panAfter.top - panBefore.top) + panDy) <= 2,
+      JSON.stringify({ before: panBefore, after: panAfter, panDx, panDy }))
+      check('中键拖拽只动镜头不改图', JSON.stringify(readGraph().children ?? {}) === graphBeforeMiddle)
     }
   } finally {
     try { await browser.disconnect() } catch { /* 已断开 */ }
