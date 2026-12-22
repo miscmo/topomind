@@ -20,6 +20,7 @@ import type { CSSProperties } from 'react'
 import { STYLE_CONFIG_DEFAULTS } from '../../../../domain/style/styleDefaults'
 import { EDGE_ARROW_SIZE_LIMIT, clampNumber } from '../../../../domain/style/styleConstraints'
 import type { KnowledgeEdge } from '../../../../types'
+import { useCanvasPaintLite } from '../model/canvasPaintLite'
 
 /**
  * 箭头几何：在 12x12 的 viewBox 内画一个朝右的箭头，尖端位于 x=12、垂直居中于 y=6。
@@ -83,6 +84,9 @@ export function resolveEdgeMarkerSpec(
  * edges 为空 / 全部关掉箭头时不渲染任何 DOM。
  */
 export default memo(function EdgeArrowMarkerDefs({ edges }: { edges: readonly KnowledgeEdge[] }) {
+  // 【2026-12-22 手势期绘制降级 P0】平移 / 滚动进行中不渲染 marker defs：
+  // 边的 url(#id) 引用失效即不画箭头（只翻转一次布尔，不跟随每帧画面）。
+  const paintLite = useCanvasPaintLite()
   const specs = useMemo(() => {
     const byId = new Map<string, EdgeMarkerSpec>()
     for (const edge of edges) {
@@ -92,7 +96,7 @@ export default memo(function EdgeArrowMarkerDefs({ edges }: { edges: readonly Kn
     return [...byId.values()]
   }, [edges])
 
-  if (specs.length === 0) return null
+  if (specs.length === 0 || paintLite) return null
 
   return (
     // 零尺寸 + absolute：不参与任何布局；绝不能用 display:none（Chromium 会让被引用的 marker 失效）。

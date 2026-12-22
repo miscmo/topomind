@@ -106,6 +106,20 @@ body{display:flex;flex-direction:column}
    会压过父层继承的 pointer-events:none；这里显式关掉，平移期不再对 650 条边的
    描边做命中测试（与节点同一条降本策略）。 */
 .tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edge{pointer-events:none}
+/* 【2026-12-22 手势期绘制降级 P0】平移 / 滚动进行中（滚动宿主挂 paint-lite 属性，停止约
+   150ms 后由 canvasPaintLite 摘除）临时隐藏高成本装饰层：描边层的 box-shadow、标题装饰、
+   正文预览、handle 与 resize 控件、关系标签 / 工具条。只留壳 + 标题，直接减少每帧绘制与
+   合成面积；DOM 结构、内联样式与静止态表现都不变（属性不存在时选择器不命中）。 */
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-node-stroke='true'],
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-node-body],
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-node-body-static],
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-node-title-leading],
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-node-title-trailing],
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-node-title-emojis],
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] .react-flow__handle,
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] .react-flow__resize-control,
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-resize-label]{opacity:0!important;box-shadow:none!important}
+.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] .react-flow__edgelabel-renderer{opacity:0!important}
 /* 【阅读模式 2026-12-21】按住 Space 期间整块画布都是可拖表面：节点 / 连线 / 组覆盖层
    一律 pointer-events:none，指针落到空白 pane 上由 canvas-reading-pan 手势接管。
    浮层控件（缩放控件 / 滚动条 / 面包屑 / 面板 / 菜单）不在选择器内，保持可点。 */

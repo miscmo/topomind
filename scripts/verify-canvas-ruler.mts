@@ -201,8 +201,13 @@ assert.ok(!/< 0\.25/.test(runtimeSrc) && !/< 0\.25\b/.test(runtimeSrc),
   '高频通道不得自带像素阈值：zoom 是无量纲比值，0.25 等于 25 个百分点')
 assert.ok(runtimeSrc.includes('canvasRulerValueChanged') && runtimeSrc.includes('CANVAS_RULER_SNAPSHOT_KEYS'),
   '通道必须复用领域层的按量阈值判据与快照键清单，不许另写一份')
-assert.ok(headersSrc.includes('useCanvasRuler(')
-  && headersSrc.includes('computeCanvasRulerAxis(')
+// 【2026-12-22 P1 标尺脱离 React】标头改用 rAF 合并通道回调直写 DOM，不再每帧重渲染：
+// 断言订阅入口与直写通道同时存在，且 runtime 仍保留 useSyncExternalStore 兜底导出。
+assert.ok(runtimeSrc.includes('subscribeCanvasRuler') && runtimeSrc.includes('getCanvasRulerSnapshot')
+  && headersSrc.includes('subscribeCanvasRuler(') && headersSrc.includes('getCanvasRulerSnapshot(')
+  && !headersSrc.includes('useCanvasRuler('),
+  '标头必须走 rAF 合并通道直接写 DOM，不能再每帧触发 React 重渲染')
+assert.ok(headersSrc.includes('computeCanvasRulerAxis(')
   && headersSrc.includes('formatColumnLabel') && headersSrc.includes('formatRowLabel')
   && headersSrc.includes('data-tm-canvas-ruler-column')
   && headersSrc.includes('data-tm-canvas-ruler-row')

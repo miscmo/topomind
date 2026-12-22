@@ -4,11 +4,12 @@
  *
  * @file components/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx
  */
-import { memo, useMemo, useCallback, type CSSProperties } from 'react'
-import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
+import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { Handle, NodeResizer, Position, useStoreApi, type NodeProps } from '@xyflow/react'
 import type { KnowledgeNode } from '../../../../../types'
 import { cn } from '@/lib/utils'
 import { useKnowledgeCardModel } from './model/useKnowledgeCardModel'
+import { acquireFarViewDetailLease } from './model/farViewDetailBudget'
 import { buildCenteredNodeStroke, getKnowledgeCardStyles } from './utils/styles'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { NodeDocumentPreview } from './NodeDocumentPreview'
@@ -160,6 +161,34 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
 
   const { titleInputRef, titleDraftRef } = refs
 
+  // 【2026-12-22 P3 远景细节挂载硬预算】L2 远景下每张卡即使已最小化仍要挂标题 / 描边 /
+  // Handle 元素；卡片数超出硬上限时按「距视口中心距离」保留最近的一批，其余降为纯底色壳
+  // （只留锚点壳 + 视觉壳底色）。选中 / 连线目标节点跳过预算：恒完整渲染且不占名额。
+  // flowStore 实例按标签页隔离，作为预算 scope；租约在卡片卸载时自动释放。
+  const flowStore = useStoreApi()
+  const budgetKey = isMinimalDetail && !visuallySelected && !isConnectTarget && !isConnectSource
+    ? id
+    : null
+  const [budgetDemotedKey, setBudgetDemotedKey] = useState<string | null>(null)
+  if (budgetDemotedKey !== null && budgetDemotedKey !== budgetKey) setBudgetDemotedKey(null)
+  const budgetSkeleton = budgetKey !== null && budgetDemotedKey === budgetKey
+  const demoteCard = useCallback(() => { setBudgetDemotedKey(budgetKey) }, [budgetKey])
+  useEffect(() => {
+    if (budgetKey === null) return
+    const state = flowStore.getState()
+    const internals = state.nodeLookup.get(budgetKey)?.internals
+    const position = internals?.positionAbsolute
+    const zoom = state.transform[2] || 1
+    const centerX = (state.width / 2 - state.transform[0]) / zoom
+    const centerY = (state.height / 2 - state.transform[1]) / zoom
+    const measuredWidth = internals?.userNode.measured?.width ?? width ?? 0
+    const measuredHeight = internals?.userNode.measured?.height ?? height ?? 0
+    const priority = position
+      ? Math.hypot(position.x + measuredWidth / 2 - centerX, position.y + measuredHeight / 2 - centerY)
+      : 0
+    return acquireFarViewDetailLease(flowStore, budgetKey, priority, demoteCard)
+  }, [budgetKey, demoteCard, flowStore, height, width])
+
   // ===== 节点正文：只读预览 =====
   // 只读是硬边界：这里不创建编辑器实例、不写盘、不注册任何模块级单例 handler。
   // 文档节点默认只显示正文；首次创建与再次编辑都走节点右键菜单，交给右栏唯一主编辑器。
@@ -269,6 +298,28 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     },
     onOpenDocument: openOwnDocument,
     onDrillDown: handleDrillDown,
+  }
+
+  if (budgetSkeleton) {
+    return (
+      <div
+        ref={cardRootRef}
+        onPointerDownCapture={selectNode}
+        data-tm-card-anchor="true"
+        data-tm-node-budget-skeleton="true"
+        data-tm-node-title-visible={showNodeTitle ? 'true' : 'false'}
+        data-tm-node-layout={titleLayout}
+        className="relative w-full h-full overflow-visible box-border"
+        style={cardStyle}
+      >
+        {/* 预算外的最低成本壳：无标题 / 描边 / Handle / 交互控件，只保留视觉壳底色。 */}
+        <div
+          data-tm-glyph-layer="true"
+          className="relative flex items-stretch justify-stretch overflow-visible w-full h-full box-border bg-[var(--color-surface)]"
+          style={glyphLayerStyle}
+        />
+      </div>
+    )
   }
 
   return (

@@ -32,6 +32,11 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import { suppressFollowUpClick } from '../../../../shared/input/suppressFollowUpClick.ts'
 import { isCanvasReadingModeActive } from './canvasReadingMode'
+import {
+  beginCanvasPaintLiteHold,
+  endCanvasPaintLiteHold,
+  resetCanvasPaintLite,
+} from './canvasPaintLite'
 
 /** 空白命中：这些层都在 pane 内，且没有自己的指针语义。 */
 const PAN_BLANK_SELECTOR = [
@@ -107,6 +112,8 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       const session = target.current
       target.current = null
       host.removeAttribute('data-tm-canvas-pan-dragging')
+      // 【2026-12-22 P0】拖拽期的绘制降级在松手后延时恢复（见 canvasPaintLite）。
+      if (session?.dragging) endCanvasPaintLiteHold(host)
       host.style.userSelect = ''
       if (dragging || inertClick || session?.inertClick) suppressFollowUpClick()
     }
@@ -120,6 +127,7 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
         session.dragging = true
         host.setAttribute('data-tm-canvas-pan-dragging', 'true')
         host.style.userSelect = 'none'
+        beginCanvasPaintLiteHold(host)
       }
       // 抓住画布拖：指针右移 ⇒ 内容右移 ⇒ viewport.x 增大 ⇒ scrollLeft 减小。
       // 不钳制、不累加：浏览器与 syncFromScroll 的 clampScrollOffset 才是上界真源。
@@ -302,6 +310,7 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       host.removeEventListener('auxclick', preventMiddleDefault)
       finishSession(sessionRef, false, false)
       finishSession(readingSessionRef, false, false)
+      resetCanvasPaintLite(host)
     }
   }, [hostRef])
 }

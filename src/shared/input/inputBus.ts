@@ -96,6 +96,17 @@ export interface InputSubscriber<E extends Event = Event> {
   handle: (ctx: InputContext<E>) => void
 }
 
+/**
+ * 【2026-12-22 P2】不参与手势仲裁的被动事件：wheel / scroll / resize 在 window 捕获阶段
+ * 以 passive 监听进入总线（订阅者只有 observer / overlay 档的关闭 / 观测用途，从不需要
+ * preventDefault）。旧实现用非 passive 捕获监听，Chromium 因此把整窗滚动判定为
+ * 「主线程滚动区」，触控板 / 滚轮滚动都要等主线程跑完才能推进。
+ * 需要拦 Ctrl/⌘+滚轮缩放的是画布宿主自己的非 passive wheel 监听（CanvasScrollFrame），
+ * 与该总线无关。
+ */
+const PASSIVE_CAPTURE_TYPES: readonly InputEventType[] = ['wheel', 'scroll', 'resize']
+const PASSIVE_TYPE_SET: ReadonlySet<InputEventType> = new Set(PASSIVE_CAPTURE_TYPES)
+
 interface Entry {
   sub: InputSubscriber<never>
   seq: number
@@ -187,7 +198,8 @@ export function dispatchInput(type: InputEventType, event: Event): void {
 
   // 仲裁已经跑完，这里才动原生事件：只影响 xyflow / React 合成事件等下游。
   if (nativeStop) event.stopPropagation()
-  if (preventDefault) event.preventDefault()
+  // 被动通道上的 preventDefault 在浏览器里会被忽略并告警，这里直接不调用。
+  if (preventDefault && !PASSIVE_TYPE_SET.has(type)) event.preventDefault()
 }
 
 /** 安装唯一 window 捕获监听。幂等；`main.tsx` 顶层必须显式调用一次。 */
@@ -198,11 +210,14 @@ export function installInputBus(target: Window = window): void {
   // stopPropagation 饿不死总线。
   const captureTypes: InputEventType[] = [
     'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
-    'click', 'contextmenu', 'keydown', 'keyup',
-    'wheel', 'scroll', 'resize', 'focusin',
+    'click', 'contextmenu', 'keydown', 'keyup', 'focusin',
   ]
   for (const type of captureTypes) {
     target.addEventListener(type, (event) => dispatchInput(type, event), true)
+  }
+  // wheel / scroll / resize 改 passive 捕获监听：总线仍能观测，但不再阻塞浏览器滚动合成。
+  for (const type of PASSIVE_CAPTURE_TYPES) {
+    target.addEventListener(type, (event) => dispatchInput(type, event), { capture: true, passive: true })
   }
   // pointerleave 不冒泡、且语义是「离开文档」，挂在 document 上最贴近原语义。
   const doc = target.document

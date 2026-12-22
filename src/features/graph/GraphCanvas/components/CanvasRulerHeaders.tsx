@@ -10,18 +10,21 @@
  *
  * 设计约束：
  *  - 刻度全由 domain/graph/canvasRuler.ts 的纯函数算，组件里绝不另算一遍；
- *  - 高频数据走 useCanvasRuler 外部通道，只有本组件重渲染，画布主体零重渲染；
  *  - pointer-events: none（CSS）：纯标识，不抢滚轮 / 拖拽 / 缩放手势；
  *  - 不写盘、不吸附、不参与节点放置，也不受「显示格线」开关影响。
  *
  * 【2026-12-19 刻度带直写 DOM】以前每条刻度带都是 React 子元素：平移每帧
  * 30+ 个 keyed 节点的 props（data-* / left / text）全量 diff，是 30% 缩放平移里
- * React 自耗时与 setAttribute 的主要来源。现在容器骨架仍由 React 渲染
- * （语义宿主 / 步长 / 偏移仍走 JSX 属性），刻度带改为 layout effect 里按索引池化
- * 直写 DOM，并按字段缓存只在真正变化时写属性 / 样式；DOM 结构、类名、data-* 与
- * 选中态高亮与改造前逐项一致。
+ * React 自耗时与 setAttribute 的主要来源。
+ *
+ * 【2026-12-22 P1 彻底脱离 React + transform 定位】
+ *  - 组件不再订阅 useCanvasRuler 做每帧重渲染：挂载时订阅 canvasRulerRuntime 的
+ *    rAF 合并通道，在回调里直接算轴并直写刻度带 / 容器语义属性；React 只在
+ *    格子尺寸或选区变化时提交（低频）。语义宿主 / 类名 / data-* 与改造前一致。
+ *  - 刻度带位置改用 transform: translate3d(...)（CSS 里 left/top 固定为 0），
+ *    避免每帧写 left/top 标脏布局；宽度/高度只在真正变化时写。
  */
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CanvasGridSize } from '../../../../domain/graph/canvasGrid'
 import {
   MIN_COLUMN_LABEL_SPACING,
@@ -31,12 +34,13 @@ import {
   formatRowLabel,
 } from '../../../../domain/graph/canvasRuler'
 import { TM_UI } from '../../../../shared/ui/controlStyles'
-import { useCanvasRuler } from '../model/canvasRulerRuntime'
+import { getCanvasRulerSnapshot, subscribeCanvasRuler } from '../model/canvasRulerRuntime'
 import { cellRangeSelectionRegions } from '../../../../domain/graph/cellRangeSelection'
 import { useActiveCellRangeSelection } from '../../../../stores/cellRangeSelectionStore'
 
 type RulerAxis = 'column' | 'row'
 type RulerBands = ReturnType<typeof computeCanvasRulerAxis>['bands']
+type SelectionRegions = ReturnType<typeof cellRangeSelectionRegions>
 
 interface RulerBandCache {
   label: string
@@ -48,13 +52,18 @@ interface RulerBandCache {
 
 const bandCache = new WeakMap<HTMLDivElement, RulerBandCache>()
 
+function setAttrIfChanged(el: Element, name: string, value: string): void {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value)
+}
+
 function applyBandGeometry(el: HTMLDivElement, axis: RulerAxis, position: number, size: number): void {
+  // 位置只走 transform（合成层平移，不触发布局）；CSS 已固定 left/top 为 0。
   if (axis === 'column') {
-    el.style.left = `${position}px`
     el.style.width = `${size}px`
+    el.style.transform = `translate3d(${position}px, 0, 0)`
   } else {
-    el.style.top = `${position}px`
     el.style.height = `${size}px`
+    el.style.transform = `translate3d(0, ${position}px, 0)`
   }
 }
 
@@ -137,41 +146,71 @@ function syncRulerBands(
 }
 
 export default memo(function CanvasRulerHeaders({ grid }: { grid: CanvasGridSize }) {
-  const snap = useCanvasRuler()
   const selection = useActiveCellRangeSelection()
   const columnRef = useRef<HTMLDivElement | null>(null)
   const rowRef = useRef<HTMLDivElement | null>(null)
   // 选区高亮是同一份 region 的派生：标头不自己算「谁被选中」。
   // 与画布矩形同生命周期：只在拖拽期间高亮，松手即收，避免留下「框没了标头还亮着」的幽灵状态。
-  const regions = useMemo(
+  const regions = useMemo<SelectionRegions>(
     () => (selection?.dragging ? cellRangeSelectionRegions(selection) : []),
     [selection],
   )
-  const columns = useMemo(() => computeCanvasRulerAxis({
-    offsetPx: snap.scrollLeft,
-    worldCellSize: grid.width,
-    zoom: snap.zoom,
-    viewportSizePx: snap.viewportWidth,
-    minSpacingPx: MIN_COLUMN_LABEL_SPACING,
-    formatLabel: formatColumnLabel,
-  }), [snap.scrollLeft, snap.zoom, snap.viewportWidth, grid.width])
-  const rows = useMemo(() => computeCanvasRulerAxis({
-    offsetPx: snap.scrollTop,
-    worldCellSize: grid.height,
-    zoom: snap.zoom,
-    viewportSizePx: snap.viewportHeight,
-    minSpacingPx: MIN_ROW_LABEL_SPACING,
-    formatLabel: formatRowLabel,
-  }), [snap.scrollTop, snap.zoom, snap.viewportHeight, grid.height])
+  const gridRef = useRef(grid)
+  const regionsRef = useRef(regions)
 
+  /** 高频入口（rAF 合并后 / 选区变化时）：直接算轴并直写 DOM，不经过 React。 */
+  const syncRulerNow = useCallback(() => {
+    const snap = getCanvasRulerSnapshot()
+    const gridSize = gridRef.current
+    const activeRegions = regionsRef.current
+    const columns = computeCanvasRulerAxis({
+      offsetPx: snap.scrollLeft,
+      worldCellSize: gridSize.width,
+      zoom: snap.zoom,
+      viewportSizePx: snap.viewportWidth,
+      minSpacingPx: MIN_COLUMN_LABEL_SPACING,
+      formatLabel: formatColumnLabel,
+    })
+    const rows = computeCanvasRulerAxis({
+      offsetPx: snap.scrollTop,
+      worldCellSize: gridSize.height,
+      zoom: snap.zoom,
+      viewportSizePx: snap.viewportHeight,
+      minSpacingPx: MIN_ROW_LABEL_SPACING,
+      formatLabel: formatRowLabel,
+    })
+    const columnHost = columnRef.current
+    if (columnHost) {
+      setAttrIfChanged(columnHost, 'data-tm-canvas-ruler-step', String(columns.step))
+      setAttrIfChanged(columnHost, 'data-tm-canvas-ruler-offset', String(Math.round(snap.scrollLeft)))
+      setAttrIfChanged(columnHost, 'data-tm-canvas-ruler-cell', String(columns.cellSizePx))
+      const columnSelected = (index: number, step: number) =>
+        activeRegions.some((r) => index <= r.endCol && index + step - 1 >= r.startCol)
+      syncRulerBands(columnHost, 'column', columns.bands, columns.step, columnSelected)
+    }
+    const rowHost = rowRef.current
+    if (rowHost) {
+      setAttrIfChanged(rowHost, 'data-tm-canvas-ruler-step', String(rows.step))
+      setAttrIfChanged(rowHost, 'data-tm-canvas-ruler-offset', String(Math.round(snap.scrollTop)))
+      setAttrIfChanged(rowHost, 'data-tm-canvas-ruler-cell', String(rows.cellSizePx))
+      const rowSelected = (index: number, step: number) =>
+        activeRegions.some((r) => index <= r.endRow && index + step - 1 >= r.startRow)
+      syncRulerBands(rowHost, 'row', rows.bands, rows.step, rowSelected)
+    }
+  }, [])
+
+  // 格子尺寸 / 选区变化：更新 ref 后立即重算一次（挂载首帧在绘制前完成，语义属性齐全）。
   useLayoutEffect(() => {
-    const columnSelected = (index: number, step: number) =>
-      regions.some((r) => index <= r.endCol && index + step - 1 >= r.startCol)
-    const rowSelected = (index: number, step: number) =>
-      regions.some((r) => index <= r.endRow && index + step - 1 >= r.startRow)
-    syncRulerBands(columnRef.current, 'column', columns.bands, columns.step, columnSelected)
-    syncRulerBands(rowRef.current, 'row', rows.bands, rows.step, rowSelected)
-  }, [columns, rows, regions])
+    gridRef.current = grid
+    regionsRef.current = regions
+    syncRulerNow()
+  }, [grid, regions, syncRulerNow])
+
+  // 高频通道：rAF 合并后的通知里直写 DOM，组件自身零重渲染。
+  useEffect(() => {
+    syncRulerNow()
+    return subscribeCanvasRuler(syncRulerNow)
+  }, [syncRulerNow])
 
   return (
     <>
@@ -184,18 +223,12 @@ export default memo(function CanvasRulerHeaders({ grid }: { grid: CanvasGridSize
         ref={columnRef}
         className={TM_UI.canvasRulerColumn}
         data-tm-canvas-ruler-column=""
-        data-tm-canvas-ruler-step={columns.step}
-        data-tm-canvas-ruler-offset={Math.round(snap.scrollLeft)}
-        data-tm-canvas-ruler-cell={columns.cellSizePx}
         aria-hidden="true"
       />
       <div
         ref={rowRef}
         className={TM_UI.canvasRulerRow}
         data-tm-canvas-ruler-row=""
-        data-tm-canvas-ruler-step={rows.step}
-        data-tm-canvas-ruler-offset={Math.round(snap.scrollTop)}
-        data-tm-canvas-ruler-cell={rows.cellSizePx}
         aria-hidden="true"
       />
     </>

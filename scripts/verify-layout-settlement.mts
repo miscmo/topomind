@@ -94,7 +94,6 @@ const EXEMPT: ReadonlyArray<readonly [string, number]> = [
   ['features/ai-agent/components/AgentQuestionRail.tsx', 1],
   ['features/documents/model/useDocumentSidebarModel.ts', 1],
   ['features/documents/SmartDocumentEditor/components/SmartDocumentSideMenu.tsx', 2],
-  ['features/graph/GraphCanvas/components/CanvasScrollFrame.tsx', 1],
   ['features/graph/GraphCanvas/components/EdgeRelationPicker.tsx', 1],
   ['features/graph/GraphCanvas/edges/EdgeToolbarAnchor.tsx', 1],
   ['features/graph/GraphPage/components/GraphPageContextMenu.tsx', 1],

@@ -74,10 +74,26 @@ import { publishCanvasScrollbar, resetCanvasScrollbar } from '../model/canvasScr
 import { useFixedCanvasPanGesture } from '../model/useFixedCanvasPanGesture'
 import { useCanvasReadingMode } from '../model/useCanvasReadingMode'
 import { isCanvasReadingModeActive } from '../model/canvasReadingMode'
+import { resetCanvasPaintLite, touchCanvasPaintLite } from '../model/canvasPaintLite'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
 import RoomBreadcrumb from './RoomBreadcrumb'
+
+/**
+ * 【2026-12-22 P1】宿主尺寸缓存读取：ResizeObserver 是唯一常规写点，
+ * 首次回调前（0×0）兜底读一次并回填缓存；热路径只读缓存。
+ * 拆成模块级函数是为了让依赖表里只有真正会变的闭包（tabId / applyLegalViewport），
+ * 稳定缓存的读取不占 hook 依赖项。
+ */
+function ensureHostSize(host: HTMLElement, ref: { current: { width: number; height: number } }): { width: number; height: number } {
+  const cached = ref.current
+  if (cached.width === 0 && cached.height === 0) {
+    cached.width = host.clientWidth
+    cached.height = host.clientHeight
+  }
+  return cached
+}
 
 /** 滚动位置语义属性给 GUI 回归直读，不进 React state。值没变就不重复写，避免每帧无谓的 DOM 标脏。 */
 function publishScrollAttrs(host: HTMLElement): void {
@@ -92,13 +108,18 @@ function publishScrollAttrs(host: HTMLElement): void {
 }
 
 /** 标头刻度只认这五个量；内容区尺寸已扣掉让位厚度，标头条不会被多算一段。 */
-function publishRulerState(host: HTMLElement, zoom: number, ruler: CanvasRulerThickness): void {
+function publishRulerState(
+  host: HTMLElement,
+  size: { width: number; height: number },
+  zoom: number,
+  ruler: CanvasRulerThickness,
+): void {
   publishCanvasRuler({
     scrollLeft: host.scrollLeft,
     scrollTop: host.scrollTop,
     zoom,
-    viewportWidth: Math.max(0, host.clientWidth - ruler.width),
-    viewportHeight: Math.max(0, host.clientHeight - ruler.height),
+    viewportWidth: Math.max(0, size.width - ruler.width),
+    viewportHeight: Math.max(0, size.height - ruler.height),
   })
 }
 
@@ -109,11 +130,11 @@ function publishRulerState(host: HTMLElement, zoom: number, ruler: CanvasRulerTh
  */
 function publishScrollbarState(
   host: HTMLElement,
+  size: { width: number; height: number },
   bounds: ScrollContentBounds,
   zoom: number,
   ruler: CanvasRulerThickness,
 ): void {
-  const size = { width: host.clientWidth, height: host.clientHeight }
   const max = maxScrollOffset(bounds, zoom, size, ruler)
   const viewportWidth = Math.max(0, size.width - ruler.width)
   const viewportHeight = Math.max(0, size.height - ruler.height)
@@ -132,12 +153,13 @@ function publishScrollbarState(
 /** 标头刻度与滚动条滑块共用同一次发布（同一组 scroll / zoom / 尺寸读数）。 */
 function publishFrameState(
   host: HTMLElement,
+  size: { width: number; height: number },
   bounds: ScrollContentBounds,
   zoom: number,
   ruler: CanvasRulerThickness,
 ): void {
-  publishRulerState(host, zoom, ruler)
-  publishScrollbarState(host, bounds, zoom, ruler)
+  publishRulerState(host, size, zoom, ruler)
+  publishScrollbarState(host, size, bounds, zoom, ruler)
 }
 
 interface CanvasScrollFrameProps {
@@ -171,6 +193,16 @@ export default function CanvasScrollFrame({
     stickyWidth: '',
     stickyHeight: '',
   })
+  /**
+   * 【2026-12-22 P1】宿主尺寸缓存：ResizeObserver 是唯一常规 DOM 读点，
+   * syncFromScroll / applySpacerSize / publishFrameState / 程序化定位全部复用这份缓存，
+   * 平移每帧不再读 clientWidth/clientHeight（读写交替会强制同步布局）。
+   * observer 首次回调前的调用兜底读一次并缓存。
+   */
+  const hostSizeRef = useRef({ width: 0, height: 0 })
+  const readHostSize = useCallback((host: HTMLElement): { width: number; height: number } => (
+    ensureHostSize(host, hostSizeRef)
+  ), [])
   // 同步函数都是稳定引用（useCallback([])），让位量走 ref 读，避免开关切换时
   // 重建订阅、也避免闭包里读到旧的 0。
   const ruler: CanvasRulerThickness = rulersVisible ? CANVAS_RULER_THICKNESS : NO_CANVAS_RULER
@@ -190,7 +222,7 @@ export default function CanvasScrollFrame({
     const spacer = spacerRef.current
     const sticky = stickyRef.current
     if (!host || !spacer || !sticky) return null
-    const size = { width: host.clientWidth, height: host.clientHeight }
+    const size = readHostSize(host)
     const content = scrollContentSizeForBounds(boundsRef.current, zoom, size, rulerRef.current)
     // 先撑 spacer（浏览器会据此 clamp scrollLeft/Top），再写滚动位置。
     // 尺寸串没变就不重复写：平移时 zoom / bounds 都不变，重复写同值 style 仍会标脏样式。
@@ -216,7 +248,7 @@ export default function CanvasScrollFrame({
       cached.stickyHeight = stickyHeight
     }
     return size
-  }, [])
+  }, [readHostSize])
 
   /** 非法 transform 的收敛：写回后偏差为 0，下一次订阅不再触发，天然幂等。 */
   const scheduleLegalViewport = useCallback((viewport: { x: number; y: number; zoom: number }) => {
@@ -252,7 +284,7 @@ export default function CanvasScrollFrame({
       if (host.scrollLeft !== 0) host.scrollLeft = 0
       if (host.scrollTop !== 0) host.scrollTop = 0
       publishScrollAttrs(host)
-      publishFrameState(host, boundsRef.current, zoom, rulerRef.current)
+      publishFrameState(host, size, boundsRef.current, zoom, rulerRef.current)
       return
     }
     if (Math.abs(x - legal.viewport.x) > 0.5 || Math.abs(y - legal.viewport.y) > 0.5) {
@@ -261,7 +293,7 @@ export default function CanvasScrollFrame({
     if (Math.abs(host.scrollLeft - legal.offset.left) > 0.5) host.scrollLeft = legal.offset.left
     if (Math.abs(host.scrollTop - legal.offset.top) > 0.5) host.scrollTop = legal.offset.top
     publishScrollAttrs(host)
-    publishFrameState(host, boundsRef.current, zoom, rulerRef.current)
+    publishFrameState(host, size, boundsRef.current, zoom, rulerRef.current)
   }, [applySpacerSize, scheduleLegalViewport])
 
   /** scroll → transform：滚动条被拖 / 滚轮滚动 / 键盘翻页后把 viewport 跟上。 */
@@ -269,7 +301,9 @@ export default function CanvasScrollFrame({
     const host = scrollHostRef.current
     if (!host) return
     const current = reactFlow.getViewport()
-    const size = { width: host.clientWidth, height: host.clientHeight }
+    const size = readHostSize(host)
+    // 原生滚动 / 滚轮 / 滚动条拖动都经过这里：手势期绘制降级由滚动同步刷新（停止 150ms 后恢复）。
+    touchCanvasPaintLite(host)
     const max = maxScrollOffset(boundsRef.current, current.zoom, size, rulerRef.current)
     // 浏览器通常会自己钳，这里防御并把越界值写回 DOM：上界随 zoom / 标头让位量变化。
     const offset = clampScrollOffset({ left: host.scrollLeft, top: host.scrollTop }, max)
@@ -297,8 +331,8 @@ export default function CanvasScrollFrame({
     // 语义属性给 GUI 回归直读，不进 React state。
     publishScrollAttrs(host)
     // transform 差小于 0.5 时不会触发 store.subscribe，标头必须在这里自己同步。
-    publishFrameState(host, boundsRef.current, current.zoom, rulerRef.current)
-  }, [reactFlow, store])
+    publishFrameState(host, size, boundsRef.current, current.zoom, rulerRef.current)
+  }, [reactFlow, readHostSize, store])
 
   /**
    * 所有程序化 viewport 写入的唯一出口：撑 spacer → 投影合法域 → 钉 scroll → 写 viewport。
@@ -320,7 +354,7 @@ export default function CanvasScrollFrame({
       void reactFlow.setViewport(legal.viewport, { duration: 0 })
     }
     publishScrollAttrs(host)
-    publishFrameState(host, boundsRef.current, desired.zoom, rulerRef.current)
+    publishFrameState(host, size, boundsRef.current, desired.zoom, rulerRef.current)
   }, [applySpacerSize, reactFlow])
 
   // 订阅 transform：程序化定位 / 缩放 / 手势后，滚动条与 spacer 尺寸都跟着收敛。
@@ -337,10 +371,12 @@ export default function CanvasScrollFrame({
     if (!host) return
     const measure = () => {
       const next = { width: host.clientWidth, height: host.clientHeight }
+      hostSizeRef.current.width = next.width
+      hostSizeRef.current.height = next.height
       setViewportSize((previous) => (
         previous.width === next.width && previous.height === next.height ? previous : next
       ))
-      publishFrameState(host, boundsRef.current, store.getState().transform[2], rulerRef.current)
+      publishFrameState(host, next, boundsRef.current, store.getState().transform[2], rulerRef.current)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -353,13 +389,15 @@ export default function CanvasScrollFrame({
     const host = scrollHostRef.current
     if (!host) return
     syncFromTransform(store.getState().transform)
-    publishFrameState(host, boundsRef.current, store.getState().transform[2], rulerRef.current)
-  }, [ruler.width, ruler.height, store, syncFromTransform])
+    publishFrameState(host, readHostSize(host), boundsRef.current, store.getState().transform[2], rulerRef.current)
+  }, [ruler.width, ruler.height, store, syncFromTransform, readHostSize])
 
   // 卸载（切房间 / 关 tab）时清空通道，避免新标头 / 新滚动条短暂显示旧房间状态。
   useEffect(() => () => {
     resetCanvasRuler()
     resetCanvasScrollbar()
+    const host = scrollHostRef.current
+    if (host) resetCanvasPaintLite(host)
   }, [])
   // 守卫回写的 rAF 不能越过卸载：那时外壳已不存在，写回去会污染新房间的视口。
   useEffect(() => () => {
@@ -460,7 +498,7 @@ export default function CanvasScrollFrame({
     const host = scrollHostRef.current
     if (!host) return
     const thickness = rulerRef.current
-    const size = { width: host.clientWidth, height: host.clientHeight }
+    const size = ensureHostSize(host, hostSizeRef)
     const zoom = Number.isFinite(target.zoom) && (target.zoom as number) > 0
       ? (target.zoom as number) : (store.getState().transform[2] || 1)
     // 内容区是视口扣掉标头让位量：世界点按 align 落到内容区中心或左上角。

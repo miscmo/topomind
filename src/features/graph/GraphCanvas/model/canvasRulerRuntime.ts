@@ -95,3 +95,15 @@ function getSnapshot(): CanvasRulerSnapshot {
 export function useCanvasRuler(): CanvasRulerSnapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
+
+/**
+ * 【2026-12-22 P1 标尺脱离 React】标头组件不再用 useCanvasRuler 触发每帧重渲染：
+ * 订阅回调里直接算轴并直写刻度带 DOM（与滚动条一致），React 只在挂载 / 卸载时提交。
+ */
+export function subscribeCanvasRuler(listener: () => void): () => void {
+  return subscribe(listener)
+}
+
+export function getCanvasRulerSnapshot(): CanvasRulerSnapshot {
+  return snapshot
+}
