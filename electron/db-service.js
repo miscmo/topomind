@@ -11,7 +11,16 @@ import { dialog, shell } from 'electron'
 import { getStorageFacade } from './services/storage/storage-runtime.js'
 import { readAppConfigFile, writeAppConfigFile } from './services/workspace-config-io.js'
 import { cardAssetStorageKey as cardAssetKey } from './services/storage/storage-key.js'
-import { closeAllDatabases, openDatabase, inspectDatabase, getActiveDatabase, requireWorkDir } from './db/connection.js'
+import {
+  closeAllDatabases,
+  openDatabase,
+  inspectDatabase,
+  getActiveDatabase,
+  requireWorkDir,
+  scheduleDatabaseIntegrityCheck,
+  verifyDatabaseIntegrity,
+  getDatabaseIntegrityState,
+} from './db/connection.js'
 import { createRepository } from './db/repository.js'
 import { createDocumentRepository } from './db/documents.js'
 import { createAttachmentRepository } from './db/attachments.js'
@@ -64,11 +73,23 @@ export const dbService = {
 
 export function requireValidWorkDir(workDir) {
   const root = requireWorkDir(workDir)
+  // 已打开的活跃库由 openDatabase/createSchema 校验过，热路径直接用句柄，
+  // 不再按请求做磁盘扫描（完整性校验由工作区打开后的后台工作线程负责）。
+  const activeConn = getActiveDatabase(root)
+  if (activeConn && !activeConn.closed) return root
   const info = inspectDatabase(root)
   if (!info.exists) throw new Error(`SQLite 知识库不存在: ${root}`)
-  if (!info.valid) throw new Error('SQLite 知识库版本或完整性校验失败')
+  if (!info.valid) throw new Error('SQLite 知识库版本校验失败')
   return root
 }
 
-export { closeAllDatabases, openDatabase, getActiveDatabase, inspectDatabase }
+export {
+  closeAllDatabases,
+  openDatabase,
+  getActiveDatabase,
+  inspectDatabase,
+  scheduleDatabaseIntegrityCheck,
+  verifyDatabaseIntegrity,
+  getDatabaseIntegrityState,
+}
 export const databaseFilePath = (workDir) => nodePath.join(requireWorkDir(workDir), 'topomind.db')

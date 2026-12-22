@@ -7097,6 +7097,15 @@ import {
     canvasModel: '../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts',
     contract: '../src/shared/observability/performanceContract.ts',
     perfLog: '../src/core/performance-log.ts',
+    nodeSelectTrace: '../src/shared/observability/nodeSelectTrace.ts',
+    ipcHandlerTiming: '../src/core/ipcHandlerTiming.ts',
+    session: '../src/features/right-panel/model/useDetailDocumentSession.ts',
+    graphEvents: '../src/hooks/useGraph/graphEventHandlers.ts',
+    editorHost: '../src/features/documents/DocumentEditorHost.tsx',
+    registry: '../src/features/documents/services/documentEditorRegistry.tsx',
+    smartEditor: '../src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx',
+    dbIpc: '../electron/ipc/db.js',
+    ipcContract: '../src/shared/ipc/contract.ts',
   } as const
   const entries44 = Object.entries(files44) as Array<[keyof typeof files44, string]>
   const sources44 = Object.fromEntries(
@@ -7105,12 +7114,19 @@ import {
   const has44 = (key: keyof typeof files44, needle: string) => sources44[key].includes(needle)
 
   // 1) 静态接线：手势口径只能有一个来源，两处埋点都不得再拿总时长当 durationMs。
-  for (const needle of ['export function resolveGestureSampleTiming', 'dropSingleFrame', 'durationMs = maxFrameMs']) {
+  for (const needle of [
+    'export function resolveGestureSampleTiming',
+    'dropSingleFrame',
+    'durationMs = maxFrameMs',
+    'createGestureFrameSampler',
+    'startGestureFrameLoop',
+    'GESTURE_IDLE_GAP_MS',
+  ]) {
     assert.ok(has44('timing', needle), `【P0】手势口径纯函数缺少 ${needle}`)
   }
   for (const [key, needles] of [
-    ['nodeChanges', ['resolveGestureSampleTiming(', 'timing.durationMs', 'timing.elapsedMs', "dropSingleFrame: kind === 'resize'"]],
-    ['canvasModel', ['resolveGestureSampleTiming(', 'timing.durationMs', 'timing.elapsedMs', 'dropSingleFrame: false']],
+    ['nodeChanges', ['resolveGestureSampleTiming(', 'timing.durationMs', 'timing.elapsedMs', "dropSingleFrame: kind === 'resize'", 'createGestureFrameSampler(', 'startGestureFrameLoop(']],
+    ['canvasModel', ['resolveGestureSampleTiming(', 'timing.durationMs', 'timing.elapsedMs', 'dropSingleFrame: false', 'createGestureFrameSampler(', 'startGestureFrameLoop(']],
   ] as Array<[keyof typeof files44, string[]]>) {
     for (const needle of needles) {
       assert.ok(has44(key, needle), `【P0】${key} 未接入手势口径 ${needle}`)
@@ -7156,6 +7172,160 @@ import {
   assert.ok(timing44.resolveGestureSampleTiming({
     frameCount: 1, maxFrameMs: 12, elapsedMs: 12, dropSingleFrame: false,
   }) !== null, '【P0】缩放 / 平移的单帧交互仍要保留样本')
+
+  // 3) rAF 帧间隔采样（P1-1）：
+  //    - 按住不动 2s：事件口径会把 2s 停顿算成慢帧；rAF 口径只采真实渲染帧间隔，不报慢；
+  //    - rAF 停摆（页面挂起）留下的 >120ms 空洞且间隔内无事件时归入 idleGapMs，不计慢帧；
+  //    - 60Hz 连续拖动时新老口径一致；
+  //    - 连续拖动中主线程卡顿（恢复后事件与帧同帧到达）仍必须判慢。
+  const holdSampler44 = timing44.createGestureFrameSampler(0)
+  holdSampler44.event(0)
+  for (let t = 16.67; t <= 2000; t += 16.67) holdSampler44.frame(t)
+  const holdStats44 = holdSampler44.stats()
+  assert.ok(holdStats44.maxFrameMs <= 20,
+    `【P1-1】按住不动 2s 的新口径最慢帧必须是 ~16ms（rAF 帧间隔），实际 ${holdStats44.maxFrameMs}`)
+  assert.equal(holdStats44.idleGapMs, 0, '【P1-1】rAF 持续回调时没有 idle gap')
+  const holdTiming44 = timing44.resolveGestureSampleTiming({
+    frameCount: 1, maxFrameMs: holdStats44.maxFrameMs, elapsedMs: 2000, dropSingleFrame: false,
+  })
+  assert.ok(holdTiming44.durationMs <= 20,
+    '【P1-1】按住不动 2s 旧口径（2000ms 事件间隔）会报慢帧，新口径不得报慢')
+
+  // rAF 停摆：帧间隔 2000ms 且间隔内没有事件 → 记 idleGapMs，不参与最慢帧。
+  const stalledRaf44 = timing44.createGestureFrameSampler(0)
+  stalledRaf44.event(0)
+  stalledRaf44.frame(16)
+  stalledRaf44.frame(33)
+  stalledRaf44.frame(2033)
+  const stalledRafStats44 = stalledRaf44.stats()
+  assert.equal(stalledRafStats44.maxFrameMs, 17,
+    '【P1-1】>120ms 且无事件的空洞不得计入最慢帧')
+  assert.equal(stalledRafStats44.idleGapMs, 2000,
+    '【P1-1】停摆空洞必须单独记入 idleGapMs 供追溯')
+
+  // 60Hz 连续拖动：新老口径一致（事件间隔 16ms vs rAF 帧间隔 16ms）。
+  const dragSampler44 = timing44.createGestureFrameSampler(0)
+  let dragOldMaxFrameMs44 = 0
+  let previousEventAt44: number | null = null
+  for (let t = 16; t <= 1008; t += 16) {
+    dragSampler44.event(t)
+    if (previousEventAt44 !== null) {
+      dragOldMaxFrameMs44 = Math.max(dragOldMaxFrameMs44, t - previousEventAt44)
+    }
+    previousEventAt44 = t
+    dragSampler44.frame(t)
+  }
+  const dragStats44 = dragSampler44.stats()
+  assert.equal(dragStats44.maxFrameMs, dragOldMaxFrameMs44,
+    '【P1-1】60Hz 连续拖动的新口径（rAF）必须与旧口径（事件间隔）一致')
+  assert.equal(dragStats44.frameCount, 62, '【P1-1】60Hz 连续拖动应采到 62 个帧间隔（首帧只建立基准）')
+
+  // 连续拖动中主线程卡顿 400ms：恢复帧携带事件 → 仍判为最慢帧。
+  const jankSampler44 = timing44.createGestureFrameSampler(0)
+  for (let t = 16; t <= 480; t += 16) {
+    jankSampler44.event(t)
+    jankSampler44.frame(t)
+  }
+  jankSampler44.event(880)
+  jankSampler44.frame(880)
+  const jankStats44 = jankSampler44.stats()
+  assert.equal(jankStats44.maxFrameMs, 400,
+    '【P1-1】拖动中的真实主线程卡顿必须保留为最慢帧')
+  assert.ok(timing44.resolveGestureSampleTiming({
+    frameCount: 30, maxFrameMs: jankStats44.maxFrameMs, elapsedMs: 880, dropSingleFrame: false,
+  }).durationMs > 300, '【P1-1】真实卡顿仍须超过 drag 阈值被判慢')
+
+  // 4) node_select 五段归因（P1-1）：点击入口登记、会话层等编辑器挂载后上报、
+  //    主进程 handler 自报 computeMs 经接收通道回传，五段参数缺一不可。
+  for (const needle of [
+    'takeNodeSelectClick(',
+    'waitForNodeSelectEditorMount(',
+    'waitIpcHandlerTiming(',
+    "'db:readTopoDocument'",
+    'ensureIpcHandlerTimingSubscribed(',
+    'clickToSelectCommit',
+    'detailEffectStart',
+    'readIpcQueue',
+    'readIpcHandler',
+    'editorMountTimedOut',
+    'editorMountSkipped',
+    'PERFORMANCE_METRICS.nodeSelect',
+  ]) {
+    assert.ok(has44('session', needle), `【P1-1】详情会话缺少 node_select 分段归因 ${needle}`)
+  }
+  for (const needle of ['beginNodeSelectClick(', 'recordNodeSelectSelectCommit(', 'const clickAt = performance.now()']) {
+    assert.ok(has44('graphEvents', needle), `【P1-1】节点点击入口缺少 ${needle}`)
+  }
+  assert.ok(has44('registry', 'nodeSelectDocumentKey,')
+    && has44('registry', 'notifyNodeSelectEditorMounted(')
+    && has44('smartEditor', 'notifyNodeSelectEditorMounted('),
+  '【P1-1】编辑器挂载完成必须由实际挂载的编辑器上报')
+  assert.ok(has44('editorHost', 'skipNodeSelectEditorMount(')
+    && has44('editorHost', 'nodeSelectDocumentKey,'),
+  '【P1-1】无文档 / 无 adapter 分支必须提前结束编辑器挂载等待')
+  assert.ok(has44('ipcHandlerTiming', "onIpc('app:ipc-handler-timing'")
+    && has44('ipcHandlerTiming', 'waitIpcHandlerTiming(')
+    && has44('dbIpc', "e.sender.send('app:ipc-handler-timing'")
+    && has44('dbIpc', "channel: 'db:readTopoDocument'")
+    && has44('ipcContract', "'app:ipc-handler-timing'")
+    && has44('ipcContract', 'interface IpcHandlerTimingPayload'),
+  '【P1-1】主进程 handler 自报 computeMs 通道必须契约 / 主进程 / 渲染侧三方齐全')
+
+  const trace44 = await loadBundled44(files44.nodeSelectTrace)
+  trace44.beginNodeSelectClick('n1', 100)
+  trace44.recordNodeSelectSelectCommit('n1', 23.4)
+  assert.equal(trace44.takeNodeSelectClick('n2', 100), null,
+    '【P1-1】点击记录必须按节点 id 匹配，不得串到别的节点')
+  assert.equal(trace44.takeNodeSelectClick('n1', 260), null,
+    '【P1-1】性能起点与点击时刻偏差超过容差时必须放弃匹配')
+  const taken44 = trace44.takeNodeSelectClick('n1', 100)
+  assert.equal(taken44?.clickAt, 100, '【P1-1】点击起点必须原样带回')
+  assert.equal(taken44?.selectCommitMs, 23.4, '【P1-1】clickToSelectCommit 必须原样带回')
+  assert.equal(trace44.takeNodeSelectClick('n1', 100), null, '【P1-1】点击记录只能被领取一次')
+
+  const waitTime44 = trace44.waitForNodeSelectEditorMount('docTimeout', 500, 15)
+  const timeoutResult44 = await waitTime44.promise
+  assert.equal(timeoutResult44.timedOut, true, '【P1-1】编辑器始终不挂载时必须超时收口')
+  assert.equal(timeoutResult44.mountedAt, null, '【P1-1】超时结果不得伪造挂载时刻')
+
+  const waitMount44 = trace44.waitForNodeSelectEditorMount('docMount', 1000, 1000)
+  trace44.notifyNodeSelectEditorMounted('docMount', 1080)
+  const mountResult44 = await waitMount44.promise
+  assert.equal(mountResult44.mountedAt, 1080, '【P1-1】编辑器挂载通知必须结算等待中的会话')
+  assert.equal(mountResult44.timedOut, false, '【P1-1】正常挂载不得标记超时')
+
+  const waitSkip44 = trace44.waitForNodeSelectEditorMount('docSkip', 2000, 1000)
+  trace44.notifyNodeSelectEditorMounted('docSkip', 1500)
+  trace44.skipNodeSelectEditorMount('docSkip')
+  const skipResult44 = await waitSkip44.promise
+  assert.equal(skipResult44.skipped, true, '【P1-1】旧挂载信号（早于点击）不得结算新等待，skip 才收口')
+  assert.equal(skipResult44.mountedAt, null, '【P1-1】skip 结果不得带挂载时刻')
+
+  // 主进程 handler 自报耗时：push 先于回复到达时立即结算；未到达时超时返回 null，
+  // 且每个耗时只能被一次性消费（避免串到下一次读取）。
+  const fakeHandlers44 = new Map<string, (payload: unknown) => void>()
+  ;(globalThis as unknown as { window?: unknown }).window = {
+    electronAPI: {
+      on: (channel: string, handler: (payload: unknown) => void) => { fakeHandlers44.set(channel, handler) },
+      off: () => {},
+      invoke: async () => { throw new Error('unused') },
+      send: () => {},
+    },
+  }
+  try {
+    const timingModule44 = await loadBundled44(files44.ipcHandlerTiming)
+    const pendingTiming44 = timingModule44.waitIpcHandlerTiming('db:readTopoDocument', 'cards/a', 'doc-1', 200)
+    const pushHandler44 = fakeHandlers44.get('app:ipc-handler-timing')
+    assert.ok(pushHandler44, '【P1-1】ipcHandlerTiming 必须订阅 app:ipc-handler-timing 接收通道')
+    pushHandler44({ channel: 'db:readTopoDocument', computeMs: 12.5, cardPath: 'cards/a', documentId: 'doc-1' })
+    assert.equal(await pendingTiming44, 12.5, '【P1-1】主进程自报 computeMs 必须按 (channel, cardPath, documentId) 精确匹配')
+    assert.equal(timingModule44.takeIpcHandlerTiming('db:readTopoDocument', 'cards/a', 'doc-1'), null,
+      '【P1-1】handler 耗时只能消费一次，不得串到下一次读取')
+    const timedOutTiming44 = await timingModule44.waitIpcHandlerTiming('db:readTopoDocument', 'cards/b', 'doc-2', 10)
+    assert.equal(timedOutTiming44, null, '【P1-1】耗时未到达时必须超时返回 null，不得阻塞上报')
+  } finally {
+    delete (globalThis as unknown as { window?: unknown }).window
+  }
 
   const contract44 = await loadBundled44(files44.contract)
   assert.equal(contract44.SCALE_ADJUSTED_OPERATIONS.length, 4,
@@ -8603,6 +8773,24 @@ import {
     && mantine66.includes('TM_MOTION.easing')
     && mantine66.includes('exitDelay: 0'),
     '【浮层动效统一】Mantine 子菜单 transitionProps 必须对齐统一时长 / 曲线，且保持 exitDelay 0 避免双重子菜单')
+  // 块菜单子菜单（颜色 / 插入块）：父菜单是 overflow-y:auto 滚动容器，子菜单必须留在
+  // 父 DOM 内（withinPortal=false，portal 出去会被父 click-outside 误关）但用 fixed 定位
+  // 脱离裁剪；父菜单不得有 backdrop-filter（否则为 fixed 后代创建包含块，重新被裁剪）。
+  const parentMenuCss66 = editorCss66.slice(
+    editorCss66.indexOf('.tm-smart-block-menu {'),
+    editorCss66.indexOf('\n}', editorCss66.indexOf('.tm-smart-block-menu {')),
+  )
+  const subMenuCss66 = editorCss66.slice(
+    editorCss66.indexOf('.tm-smart-block-menu__sub {'),
+    editorCss66.indexOf('\n}', editorCss66.indexOf('.tm-smart-block-menu__sub {')),
+  )
+  assert.ok(mantine66.includes('withinPortal={false}')
+    && mantine66.includes('floatingStrategy="fixed"')
+    && !parentMenuCss66.includes('backdrop-filter:')
+    && parentMenuCss66.includes('overflow-y: auto')
+    && subMenuCss66.includes('position: fixed')
+    && subMenuCss66.includes('overflow-y: auto'),
+    '【块菜单子菜单】子菜单必须 fixed 定位脱离父滚动容器裁剪，父菜单不得用 backdrop-filter 创建包含块')
   assert.ok(!editorCss66.includes('@keyframes tm-image-align-toolbar-in')
     && !editorCss66.includes('@keyframes tm-image-preview-fade-in')
     && !editorCss66.includes('animation: tm-image'),
@@ -11514,6 +11702,178 @@ assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCar
   '【统一 header】必须有 GUI 运行时证据：header 占位、body 不拖节点、header 可拖动并落盘、隐藏后 hover 浮出')
   assert.ok(pkgSrc.includes('"verify:container:gui"'),
     '【统一 header】容器 GUI 门禁的 npm 入口必须在位')
+}
+
+// ===== P1-2: readGraphMeta 去 N+1 与投影化 =====
+{
+  const utilP12Src = await readFile(new URL('../electron/db/util.js', import.meta.url), 'utf-8')
+  const roomIdsP12Src = await readFile(new URL('../electron/db/room-ids.js', import.meta.url), 'utf-8')
+  const repoP12Src = await readFile(new URL('../electron/db/repository.js', import.meta.url), 'utf-8')
+  assert.ok(roomIdsP12Src.includes('export function createLogicalCardPathResolver('),
+    '【P1-2】必须提供单次读取用的批量路径解析器')
+  assert.ok(utilP12Src.includes('createLogicalCardPathResolver(database)')
+    && !utilP12Src.includes('logicalCardPathOfId(database, refNodeId)'),
+  '【P1-2】linkedDocumentsToDto 不得逐条调用 logicalCardPathOfId 上溯祖先链（N+1）')
+  assert.ok(utilP12Src.includes('NODE_READ_COLUMNS') && utilP12Src.includes('EDGE_READ_COLUMNS')
+    && utilP12Src.includes('ROOM_READ_COLUMNS'),
+  '【P1-2】readGraphMeta 读侧必须只投影需要列')
+  assert.ok(!utilP12Src.includes('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL'),
+    '【P1-2】readGraphMeta 节点查询不得再 SELECT * 全量物化')
+  assert.ok(repoP12Src.includes('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL')
+    && !repoP12Src.includes('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL'),
+  '【P1-2】readRoomNodeSummaries 只统计数量，不得 SELECT * 拉整房间节点行')
+
+  const { DatabaseSync } = await import('node:sqlite')
+  const { createLogicalCardPathResolver, logicalCardPathOfId } = await import('../electron/db/room-ids.js')
+  const mem = new DatabaseSync(':memory:')
+  mem.exec('CREATE TABLE kbs (id TEXT PRIMARY KEY, name TEXT, legacy_id TEXT)')
+  mem.exec('CREATE TABLE rooms (id TEXT PRIMARY KEY, kb_id TEXT, parent_node_id TEXT)')
+  mem.exec('CREATE TABLE nodes (id TEXT PRIMARY KEY, room_id TEXT, kb_id TEXT)')
+  mem.exec("INSERT INTO kbs VALUES ('kb1', '知识库A', 'kb-legacy')")
+  mem.exec("INSERT INTO rooms VALUES ('r0', 'kb1', NULL)")
+  mem.exec("INSERT INTO nodes VALUES ('n0', 'r0', 'kb1')")
+  mem.exec("INSERT INTO rooms VALUES ('r1', 'kb1', 'n0')")
+  mem.exec("INSERT INTO nodes VALUES ('n1', 'r1', 'kb1')")
+  mem.exec("INSERT INTO rooms VALUES ('r2', 'kb1', 'n1')")
+  mem.exec("INSERT INTO nodes VALUES ('n2', 'r2', 'kb1')")
+  assert.equal(logicalCardPathOfId(mem, 'n2'), '知识库A/n0/n1/n2')
+  let prepareCallsP12 = 0
+  const memProxy = {
+    prepare(sql: string) {
+      prepareCallsP12 += 1
+      const stmt = mem.prepare(sql)
+      return {
+        get: (...args: unknown[]) => stmt.get(...args),
+        all: (...args: unknown[]) => stmt.all(...args),
+      }
+    },
+  }
+  const resolveP12 = createLogicalCardPathResolver(memProxy)
+  assert.equal(resolveP12('n2'), '知识库A/n0/n1/n2', '【P1-2】解析器路径口径必须与 logicalCardPathOfId 一致')
+  assert.equal(resolveP12('n1'), '知识库A/n0/n1')
+  assert.equal(resolveP12('n0'), '知识库A/n0')
+  assert.equal(resolveP12('missing-node'), '', '【P1-2】不存在节点必须返回空串')
+  const afterWarm = prepareCallsP12
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(resolveP12('n2'), '知识库A/n0/n1/n2')
+    assert.equal(resolveP12('n1'), '知识库A/n0/n1')
+    assert.equal(resolveP12('missing-node'), '')
+  }
+  assert.equal(prepareCallsP12, afterWarm, '【P1-2】同一节点/祖先链重复解析不得再查库')
+  mem.close()
+}
+
+// ===== P1-3: 附件访问 URL 缓存与并发合并 =====
+{
+  const attachmentsP13Src = await readFile(new URL('../electron/db/attachments.js', import.meta.url), 'utf-8')
+  assert.ok(attachmentsP13Src.includes('resolveAttachmentAccessUrl(')
+    && attachmentsP13Src.includes('invalidateAttachmentUrl(')
+    && attachmentsP13Src.includes('storage.getAccessUrl('),
+  '【P1-3】getAttachmentAbsoluteUrl 必须走缓存解析并保留底层 storage.getAccessUrl 调用')
+  assert.ok(attachmentsP13Src.includes('URL_CACHE_SAFETY_MARGIN_MS = 60 * 1000'),
+    '【P1-3】缓存 TTL 必须相对签名有效期提前 60s 过期')
+  assert.ok(attachmentsP13Src.includes('accessUrlInflight'),
+    '【P1-3】并发同键请求必须按 in-flight promise 合并')
+
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { createRepository } = await import('../electron/db/repository.js')
+  const { createAttachmentRepository } = await import('../electron/db/attachments.js')
+  const { closeAllDatabases } = await import('../electron/db/connection.js')
+
+  const root = mkdtempSync(path.join(os.tmpdir(), 'tm-p13-'))
+  try {
+    const work = path.join(root, 'work')
+    let accessUrlCalls = 0
+    let versionTag = 1
+    let mode: 'cos' | 'local' = 'cos'
+    const uploadedKeys = new Set<string>()
+    const storage: any = {
+      driver: 'cos',
+      config: { common: { accessUrlTtlSeconds: 3600 } },
+      async upload(key: string) { uploadedKeys.add(key); return { key, size: 0 } },
+      async download() { return Buffer.from('') },
+      async remove(key: string) { uploadedKeys.delete(key) },
+      // 不能恒 true：uploadUnique 会不断找候选名直到 exists 返回 false（否则死循环）。
+      async exists(key: string) { return uploadedKeys.has(key) },
+      async getAccessUrl(key: string) {
+        accessUrlCalls += 1
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return mode === 'local'
+          ? `local-file://local/${key}?v=${versionTag}`
+          : `https://cos.example.com/${key}?sign=v${versionTag}`
+      },
+    }
+    const coreP13: any = createRepository({ getStorage: () => storage, shell: {}, showDialog: async () => [] })
+    const attP13 = createAttachmentRepository(coreP13)
+    coreP13.createWorkDir(work)
+    coreP13.createKbsDir(work, '缓存库')
+    coreP13.setGraphMeta(work, '缓存库', {
+      children: { 'card-a': { name: '节点A' }, 'card-b': { name: '节点B' } }, edges: [],
+    })
+    const refP13 = await attP13.writeAttachmentBase64(work, '缓存库/card-a', 'pic.png', 'image/png',
+      Buffer.from('PNG').toString('base64'))
+    accessUrlCalls = 0
+
+    // 1) 并发 100 次只触发 1 次底层 getAccessUrl（in-flight 合并），结果一致。
+    const concurrentUrls = await Promise.all(Array.from({ length: 100 }, () =>
+      attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)))
+    assert.equal(accessUrlCalls, 1, '【P1-3】同一附件并发解析 100 次只能触发 1 次底层 getAccessUrl')
+    assert.ok(concurrentUrls.every((url: string) => url === concurrentUrls[0] && url.includes('sign=v1')),
+      '【P1-3】并发请求必须共享同一份地址结果')
+
+    // 2) 串行再取 100 次全部命中缓存。
+    for (let i = 0; i < 100; i += 1) {
+      await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    }
+    assert.equal(accessUrlCalls, 1, '【P1-3】缓存命中不得重复调用底层 getAccessUrl')
+
+    // 3) 配置/权限变更（同一门面实例内 reload）：storage.config 对象变化即失效并重新解析。
+    storage.config = { common: { accessUrlTtlSeconds: 61 } }
+    await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    assert.equal(accessUrlCalls, 2, '【P1-3】存储配置变化后必须重新解析地址')
+    await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    assert.equal(accessUrlCalls, 2, '【P1-3】新配置 TTL 内必须命中缓存')
+
+    // 4) TTL=61s → 提前 60s 即 1s 后过期并自动刷新（验证安全提前量生效）。
+    versionTag = 2
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    const refreshedUrl = await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    assert.equal(accessUrlCalls, 3, '【P1-3】超过有效期-60s 后必须自动刷新，不能返回将过期的旧地址')
+    assert.ok(refreshedUrl.includes('sign=v2'), '【P1-3】刷新后必须返回新签发的地址')
+
+    // 5) 删除附件后缓存失效，不再返回旧地址。
+    await attP13.deleteAttachment(work, '缓存库/card-a', refP13)
+    versionTag = 3
+    const afterDeleteUrl = await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    assert.equal(accessUrlCalls, 4, '【P1-3】删除附件后必须失效缓存')
+    assert.ok(afterDeleteUrl.includes('sign=v3') && !afterDeleteUrl.includes('sign=v2'),
+      '【P1-3】删除附件后不得返回旧地址')
+
+    // 6) 回收站恢复同样失效缓存。
+    const trashItem = attP13.listTrashAttachments(work, '缓存库/card-a')[0]
+    assert.ok(trashItem?.trashName, '【P1-3】删除后应进入回收站')
+    attP13.restoreTrashAttachment(work, '缓存库/card-a', trashItem.trashName)
+    versionTag = 4
+    const restoredUrl = await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    assert.equal(accessUrlCalls, 5, '【P1-3】恢复附件后必须失效缓存')
+    assert.ok(restoredUrl.includes('sign=v4'), '【P1-3】恢复后应重新解析地址')
+
+    // 7) 本地驱动路径：getAccessUrl 不走网络，同样只调用 1 次。
+    mode = 'local'
+    storage.driver = 'local'
+    storage.config = { driver: 'local', common: { accessUrlTtlSeconds: 3600 } }
+    versionTag = 5
+    const localCallsBefore = accessUrlCalls
+    const localUrl1 = await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    const localUrl2 = await attP13.getAttachmentAbsoluteUrl(work, '缓存库/card-a', refP13)
+    assert.equal(accessUrlCalls, localCallsBefore + 1, '【P1-3】本地驱动同样只解析 1 次并命中缓存')
+    assert.ok(localUrl1.startsWith('local-file://') && localUrl1 === localUrl2, '【P1-3】本地地址必须稳定返回')
+  } finally {
+    closeAllDatabases()
+    rmSync(root, { recursive: true, force: true })
+  }
 }
 
 console.log('Critical regression checks verified')

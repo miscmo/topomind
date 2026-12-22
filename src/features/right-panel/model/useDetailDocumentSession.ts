@@ -11,6 +11,8 @@ import { hasPendingFlush, registerTabSaver, startPendingFlush } from '../../../c
 import { logger } from '../../../core/logger'
 import { logAction } from '../../../core/log-backend'
 import { logPerformanceMetric, PERFORMANCE_METRICS, takePerformanceMetricStart } from '../../../core/performance-log'
+import { ensureIpcHandlerTimingSubscribed, waitIpcHandlerTiming } from '../../../core/ipcHandlerTiming'
+import { takeNodeSelectClick, waitForNodeSelectEditorMount } from '../../../shared/observability/nodeSelectTrace'
 import { useCardContentStore } from './cardContentStore'
 import { useDraftStore } from './draftStore'
 import { useGraphStoreApi } from '../../../stores/graphStore'
@@ -48,6 +50,21 @@ function isRetryableSaveError(error: unknown): boolean {
 function readLatestDocumentDraft(key: string, fallback: unknown): unknown {
   const drafts = useDraftStore.getState().detailDrafts
   return Object.prototype.hasOwnProperty.call(drafts, key) ? drafts[key] : fallback
+}
+
+/** node_select 等待编辑器挂载的上限：异常慢时也要保留真实耗时，不提前截断样本。 */
+const NODE_SELECT_EDITOR_MOUNT_TIMEOUT_MS = 15000
+/** 等待主进程自报 computeMs 的上限（正常在 invoke 回复前后几毫秒内到达）。 */
+const NODE_SELECT_HANDLER_TIMING_WAIT_MS = 60
+
+interface NodeSelectSelectionPerf {
+  nodeId: string
+  startedAt: number
+  clickAt: number | null
+  clickToSelectCommit: number | null
+  detailEffectStart: number | null
+  logged: boolean
+  cancelEditorWait: (() => void) | null
 }
 
 export function useDetailDocumentSession({
@@ -104,7 +121,7 @@ export function useDetailDocumentSession({
   const saveRequestSeqRef = useRef(0)
   const draftVersionRef = useRef(0)
   const savedDraftVersionRef = useRef(0)
-  const selectionPerfRef = useRef<{ nodeId: string; startedAt: number; logged: boolean } | null>(null)
+  const selectionPerfRef = useRef<NodeSelectSelectionPerf | null>(null)
   const adoptedExternalRevisionRef = useRef<{ docId: string | null; revision: number }>({
     docId: null, revision: -1,
   })
@@ -270,14 +287,27 @@ export function useDetailDocumentSession({
 
   useEffect(() => {
     if (!selectedNodeId) {
+      selectionPerfRef.current?.cancelEditorWait?.()
       selectionPerfRef.current = null
       return
     }
+    ensureIpcHandlerTimingSubscribed()
     const startedAt = takePerformanceMetricStart(PERFORMANCE_METRICS.nodeSelect, selectedNodeId) ?? performance.now()
+    // 点击入口登记过 clickAt / selectCommitMs 时一并带入，用于拆分 0 号样本。
+    const click = takeNodeSelectClick(selectedNodeId, startedAt)
     selectionPerfRef.current = {
       nodeId: selectedNodeId,
       startedAt,
+      clickAt: click ? click.clickAt : null,
+      clickToSelectCommit: click?.selectCommitMs ?? null,
+      detailEffectStart: null,
       logged: false,
+      cancelEditorWait: null,
+    }
+    return () => {
+      // 选中切走 / 卸载时取消未完成的编辑器挂载等待，旧样本随 selectionPerfRef 替换被丢弃。
+      const pending = selectionPerfRef.current
+      if (pending && pending.nodeId === selectedNodeId) pending.cancelEditorWait?.()
     }
   }, [selectedNodeId])
 
@@ -291,6 +321,80 @@ export function useDetailDocumentSession({
     }
     if (!isActive || !selectedNodeId || !nodePath || !currentDocumentKey) return
     const readStartedAt = performance.now()
+
+    const selectionPerfAtRead = selectionPerfRef.current
+    if (selectionPerfAtRead && selectionPerfAtRead.nodeId === selectedNodeId) {
+      // 第二段：点击 → 读 effect 真正开始（React 调度 / useDeferredValue / 详情树渲染都算在这里）。
+      const baseAt = selectionPerfAtRead.clickAt ?? selectionPerfAtRead.startedAt
+      selectionPerfAtRead.detailEffectStart = Math.max(0, readStartedAt - baseAt)
+    }
+
+    /**
+     * P1-1 分段归因：正文就绪后等编辑器真实挂载（或明确跳过 / 超时）再一次性上报
+     * node_select，durationMs 才是用户感知的「点击 → 首屏内容可用」；五段值分别记录
+     * clickToSelectCommit / detailEffectStart / readIpcQueue / readIpcHandler / editorMount。
+     * 读取失败没有编辑器可等，立即上报并保留既有 success:false 语义。
+     */
+    const reportNodeSelect = (
+      selectionPerf: NodeSelectSelectionPerf,
+      requestSeq: number,
+      params: Record<string, unknown>,
+      success: boolean,
+      contentReadyAt: number,
+      ipcRttMs: number | null,
+    ) => {
+      if (selectionPerf.logged) return
+      selectionPerf.logged = true
+      const baseParams = {
+        ...params,
+        clickToSelectCommit: selectionPerf.clickToSelectCommit,
+        detailEffectStart: selectionPerf.detailEffectStart,
+      }
+      const emit = (segments: Record<string, unknown>) => {
+        if (contentRequestSeqRef.current !== requestSeq || selectionPerfRef.current !== selectionPerf) return
+        void logPerformanceMetric(PERFORMANCE_METRICS.nodeSelect, performance.now() - selectionPerf.startedAt, {
+          ...baseParams,
+          ...segments,
+        }, 'DetailPanel')
+      }
+      if (!success || !currentDocumentKey) {
+        emit({
+          readIpcQueue: null,
+          readIpcHandler: null,
+          editorMount: null,
+          editorMountTimedOut: false,
+          editorMountSkipped: true,
+        })
+        return
+      }
+      const wait = waitForNodeSelectEditorMount(
+        currentDocumentKey,
+        selectionPerf.clickAt ?? selectionPerf.startedAt,
+        NODE_SELECT_EDITOR_MOUNT_TIMEOUT_MS,
+      )
+      selectionPerf.cancelEditorWait = wait.cancel
+      // 只有真正走了读盘 IPC 的路径才去领 handler 自报耗时（缓存命中没有读盘 RTT）。
+      const handlerTimingPromise = ipcRttMs !== null && activeTopoDocumentId
+        ? waitIpcHandlerTiming('db:readTopoDocument', nodePath, activeTopoDocumentId, NODE_SELECT_HANDLER_TIMING_WAIT_MS)
+        : Promise.resolve(null)
+      void Promise.all([wait.promise, handlerTimingPromise]).then(([mountResult, handlerMs]) => {
+        if (selectionPerf.cancelEditorWait === wait.cancel) selectionPerf.cancelEditorWait = null
+        const readIpcHandler = handlerMs
+        const readIpcQueue = ipcRttMs !== null && handlerMs !== null
+          ? Math.max(0, ipcRttMs - handlerMs)
+          : null
+        const editorMount = mountResult.mountedAt !== null
+          ? Math.max(0, mountResult.mountedAt - contentReadyAt)
+          : null
+        emit({
+          readIpcQueue,
+          readIpcHandler,
+          editorMount,
+          editorMountTimedOut: mountResult.timedOut,
+          editorMountSkipped: mountResult.skipped,
+        })
+      })
+    }
 
     const cachedContent = useCardContentStore.getState().detailEntries[currentDocumentKey]?.content
     if (cachedContent !== undefined) {
@@ -311,23 +415,24 @@ export function useDetailDocumentSession({
       }
       const selectionPerf = selectionPerfRef.current
       if (selectionPerf && selectionPerf.nodeId === selectedNodeId && !selectionPerf.logged) {
-        selectionPerf.logged = true
-        void logPerformanceMetric(PERFORMANCE_METRICS.nodeSelect, performance.now() - selectionPerf.startedAt, {
+        reportNodeSelect(selectionPerf, requestSeq, {
           success: true,
           nodeId: selectedNodeId,
           nodePath,
           documentPath: activeDocumentPath,
           cacheHit: true,
-        }, 'DetailPanel')
+        }, true, readStartedAt, null)
       }
     }
 
+    const ipcStartedAt = performance.now()
     const readPromise = activeTopoDocumentId
       ? storage.readTopoDocument(nodePath, activeTopoDocumentId)
       : Promise.resolve('')
 
     readPromise.then((content: unknown) => {
       if (contentRequestSeqRef.current !== requestSeq) return
+      const contentReadyAt = performance.now()
       const contentLength = getDocumentContentLength(content)
       void logPerformanceMetric(PERFORMANCE_METRICS.detailRead, performance.now() - readStartedAt, {
         success: true,
@@ -355,15 +460,14 @@ export function useDetailDocumentSession({
       }
       const selectionPerf = selectionPerfRef.current
       if (selectionPerf && selectionPerf.nodeId === selectedNodeId && !selectionPerf.logged) {
-        selectionPerf.logged = true
-        void logPerformanceMetric(PERFORMANCE_METRICS.nodeSelect, performance.now() - selectionPerf.startedAt, {
+        reportNodeSelect(selectionPerf, requestSeq, {
           success: true,
           nodeId: selectedNodeId,
           nodePath,
           documentPath: activeDocumentPath,
           cacheHit: false,
           contentLength,
-        }, 'DetailPanel')
+        }, true, contentReadyAt, activeTopoDocumentId ? Math.max(0, contentReadyAt - ipcStartedAt) : null)
       }
     }).catch(() => {
       if (contentRequestSeqRef.current !== requestSeq) return
@@ -389,13 +493,12 @@ export function useDetailDocumentSession({
 
       const selectionPerf = selectionPerfRef.current
       if (selectionPerf && selectionPerf.nodeId === selectedNodeId && !selectionPerf.logged) {
-        selectionPerf.logged = true
-        void logPerformanceMetric(PERFORMANCE_METRICS.nodeSelect, performance.now() - selectionPerf.startedAt, {
+        reportNodeSelect(selectionPerf, requestSeq, {
           success: false,
           nodeId: selectedNodeId,
           nodePath,
           documentPath: activeDocumentPath,
-        }, 'DetailPanel')
+        }, false, performance.now(), null)
       }
     })
   }, [isReadOnlyDocument, isActive, selectedNodeId, nodePath, activeDocumentPath, currentDocumentKey, activeTopoDocumentId, storage, setDraftContent, setDetailContent])

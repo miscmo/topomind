@@ -49,6 +49,8 @@ export interface SmartDocumentEditorProps {
   /** 光标 / 选区变化时上抛块 id，供 AI 选中态通道消费；卸载时回传空选中。 */
   onSelectionChange?: (selection: SmartDocumentSelectionInfo) => void
   attachmentInsertTargetKey?: string
+  /** node_select 分段归因：右栏主编辑器传当前文档 key，挂载提交后上报 editorMount（预览实例不传）。 */
+  nodeSelectDocumentKey?: string
   /** 当前文档实际所属节点路径（附件物理目录）。解析/定位附件必须用这个，不能用文档路径。 */
   attachmentCardPath?: string | null
   /** 点击正文里的文档双链 chip：按 docId 在右栏打开目标文档（可跨节点 / 跨房间）。 */

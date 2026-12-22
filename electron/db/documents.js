@@ -14,6 +14,7 @@ import {
   safeFileName, rowToDocItem, indexDocumentContent, DOC_EXTENSIONS,
 } from './util.js'
 import { normalizePathRef, collectNodeSubtree } from './room-ids.js'
+import { removeDocumentFts } from './schema.js'
 
 const SCHEMAS = {
   smart: 'topomind.smart-document',
@@ -126,8 +127,15 @@ export function createDocumentRepository(core) {
     return jsonParse(row.content_json, {})
   }
 
+  /** 写正文前只取元数据与内容指纹，不把整篇 content_json 读回内存。 */
+  const WRITE_DOC_META_SQL = `SELECT d.id, d.type, d.node_id, d.title, m.content_hash
+    FROM documents d LEFT JOIN doc_fts_map m ON m.doc_id = d.id
+    WHERE d.id = ? AND d.deleted_at IS NULL`
+
   function writeTopoDocument(workDir, scope, documentId, content) {
-    const row = getDocRow(workDir, documentId)
+    const database = db(workDir)
+    const row = database.prepare(WRITE_DOC_META_SQL).get(String(documentId))
+    if (!row) throw new Error(`文档不存在: ${documentId}`)
     if (row.type === 'html' || Object.values(IMPORT_SPECS).some((spec) => spec.exportExtension && row.type === 'html')) {
       throw new Error('导入型文档是只读卡片，不能写入正文')
     }
@@ -140,12 +148,18 @@ export function createDocumentRepository(core) {
     normalized.id = row.id
     // 正文只序列化一次，且直接拿 normalized 作为已解析值交给索引（避免再次 parse）。
     const serialized = JSON.stringify(normalized)
+    const contentHash = createHash('sha256').update(serialized).digest('hex')
+    const updatedAt = now()
+    // 内容 hash 未变（等价于旧的逐字节比较）：只推进 version / updated_at，跳过正文重写与 FTS/双链。
+    if (row.content_hash && row.content_hash === contentHash) {
+      database.prepare('UPDATE documents SET version = version + 1, updated_at = ? WHERE id = ?')
+        .run(updatedAt, row.id)
+      return
+    }
     const c = conn(workDir)
     return c.transaction(() => {
       c.db.prepare('UPDATE documents SET content_json = ?, version = version + 1, updated_at = ? WHERE id = ?')
-        .run(serialized, now(), row.id)
-      // 正文逐字节未变时 FTS 与双链派生表必然不变，跳过重建（版本 / 更新时间仍照常推进）。
-      if (row.content_json === serialized) return
+        .run(serialized, updatedAt, row.id)
       indexDocumentContent(c.db, { id: row.id, node_id: row.node_id, title: row.title, content_json: serialized }, normalized)
     })
   }
@@ -194,7 +208,7 @@ export function createDocumentRepository(core) {
             nodeId: row.node_id ?? null, legacyScope: row.legacy_scope ?? null, cardPath: place.cardPath }),
           JSON.stringify({ documentId: row.id, nodeId: row.node_id ?? null,
             legacyScope: row.legacy_scope ?? null, type: row.type, title: row.title }))
-      c.db.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(row.id)
+      removeDocumentFts(c.db, row.id)
       c.db.prepare('DELETE FROM doc_links WHERE src_doc_id = ?').run(row.id)
     })
   }

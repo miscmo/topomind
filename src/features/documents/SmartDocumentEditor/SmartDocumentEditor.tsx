@@ -58,6 +58,7 @@ import {
 } from './editorDomHelpers'
 import { normalizeSlashMenuItems } from './slashMenuGrouping'
 import { openExternalLink } from './openExternalLink'
+import { notifyNodeSelectEditorMounted } from '../../../shared/observability/nodeSelectTrace'
 
 import 'katex/dist/katex.min.css'
 import '@blocknote/mantine/style.css'
@@ -102,6 +103,14 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
 
   // BlockNote 编辑器满足附件插入的最小结构契约；此处是唯一的边界收窄点
   useSmartDocumentAttachmentInsert(editor as unknown as SmartDocumentAttachmentEditor, attachmentInsertTargetKey)
+
+  // node_select 分段归因：BlockNoteView 首次提交完成后上报「编辑器真实挂载」，
+  // 详情会话据此把 editorMount 与读盘 / 调度时间拆开（预览实例不传 key，不上报）。
+  useEffect(() => {
+    const key = props.nodeSelectDocumentKey
+    if (!key) return
+    notifyNodeSelectEditorMounted(key)
+  }, [props.nodeSelectDocumentKey])
 
   // 已提交值（不含拖动预览）：工具栏只认它，预览值绝不回传，否则滑杆拖动中
   // 会被「外部配置变化」的同步 effect 重置脏标记，松手就不写盘了。
@@ -1470,6 +1479,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
   prevProps.readOnly === nextProps.readOnly
   && prevProps.registerGlobalHandlers === nextProps.registerGlobalHandlers
   && prevProps.attachmentInsertTargetKey === nextProps.attachmentInsertTargetKey
+  && prevProps.nodeSelectDocumentKey === nextProps.nodeSelectDocumentKey
   && prevProps.attachmentCardPath === nextProps.attachmentCardPath
   // 编号配置变化必须放行重渲染，否则开关点了没反应；但不能直接比 value 引用
   // （每次正文编辑都会变，会让整个编辑器跟着输入重渲染），只比归一化后的三项配置值。

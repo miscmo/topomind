@@ -182,4 +182,13 @@ export const SCHEMA_V3_STATEMENTS = [
   `CREATE VIRTUAL TABLE doc_fts USING fts5(
     doc_id UNINDEXED, node_id UNINDEXED, title, body, tokenize = 'unicode61'
   )`,
+  // 派生索引状态：doc_id ↔ doc_fts.rowid 映射，以及写路径判断是否需要重建的指纹。
+  // 映射存在的原因：FTS5 按 UNINDEXED 列 doc_id 删除是全表扫描，按 rowid 删除才是索引定位。
+  `CREATE TABLE doc_fts_map (
+    doc_id TEXT PRIMARY KEY,
+    fts_rowid INTEGER NOT NULL UNIQUE,
+    content_hash TEXT,
+    fts_hash TEXT,
+    links_hash TEXT
+  )`,
 ]

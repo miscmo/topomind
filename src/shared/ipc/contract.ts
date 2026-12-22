@@ -254,6 +254,8 @@ export const IPC_SEND_CHANNELS = [
 /** 渲染进程可 on/off 的接收通道（preload ALLOWED_RECEIVE_CHANNELS）。 */
 export const IPC_RECEIVE_CHANNELS = [
   'app:close-guard:request',
+  // 主进程 IPC handler 自报耗时：仅用于渲染侧 node_select 分段归因（不承载业务数据）。
+  'app:ipc-handler-timing',
   'app:menu-action',
   'app:reset-session',
   'app:window-state-change',
@@ -297,6 +299,18 @@ export interface CloseGuardResponsePayload {
   requestId: string
   type: CloseGuardRequestMessage['type']
   result: unknown
+}
+
+/**
+ * 主进程 IPC handler 自报 computeMs（performance.now 差，不含 IPC 传输与序列化）。
+ * 渲染侧用 invoke RTT − computeMs 估算 IPC 排队 / 传输开销；cardPath + documentId
+ * 用于把一次读取与其 handler 耗时一一对应（仅 db:readTopoDocument 会上报）。
+ */
+export interface IpcHandlerTimingPayload {
+  channel: string
+  computeMs: number
+  cardPath?: string
+  documentId?: string
 }
 
 export interface StorageCredentialStatus {
@@ -515,6 +529,7 @@ export interface IpcSendSignatures {
 /** 已声明精确签名的 receive 通道（值为监听回调的参数元组）。 */
 export interface IpcReceiveSignatures {
   'app:close-guard:request': [message: CloseGuardRequestMessage]
+  'app:ipc-handler-timing': [payload: IpcHandlerTimingPayload]
   'app:menu-action': [action: string]
   'app:reset-session': []
   'app:window-state-change': [state: WindowControlsState]

@@ -13,7 +13,12 @@ import type { GraphStoreApi } from '@/stores/graphStore'
 import { useGraphUiStore } from '@/stores/graphUiStore'
 import { getActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
-import { resolveGestureSampleTiming } from '@/shared/observability/gestureTiming'
+import {
+  createGestureFrameSampler,
+  resolveGestureSampleTiming,
+  startGestureFrameLoop,
+  type GestureFrameSampler,
+} from '@/shared/observability/gestureTiming'
 import {
   PERFORMANCE_METRICS,
   newPerformanceTraceId,
@@ -101,6 +106,10 @@ export function useCanvasViewportGesture({
   const lastMoveZoomRef = useRef<number | null>(null)
   const zoomEndTimerRef = useRef<number | null>(null)
   const gestureEndTimerRef = useRef<number | null>(null)
+  // rAF 帧间隔采样器：每次手势新建、结束时停掉（见 gestureTiming.ts）。
+  // maxFrameMs 取真实渲染帧间隔，pointer 事件间隔只作 rAF 缺席时的兜底。
+  const viewportSamplerRef = useRef<GestureFrameSampler | null>(null)
+  const viewportFrameStopRef = useRef<(() => void) | null>(null)
   const viewportGestureRef = useRef<{
     operation: 'zoom' | 'pan'
     traceId: string
@@ -113,6 +122,14 @@ export function useCanvasViewportGesture({
     hiddenBefore: number
   } | null>(null)
 
+  const stopViewportFrameLoop = useCallback(() => {
+    if (viewportFrameStopRef.current) {
+      viewportFrameStopRef.current()
+      viewportFrameStopRef.current = null
+    }
+    viewportSamplerRef.current = null
+  }, [])
+
   // 缩放 / 平移按一次手势上报一条样本：每帧只更新 ref，帧内不写日志、不 setState。
   const finishViewportGesture = useCallback(() => {
     if (gestureEndTimerRef.current !== null) {
@@ -122,11 +139,15 @@ export function useCanvasViewportGesture({
     const gesture = viewportGestureRef.current
     if (!gesture) return
     viewportGestureRef.current = null
+    const frameStats = viewportSamplerRef.current?.stats() ?? null
+    stopViewportFrameLoop()
     const operation = gesture.operation === 'zoom' ? CANVAS_OPERATIONS.zoom : CANVAS_OPERATIONS.pan
     // durationMs 只取最慢一帧；总时长（含按住不动）另存 elapsedMs，见 gestureTiming.ts。
+    // rAF 样本优先（真实渲染帧间隔）；一帧都没采到（手势在首帧前结束）时回退事件间隔。
+    const maxFrameMs = frameStats && frameStats.frameCount > 0 ? frameStats.maxFrameMs : gesture.maxFrameMs
     const timing = resolveGestureSampleTiming({
       frameCount: gesture.frameCount,
-      maxFrameMs: gesture.maxFrameMs,
+      maxFrameMs,
       elapsedMs: performance.now() - gesture.startedAt,
       dropSingleFrame: false,
     })
@@ -139,6 +160,9 @@ export function useCanvasViewportGesture({
         frameCount: gesture.frameCount,
         maxFrameMs: timing.maxFrameMs,
         elapsedMs: timing.elapsedMs,
+        rafFrames: frameStats?.frameCount ?? 0,
+        idleGapMs: frameStats?.idleGapMs ?? 0,
+        activeMs: frameStats?.activeMs ?? 0,
         zoomFrom: Number(gesture.zoomFrom.toFixed(3)),
         zoomTo: Number(gesture.zoomTo.toFixed(3)),
         hiddenBefore: gesture.hiddenBefore,
@@ -146,7 +170,7 @@ export function useCanvasViewportGesture({
         ...readCanvasScale(graphStoreApi, { operation, roomPath }),
       },
     })
-  }, [graphStoreApi, roomPath])
+  }, [graphStoreApi, roomPath, stopViewportFrameLoop])
 
   const endZooming = useCallback(() => {
     if (zoomEndTimerRef.current !== null) {
@@ -169,6 +193,12 @@ export function useCanvasViewportGesture({
     // 每帧都产出新 gesture 对象再写回 ref，不原地改上一帧对象（react-hooks/immutability）。
     const now = performance.now()
     const previousGesture = viewportGestureRef.current
+    if (!previousGesture) {
+      const sampler = createGestureFrameSampler(now)
+      viewportSamplerRef.current = sampler
+      viewportFrameStopRef.current = startGestureFrameLoop(sampler)
+    }
+    viewportSamplerRef.current?.event(now)
     const gesture = previousGesture
       ? {
           ...previousGesture,

@@ -172,6 +172,63 @@ export function logicalCardPathOfId(database, nodeId) {
   return logicalCardPath(database, nodeId)
 }
 
+/**
+ * 单次读取用的批量路径解析器：在一次房间/清单读取生命周期内缓存节点行、房间行、
+ * 房间前缀与 KB 显示名，同一节点 / 祖先链只查一次库；返回 `(nodeId) => cardPath`，
+ * 口径与 `logicalCardPathOfId` 完全一致（不存在返回空串）。
+ * 只用于消除「逐条关联文档各自上溯祖先链」的 N+1；不做跨请求复用——调用方每次读取
+ * 新建实例，因此不会读到陈旧路径。
+ */
+export function createLogicalCardPathResolver(database) {
+  const nodeRows = new Map()
+  const roomRows = new Map()
+  const roomPrefixes = new Map()
+  const kbHeads = new Map()
+  const nodeRow = (id) => {
+    if (!nodeRows.has(id)) nodeRows.set(id, database.prepare('SELECT id, room_id, kb_id FROM nodes WHERE id = ?').get(id) || null)
+    return nodeRows.get(id)
+  }
+  const roomRow = (id) => {
+    if (!roomRows.has(id)) roomRows.set(id, database.prepare('SELECT id, kb_id, parent_node_id FROM rooms WHERE id = ?').get(id) || null)
+    return roomRows.get(id)
+  }
+  const kbHead = (kbId) => {
+    if (!kbId) return ''
+    if (!kbHeads.has(kbId)) {
+      const kb = database.prepare('SELECT id, name, legacy_id FROM kbs WHERE id = ?').get(kbId)
+      kbHeads.set(kbId, kbPathSegment(kb))
+    }
+    return kbHeads.get(kbId)
+  }
+  const roomPrefix = (roomId) => {
+    if (!roomId) return ''
+    if (roomPrefixes.has(roomId)) return roomPrefixes.get(roomId)
+    const segments = []
+    let room = roomRow(roomId)
+    let guard = 0
+    let kbId = room?.kb_id ?? null
+    while (room && room.parent_node_id && guard < 128) {
+      guard += 1
+      const node = nodeRow(room.parent_node_id)
+      if (!node) break
+      segments.unshift(node.id)
+      if (!kbId) kbId = node.kb_id
+      room = node.room_id ? roomRow(node.room_id) : null
+    }
+    if (!kbId && room?.kb_id) kbId = room.kb_id
+    const head = kbHead(kbId)
+    const path = [head, ...segments].filter(Boolean).join('/')
+    roomPrefixes.set(roomId, path)
+    return path
+  }
+  return (nodeId) => {
+    const node = nodeRow(nodeId)
+    if (!node) return ''
+    const roomPath = roomPrefix(node.room_id)
+    return roomPath ? `${roomPath}/${node.id}` : String(node.id)
+  }
+}
+
 /** 房间 id 面包屑（根→当前）：[{ kind:'kb'|'room', id, name }]。 */
 export function breadcrumbOfRoom(database, roomId) {
   const chain = []

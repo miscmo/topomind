@@ -123,4 +123,23 @@ assert.ok(gui.includes('diag-context-menu-latency.mjs'), '真机回归必须复�
 assert.ok(gui.includes('启动归位结算'), '真机回归必须断言启动归位已执行')
 assert.ok(gui.includes('longtask'), '真机回归必须断言交互期没有长任务')
 
+// --- 5. 冷启动 P95 回归基准（固定阈值，独立脚本 + npm 门禁）----------------
+const coldBench = readScript('bench-startup-cold.mjs')
+assert.ok(coldBench.includes("TOPOMIND_BENCH_CDP_PORT || 9281"), '冷启动基准必须使用独立 CDP 端口（默认 9281）')
+assert.ok(coldBench.includes('window.__tmStartupLayoutSettlement'), '冷启动基准必须读取启动归位结果')
+assert.ok(coldBench.includes("TM_BENCH_RUNS || 20"), '冷启动基准默认必须连续跑 20 次')
+assert.ok(coldBench.includes('const LIMITS = {'), '冷启动基准必须有固定阈值表')
+for (const key of ['enterWallP95Ms', 'settlementP95Ms', 'settlementMaxMs', 'roomLoadP95Ms', 'longTaskMaxMs']) {
+  assert.ok(coldBench.includes(key), `冷启动基准阈值表缺少 ${key}`)
+}
+assert.ok(coldBench.includes('STARTUP_COLD_BENCH_PASSED') && coldBench.includes('STARTUP_COLD_BENCH_FAILED'),
+  '冷启动基准必须给出明确的通过/失败标记')
+assert.ok(coldBench.includes("app_startup(layout-settlement)") && coldBench.includes("room_load"),
+  '冷启动基准必须汇总 layout-settlement 与 room_load 的 P95')
+const pkg = JSON.parse(readFileSync(path.join(SCRIPTS, '..', 'package.json'), 'utf8'))
+assert.equal(pkg.scripts['verify:startup:cold'], 'node scripts/bench-startup-cold.mjs --assert',
+  'package.json 必须登记 verify:startup:cold 门禁（--assert 固定阈值）')
+assert.equal(pkg.scripts['bench:startup:cold'], 'node scripts/bench-startup-cold.mjs',
+  'package.json 必须登记 bench:startup:cold 基准脚本')
+
 console.log(`LAYOUT_SETTLEMENT_GATE_PASSED (commit 阶段同步布局读取存量 ${total} 处，已锁死)`)

@@ -15,7 +15,7 @@
  */
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { SCHEMA_V3_STATEMENTS } from './schema-v3.js'
 import { migrateV2ToV3 } from './migrations/v2-to-v3.js'
 
@@ -249,10 +249,38 @@ const AI_RUNTIME_STATEMENTS = [
 const V3_CORE_TABLES = [
   'app_config', 'kbs', 'rooms', 'nodes', 'edges', 'documents', 'attachment_refs',
   'card_assets', 'trash_items', 'doc_links', 'legacy_orphans', 'learning_stats', 'doc_fts',
+  'doc_fts_map',
 ]
 
 function healAiRuntimeTables(database) {
   for (const statement of AI_RUNTIME_STATEMENTS) database.exec(statement)
+}
+
+const DOC_FTS_MAP_VERSION = '1'
+
+/**
+ * 自愈 doc_fts_map（doc_id ↔ doc_fts.rowid 映射 + 派生索引指纹）。
+ * 老 v3 库没有该表：首次打开时按现有 doc_fts 行一次性回填，并写 meta 标记；
+ * 之后打开只查一次 meta（微秒级），不再扫描 FTS 虚拟表。
+ */
+function healDocFtsMap(database) {
+  const existed = Boolean(database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'doc_fts_map'").get())
+  const ready = existed
+    && database.prepare("SELECT value FROM meta WHERE key = 'doc_fts_map_version'").get()?.value === DOC_FTS_MAP_VERSION
+  database.exec(`CREATE TABLE IF NOT EXISTS doc_fts_map (
+    doc_id TEXT PRIMARY KEY,
+    fts_rowid INTEGER NOT NULL UNIQUE,
+    content_hash TEXT,
+    fts_hash TEXT,
+    links_hash TEXT
+  )`)
+  if (ready) return
+  // 历史库同一 doc_id 若有多条 FTS 行（旧实现按 doc_id 删改，正常不会出现），保留最新一条。
+  database.prepare(`DELETE FROM doc_fts WHERE rowid NOT IN (SELECT MAX(rowid) FROM doc_fts GROUP BY doc_id)`).run()
+  database.prepare('DELETE FROM doc_fts_map WHERE fts_rowid NOT IN (SELECT rowid FROM doc_fts)').run()
+  database.prepare(`INSERT OR IGNORE INTO doc_fts_map(doc_id, fts_rowid)
+    SELECT doc_id, rowid FROM doc_fts WHERE doc_id IS NOT NULL AND doc_id <> ''`).run()
+  database.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('doc_fts_map_version', ?)").run(DOC_FTS_MAP_VERSION)
 }
 
 function assertV3Tables(database) {
@@ -299,6 +327,7 @@ export function createSchema(database, options = {}) {
     try {
       for (const statement of SCHEMA_V3_STATEMENTS) database.exec(statement)
       healAiRuntimeTables(database)
+      healDocFtsMap(database)
       seedMeta(database, options)
       assertV3Tables(database)
       database.exec('COMMIT')
@@ -309,8 +338,9 @@ export function createSchema(database, options = {}) {
     }
   }
   if (version === SCHEMA_VERSION) {
-    // 自愈：即使版本号已是最新，也补齐缺失的 AI 运行时表（幂等）。
+    // 自愈：即使版本号已是最新，也补齐缺失的 AI 运行时表与 FTS 映射（幂等）。
     healAiRuntimeTables(database)
+    healDocFtsMap(database)
     return version
   }
   if (version > SCHEMA_VERSION) {
@@ -332,8 +362,9 @@ export function createSchema(database, options = {}) {
   backupBeforeMigration(database, options.backupDir, version)
   // migrateV2ToV3 独占连接、自管 BEGIN/COMMIT 与 foreign_keys 开关，内部失败整体回滚。
   migrateV2ToV3(database)
-  // 迁移后补建 v3 版 AI 运行时表（幂等；迁移引擎已在待审提案表里重建 room_id 列）。
+  // 迁移后补建 v3 版 AI 运行时表与 FTS 映射（幂等；迁移引擎已在待审提案表里重建 room_id 列）。
   healAiRuntimeTables(database)
+  healDocFtsMap(database)
   assertV3Tables(database)
   return SCHEMA_VERSION
 }
@@ -341,12 +372,51 @@ export function createSchema(database, options = {}) {
 /** 可进全文索引的纯文本键（每次复用同一集合，避免每个对象分支新建 Set）。 */
 const PLAIN_TEXT_KEYS = new Set(['text', 'content', 'title', 'label', 'name', 'plainText', 'summary'])
 
+const sha256Hex = (text) => createHash('sha256').update(String(text ?? '')).digest('hex')
+
+/** FTS 行指纹：doc_id / node_id / title / body 任一变化都必须重写索引行。 */
+function ftsFingerprint(docId, nodeId, title, body) {
+  return sha256Hex(JSON.stringify([docId, nodeId, title, body]))
+}
+
+/**
+ * 增量维护 doc_fts：行指纹未变且索引行仍在时直接跳过；变化时按 rowid 删除旧行再插入
+ * （不再用 `WHERE doc_id = ?` 全表扫描 UNINDEXED 列），并同步 doc_fts_map 的 rowid 与指纹。
+ * @returns {boolean} 是否重写了 FTS 行
+ */
+export function syncDocumentFts(database, doc, parsedContent) {
+  const body = parsedContent === undefined ? extractPlainText(doc.content_json) : collectPlainText(parsedContent)
+  const nodeId = doc.node_id ?? ''
+  const title = doc.title ?? ''
+  const fingerprint = ftsFingerprint(doc.id, nodeId, title, body)
+  const map = database.prepare('SELECT fts_rowid, fts_hash FROM doc_fts_map WHERE doc_id = ?').get(doc.id)
+  if (map && map.fts_hash === fingerprint
+    && database.prepare('SELECT 1 FROM doc_fts WHERE rowid = ?').get(map.fts_rowid)) {
+    return false
+  }
+  // 映射存在：按 rowid 定位（唯一非扫描路径）。映射缺失属冷路径（旧库未回填 / 手工丢失）：
+  // 退回按 doc_id 清理，既兼容历史库，也避免遗留旧 FTS 行造成同一 doc_id 重复索引。
+  if (map) database.prepare('DELETE FROM doc_fts WHERE rowid = ?').run(map.fts_rowid)
+  else database.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(doc.id)
+  const inserted = database.prepare('INSERT INTO doc_fts(doc_id, node_id, title, body) VALUES (?, ?, ?, ?)')
+    .run(doc.id, nodeId, title, body)
+  database.prepare(`INSERT INTO doc_fts_map(doc_id, fts_rowid, fts_hash) VALUES (?, ?, ?)
+    ON CONFLICT(doc_id) DO UPDATE SET fts_rowid = excluded.fts_rowid, fts_hash = excluded.fts_hash`)
+    .run(doc.id, Number(inserted.lastInsertRowid), fingerprint)
+  return true
+}
+
 /** FTS 由正文可随时重建：写入文档时同步维护，不落任何索引文件。 */
 export function reindexDocument(database, doc, parsedContent) {
-  database.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(doc.id)
-  const body = parsedContent === undefined ? extractPlainText(doc.content_json) : collectPlainText(parsedContent)
-  database.prepare('INSERT INTO doc_fts(doc_id, node_id, title, body) VALUES (?, ?, ?, ?)')
-    .run(doc.id, doc.node_id ?? '', doc.title ?? '', body)
+  return syncDocumentFts(database, doc, parsedContent)
+}
+
+/** 删除文档的 FTS 行与映射：优先按 rowid；映射缺失时退回按 doc_id（兼容未回填的旧库）。 */
+export function removeDocumentFts(database, docId) {
+  const map = database.prepare('SELECT fts_rowid FROM doc_fts_map WHERE doc_id = ?').get(docId)
+  if (map) database.prepare('DELETE FROM doc_fts WHERE rowid = ?').run(map.fts_rowid)
+  else database.prepare('DELETE FROM doc_fts WHERE doc_id = ?').run(docId)
+  database.prepare('DELETE FROM doc_fts_map WHERE doc_id = ?').run(docId)
 }
 
 /**

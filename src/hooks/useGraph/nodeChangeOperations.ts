@@ -21,7 +21,12 @@ import {
   startPerformanceSpan,
 } from '../../core/performance-log'
 import { readCanvasScale, startCanvasSpan } from './canvasPerformanceContext'
-import { resolveGestureSampleTiming } from '@/shared/observability/gestureTiming'
+import {
+  createGestureFrameSampler,
+  resolveGestureSampleTiming,
+  startGestureFrameLoop,
+  type GestureFrameSampler,
+} from '@/shared/observability/gestureTiming'
 
 export interface NodeChangeOperationsDeps {
   tabId: string
@@ -50,6 +55,7 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
 
   // 手势按「一次会话」上报一条样本：逐帧只累加计数，帧内不写日志、不 await。
   // movedCount 同时区分单个移动与多选批量移动，无需拆成两个指标。
+  // maxFrameMs 以 rAF 实采帧间隔为准（见 gestureTiming.ts），事件间隔只作 rAF 缺席时兜底。
   type GestureKind = 'drag' | 'resize'
   interface GestureSession {
     operation: GestureKind
@@ -60,12 +66,15 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     frameCount: number
     maxFrameMs: number
     movedCount: number
+    sampler: GestureFrameSampler
+    stopFrames: () => void
   }
   const gestureSessions: Partial<Record<GestureKind, GestureSession>> = {}
 
   const beginGesture = (kind: GestureKind, roomPath: string) => {
     if (gestureSessions[kind]) return
     const now = performance.now()
+    const sampler = createGestureFrameSampler(now)
     gestureSessions[kind] = {
       operation: kind,
       traceId: newPerformanceTraceId('gesture'),
@@ -75,6 +84,8 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
       frameCount: 0,
       maxFrameMs: 0,
       movedCount: 1,
+      sampler,
+      stopFrames: startGestureFrameLoop(sampler),
     }
   }
 
@@ -82,6 +93,7 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     const session = gestureSessions[kind]
     if (!session) return
     const now = performance.now()
+    session.sampler.event(now)
     session.frameCount += 1
     session.maxFrameMs = Math.max(session.maxFrameMs, now - session.lastFrameAt)
     session.lastFrameAt = now
@@ -92,11 +104,15 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     const session = gestureSessions[kind]
     if (!session) return
     delete gestureSessions[kind]
+    const frameStats = session.sampler.stats()
+    session.stopFrames()
     const operation = kind === 'drag' ? CANVAS_OPERATIONS.drag : CANVAS_OPERATIONS.resize
     // durationMs 只取最慢一帧；总时长（含按住不动）另存 elapsedMs，见 gestureTiming.ts。
+    // rAF 样本优先（按住不动不产生慢帧）；一帧都没采到时回退事件间隔。
+    const maxFrameMs = frameStats.frameCount > 0 ? frameStats.maxFrameMs : session.maxFrameMs
     const timing = resolveGestureSampleTiming({
       frameCount: session.frameCount,
-      maxFrameMs: session.maxFrameMs,
+      maxFrameMs,
       elapsedMs: performance.now() - session.startedAt,
       dropSingleFrame: kind === 'resize',
     })
@@ -109,6 +125,9 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
         frameCount: session.frameCount,
         maxFrameMs: timing.maxFrameMs,
         elapsedMs: timing.elapsedMs,
+        rafFrames: frameStats.frameCount,
+        idleGapMs: frameStats.idleGapMs,
+        activeMs: frameStats.activeMs,
         ...readCanvasScale(storeApi, {
           operation,
           roomPath: session.roomPath,

@@ -31,12 +31,14 @@ export function chunkText(text, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP) {
   return chunks;
 }
 
+/** 分词器复用：Intl.Segmenter 构造代价不低，每次 tokenize 重建会让单篇多 chunk 文档放大到几十 ms。 */
+const WORD_SEGMENTER = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+
 /** 中文按词切 + bigram 兜底；ASCII 词整体保留，单字母与标点忽略。 */
 export function tokenize(text) {
   const source = String(text ?? '').toLowerCase();
   const terms = new Set();
-  const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
-  for (const item of segmenter.segment(source)) {
+  for (const item of WORD_SEGMENTER.segment(source)) {
     const word = item.segment.replace(/[^\p{L}\p{N}]/gu, '');
     if (!word) continue;
     if (/^[a-z0-9]+$/.test(word)) {

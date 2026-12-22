@@ -8,7 +8,7 @@
 import { app, ipcMain, dialog } from 'electron';
 import nodePath from 'path';
 import nodeFs from 'fs';
-import { requireValidWorkDir, closeAllDatabases, openDatabase } from '../db-service.js';
+import { requireValidWorkDir, closeAllDatabases, openDatabase, scheduleDatabaseIntegrityCheck } from '../db-service.js';
 import LogService from '../log-service.js';
 import { mainLog } from '../main-log.js';
 import { sanitizeOpenFileDialogOptions, sanitizeExternalUrl, openExternalSafely } from '../app/security.js';
@@ -20,6 +20,33 @@ import {
   resetMainWindowToSetup,
   restoreWorkspaceWindowState,
 } from '../app/window.js';
+
+/**
+ * 工作区打开后的后台完整性校验：放到独立工作线程，正常延迟 5s 避开首屏；
+ * 上次会话异常退出（可能留下半写/损坏页）时提前到 500ms 仅做只读检查。
+ * @param {string} workDir
+ */
+function scheduleWorkspaceIntegrityCheck(workDir) {
+  var recoveredFromCrash = Boolean(LogService.getSessionInfo()?.recoveredFrom);
+  scheduleDatabaseIntegrityCheck(workDir, { delayMs: recoveredFromCrash ? 500 : 5000 })
+    .then(function(result) {
+      if (result.ok) {
+        mainLog.info('workspace', '数据库完整性校验通过', {
+          durationMs: result.durationMs,
+          schemaVersion: result.schemaVersion,
+        });
+        return;
+      }
+      mainLog.error('workspace', '数据库完整性校验失败', {
+        durationMs: result.durationMs,
+        integrity: result.integrity,
+        schemaVersion: result.schemaVersion,
+      }, result.error || result.integrity || '完整性校验失败');
+    })
+    .catch(function(error) {
+      mainLog.error('workspace', '数据库完整性校验异常', {}, error);
+    });
+}
 
 export function registerAppHandlers() {
   // ----- App handlers -----
@@ -49,6 +76,7 @@ export function registerAppHandlers() {
     closeAllDatabases();
     openDatabase(normalizedWorkDir);
     var ok = LogService.enterWorkDir(normalizedWorkDir);
+    scheduleWorkspaceIntegrityCheck(normalizedWorkDir);
     // D5：minidump 尽量跟随当前工作目录。Electron 在 crashReporter.start 之后
     // 切换 crashDumps 不保证对所有后续 dump 生效，故诊断包会汇总两个目录。
     try {

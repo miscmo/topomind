@@ -958,9 +958,10 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
   padding: 0 !important;
   border: 1px solid var(--color-border) !important;
   border-radius: var(--radius-lg) !important;
+  /* 不能用 backdrop-filter：它会成为 fixed 后代的包含块，把子菜单重新拉回
+     overflow-y:auto 的裁剪区内（子菜单被裁 + 撑出父菜单滚动条）。底色本身
+     0.98 不透明，24px 背景模糊本就不可见。 */
   background: var(--titlebar-menu-bg) !important;
-  backdrop-filter: blur(24px) !important;
-  -webkit-backdrop-filter: blur(24px) !important;
   box-shadow: var(--shadow-popover) !important;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1244,6 +1245,9 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
 
 /* 二级菜单沿用同一套行高、圆角与 hover，避免父子菜单像两个时代的控件。 */
 .tm-smart-block-menu__sub {
+  /* 子菜单留在父菜单 DOM 内（withinPortal={false}），必须 fixed 定位才能脱离父菜单
+     overflow-y:auto 的裁剪与可滚动溢出；否则悬停展开时会被裁掉并让父菜单出现滚动条。 */
+  position: fixed !important;
   min-width: 184px;
   padding: 6px !important;
   border: 1px solid var(--color-border) !important;
@@ -1253,6 +1257,10 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
   -webkit-backdrop-filter: blur(24px) !important;
   box-shadow: var(--shadow-popover) !important;
   z-index: 4001 !important;
+  /* 高的子菜单（如「插入块」17 项）由 size 中间件按视口写入 maxHeight，
+     超出时在子菜单内部滚动，而不是溢出卡片阴影或把父菜单撑出滚动条。 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .tm-smart-block-menu__subheader {
   padding: 2px 4px 8px;

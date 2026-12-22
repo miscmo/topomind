@@ -8,6 +8,8 @@ import { getTopoDocumentTypeDefinition, getPanelDocumentTypes } from './services
 import { getDocumentEditorAdapter } from './services/documentEditorRegistry'
 import { DocumentStatusBar } from './components/Layout/DocumentStatusBar'
 import { useGraphStoreApi } from '../../stores/graphStore'
+import { joinRefs } from '../../domain/graph/path-utils'
+import { skipNodeSelectEditorMount } from '../../shared/observability/nodeSelectTrace'
 import { FilePlus } from 'lucide-react'
 import { EmptyState } from '../../shared/ui/EmptyState'
 
@@ -83,6 +85,20 @@ export function DocumentEditorHost({
   const handleSmartTocItemClickReady = React.useCallback((handler: ((item: TocItem) => void) | null) => {
     setSmartTocItemClick(() => handler)
   }, [])
+
+  // node_select 分段归因：与 useDetailDocumentSession 的 currentDocumentKey 同源
+  // （cardPath + 文档路径），编辑器挂载后由 adapter 上报 editorMount。
+  const nodeSelectDocumentKey = attachmentCardPath && activeDetailDocumentPath
+    ? joinRefs(attachmentCardPath, activeDetailDocumentPath)
+    : ''
+  // 无文档 / 已下线类型（无 adapter）永远不会挂载编辑器：提前结束等待，
+  // 避免会话层把首屏等待耗到超时。
+  React.useEffect(() => {
+    if (!nodeSelectDocumentKey) return
+    if (shouldRenderNoDocument || (activeTopoDocument && !getDocumentEditorAdapter(activeTopoDocument.type))) {
+      skipNodeSelectEditorMount(nodeSelectDocumentKey)
+    }
+  }, [nodeSelectDocumentKey, shouldRenderNoDocument, activeTopoDocument])
 
   if (shouldRenderNoDocument) {
     return (
@@ -170,6 +186,7 @@ export function DocumentEditorHost({
           onChange,
           attachmentCardPath,
           attachmentInsertTargetKey: activeDetailDocumentPath,
+          nodeSelectDocumentKey,
           onTocChange: setSmartTocItems,
           onTocItemClickReady: handleSmartTocItemClickReady,
           onTocActiveChange: setSmartActiveTocId,

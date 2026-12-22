@@ -83,6 +83,7 @@ const STEPS = [
   'verify:markdown:import',
   'verify:plugins',
   'verify:logging',
+  'verify:agent:docs',
   'verify:lint:baseline',
 ]
 

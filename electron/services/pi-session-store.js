@@ -362,10 +362,11 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
    * 只写标题的空会话不会落盘。索引文件只存 id / 标题 / 时间这类**元数据**，
    * 不含任何正文（C10 / C15），用来表示「已新建但还没对话」的会话。
    */
-  function readIndex() {
+  function readIndex(targetDir = dir()) {
     try {
-      if (!nodeFs.existsSync(indexPath())) return []
-      const parsed = JSON.parse(nodeFs.readFileSync(indexPath(), 'utf8'))
+      const target = nodePath.join(targetDir, INDEX_FILE)
+      if (!nodeFs.existsSync(target)) return []
+      const parsed = JSON.parse(nodeFs.readFileSync(target, 'utf8'))
       return Array.isArray(parsed?.sessions) ? parsed.sessions : []
     } catch {
       return []
@@ -378,23 +379,353 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
     const temp = `${target}.${process.pid}.tmp`
     nodeFs.writeFileSync(temp, `${JSON.stringify({ version: 1, sessions: rows }, null, 2)}\n`, 'utf8')
     nodeFs.renameSync(temp, target)
+    const cache = cacheFor(dir())
+    cache.indexRows = Array.isArray(rows) ? rows : []
+    cache.dirty = true
+    if (cache.initialized) refreshDirMtime(cache)
   }
 
-  async function SessionManager() {
+  /**
+   * 列表摘要内存缓存（按工作目录隔离）。
+   *
+   * 旧实现每次 list() 都走 SDK SessionManager.list()，逐个读完工作目录下全部
+   * JSONL 才能得到标题 / 时间 / 消息数；这里只在首次冷启动或目录 mtime 变化
+   * （外部新增/删除会话夹）时回源一次，之后 list()/get()/findInfo() 都读缓存。
+   * createSession / appendUserMessage / remove / migrateFromLegacy 以及交给
+   * AgentSession 的 manager 写盘成功时同步更新缓存（info + 索引行）。
+   */
+  const caches = new Map()
+  const trackedManagers = new WeakSet()
+  const NO_MESSAGE_TITLE = deriveTitle([{ role: 'user', content: '(no messages)' }])
+
+  function dirMtime(targetDir) {
+    try { return nodeFs.statSync(targetDir).mtimeMs } catch { return 0 }
+  }
+
+  function cacheFor(targetDir) {
+    let cache = caches.get(targetDir)
+    if (!cache) {
+      cache = {
+        dir: targetDir,
+        initialized: false,
+        syncing: null,
+        infos: new Map(),
+        indexRows: [],
+        mutations: new Map(),
+        seq: 0,
+        mtimeEpoch: 0,
+        dirMtime: 0,
+        dirty: true,
+        derived: null,
+      }
+      caches.set(targetDir, cache)
+    }
+    return cache
+  }
+
+  function refreshDirMtime(cache) {
+    cache.mtimeEpoch += 1
+    cache.dirMtime = dirMtime(cache.dir)
+  }
+
+  function recordInfo(cache, id, info) {
+    cache.seq += 1
+    cache.mutations.set(id, { seq: cache.seq, info: info ?? null })
+    if (info) cache.infos.set(id, info)
+    else cache.infos.delete(id)
+    cache.dirty = true
+  }
+
+  /** 与 SDK buildSessionInfo 的 extractTextContent 同口径：string 或 text block 拼接。 */
+  function extractMessageText(message) {
+    const content = message?.content
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+      .filter((block) => block && block.type === 'text')
+      .map((block) => (typeof block.text === 'string' ? block.text : ''))
+      .join(' ')
+  }
+
+  /** 与 SDK getMessageActivityTime 同口径：仅 user/assistant 消息推进 updatedAt。 */
+  function messageActivityTime(entry) {
+    const message = entry?.message
+    if (!message || typeof message !== 'object') return undefined
+    if (typeof message.role !== 'string' || !('content' in message)) return undefined
+    if (message.role !== 'user' && message.role !== 'assistant') return undefined
+    if (typeof message.timestamp === 'number') return message.timestamp
+    const parsed = Date.parse(entry.timestamp)
+    return Number.isNaN(parsed) ? undefined : parsed
+  }
+
+  /** 由 manager 当前内存条目全量推导摘要（首次落盘 / 分支重写后调用）。 */
+  function buildInfoFromManager(manager) {
+    const entries = Array.isArray(manager?.fileEntries) ? manager.fileEntries : []
+    const header = entries.length > 0 && entries[0]?.type === 'session' ? entries[0] : null
+    if (!header || typeof header.id !== 'string' || !ID_PATTERN.test(header.id)) return null
+    let name
+    let messageCount = 0
+    let hasFirstUserText = false
+    let firstTitle = NO_MESSAGE_TITLE
+    let activityTime
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]
+      if (!entry || typeof entry !== 'object') continue
+      if (entry.type === 'session') continue
+      if (entry.type === 'session_info') {
+        name = typeof entry.name === 'string' ? (entry.name.trim() || undefined) : undefined
+        continue
+      }
+      if (entry.type !== 'message') continue
+      messageCount += 1
+      const message = entry.message
+      if (!message || typeof message !== 'object' || typeof message.role !== 'string' || !('content' in message)) continue
+      if (message.role !== 'user' && message.role !== 'assistant') continue
+      const activity = messageActivityTime(entry)
+      if (typeof activity === 'number') activityTime = Math.max(activityTime ?? 0, activity)
+      if (!hasFirstUserText && message.role === 'user') {
+        const text = extractMessageText(message)
+        if (text) {
+          firstTitle = deriveTitle([{ role: 'user', content: text }])
+          hasFirstUserText = true
+        }
+      }
+    }
+    const headerTime = typeof header.timestamp === 'string' ? new Date(header.timestamp).getTime() : NaN
+    const created = new Date(typeof header.timestamp === 'string' ? header.timestamp : NaN)
+    let modified
+    if (typeof activityTime === 'number' && activityTime > 0) modified = new Date(activityTime)
+    else if (!Number.isNaN(headerTime)) modified = new Date(headerTime)
+    else {
+      try { modified = nodeFs.statSync(manager.sessionFile).mtime } catch { modified = new Date() }
+    }
+    return {
+      id: header.id,
+      path: typeof manager.sessionFile === 'string' ? manager.sessionFile : '',
+      cwd: typeof manager.cwd === 'string' ? manager.cwd : '',
+      name,
+      created,
+      modified,
+      messageCount,
+      activityTime,
+      hasFirstUserText,
+      firstTitle,
+      title: name || firstTitle,
+    }
+  }
+
+  function replaceInfoFromManager(cache, manager) {
+    const info = buildInfoFromManager(manager)
+    if (info) recordInfo(cache, info.id, info)
+  }
+
+  /** 增量吸收一条刚持久化的 entry（与 SDK buildSessionInfo 的字段口径逐项一致）。 */
+  function applyEntryToInfo(cache, manager, entry) {
+    const id = shortText(manager?.sessionId, LIMITS.idMax)
+    if (!ID_PATTERN.test(id)) return
+    const info = cache.infos.get(id)
+    if (!info) {
+      replaceInfoFromManager(cache, manager)
+      return
+    }
+    let changed = false
+    if (entry?.type === 'session_info') {
+      const nextName = typeof entry.name === 'string' ? (entry.name.trim() || undefined) : undefined
+      if (nextName !== info.name) {
+        info.name = nextName
+        changed = true
+      }
+    } else if (entry?.type === 'message') {
+      info.messageCount += 1
+      changed = true
+      const message = entry.message
+      if (message && typeof message === 'object' && typeof message.role === 'string' && 'content' in message) {
+        if (message.role === 'user' || message.role === 'assistant') {
+          const activity = messageActivityTime(entry)
+          if (typeof activity === 'number') {
+            const next = Math.max(info.activityTime ?? 0, activity)
+            info.activityTime = next
+            if (next > 0) info.modified = new Date(next)
+          }
+          if (!info.hasFirstUserText && message.role === 'user') {
+            const text = extractMessageText(message)
+            if (text) {
+              info.firstTitle = deriveTitle([{ role: 'user', content: text }])
+              info.hasFirstUserText = true
+            }
+          }
+        }
+      }
+    }
+    if (!changed) return
+    info.title = info.name || info.firstTitle
+    recordInfo(cache, id, info)
+  }
+
+  /** 把 SDK list 返回的临时 info 压缩成缓存记录（丢弃 allMessagesText，避免常驻正文）。 */
+  function normalizeSdkInfo(item) {
+    const firstMessage = typeof item.firstMessage === 'string' && item.firstMessage
+      ? item.firstMessage
+      : '(no messages)'
+    const name = typeof item.name === 'string' ? (item.name.trim() || undefined) : undefined
+    const created = item.created instanceof Date ? item.created : new Date(item.created ?? NaN)
+    const modified = item.modified instanceof Date ? item.modified : new Date(item.modified ?? NaN)
+    const messageCount = Number.isFinite(item.messageCount) ? item.messageCount : 0
+    const firstTitle = deriveTitle([{ role: 'user', content: firstMessage }])
+    const modifiedMs = modified.getTime()
+    return {
+      id: item.id,
+      path: typeof item.path === 'string' ? item.path : '',
+      cwd: typeof item.cwd === 'string' ? item.cwd : '',
+      name,
+      created,
+      modified,
+      messageCount,
+      activityTime: messageCount > 0 && Number.isFinite(modifiedMs) ? modifiedMs : undefined,
+      hasFirstUserText: firstMessage !== '(no messages)',
+      firstTitle,
+      title: name || firstTitle,
+    }
+  }
+
+  /** 包装交给 AgentSession 的 manager：pi 自己 append 后同步缓存。 */
+  function attachManagerTracking(manager, cache) {
+    if (!manager || typeof manager !== 'object' || trackedManagers.has(manager)) return manager
+    trackedManagers.add(manager)
+    if (typeof manager._appendEntry === 'function') {
+      const originalAppend = manager._appendEntry
+      manager._appendEntry = function appendEntryTracked(entry) {
+        const wasFlushed = Boolean(this.flushed)
+        const result = originalAppend.call(this, entry)
+        if (this.persist && this.sessionFile && this.flushed) {
+          if (!wasFlushed) {
+            replaceInfoFromManager(cache, this)
+            refreshDirMtime(cache)
+          } else {
+            applyEntryToInfo(cache, this, entry)
+          }
+        }
+        return result
+      }
+    }
+    if (typeof manager._rewriteFile === 'function') {
+      const originalRewrite = manager._rewriteFile
+      manager._rewriteFile = function rewriteFileTracked() {
+        const existed = Boolean(this.sessionFile && nodeFs.existsSync(this.sessionFile))
+        const result = originalRewrite.call(this)
+        if (this.persist && this.sessionFile && nodeFs.existsSync(this.sessionFile)) {
+          replaceInfoFromManager(cache, this)
+          if (!existed) refreshDirMtime(cache)
+        }
+        return result
+      }
+    }
+    return manager
+  }
+
+  /** 惰性物化 top60 SDK info（保持旧 infos() 的排序与截断口径）。 */
+  function ensureDerived(cache) {
+    if (!cache.dirty && cache.derived) return cache.derived
+    const all = []
+    for (const info of cache.infos.values()) {
+      if (info && typeof info.id === 'string' && ID_PATTERN.test(info.id)) all.push(info)
+    }
+    all.sort((a, b) => {
+      const av = a.modified instanceof Date ? a.modified.getTime() : Number(a.modified)
+      const bv = b.modified instanceof Date ? b.modified.getTime() : Number(b.modified)
+      return (Number.isFinite(bv) ? bv : 0) - (Number.isFinite(av) ? av : 0)
+    })
+    const topInfos = all.slice(0, LIMITS.maxSessions)
+    cache.derived = { topInfos }
+    cache.dirty = false
+    return cache.derived
+  }
+
+  /** 与旧 list() 完全同口径的合并 / 排序：JSONL info 优先，索引行补空会话。 */
+  function listSessions(cache) {
+    const { topInfos } = ensureDerived(cache)
+    const merged = new Map()
+    for (const info of topInfos) merged.set(info.id, toSummary(info, info.title))
+    for (const row of cache.indexRows) {
+      if (!row || typeof row !== 'object' || merged.has(row.id)) continue
+      merged.set(row.id, {
+        id: row.id,
+        title: shortText(row.title, LIMITS.titleMax, '新会话'),
+        createdAt: boundedTimestamp(row.createdAt, Date.now()),
+        updatedAt: boundedTimestamp(row.updatedAt, Date.now()),
+        messageCount: 0,
+      })
+    }
+    return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LIMITS.maxSessions)
+  }
+
+  function infoForId(cache, id) {
+    const { topInfos } = ensureDerived(cache)
+    for (const info of topInfos) {
+      if (info.id === id) return info
+    }
+    return null
+  }
+
+  async function SessionManager(targetDir = dir()) {
     const sdk = await loadSdk()
-    nodeFs.mkdirSync(dir(), { recursive: true })
+    nodeFs.mkdirSync(targetDir, { recursive: true })
     return sdk.SessionManager
   }
 
-  async function infos() {
-    const SM = await SessionManager()
-    const list = await SM.list(cwd(), dir())
-    return list.filter((info) => ID_PATTERN.test(info.id)).slice(0, LIMITS.maxSessions)
+  /** 单飞回源：SDK list 只跑一次，同步期间发生的本地写入按序号回放覆盖。 */
+  function syncCache(cache) {
+    if (cache.syncing) return cache.syncing
+    const promise = (async () => {
+      const targetDir = cache.dir
+      const workCwd = cwd()
+      const epochBefore = cache.mtimeEpoch
+      const beforeMtime = dirMtime(targetDir)
+      const baseSeq = cache.seq
+      const SM = await SessionManager(targetDir)
+      const list = await SM.list(workCwd, targetDir)
+      const nextInfos = new Map()
+      for (const item of Array.isArray(list) ? list : []) {
+        if (!item || typeof item.id !== 'string' || !ID_PATTERN.test(item.id)) continue
+        nextInfos.set(item.id, normalizeSdkInfo(item))
+      }
+      for (const [id, mutation] of cache.mutations) {
+        if (mutation.seq <= baseSeq) continue
+        if (mutation.info) nextInfos.set(id, mutation.info)
+        else nextInfos.delete(id)
+      }
+      cache.infos = nextInfos
+      cache.mutations.clear()
+      cache.indexRows = readIndex(targetDir)
+      cache.initialized = true
+      cache.dirty = true
+      if (cache.mtimeEpoch === epochBefore) {
+        cache.dirMtime = beforeMtime === 0 ? dirMtime(targetDir) : beforeMtime
+      }
+    })()
+    cache.syncing = promise
+    promise.then(
+      () => { if (cache.syncing === promise) cache.syncing = null },
+      () => { if (cache.syncing === promise) cache.syncing = null },
+    )
+    return promise
+  }
+
+  async function freshCache() {
+    const targetDir = dir()
+    const cache = cacheFor(targetDir)
+    if (!cache.initialized) {
+      await syncCache(cache)
+      return cache
+    }
+    if (dirMtime(targetDir) !== cache.dirMtime) await syncCache(cache)
+    return cache
   }
 
   async function findInfo(id) {
     if (typeof id !== 'string' || !ID_PATTERN.test(id)) return null
-    return (await infos()).find((info) => info.id === id) ?? null
+    const cache = await freshCache()
+    return infoForId(cache, id)
   }
 
   async function open(info) {
@@ -415,10 +746,11 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
     } catch {
       parsed = null
     }
+    const cache = await freshCache()
     const records = Array.isArray(parsed?.sessions) ? parsed.sessions : []
-    const SM = await SessionManager()
-    const existing = new Set((await infos()).map((info) => info.id))
-    const index = readIndex()
+    const SM = await SessionManager(cache.dir)
+    const existing = new Set(ensureDerived(cache).topInfos.map((info) => info.id))
+    const index = readIndex(cache.dir)
     let imported = 0
     for (const raw of records.slice(0, LIMITS.maxSessions)) {
       const id = shortText(raw?.id, LIMITS.idMax)
@@ -438,38 +770,26 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
         .filter((message) => message && ROLES.has(message.role))
         .slice(-LIMITS.maxMessages)
       if (messages.length === 0) continue
-      const manager = SM.create(cwd(), dir(), { id })
+      const manager = SM.create(cwd(), cache.dir, { id })
       manager.appendSessionInfo(title)
       for (const message of messages) manager.appendMessage(legacyMessage(message))
+      replaceInfoFromManager(cache, manager)
       imported += 1
     }
     writeIndex(index)
     nodeFs.writeFileSync(markPath(), `${new Date().toISOString()} imported=${imported}\n`, 'utf8')
+    refreshDirMtime(cache)
     return { ok: true, imported }
   }
 
   /** 列表只回摘要：不把全部历史正文常驻渲染层内存。JSONL 优先，索引补空会话。 */
   async function list() {
     await migrateFromLegacy()
-    const rows = await infos()
-    const merged = new Map()
-    for (const info of rows) {
-      const title = info.name || (info.firstMessage ? deriveTitle([{ role: 'user', content: info.firstMessage }]) : '')
-      merged.set(info.id, toSummary(info, title))
-    }
-    for (const row of readIndex()) {
-      if (!merged.has(row.id)) merged.set(row.id, {
-        id: row.id,
-        title: shortText(row.title, LIMITS.titleMax, '新会话'),
-        createdAt: boundedTimestamp(row.createdAt, Date.now()),
-        updatedAt: boundedTimestamp(row.updatedAt, Date.now()),
-        messageCount: 0,
-      })
-    }
+    const cache = await freshCache()
     return {
       schema: SESSION_SCHEMA,
       version: SESSION_VERSION,
-      sessions: [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LIMITS.maxSessions),
+      sessions: listSessions(cache),
     }
   }
 
@@ -497,6 +817,7 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
     const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
     const id = shortText(input.id, LIMITS.idMax)
     if (!ID_PATTERN.test(id)) throw new Error('会话标识不合法')
+    const cache = await freshCache()
     const title = shortText(input.title, LIMITS.titleMax, '新会话')
     const now = Date.now()
     const index = readIndex()
@@ -506,7 +827,7 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
       : now
     const row = { id, title, createdAt, updatedAt: now }
     writeIndex([row, ...index.filter((item) => item?.id !== id)])
-    const info = await findInfo(id)
+    const info = infoForId(cache, id)
     return { ...row, messageCount: info?.messageCount ?? 0 }
   }
 
@@ -520,6 +841,7 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
     const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
     const sessionId = shortText(input.sessionId, LIMITS.idMax)
     if (!ID_PATTERN.test(sessionId)) throw new Error('会话标识不合法')
+    await freshCache()
     const raw = input.message && typeof input.message === 'object' && !Array.isArray(input.message)
       ? input.message
       : {}
@@ -570,19 +892,26 @@ export function createPiSessionStore({ getWorkDir, loadSdk }) {
   async function getSessionManager(id) {
     const valid = shortText(id, LIMITS.idMax)
     if (!ID_PATTERN.test(valid)) throw new Error('会话标识不合法')
-    const SM = await SessionManager()
-    const info = await findInfo(valid)
-    if (info) return SM.open(info.path, dir(), cwd())
+    const cache = await freshCache()
+    const SM = await SessionManager(cache.dir)
+    const info = infoForId(cache, valid)
+    if (info) return attachManagerTracking(SM.open(info.path, cache.dir, cwd()), cache)
     const row = readIndex().find((item) => item?.id === valid)
-    const manager = SM.create(cwd(), dir(), { id: valid })
+    const manager = SM.create(cwd(), cache.dir, { id: valid })
+    attachManagerTracking(manager, cache)
     const title = shortText(row?.title, LIMITS.titleMax, '新会话')
     if (title !== '新会话') manager.appendSessionInfo(title)
     return manager
   }
 
   async function remove(id) {
-    const info = await findInfo(id)
-    if (info) nodeFs.unlinkSync(info.path)
+    const cache = await freshCache()
+    const info = typeof id === 'string' && ID_PATTERN.test(id) ? infoForId(cache, id) : null
+    if (info) {
+      nodeFs.unlinkSync(info.path)
+      recordInfo(cache, id, null)
+      refreshDirMtime(cache)
+    }
     const index = readIndex()
     const kept = index.filter((row) => row?.id !== id)
     if (kept.length !== index.length) writeIndex(kept)

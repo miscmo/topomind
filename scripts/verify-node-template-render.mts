@@ -120,7 +120,6 @@ for (const relative of [
   '../src/features/ai-agent/model/aiSelectionSnapshot.ts',
   '../src/application/workspace/workspaceApi.ts',
   '../electron/services/ai-agent-store.js',
-  '../docs/design/native-ai-agent-design.md',
 ]) {
   sources[relative] = await readSource(relative)
 }
@@ -138,7 +137,6 @@ const catalog = sources['../src/features/ai-agent/config/toolCatalog.ts']
 const prompt = sources['../src/features/ai-agent/model/aiSelectionSnapshot.ts']
 const workspaceApi = sources['../src/application/workspace/workspaceApi.ts']
 const agentStore = sources['../electron/services/ai-agent-store.js']
-const designDoc = sources['../docs/design/native-ai-agent-design.md']
 
 assert.ok(model.includes('resolveNodeAppearanceForNode'), '渲染 model 必须走模板解析真源')
 assert.ok(!model.includes('...defaultNodeStyle, ...(data.nodeStyle'), '渲染 model 不得再合并散装外观')
@@ -188,10 +186,7 @@ assert.ok(agentStore.includes("'node.template'") && !allowedBlock.includes("'nod
   '主进程工具白名单已切换（node.style 仅作迁移别名保留）')
 assert.ok(prompt.includes('node_template') && !prompt.includes('node_style'), '选区提示词已切换')
 assert.ok(workspaceApi.includes('result.templateId') && workspaceApi.includes('target.templateId'), 'Workspace API 双向保留模板引用')
-assert.ok(designDoc.includes('| `node.template` |') && !designDoc.includes('| `node.style` |'), '§6.1 工具表已切换')
-
-// §6.1 表格里 node.template 只能出现一次（双向比对门禁的表格解析口径）。
-const docSection = designDoc.slice(designDoc.indexOf('### 6.1 工具清单'), designDoc.indexOf('### 6.2'))
-assert.equal((docSection.match(/`node\.template`/g) ?? []).length >= 1, true)
+assert.ok(catalog.includes("id: 'node.template'") || capabilities.includes("id: 'node.template'"), '工具目录已切换到 node.template（真源检查，不再校验历史设计文档）')
+assert.ok(!capabilities.includes("id: 'node.style'"), 'node.style 不得回到能力注册表')
 
 console.log('NODE_TEMPLATE_RENDER_VERIFIED: 渲染按模板解析 / 引用语义 / 域色下线 / AI node.template 收口 / 新建继承 / 字号联动 全部通过')

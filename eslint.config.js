@@ -75,6 +75,15 @@ export default tseslint.config(
       // 复用 gesture 对象等既有交互写法会被判为「不可修改 hook 参数」，
       // 逐处重构风险高于收益，沿用上面的降级策略。
       'react-hooks/immutability': 'warn',
+      // 原 cursor 规则「Avoid enums; use maps instead」的可执行化：全仓 0 存量，
+      // 直接作为 error 阻断新增（替代说明文字）。
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TSEnumDeclaration',
+          message: '禁止新增 enum；使用常量对象 / 联合类型映射（原文档规则已转为 lint）。',
+        },
+      ],
       // 日志规范 §3.5：业务代码一律走统一日志入口，裸 console 只作为历史债。
       // 先 warn 不阻塞构建（本项目 lint 为 report-only），由 verify-logging.mts
       // 冻结当前数量，防止新增；存量逐步迁移到 logger / mainLog。

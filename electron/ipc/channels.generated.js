@@ -146,6 +146,7 @@ export const IPC_SEND_CHANNELS = Object.freeze([
 
 export const IPC_RECEIVE_CHANNELS = Object.freeze([
   'app:close-guard:request',
+  'app:ipc-handler-timing',
   'app:menu-action',
   'app:reset-session',
   'app:window-state-change',

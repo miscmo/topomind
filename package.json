@@ -25,6 +25,8 @@
     "verify:layout:settlement": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-layout-settlement.mts",
     "verify:fixture:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-fixture-legacy-contracts.mts",
     "verify:layout:settlement:gui": "node scripts/verify-layout-settlement-gui.mjs",
+    "bench:startup:cold": "node scripts/bench-startup-cold.mjs",
+    "verify:startup:cold": "node scripts/bench-startup-cold.mjs --assert",
     "verify:node:decoration:scale": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-node-decoration-scale.mts",
     "verify:node:template": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-node-style-template.mts",
     "verify:node:template:settings": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-node-template-settings.mts",
@@ -141,7 +143,9 @@
     "build:linux": "electron-builder --linux",
     "preview": "vite preview",
     "verify:input:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-input-contracts.mts",
-    "verify:arch:boundaries": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-arch-boundaries.mts"
+    "verify:arch:boundaries": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-arch-boundaries.mts",
+    "gen:agent-tools": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/gen-agent-tools-doc.mts",
+    "verify:agent:docs": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-agent-docs.mts"
   },
   "build": {
     "appId": "com.topomind.app",

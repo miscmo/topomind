@@ -12,12 +12,12 @@ import { normalizedPathForCompare } from './security.js';
 
 /** @param {string} rootDir @returns {string} */
 export function requireActiveWorkDir(rootDir) {
-  var requested = requireValidWorkDir(rootDir);
+  if (typeof rootDir !== 'string' || !rootDir.trim()) throw new Error('工作目录路径无效');
+  var requested = nodePath.resolve(rootDir);
   var active = LogService.getCurrentWorkDir();
   if (!active) throw new Error('尚未进入工作目录');
-  // 当前会话目录在 app:enterWorkDir / currentAiWorkDir 时已做过完整校验，且它不是
-  // 渲染层传入的用户输入；这里只需规范化后比对路径，不再重复一次全库 integrity_check。
-  // 配合 connection.js 的探测缓存，单次启动每个 db:* 通道不再反复整库扫描。
+  // 当前会话目录在 app:enterWorkDir 时已校验并打开；渲染层传入的 rootDir
+  // 只需规范化后比对路径，不再重复任何磁盘/schema 探测，避免每个 db:* IPC 都排队。
   var activeRoot = nodePath.resolve(active);
   if (normalizedPathForCompare(requested) !== normalizedPathForCompare(activeRoot)) {
     throw new Error('工作目录与当前会话不一致');

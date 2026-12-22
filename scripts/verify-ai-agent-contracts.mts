@@ -6,7 +6,7 @@
  *
  * 与 verify-critical 的 loadBundle 同口径：用 esbuild 把契约模块打包成 data URL
  * 后在 Node 里真跑，而不是只做源码文本匹配。检查内容：
- *  1. toolCatalog 与 docs/design/native-ai-agent-design.md §6.1 表格双向一致；
+ *  1. toolCatalog 与生成视图 docs/design/agent-tools.generated.md 逐字一致（不再读取历史设计文档）；
  *  2. 目录字段完整、never 组不可分配、无运行时能力；
  *  3. agentTypes 不含 baseURL / apiKeyRef（决策 9 的类型层封死）；
  *  4. renderPrompt 白名单 / 未命中降级 / 禁表达式 / 值不被二次求值 真跑；
@@ -14,8 +14,8 @@
  *  6. normalizeAgentPatch 校验闸 / dryRunAgentPatch 零副作用 / commitAgentPatch 事务真跑。
  */
 import { readGalaxyText } from './lib/source-galaxy.mjs'
+import { renderToolCatalogMarkdown } from './lib/agent-tools-doc.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { readMainProcessSource, readPreloadContractSource } from './lib/electron-sources.mjs'
 
@@ -48,25 +48,9 @@ const check = (label: string, fn: () => void) => {
 }
 
 // ---------------------------------------------------------------------------
-// 1) 解析 §6.1 表格：第一列里的每个反引号 id 都是一条工具，按 `/` 展开合并行。
+// 1) 工具目录真源 = toolCatalog（派生自 capabilityRegistry）；文档只是生成视图。
+//    门禁不再从设计文档反推工具清单，历史文档误改不会成为事实来源。
 // ---------------------------------------------------------------------------
-const designDoc = await readText('../docs/design/native-ai-agent-design.md')
-const sectionStart = designDoc.indexOf('### 6.1 工具清单')
-const sectionEnd = designDoc.indexOf('### 6.2', sectionStart)
-assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, '设计文档缺少 §6.1 工具清单')
-const section = designDoc.slice(sectionStart, sectionEnd)
-const tableRows = section.split('\n').filter((line) => line.trim().startsWith('|')).slice(2)
-const docIds: string[] = []
-for (const row of tableRows) {
-  const firstCell = row.split('|')[1] ?? ''
-  for (const match of firstCell.matchAll(/`([^`]+)`/g)) {
-    for (const part of match[1].split('/')) {
-      const id = part.trim()
-      if (id) docIds.push(id)
-    }
-  }
-}
-
 const catalogModule = await loadBundle('../src/features/ai-agent/config/toolCatalog.ts')
 const catalog = catalogModule.TOOL_CATALOG as Array<{
   id: string
@@ -79,13 +63,11 @@ const catalog = catalogModule.TOOL_CATALOG as Array<{
 }>
 const catalogIds = catalog.map((entry) => entry.id)
 
-check('§6.1 表格解析出 24 个工具 id', () => {
-  assert.equal(docIds.length, 24, `实际解析到 ${docIds.length} 个：${docIds.join(', ')}`)
-})
-check('目录与 §6.1 双向一致（无遗漏 / 无多余 / 无重复）', () => {
-  assert.deepEqual([...catalogIds].sort(), [...docIds].sort())
+const generatedToolsDoc = await readText('../docs/design/agent-tools.generated.md')
+check('工具目录生成视图与 TOOL_CATALOG 逐字一致（无遗漏 / 无多余 / 无重复）', () => {
   assert.equal(new Set(catalogIds).size, catalogIds.length)
   assert.equal(catalogIds.length, 24)
+  assert.equal(generatedToolsDoc, renderToolCatalogMarkdown(catalog), '工具目录生成视图过期，请运行 npm run gen:agent-tools')
 })
 check('每条目录项字段完整且为纯静态数据', () => {
   for (const entry of catalog) {
@@ -2229,7 +2211,6 @@ check('P3 IPC / 引用跳转链路：preload 三白名单 + 主进程 handler + 
   assert.ok(sessionSource.includes('recordReferences'))
   assert.ok(panelSource.includes('requestOpenReference'))
   assert.ok(markdownSource.includes('data-tm-ai-ref'))
-  assert.ok(designDoc.includes('`kb.ask`'))
 })
 
 const docLinkBridgeSource = stripComments(await readText('../src/features/documents/SmartDocumentEditor/docLinkBridge.ts'))
@@ -2375,7 +2356,6 @@ check('P4-S 历史会话：pi 会话 IPC 白名单（含裸写入命令）+ pi J
   assert.ok(panelSource.includes('data-tm-ai-session-toggle'))
   // 消息区独立标记：GUI 冒烟必须只查正文，避免历史列表标题造成假阳性。
   assert.ok(panelSource.includes('data-tm-ai-messages'))
-  assert.ok(designDoc.includes('P4-S'))
 })
 
 const composerSource = stripComments(await readText('../src/features/ai-agent/components/AgentComposer.tsx'))
@@ -2402,7 +2382,6 @@ check('P4-C 输入区：多行自适应 + 快捷回复 + 输入历史 + 统一�
   assert.ok(controlsCssSource.includes('max-height: 14em'))
   assert.ok(controlsCssSource.includes('.tm-composer:focus-within'))
   assert.ok(controlStylesSource.includes("composerInput: 'tm-composer-input'"))
-  assert.ok(designDoc.includes('P4-C'))
 })
 
 check('P4-C 对话排版：用户右对齐 / AI 左对齐 / 去掉角色标签', () => {
@@ -2410,7 +2389,6 @@ check('P4-C 对话排版：用户右对齐 / AI 左对齐 / 去掉角色标签',
   assert.ok(panelSource.includes("'justify-end'") && panelSource.includes("'justify-start'"))
   assert.ok(panelSource.includes("'max-w-[85%]'"))
   assert.ok(!panelSource.includes("isUser ? '你' : 'AI 助手'"))
-  assert.ok(designDoc.includes('26.1 气泡排版'))
 })
 
 check('P4-C 焦点框：输入控件不画任何 accent outline，聚焦唯一的反馈是边框变色', () => {
@@ -2438,7 +2416,6 @@ check('P4-C 焦点框：输入控件不画任何 accent outline，聚焦唯一�
   assert.ok(controlsCssSource.includes('.tm-composer:focus-within { border-color: var(--color-accent); }'))
   assert.ok(!controlsCssSource.includes('.tm-input:focus,\n.tm-select:focus { border-color: var(--color-accent); box-shadow:'))
   assert.ok(!controlsCssSource.includes('.tm-composer:focus-within {\n  border-color: var(--color-accent);\n  box-shadow:'))
-  assert.ok(designDoc.includes('focus-visible'))
 })
 
 // --- P4-L 三边栏布局：顶部瘦身 + 左右折叠按钮（2026-11-26；2026-12-08 左栏收敛为两页）---
@@ -2463,7 +2440,6 @@ check('P4-L 左栏：冗余标题行已删，节点结构页下线后两页各�
   assert.ok(canvasSettingsSource.includes('trailing={<LeftDockCollapseButton />}'))
   assert.ok(dockStoreSource.includes('collapseLeftDock'))
   assert.ok(collapseButtonSource.includes('data-tm-left-dock-collapse'))
-  assert.ok(designDoc.includes('P4-L'))
 })
 
 check('P4-L 右栏：折叠按钮常驻容器层，文档 rail 保持 全屏 → 固定', () => {
@@ -3206,12 +3182,6 @@ check('Phase 0 事件投影：事件按 sessionId 路由、过程与审批落事
   assert.ok(piToolEndpointSource.includes('setPendingPatchMeta('))
   assert.ok(patchActionsSource.includes("type: 'approval_resolved'"))
   assert.ok(patchActionsSource.includes("'approved'") && patchActionsSource.includes("'discarded'"))
-})
-
-const agentRuntimeDoc = await readText('../docs/design/agent-runtime-v2.md')
-check('Phase 0 设计文档记录实现与验收口径', () => {
-  assert.ok(agentRuntimeDoc.includes('Phase 0'))
-  assert.ok(agentRuntimeDoc.includes('ai_run_events'))
 })
 
 check('时间线真跑：思考与回答分开、条目保序、工具详情完整、任务结束后仍可复盘', () => {

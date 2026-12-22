@@ -92,7 +92,7 @@
 | `perf.room_load` | 性能 · 房间加载 | metric | per-event | 1 | 已接入 | 2 | 1 处：`src/hooks/useGraph/useGraphRoomLoader.ts` |
 | `perf.kb_list_load` | 性能 · 知识库列表加载 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/features/kb/model/useHomeKnowledgeBases.ts` |
 | `perf.app_startup` | 性能 · 应用启动 | metric | per-event | 1 | 已接入 | 2 | 2 处：`src/core/performance-runtime.ts`、`src/features/graph/GraphPage/model/startupLayoutSettlement.ts` |
-| `perf.node_select` | 性能 · 节点选中响应 | metric | per-event | 1 | 已接入 | 6 | 2 处：`src/features/right-panel/model/useDetailDocumentSession.ts`、`src/hooks/useGraph/graphEventHandlers.ts` |
+| `perf.node_select` | 性能 · 节点选中响应 | metric | per-event | 1 | 已接入 | 4 | 2 处：`src/features/right-panel/model/useDetailDocumentSession.ts`、`src/hooks/useGraph/graphEventHandlers.ts` |
 | `perf.node_create` | 性能 · 新建节点 | metric | per-event | 1 | 已接入 | 2 | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
 | `perf.node_delete` | 性能 · 删除节点 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/nodeCrudOperations.ts` |
 | `perf.edge_create` | 性能 · 新建连线 | metric | per-event | 1 | 已接入 | 1 | 1 处：`src/hooks/useGraph/edgeOperations.ts` |

@@ -5,6 +5,7 @@ import { logAction } from '../../core/log-backend'
 import { recordUser } from '../../core/observe'
 import { LOG_ACTIONS } from '../../shared/observability/logContract'
 import { markPerformanceMetricStart, PERFORMANCE_METRICS } from '../../core/performance-log'
+import { beginNodeSelectClick, recordNodeSelectSelectCommit } from '../../shared/observability/nodeSelectTrace'
 import type { EdgeStylePatch, KnowledgeNodeData } from '../../types'
 import { generateId } from './graphBuilder'
 import { shouldResetSelectionOnContextMenu } from './contextMenuSelection'
@@ -263,12 +264,16 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
       })
       // 【2026-12-11 全模式统一】范围手势合成的 click 已在 window 捕获阶段吞掉，
       // 这里是普通点击：清掉旧范围再单选，不让选区矩形盖在画布上。
+      const clickAt = performance.now()
       markPerformanceMetricStart(PERFORMANCE_METRICS.nodeSelect, node.id)
+      // node_select 分段归因：登记点击起点，并在 selectNode 同步提交后记录第一段耗时。
+      beginNodeSelectClick(node.id, clickAt)
       // 普通点击是「程序化选中」入口：清掉旧范围，不让选区矩形盖在画布上。
       dismissCellRangeSelection(tabId)
       // 单击节点只负责选中；右栏由卡片上的文档图标按钮显式展开，
       // 避免浮层盖住节点导致双击标题重命名被打断。Shift 不再参与单选。
       ops.selectNode(node.id)
+      recordNodeSelectSelectCommit(node.id, performance.now() - clickAt)
       setSelectedEdgeId(null)
       ops.setSelectedEdgeInGraph(null)
     },
@@ -357,13 +362,18 @@ export function useGraphEventHandlers(deps: GraphEventHandlerDeps) {
     (_: React.MouseEvent, node: Node<KnowledgeNodeData>) => {
       setSelectedEdgeId(null)
       ops.setSelectedEdgeInGraph(null)
+      const clickAt = performance.now()
       markPerformanceMetricStart(PERFORMANCE_METRICS.nodeSelect, node.id)
       // 右键落在多选集合内时必须保留整批选中。旧实现无条件 selectNode(node.id)
       // 会把 nodes[].selected 重置成单选，导致框选 / 选中子树 / Shift 点选后
       // 一右键就「多选模式消失」，批量移动只剩一个节点。
       // 右键落在集合外才切到单选（此时菜单语义就是只操作这一个节点）。
       const selectedIds = storeApi.getState().selectedNodeIds
-      if (shouldResetSelectionOnContextMenu(selectedIds, node.id)) ops.selectNode(node.id)
+      if (shouldResetSelectionOnContextMenu(selectedIds, node.id)) {
+        beginNodeSelectClick(node.id, clickAt)
+        ops.selectNode(node.id)
+        recordNodeSelectSelectCommit(node.id, performance.now() - clickAt)
+      }
     },
     [ops, setSelectedEdgeId, storeApi]
   )

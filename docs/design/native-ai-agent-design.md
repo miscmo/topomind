@@ -262,28 +262,9 @@ export interface AgentPatch {
 
 ### 6.1 工具清单
 
-| 工具 id | 类别 | 输入 | 输出 | 一期 |
-| --- | --- | --- | --- | --- |
-| `workspace.getContext` | 读 | — | activeTabId / roomPath / 选中节点 / 当前文档 / 视口 | ✅ |
-| `document.read` | 读 | docId | 纯文本 + 块结构摘要 | ✅ |
-| `document.search` | 读 | query | 标题 / 面包屑命中（复用 `searchUnifiedDocuments`） | ✅ |
-| `graph.read` | 读 | roomPath | 全量节点 / 边（**不走 visibleNodes**） | ✅ |
-| `graph.relations` | 读 | docId / nodeId | 双链、反向链接、从属路径 | ✅ |
-| `kb.list` | 读 | — | 知识库 / 房间枚举 | ✅ |
-| `document.draft` | 写 | 指令 + 上下文 | `document.insert_blocks` Patch | ✅ |
-| `document.polish` | 写 | 选区块 id | `document.replace_blocks` Patch | ✅ |
-| `document.outline` | 写 | docId | 大纲 / 摘要块 Patch | ✅ |
-| `node.template` | 写 | nodeIds + templateId | `node.template` Patch（只切已有模板） | ✅ |
-| `node.create` / `node.rename` / `node.link` | 写 | 指令 | 对应 Patch | ✅ |
-| `canvas.layout` | 写 | roomPath + nodeIds | `canvas.layout` Patch（需 `dagre` / `elkjs`） | ✅ |
-| `cardspec.generate` | 写 | nodeId / docId | `cardspec.create` / `cardspec.update` Patch | ✅ |
-| `sketch.generate` | 写 | roomPath / title / content / nodeId / docId | `sketch.create` / `sketch.update` Patch（整篇写入，不做增量） | ✅ |
-| `card.html` | 写 | roomPath / title / html / summary / nodeId / docId | `htmlcard.create` / `htmlcard.update` Patch（整篇源码覆盖；卡片跑在沙箱 iframe 内） | ✅ |
-| `agent.delegate` | 调度 | subAgentId / task | 子 Agent 独立回答摘要 + 委托卡片（S3） | ✅ |
-| `kb.ask` | 读 | question | 带引用的回答（`[ref:i]` 编号 + 文档跳转，P3/D） | ✅ |
-| `plan.update` | 调度 | steps（完整清单，整份覆盖） | 计划已更新确认 + 面板进度条（不写业务数据、不需确认） | ✅ |
-| `skill.read` | 读 | name / path（技能目录内相对路径） | 技能正文（去 frontmatter）+ 目录内资源列表（§5.6，受控目录） | ✅ |
-| `node.delete` / `node.move_room` / `document.clear` | — | — | — | **永不开放** |
+> 工具清单已收敛为代码真源：`src/features/ai-agent/tools/capabilityRegistry.ts` →
+> `src/features/ai-agent/config/toolCatalog.ts`。可读视图由 `npm run gen:agent-tools`
+> 生成到 `docs/design/agent-tools.generated.md`，门禁逐字比对；本历史文档不再维护工具表。
 
 ### 6.2 权限矩阵
 

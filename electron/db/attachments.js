@@ -24,6 +24,60 @@ export function createAttachmentRepository(core) {
   }
   const targetOf = (workDir, scope) => resolveDocScope(workDir, scope)
 
+  // ---------- 附件访问地址缓存（P1-3） ----------
+  // 以 (workDir, blobKey) 缓存 storage.getAccessUrl 结果：
+  //  - TTL 取存储配置的 accessUrlTtlSeconds 并提前 60s 过期（签名地址到期前刷新）；
+  //  - 并发同键请求合并为一次 in-flight promise，连续渲染同一附件只触发一次底层签发 / 回源；
+  //  - 条目记录签发门面实例与其配置对象：存储配置热切换 / 凭证变更 / 工作区切换后自动失效；
+  //  - 上传覆盖、删除、回收站清理 / 恢复时按键失效，不返回已删对象的旧地址；
+  //  - 本地驱动 getAccessUrl 本身不发起网络请求，同样走缓存以省去重复门面解析。
+  const URL_CACHE_TTL_FALLBACK_MS = 5 * 60 * 1000
+  const URL_CACHE_SAFETY_MARGIN_MS = 60 * 1000
+  const URL_CACHE_MAX_ENTRIES = 500
+  const accessUrlCache = new Map()
+  const accessUrlInflight = new Map()
+  const accessCacheKey = (workDir, blobKey) => `${workDir}\u0000${blobKey}`
+  const accessUrlTtlMs = (storage) => {
+    const seconds = Number(storage?.config?.common?.accessUrlTtlSeconds)
+    const totalMs = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : URL_CACHE_TTL_FALLBACK_MS
+    return totalMs > URL_CACHE_SAFETY_MARGIN_MS ? totalMs - URL_CACHE_SAFETY_MARGIN_MS : totalMs
+  }
+  const invalidateAttachmentUrl = (workDir, blobKey) => {
+    if (!blobKey) return
+    const key = accessCacheKey(workDir, blobKey)
+    accessUrlCache.delete(key)
+    accessUrlInflight.delete(key)
+  }
+  const resolveAttachmentAccessUrl = (workDir, storage, blobKey) => {
+    const key = accessCacheKey(workDir, blobKey)
+    const cached = accessUrlCache.get(key)
+    if (cached && cached.storage === storage && cached.storageConfig === storage?.config
+      && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.url)
+    }
+    if (cached) accessUrlCache.delete(key)
+    const pending = accessUrlInflight.get(key)
+    if (pending) return pending
+    const task = Promise.resolve().then(() => storage.getAccessUrl(blobKey)).then((url) => {
+      // 失效（删除 / 切换工作区）期间完成的旧请求不得回填缓存。
+      if (accessUrlInflight.get(key) === task && typeof url === 'string' && url) {
+        const ttl = accessUrlTtlMs(storage)
+        if (ttl > 0) {
+          if (accessUrlCache.size >= URL_CACHE_MAX_ENTRIES) {
+            const oldest = accessUrlCache.keys().next().value
+            if (oldest != null) accessUrlCache.delete(oldest)
+          }
+          accessUrlCache.set(key, { url, expiresAt: Date.now() + ttl, storage, storageConfig: storage?.config })
+        }
+      }
+      return url
+    }).finally(() => {
+      if (accessUrlInflight.get(key) === task) accessUrlInflight.delete(key)
+    })
+    accessUrlInflight.set(key, task)
+    return task
+  }
+
   /** 目标无节点归属时（根 / KB 根 / 孤儿）：沿用确定性 path-v1 key，不做 DB 行。 */
   const rootStorageKey = (target, ref, cardAsset = false) => {
     const scope = target.legacyScope || (target.kind === 'root' ? '__ROOT__' : target.cardPath)
@@ -62,6 +116,7 @@ export function createAttachmentRepository(core) {
     const ref = `_attach/${candidate}`
     const key = target.nodeId ? `v3/${randomUUID().replace(/-/g, '')}` : rootStorageKey(target, ref)
     await storage.upload(key, buffer)
+    invalidateAttachmentUrl(workDir, key)
     const timestamp = now()
     if (target.nodeId) {
       database.prepare(`INSERT INTO attachment_refs(node_id, ref, blob_key, size, mime, sha256, mtime, deleted_at, legacy_scope)
@@ -115,6 +170,7 @@ export function createAttachmentRepository(core) {
           JSON.stringify({ nodeId: target.nodeId, legacyScope: target.legacyScope, ref,
             blobKey: row.blob_key, size: row.size, mime: row.mime }))
     })
+    invalidateAttachmentUrl(workDir, row.blob_key)
   }
 
   /** 回收站条目归属：v3 用 nodeId / legacyScope，兼容旧档 scope / cardPath。 */
@@ -141,7 +197,7 @@ export function createAttachmentRepository(core) {
   function restoreTrashAttachmentById(workDir, item) {
     const payload = JSON.parse(item.payload_json || '{}')
     const c = conn(workDir)
-    return c.transaction(() => {
+    const restoredRef = c.transaction(() => {
       const nodeId = payload.nodeId ?? (payload.scope ? resolveDocScope(workDir, payload.scope).nodeId : null)
       if (nodeId) {
         c.db.prepare(`INSERT INTO attachment_refs(node_id, ref, blob_key, size, mime, mtime, deleted_at, legacy_scope)
@@ -154,6 +210,8 @@ export function createAttachmentRepository(core) {
       c.db.prepare('UPDATE trash_items SET restored_at = ? WHERE id = ?').run(now(), item.id)
       return payload.ref
     })
+    invalidateAttachmentUrl(workDir, payload.blobKey)
+    return restoredRef
   }
 
   function restoreTrashAttachment(workDir, scope, name) {
@@ -177,6 +235,7 @@ export function createAttachmentRepository(core) {
       if (!shared) {
         try { await storage.remove(payload.blobKey) } catch { /* 云端已删不影响回收站清理 */ }
       }
+      invalidateAttachmentUrl(workDir, payload.blobKey)
       if (payload.nodeId) database.prepare('DELETE FROM attachment_refs WHERE node_id = ? AND ref = ?').run(payload.nodeId, payload.ref)
       database.prepare('DELETE FROM trash_items WHERE id = ?').run(row.id)
     }
@@ -193,7 +252,7 @@ export function createAttachmentRepository(core) {
     const target = targetOf(workDir, scope)
     const ref = String(attachmentRef ?? '')
     const storage = await requireStorage(workDir)
-    return storage.getAccessUrl(blobKeyOf(db(workDir), target, ref))
+    return resolveAttachmentAccessUrl(workDir, storage, blobKeyOf(db(workDir), target, ref))
   }
 
   async function writeAttachmentBase64(workDir, scope, fileName, mimeType, base64) {

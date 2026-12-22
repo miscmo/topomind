@@ -63,8 +63,26 @@ export function registerDbHandlers() {
   ipcMain.handle('db:listRoomNodeTargets', function(e, rootDir) {
     return dbService.listRoomNodeTargets(requireActiveWorkDir(rootDir));
   });
+  // node_select 分段归因：handler 自报 computeMs（同步 SQLite 读 + JSON.parse），
+  // 渲染侧用 invoke RTT − computeMs 估算 IPC 排队开销。只发性能观测载荷，不改返回值形状。
   ipcMain.handle('db:readTopoDocument', function(e, rootDir, cardPath, documentId) {
-    return dbService.readTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId);
+    var workDir = requireActiveWorkDir(rootDir);
+    var startedAt = performance.now();
+    try {
+      return dbService.readTopoDocument(workDir, cardPath, documentId);
+    } finally {
+      var computeMs = performance.now() - startedAt;
+      try {
+        e.sender.send('app:ipc-handler-timing', {
+          channel: 'db:readTopoDocument',
+          computeMs: Math.round(computeMs * 1000) / 1000,
+          cardPath: String(cardPath ?? ''),
+          documentId: String(documentId ?? ''),
+        });
+      } catch {
+        // 自报耗时发送失败（窗口销毁等）不影响正文读取
+      }
+    }
   });
   ipcMain.handle('db:writeTopoDocument', function(e, rootDir, cardPath, documentId, content) {
     return dbService.writeTopoDocument(requireActiveWorkDir(rootDir), cardPath, documentId, content);

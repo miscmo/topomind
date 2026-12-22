@@ -16,12 +16,13 @@ import {
 } from './util.js'
 import {
   newKbId, normalizePathRef, pathSegments, lastSegment,
-  findKbByRef, kbPathSegment, findNodeById, findRootRoomRow, ensureRootRoom,
+  findKbByRef, kbPathSegment, findNodeById, ensureRootRoom,
   resolveRoomIdByRef, resolveNodeRowByRef, resolveTreeTarget, docScopeOf, docWhere,
   logicalCardPath, breadcrumbOfRoom, collectNodeSubtree, collectKbScope,
 } from './room-ids.js'
 import { formatDocumentSource, formatDocumentInNodePath, countDocumentLinks, normalizeLinkedDocuments } from '../services/document-id-service.js'
 import { createUnifiedTreeRepository } from './unified-tree.js'
+import { searchDocumentCatalog } from './document-catalog.js'
 import { storageKeyFromAttachmentRef, cardAssetStorageKey } from '../services/storage/storage-key.js'
 
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
@@ -198,7 +199,7 @@ export function createRepository(options = {}) {
       }
       const info = inspectDatabase(root)
       if (!info.exists) return { valid: false, error: '缺少 SQLite 知识库 topomind.db' }
-      if (!info.valid) return { valid: false, error: 'SQLite 知识库版本或完整性校验失败' }
+      if (!info.valid) return { valid: false, error: 'SQLite 知识库版本校验失败' }
       return { valid: true, nodePath: root }
     } catch (error) {
       return { valid: false, error: error?.message || '工作目录校验失败' }
@@ -484,6 +485,15 @@ export function createRepository(options = {}) {
     requireArray(roomPaths, '房间键列表')
     if (roomPaths.length > 20000) throw new Error('单次读取的房间数量过多')
     const database = db(workDir)
+    // 循环内复用 prepared statement；节点只做 COUNT / 取单节点坐标，不再 SELECT * 把整房间节点行
+    // （含 container_json / extra_json）全部物化后只为 length + 一个坐标。
+    const findRootRoom = database.prepare('SELECT id FROM rooms WHERE kb_id = ? AND parent_node_id IS NULL LIMIT 1')
+    const findChildRoom = database.prepare('SELECT id FROM rooms WHERE parent_node_id = ? LIMIT 1')
+    const findNode = database.prepare('SELECT id FROM nodes WHERE id = ?')
+    const countRoomNodes = database.prepare('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL')
+    const singleRoomNode = database.prepare('SELECT position_x, position_y FROM nodes WHERE room_id = ? AND deleted_at IS NULL LIMIT 1')
+    const hasNodeDetail = database.prepare('SELECT 1 FROM documents WHERE node_id = ? AND deleted_at IS NULL LIMIT 1')
+    const hasLegacyDetail = database.prepare('SELECT 1 FROM documents WHERE node_id IS NULL AND legacy_scope = ? AND deleted_at IS NULL LIMIT 1')
     const result = {}
     for (const raw of roomPaths) {
       const segments = pathSegments(normalizePathRef(raw))
@@ -492,25 +502,24 @@ export function createRepository(options = {}) {
       let kb = null
       if (segments.length === 1) {
         kb = findKbByRef(database, segments[0])
-        roomId = kb ? findRootRoomRow(database, kb.id)?.id ?? null : null
+        roomId = kb ? findRootRoom.get(kb.id)?.id ?? null : null
       } else if (segments.length > 1) {
-        const node = findNodeById(database, segments[segments.length - 1])
+        const node = findNode.get(segments[segments.length - 1])
         if (node) {
           nodeId = node.id
-          roomId = database.prepare('SELECT id FROM rooms WHERE parent_node_id = ? LIMIT 1').get(node.id)?.id ?? null
+          roomId = findChildRoom.get(node.id)?.id ?? null
         }
       }
-      const rows = roomId
-        ? database.prepare('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(roomId)
-        : []
-      const summary = { childCount: rows.length, hasDetail: false }
-      const pos = rows.length === 1 ? rows[0] : null
-      if (pos && pos.position_x != null && pos.position_y != null) summary.position = { x: pos.position_x, y: pos.position_y }
+      const childCount = roomId ? Number(countRoomNodes.get(roomId)?.count ?? 0) : 0
+      const summary = { childCount, hasDetail: false }
+      if (childCount === 1) {
+        const pos = singleRoomNode.get(roomId)
+        if (pos && pos.position_x != null && pos.position_y != null) summary.position = { x: pos.position_x, y: pos.position_y }
+      }
       if (nodeId) {
-        summary.hasDetail = Boolean(database.prepare('SELECT 1 FROM documents WHERE node_id = ? AND deleted_at IS NULL LIMIT 1').get(nodeId))
+        summary.hasDetail = Boolean(hasNodeDetail.get(nodeId))
       } else if (kb) {
-        summary.hasDetail = Boolean(database.prepare('SELECT 1 FROM documents WHERE node_id IS NULL AND legacy_scope = ? AND deleted_at IS NULL LIMIT 1')
-          .get(String(kb.legacy_id ?? kb.name)))
+        summary.hasDetail = Boolean(hasLegacyDetail.get(String(kb.legacy_id ?? kb.name)))
       }
       result[String(raw)] = summary
     }
@@ -635,22 +644,15 @@ export function createRepository(options = {}) {
     return options.limit ? result.slice(0, options.limit) : result
   }
   function listDocumentCandidates(workDir) { return docCandidates(workDir) }
+  /** 统一搜索主路：内存目录（标题 / 面包屑 / 节点内路径过滤排序）+ FTS 正文命中补齐。 */
+  function searchDocuments(workDir, q, options = {}) {
+    return searchDocumentCatalog(db(workDir), q, options)
+  }
   function searchUnifiedDocuments(workDir, query, options = {}) {
     const q = String(query ?? '').trim()
     if (!q) return []
     const limit = options?.limit ?? 50
-    // 清单 / 面包屑 / 节点内文档路径走统一树服务，正文命中由 FTS5 补齐。
-    const byId = new Map(unifiedTree(workDir)
-      .searchDocuments(workDir, q, { limit, force: options?.force })
-      .map((candidate) => [candidate.docId, candidate]))
-    try {
-      const allById = new Map(docCandidates(workDir).map((candidate) => [candidate.docId, candidate]))
-      for (const row of db(workDir).prepare('SELECT doc_id FROM doc_fts WHERE doc_fts MATCH ? LIMIT ?').all(q, limit)) {
-        const item = allById.get(row.doc_id)
-        if (item && !byId.has(item.docId)) byId.set(item.docId, item)
-      }
-    } catch { /* FTS 查询串非法时退化为清单检索，绝不连带失败 */ }
-    return Array.from(byId.values()).slice(0, limit)
+    return searchDocuments(workDir, q, { limit, force: options?.force })
   }
   function resolveDocumentById(workDir, docId, cardRef) {
     void cardRef

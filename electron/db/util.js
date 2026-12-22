@@ -7,9 +7,9 @@
  *    `blob_key` 是不透明 COS key，不再由作用域路径拼接；
  *  - 业务 DTO（children / edges / meta）形状保持与旧渲染层一致，字段白名单集中在本文件。
  */
-import { randomUUID } from 'node:crypto'
-import { reindexDocument } from './schema.js'
-import { resolveRoomIdByRef, logicalCardPathOfId, lastSegment } from './room-ids.js'
+import { createHash, randomUUID } from 'node:crypto'
+import { syncDocumentFts } from './schema.js'
+import { resolveRoomIdByRef, createLogicalCardPathResolver, lastSegment } from './room-ids.js'
 
 export const ROOT_ASSET_SCOPE = '__ROOT__'
 
@@ -84,12 +84,12 @@ function linkedDocumentsToStorage(value) {
     return nodeId ? { ...rest, refNodeId: nodeId } : rest
   })
 }
-function linkedDocumentsToDto(database, value) {
+function linkedDocumentsToDto(value, resolveCardPath) {
   if (!Array.isArray(value)) return value
   return value.map((item) => {
     if (!isPlainObject(item) || typeof item.refNodeId !== 'string') return item
     const { refNodeId, ...rest } = item
-    const cardRef = logicalCardPathOfId(database, refNodeId)
+    const cardRef = resolveCardPath(refNodeId)
     return cardRef ? { ...rest, cardRef } : rest
   })
 }
@@ -236,20 +236,27 @@ function resolveRoomForWrite(database, roomRef) {
   return resolved
 }
 
+// 读侧列投影：只取 rowToChild / rowToEdge / 房间元数据真正消费的列（不拉 created_at 等无关列）。
+const ROOM_READ_COLUMNS = 'id, zoom, pan_x, pan_y, grid_json, groups_json, extra_json'
+const NODE_READ_COLUMNS = 'id, name, kind, position_x, position_y, width, height, width_mode, height_mode, style_json, template_id, emojis_json, linked_documents_json, tree_order, primary_document_id, group_id, container_json, extra_json'
+const EDGE_READ_COLUMNS = 'id, source_id, target_id, relation, relation_label, weight, styles_json'
+
 /** 读房间逻辑图：一次 SQL 组装（纯 ID 查询）。 */
 export function readGraphMeta(database, roomRef) {
   const roomId = resolveRoomForRead(database, roomRef)
   const empty = { children: {}, edges: [] }
   if (!roomId) return empty
-  const roomRow = database.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId)
+  const roomRow = database.prepare(`SELECT ${ROOM_READ_COLUMNS} FROM rooms WHERE id = ?`).get(roomId)
+  // 单次读取内共用的路径解析器：同一关联目标 / 祖先链只查一次库，消除 linkedDocuments 逐条上溯的 N+1。
+  const resolveCardPath = createLogicalCardPathResolver(database)
   const children = {}
-  for (const row of database.prepare('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL').all(roomId)) {
+  for (const row of database.prepare(`SELECT ${NODE_READ_COLUMNS} FROM nodes WHERE room_id = ? AND deleted_at IS NULL`).all(roomId)) {
     const child = rowToChild(row)
     if (!child) continue
-    if (Array.isArray(child.linkedDocuments)) child.linkedDocuments = linkedDocumentsToDto(database, child.linkedDocuments)
+    if (Array.isArray(child.linkedDocuments)) child.linkedDocuments = linkedDocumentsToDto(child.linkedDocuments, resolveCardPath)
     children[row.id] = child
   }
-  const edges = database.prepare('SELECT * FROM edges WHERE room_id = ? ORDER BY rowid').all(roomId).map(rowToEdge)
+  const edges = database.prepare(`SELECT ${EDGE_READ_COLUMNS} FROM edges WHERE room_id = ? ORDER BY rowid`).all(roomId).map(rowToEdge)
   const extra = jsonParse(roomRow?.extra_json, {})
   // 只输出真实存在的顶层字段：多余的 null 键会让 graphMetaComparisonKey
   // 把「空房间」误判为字段漂移（旧档读法里根本没有 groups / grid 这些键）。
@@ -477,6 +484,9 @@ export const DOC_EXTENSIONS = Object.fromEntries(
   Object.entries(DOCUMENT_EXTENSIONS).map(([type, ext]) => [type, ext.replace(/^\./, '')])
 )
 
+const sha256Hex = (text) => createHash('sha256').update(String(text ?? '')).digest('hex')
+const EMPTY_LIST_HASH = sha256Hex('[]')
+
 /** 维护 FTS 与双链派生表：doc_fts 记录 node_id（孤儿/未归属文档为空串）。 */
 export function indexDocumentContent(database, docRow, parsedContent) {
   // 正文只解析一次：写盘方已持有解析后的对象时直接传入，避免 3 次全树 parse。
@@ -484,20 +494,31 @@ export function indexDocumentContent(database, docRow, parsedContent) {
   if (parsed === undefined) {
     try { parsed = JSON.parse(docRow.content_json || 'null') } catch { parsed = null }
   }
-  reindexDocument(database, {
+  // FTS 只在行指纹变化（或索引行缺失）时按 rowid 替换；纯文本/标题/节点都没变就跳过。
+  syncDocumentFts(database, {
     id: docRow.id,
     node_id: docRow.node_id ?? null,
     title: docRow.title,
     content_json: docRow.content_json,
   }, parsed)
-  database.prepare('DELETE FROM doc_links WHERE src_doc_id = ?').run(docRow.id)
+
+  // 双链：先算「实际存在于库中的目标集合」指纹，集合没变就跳过 DELETE + 逐条 INSERT。
   const targets = collectLinkTargets(parsed)
-  // v3 doc_links 两端是真外键：指向尚不存在文档的引用只记在正文里，不落派生表。
   const docExists = database.prepare('SELECT 1 FROM documents WHERE id = ?')
-  const insert = database.prepare("INSERT OR IGNORE INTO doc_links(src_doc_id, dst_doc_id, kind) VALUES (?, ?, 'inline')")
+  const resolved = []
   for (const target of targets) {
-    if (docExists.get(target)) insert.run(docRow.id, target)
+    if (docExists.get(target)) resolved.push(target)
   }
+  resolved.sort()
+  const linksHash = resolved.length ? sha256Hex(JSON.stringify(resolved)) : EMPTY_LIST_HASH
+  const state = database.prepare('SELECT links_hash FROM doc_fts_map WHERE doc_id = ?').get(docRow.id)
+  if (!state || state.links_hash !== linksHash) {
+    database.prepare('DELETE FROM doc_links WHERE src_doc_id = ?').run(docRow.id)
+    const insert = database.prepare("INSERT OR IGNORE INTO doc_links(src_doc_id, dst_doc_id, kind) VALUES (?, ?, 'inline')")
+    for (const target of resolved) insert.run(docRow.id, target)
+  }
+  database.prepare('UPDATE doc_fts_map SET content_hash = ?, links_hash = ? WHERE doc_id = ?')
+    .run(sha256Hex(typeof docRow.content_json === 'string' ? docRow.content_json : ''), linksHash, docRow.id)
 }
 
 function collectLinkTargets(value, depth = 0) {

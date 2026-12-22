@@ -12,6 +12,7 @@ import { useDocumentExternalRevision } from './documentExternalWriteBus'
 import { topoDocumentIdFromPath } from '../types/documentTypes'
 import { useAiSelectionStore } from '../../ai-agent/model/aiSelectionStore'
 import type { SmartDocumentSelectionInfo } from '../SmartDocumentEditor/types'
+import { notifyNodeSelectEditorMounted } from '../../../shared/observability/nodeSelectTrace'
 
 const SmartDocumentEditor = lazy(() => import('../SmartDocumentEditor/SmartDocumentEditor').then(m => ({ default: m.SmartDocumentEditor })))
 const MindMapDocumentEditor = lazy(() => import('../MindMapDocumentEditor/MindMapDocumentEditor').then(m => ({ default: m.MindMapDocumentEditor })))
@@ -193,6 +194,8 @@ export interface DocumentEditorAdapterProps {
   onChange: (value: unknown) => void
   attachmentCardPath: string | null
   attachmentInsertTargetKey: string
+  /** node_select 分段归因：与详情会话等待方一致的文档 key，编辑器挂载后上报。 */
+  nodeSelectDocumentKey?: string
   onTocChange: (items: TocItem[]) => void
   onTocItemClickReady: (handler: ((item: TocItem) => void) | null) => void
   onTocActiveChange?: (id: string | null) => void
@@ -232,6 +235,7 @@ function SmartDocumentAdapter({
   onTocActiveChange,
   attachmentCardPath,
   attachmentInsertTargetKey,
+  nodeSelectDocumentKey,
   onWordCountChange,
   onBlockLastModifiedChange,
   onOpenDocumentByDocId,
@@ -522,6 +526,7 @@ function SmartDocumentAdapter({
             onSelectionChange={publishSelection}
             onOpenDocumentByDocId={onOpenDocumentByDocId}
             attachmentInsertTargetKey={attachmentInsertTargetKey}
+            nodeSelectDocumentKey={preview ? undefined : nodeSelectDocumentKey}
             attachmentCardPath={attachmentCardPath}
             readOnly={preview}
             registerGlobalHandlers={!preview}
@@ -534,9 +539,14 @@ function SmartDocumentAdapter({
   )
 }
 
-function MindMapDocumentAdapter({ value, title, onChange, onTocChange, onTocItemClickReady, onWordCountChange, attachmentInsertTargetKey }: DocumentEditorAdapterProps) {
+function MindMapDocumentAdapter({ value, title, onChange, onTocChange, onTocItemClickReady, onWordCountChange, attachmentInsertTargetKey, nodeSelectDocumentKey }: DocumentEditorAdapterProps) {
   const { objectValue, handleChange } = useStructuredDocumentValue(value, title, normalizeMindMapDocumentContent, onChange)
   const documentInstanceKey = attachmentInsertTargetKey || title
+
+  // 非智能文档：以适配器子树提交作为编辑器挂载信号（懒加载子组件随后即挂载）。
+  React.useEffect(() => {
+    if (nodeSelectDocumentKey) notifyNodeSelectEditorMounted(nodeSelectDocumentKey)
+  }, [nodeSelectDocumentKey])
 
   React.useEffect(() => {
     onTocChange([])
@@ -560,12 +570,16 @@ function MindMapDocumentAdapter({ value, title, onChange, onTocChange, onTocItem
  */
 function ExcalidrawDocumentAdapter({
   value, title, onChange, onTocChange, onTocItemClickReady, onWordCountChange,
-  attachmentInsertTargetKey,
+  attachmentInsertTargetKey, nodeSelectDocumentKey,
 }: DocumentEditorAdapterProps) {
   const documentInstanceKey = attachmentInsertTargetKey || title
   const documentId = topoDocumentIdFromPath(documentInstanceKey)
   // 正文引用块改完图会发布外部写；按 revision 重挂载，右栏草稿才不会覆盖磁盘。
   const revision = useDocumentExternalRevision(documentId)
+
+  React.useEffect(() => {
+    if (nodeSelectDocumentKey) notifyNodeSelectEditorMounted(nodeSelectDocumentKey)
+  }, [nodeSelectDocumentKey])
 
   React.useEffect(() => {
     onTocChange([])
@@ -599,10 +613,15 @@ function HtmlDocumentAdapter({
   title,
   attachmentCardPath,
   attachmentInsertTargetKey,
+  nodeSelectDocumentKey,
   onTocChange,
   onTocItemClickReady,
   onWordCountChange,
 }: DocumentEditorAdapterProps) {
+  React.useEffect(() => {
+    if (nodeSelectDocumentKey) notifyNodeSelectEditorMounted(nodeSelectDocumentKey)
+  }, [nodeSelectDocumentKey])
+
   React.useEffect(() => {
     onTocChange([])
     onTocItemClickReady(null)

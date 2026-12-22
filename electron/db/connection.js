@@ -10,6 +10,7 @@
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { Worker } from 'node:worker_threads'
 import { createSchema, MIN_SCHEMA_VERSION, SCHEMA_VERSION } from './schema.js'
 
 export const DB_FILE_NAME = 'topomind.db'
@@ -18,13 +19,13 @@ export const dbFilePath = (workDir) => nodePath.join(workDir, DB_FILE_NAME)
 const active = new Map()
 
 /**
- * full integrity_check 是整库同步扫描（81MB 库实测约 300ms），而
- * requireValidWorkDir 会被每一个 db:* IPC 调用。进程内按「库文件 stat + 短 TTL」
- * 缓存探测结果：同一份未被改动的库在 TTL 内只做一次全库校验，避免主进程事件循环
- * 被反复占满、把所有 IPC 与自定义协议响应一起饿死。
- * - stat 变化（size / mtime / ctime）立即失效，外部替换或 schema 变更不会被掩盖；
- * - WAL 写入不必然改主库文件 mtime，因此用 TTL 兜底，最多 60s 重校验一次；
- * - 只缓存有效结果，异常/损坏的库每次都重新探测，绝不把 valid:true 长期钉死。
+ * 热路径探测只回答「文件存在 + schema 版本可用」，不做全库 integrity_check。
+ * full integrity_check 是 O(库大小) 的整库同步扫描（84MB 实测约 333ms），
+ * 放在每个 db:* IPC 的鉴权闸门上会把主进程事件循环占住，所有并发 IPC 一起排队。
+ * 完整性校验改为工作区打开后的后台异步任务（Worker，不占主进程事件循环），
+ * 见 scheduleDatabaseIntegrityCheck / verifyDatabaseIntegrity。
+ * - 轻量探测按库文件 stat 签名 + 60s TTL 缓存；外部替换/schema 变化后重新读取版本；
+ * - 只缓存有效结果，打不开或版本不支持的库每次都重新探测。
  */
 const INSPECT_CACHE_TTL_MS = 60_000
 const inspectCache = new Map()
@@ -94,7 +95,7 @@ export function openDatabase(workDir, options = {}) {
   return info
 }
 
-/** 只读探测：库文件存在且 schema 版本可用。 */
+/** 轻量只读探测：库文件存在、可读且 schema 版本可用；不做全库完整性扫描。 */
 export function inspectDatabase(workDir) {
   const root = requireWorkDir(workDir)
   const file = dbFilePath(root)
@@ -114,13 +115,12 @@ export function inspectDatabase(workDir) {
     database = new DatabaseSync(file, { open: true, readOnly: true })
     const row = database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
     const version = Number(row?.value ?? 0)
-    const check = database.prepare('PRAGMA integrity_check').get()
     // 旧版本（>= MIN_SCHEMA_VERSION）仍视为有效库：真正打开时由 createSchema 备份 + 迁移。
     const migratable = version >= MIN_SCHEMA_VERSION && version <= SCHEMA_VERSION
     const result = {
       exists: true,
       version,
-      valid: check?.integrity_check === 'ok' && migratable,
+      valid: migratable,
       ...(migratable && version < SCHEMA_VERSION ? { needsMigration: true } : {}),
     }
     if (result.valid) inspectCache.set(root, { stamp, at: Date.now(), result })
@@ -131,6 +131,203 @@ export function inspectDatabase(workDir) {
     return { exists: true, version: 0, valid: false, error: error?.message }
   } finally {
     try { database?.close() } catch { /* 忽略 */ }
+  }
+}
+
+/** 完整性校验结果（只读离线副本或后台工作线程共用形状）。 */
+/**
+ * @typedef {{
+ *   ok: boolean,
+ *   integrity: string | null,
+ *   schemaVersion: number | null,
+ *   durationMs: number,
+ *   checkedAt?: number,
+ *   error?: string,
+ * }} IntegrityResult
+ */
+
+/**
+ * @typedef {{
+ *   status: 'scheduled' | 'running' | 'ok' | 'failed',
+ *   checkedAt: number,
+ *   result: IntegrityResult | null,
+ *   promise: Promise<IntegrityResult> | null,
+ *   timer: ReturnType<typeof setTimeout> | null,
+ *   worker: Worker | null,
+ * }} IntegrityState
+ */
+
+/** @type {Map<string, IntegrityState>} */
+const integrityChecks = new Map()
+
+const INTEGRITY_CHECK_DELAY_MS = 5_000
+const INTEGRITY_RECHECK_TTL_MS = 10 * 60_000
+
+/**
+ * 同步完整性校验：用于显式检修/测试，不要在 IPC 热路径调用。
+ * 会同步扫描整库（84MB 约 333ms）。
+ * @param {string} workDir
+ * @returns {IntegrityResult}
+ */
+export function verifyDatabaseIntegrity(workDir) {
+  const root = requireWorkDir(workDir)
+  const startedAt = Date.now()
+  /** @type {DatabaseSync | null} */
+  let database = null
+  try {
+    database = new DatabaseSync(dbFilePath(root), { open: true, readOnly: true })
+    database.exec('PRAGMA busy_timeout = 5000')
+    const versionRow = database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
+    const schemaVersion = Number(versionRow?.value ?? 0)
+    const check = database.prepare('PRAGMA integrity_check').get()
+    const integrity = typeof check?.integrity_check === 'string'
+      ? check.integrity_check
+      : String(check?.integrity_check ?? '')
+    return {
+      ok: integrity === 'ok' && schemaVersion === SCHEMA_VERSION,
+      integrity,
+      schemaVersion,
+      durationMs: Date.now() - startedAt,
+      checkedAt: Date.now(),
+      ...(integrity !== 'ok' ? { error: `完整性校验失败: ${integrity || 'unknown'}` } : {}),
+      ...(integrity === 'ok' && schemaVersion !== SCHEMA_VERSION
+        ? { error: `schema 版本不匹配（当前 ${schemaVersion}，期望 ${SCHEMA_VERSION}）` } : {}),
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      integrity: null,
+      schemaVersion: null,
+      durationMs: Date.now() - startedAt,
+      checkedAt: Date.now(),
+      error: error instanceof Error ? error.message : String(error),
+    }
+  } finally {
+    try { database?.close() } catch { /* 忽略 */ }
+  }
+}
+
+/**
+ * @param {unknown} message
+ * @returns {IntegrityResult}
+ */
+function normalizeIntegrityResult(message) {
+  const raw = message && typeof message === 'object' ? /** @type {Record<string, any>} */ (message) : {}
+  const integrity = typeof raw.integrity === 'string' ? raw.integrity : null
+  const schemaVersion = raw.schemaVersion === null || raw.schemaVersion === undefined
+    ? null
+    : (Number.isFinite(Number(raw.schemaVersion)) ? Number(raw.schemaVersion) : null)
+  const durationMs = Number.isFinite(Number(raw.durationMs)) ? Number(raw.durationMs) : 0
+  const schemaMatches = schemaVersion === SCHEMA_VERSION
+  const error = typeof raw.error === 'string' && raw.error
+    ? raw.error
+    : (integrity !== 'ok'
+      ? `完整性校验失败: ${integrity || 'unknown'}`
+      : (!schemaMatches ? `schema 版本不匹配（当前 ${schemaVersion}，期望 ${SCHEMA_VERSION}）` : undefined))
+  return {
+    ok: Boolean(raw.ok) && integrity === 'ok' && schemaMatches,
+    integrity,
+    schemaVersion,
+    durationMs,
+    checkedAt: Date.now(),
+    ...(error ? { error } : {}),
+  }
+}
+
+/**
+ * 在独立工作线程执行全库 integrity_check，绝不占用主进程事件循环。
+ * @param {string} root
+ * @returns {Promise<IntegrityResult>}
+ */
+function runIntegrityCheckWorker(root) {
+  return new Promise((resolve) => {
+    let settled = false
+    /** @param {IntegrityResult} result */
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    /** @type {Worker} */
+    let worker
+    try {
+      worker = new Worker(new URL('./integrity-worker.js', import.meta.url), {
+        // 不继承父进程的 --input-type 等 argv，避免脚本/测试环境以 stdin 运行时工作线程启动失败。
+        execArgv: [],
+        workerData: { file: dbFilePath(root), expectedSchemaVersion: SCHEMA_VERSION },
+      })
+    } catch (error) {
+      finish(normalizeIntegrityResult({ error: error instanceof Error ? error.message : String(error) }))
+      return
+    }
+    const state = integrityChecks.get(root)
+    if (state) state.worker = worker
+    worker.once('message', (message) => finish(normalizeIntegrityResult(message)))
+    worker.once('error', (error) => finish(normalizeIntegrityResult({ error: error?.message || String(error) })))
+    worker.once('exit', (code) => {
+      if (!settled) finish(normalizeIntegrityResult({ error: `完整性校验工作线程异常退出（code ${code}）` }))
+    })
+  })
+}
+
+/**
+ * 工作区打开后延迟在后台工作线程做一次完整性校验；同目录并发请求复用同一 Promise。
+ * 仅缓存 ok 结果 10 分钟，失败结果下次进入工作区会重新检查。
+ * @param {string} workDir
+ * @param {{ delayMs?: number, force?: boolean }} [options]
+ * @returns {Promise<IntegrityResult>}
+ */
+export function scheduleDatabaseIntegrityCheck(workDir, options = {}) {
+  const root = requireWorkDir(workDir)
+  const existing = integrityChecks.get(root)
+  if (existing && existing.promise && (existing.status === 'scheduled' || existing.status === 'running')) {
+    return existing.promise
+  }
+  if (existing && existing.result && existing.status === 'ok'
+    && Date.now() - existing.checkedAt < INTEGRITY_RECHECK_TTL_MS && !options.force) {
+    return Promise.resolve(existing.result)
+  }
+  const requestedDelay = Number(options.delayMs)
+  const delayMs = Number.isFinite(requestedDelay) ? Math.max(0, requestedDelay) : INTEGRITY_CHECK_DELAY_MS
+  /** @type {IntegrityState} */
+  const state = {
+    status: 'scheduled',
+    checkedAt: 0,
+    result: null,
+    promise: null,
+    timer: null,
+    worker: null,
+  }
+  const promise = new Promise((resolve) => {
+    state.timer = setTimeout(() => {
+      state.status = 'running'
+      state.timer = null
+      runIntegrityCheckWorker(root).then((result) => {
+        state.status = result.ok ? 'ok' : 'failed'
+        state.result = result
+        state.checkedAt = Date.now()
+        state.worker = null
+        resolve(result)
+      })
+    }, delayMs)
+  })
+  state.promise = promise
+  integrityChecks.set(root, state)
+  return promise
+}
+
+/**
+ * 最近一次后台完整性校验状态（供设置页/诊断读取，不触发任何扫描）。
+ * @param {string} workDir
+ */
+export function getDatabaseIntegrityState(workDir) {
+  const root = requireWorkDir(workDir)
+  const state = integrityChecks.get(root)
+  if (!state) return { status: 'idle', checkedAt: 0, result: null }
+  return {
+    status: state.status,
+    checkedAt: state.checkedAt,
+    result: state.result ? { ...state.result } : null,
   }
 }
 
