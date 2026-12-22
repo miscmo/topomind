@@ -366,8 +366,8 @@ export default memo(function GraphCanvas({
         zoomOnScroll={false}
         preventScrolling={false}
         panOnDrag={false}
-        // 【2026-12-11 组选择层级】空格已让给「按住切到组感知态」，不再把 Space
-        // 当 xyflow 的临时平移激活键；否则按住空格拖动会同时平移视口与移动整组。
+        // 【2026-12-21 阅读模式】Space 已让给画布阅读模式（见 canvasReadingMode），
+        // 不再把 Space 当 xyflow 的临时平移激活键；临时平移由阅读模式手势直接写 scroll。
         panActivationKeyCode={null}
         autoPanOnNodeDrag={false}
         autoPanOnConnect={false}

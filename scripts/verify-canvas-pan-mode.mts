@@ -383,8 +383,26 @@ assert.ok(panGestureSrc.includes('PAN_BLANK_SELECTOR') && panGestureSrc.includes
   '落点判定必须是「空白层白名单 + 交互目标黑名单」，节点 / 组控件保留自己的交互')
 assert.ok(panGestureCode.includes("event.pointerType !== 'mouse'")
   && panGestureCode.includes('event.shiftKey || event.ctrlKey || event.metaKey || event.altKey')
-  && panGestureCode.includes('data-tm-group-scope'),
-  '鼠标左键才有平移：修饰键让给格选区、空格态让给编组层级、触屏让给原生滚动')
+  && !panGestureCode.includes('data-tm-group-scope'),
+  '鼠标左键才有空白平移：修饰键让给格选区、触屏让给原生滚动；scoped 空格层级键已下线')
+assert.ok(panGestureCode.includes('event.button === 1') && panGestureSrc.includes('preventMiddleDefault'),
+  '中键拖拽平移：任何落点（避开浮层控件）都能用，且阻止浏览器中键自动滚动')
+assert.ok(frameSrc.includes('useCanvasReadingMode(tabId, scrollHostRef)')
+  && panGestureCode.includes("id: 'canvas-reading-pan'")
+  && panGestureCode.includes('priority: 120')
+  && panGestureSrc.includes('isCanvasReadingModeActive()'),
+  '阅读模式：滚动外壳挂按键层，平移手势 gesture 档 priority 120 高于组手势 100，整块画布可拖')
+assert.ok(frameSrc.includes('isCanvasReadingModeActive()')
+  && frameSrc.includes('event.preventDefault()'),
+  '阅读模式滚轮缩放必须在捕获阶段拦下默认滚动，复用左上角锚定缩放')
+assert.ok(panGestureSrc.includes('PAN_CHROME_SELECTOR')
+  && panGestureSrc.includes('[data-tm-canvas-zoom-control]')
+  && panGestureSrc.includes('[data-tm-canvas-scrollbar]'),
+  '中键 / 阅读模式平移必须避开画布浮层控件（缩放控件 / 滚动条 / 面包屑 / 菜单）')
+assert.ok(baseCssSrc.includes(".tm-canvas-scroll-host[data-tm-canvas-reading='true']")
+  && baseCssSrc.includes(".tm-canvas-scroll-host[data-tm-canvas-reading='true'] [data-tm-group-frames]")
+  && baseCssSrc.includes('pointer-events:none!important'),
+  '阅读模式必须用 CSS 让节点 / 连线 / 组覆盖层整层穿透指针（cursor: grab 反馈）')
 assert.ok(panGestureSrc.includes('PAN_DRAG_THRESHOLD_PX') && panGestureSrc.includes('suppressFollowUpClick'),
   '小于阈值仍算单击，拖完必须吞掉补发的 click 保住选中态')
 assert.ok(panGestureCode.includes('session.startLeft - dx') && panGestureCode.includes('session.startTop - dy'),

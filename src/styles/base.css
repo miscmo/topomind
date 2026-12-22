@@ -106,11 +106,23 @@ body{display:flex;flex-direction:column}
    会压过父层继承的 pointer-events:none；这里显式关掉，平移期不再对 650 条边的
    描边做命中测试（与节点同一条降本策略）。 */
 .tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edge{pointer-events:none}
-/* 【组选择层级 2026-12-11】按住 Space 进入组感知态：整块组矩形都是可选 / 可拖的二维面，
-   故把 pane 与节点光标统一为 grab，明确「此刻按下作用于组而不是节点」。
-   标记只在层级切换时写一次，pointermove 不做任何命中计算，零常驻视觉占用。 */
-.react-flow[data-tm-group-scope='true'] .react-flow__pane:not(.dragging),
-.react-flow[data-tm-group-scope='true'] .react-flow__node{cursor:grab!important}
+/* 【阅读模式 2026-12-21】按住 Space 期间整块画布都是可拖表面：节点 / 连线 / 组覆盖层
+   一律 pointer-events:none，指针落到空白 pane 上由 canvas-reading-pan 手势接管。
+   浮层控件（缩放控件 / 滚动条 / 面包屑 / 面板 / 菜单）不在选择器内，保持可点。 */
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__nodes,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__nodes *,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__edges,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__edges *,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__edgelabel-renderer,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__edgelabel-renderer *,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] [data-tm-group-frames],
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] [data-tm-group-frames] *,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__handle,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__resize-control,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__selection,
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__nodesselection{pointer-events:none!important}
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'] .react-flow__pane{cursor:grab!important}
+.tm-canvas-scroll-host[data-tm-canvas-reading='true'][data-tm-canvas-pan-dragging='true'] .react-flow__pane{cursor:grabbing!important}
 
 /* ===== 全局键盘焦点环 =====
    问题：全项目有 45 处 outline-none 移除了浏览器默认焦点环，但只有 10 个元素自己

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
 import { useNodeActions } from './useNodeActions'
 import { useNodeMoveToRoom } from './useNodeMoveToRoom'
+import { useCanvasDeleteShortcut } from './useCanvasDeleteShortcut'
 import { logAction } from '../../../../core/log-backend'
 import { recordStep } from '../../../../core/traceBuffer'
 import type { ContextMenuStoreApi, ContextMenuActions } from './contextMenuStore'
@@ -67,6 +68,10 @@ export function useGraphPageActions({ graph, tabId, contextMenuStore }: UseGraph
     closeMoveToRoom,
     handleMoveNodesToRoom,
   } = useNodeMoveToRoom({ graph, tabId })
+
+  // 画布删除快捷键（Backspace / Delete）：右键菜单上标注的 Backspace 必须真的可用。
+  // 同时承接与菜单一致的语义（连线直删、节点弹确认框、多选一次确认）。
+  useCanvasDeleteShortcut(tabId, { handleEdgeDelete, handleDelete, handleDeleteSelection })
 
   const readSelectionSnapshot = useCallback(() => {
     return graphStoreApi.getState().selectedNodeIds.map(normalizeRef)

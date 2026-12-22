@@ -18,9 +18,11 @@
  * 程序化定位（搜索 / 容器跳转 / 返回视野）改了 viewport 时，store.subscribe
  * 会把滚动条一起带过去；用户拖滚动条时 d3-zoom 完全不参与。两边天然收敛。
  *
- * 【滚轮】普通滚轮 / Shift+滚轮完全不拦，交给 scrollHost 的原生滚动；
+ * 【滚轮】普通滚轮 / Shift+滚轮默认不拦，交给 scrollHost 的原生滚动；
  * Ctrl/⌘+滚轮（含触控板捏合）在捕获阶段拦下，走「视口左上角锚定」的同一套缩放，
  * 既阻止浏览器页面缩放，也不让 xyflow 默认的「朝光标缩放」破坏固定左上角语义。
+ * 【2026-12-21 阅读模式】按住 Space 期间普通滚轮同样在捕获阶段拦下（阻止原生滚动），
+ * 复用同一套左上角锚定缩放与节流；控件落点（.nowheel / panel / 活跃容器面）仍放行。
  *
  * 【2026-12-09 第四轮：不变量守卫】双向同步只描述了「正常来源」，但 xyflow 的
  * transform 是全局可写状态：autoPan / setCenter / fitView / 节点 focus / ZoomPane
@@ -70,6 +72,8 @@ import { registerCanvasZoomApplier, registerCanvasRawZoomApplier, registerFixedV
 import { publishCanvasRuler, resetCanvasRuler } from '../model/canvasRulerRuntime'
 import { publishCanvasScrollbar, resetCanvasScrollbar } from '../model/canvasScrollbarRuntime'
 import { useFixedCanvasPanGesture } from '../model/useFixedCanvasPanGesture'
+import { useCanvasReadingMode } from '../model/useCanvasReadingMode'
+import { isCanvasReadingModeActive } from '../model/canvasReadingMode'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
@@ -475,6 +479,9 @@ export default function CanvasScrollFrame({
   // 范围由浏览器 + syncFromScroll 的 clampScrollOffset / clampFixedViewport 钳死；
   // 绝不开 xyflow 的 panOnDrag（会直接写 transform 绕过滚动条）。
   useFixedCanvasPanGesture(scrollHostRef)
+  // 【阅读模式 2026-12-21】按住 Space 期间的平移/缩放/惰性点击都读模块级布尔，
+  // 这里只负责把按键层挂到滚动宿主上（属性 + 全局状态，不触发 React 重渲染）。
+  useCanvasReadingMode(tabId, scrollHostRef)
 
   // 【2026-12-13 P0 镜头节流】房间规模只用来决定「同一窗口内多少次 wheel 事件
   // 合并成一次镜头更新」；小房间恒同步即时应用（历史手感与全部 GUI 夹具逐值不变），
@@ -517,10 +524,14 @@ export default function CanvasScrollFrame({
     }
 
     const onWheel = (event: WheelEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return
-      event.preventDefault()
+      const zoomModifier = event.ctrlKey || event.metaKey
+      if (!zoomModifier && !isCanvasReadingModeActive()) return
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('.nowheel, .react-flow__panel, [data-tm-container-surface="active"]')) return
+      const overControl = !!target?.closest('.nowheel, .react-flow__panel, [data-tm-container-surface="active"]')
+      // 阅读模式的普通滚轮：控件落点交还控件自己（面板内滚动 / 容器面），不缩放也不拦。
+      if (!zoomModifier && overControl) return
+      event.preventDefault()
+      if (overControl) return
       event.stopPropagation()
       // 与 d3-zoom 同一套 delta 换算（deltaMode=1 是行、0 是像素），
       // 边界由 zoomModes 唯一钳制，与左下角控件的缩放手感一致。
