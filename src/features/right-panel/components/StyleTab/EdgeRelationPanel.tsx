@@ -127,7 +127,7 @@ export function EdgeRelationPanel() {
                   }`}
                 >
                   <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/10"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-[var(--color-border)]"
                     style={{ backgroundColor: item.style.color }}
                   />
                   <span className="min-w-0 flex-1 truncate">{item.name}</span>
@@ -168,7 +168,7 @@ export function EdgeRelationPanel() {
                         aria-label={`关系颜色 ${preset}`}
                         aria-pressed={current.style.color.toLowerCase() === preset.toLowerCase()}
                         onClick={() => updateStyle({ color: preset })}
-                        className="h-4 w-4 shrink-0 rounded border border-black/10 p-0 hover:scale-110"
+                        className="h-4 w-4 shrink-0 rounded border border-[var(--color-border)] p-0 hover:scale-110"
                         style={{
                           backgroundColor: preset,
                           outline: current.style.color.toLowerCase() === preset.toLowerCase() ? '2px solid var(--color-accent)' : undefined,

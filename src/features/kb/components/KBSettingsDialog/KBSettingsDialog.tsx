@@ -97,7 +97,7 @@ export function KBSettingsDialog(props: KBSettingsDialogProps) {
                       style={{ objectPosition: `50% ${coverOffset}%` }}
                       draggable={false}
                     />
-                    <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none flex items-center justify-center">
+                    <div className="absolute inset-0 bg-[var(--color-media-overlay-soft)] opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none flex items-center justify-center">
                       <div className="bg-background/80 backdrop-blur-sm text-foreground text-xs px-2 py-1 rounded-md shadow-sm">
                         上下拖动调整
                       </div>

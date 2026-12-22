@@ -11,6 +11,11 @@
 import type { DefaultNodeStyle } from './styleTypes.ts'
 import { STYLE_CONFIG_DEFAULTS } from './styleDefaults.ts'
 import { normalizeDefaultNodeStyle } from './normalizeStyleConfig.ts'
+import {
+  NODE_STYLE_THEME_COLOR,
+  applyLegacyNodeStyleColorUpgrade,
+  type NodeStyleColorUpgradeMap,
+} from './nodeStyleColors.ts'
 
 /** 模板只管这 10 项外观；顺序固定，用作迁移去重的稳定签名（新键一律追加末尾）。 */
 export const NODE_APPEARANCE_KEYS = [
@@ -44,12 +49,20 @@ export interface NodeStyleTemplate {
 }
 
 export interface NodeStyleTemplateLibrary {
-  version: 1
+  /** 2 = 颜色语义引用版（2026-12-21 深色适配）；读回 1/缺省时自动升级内置预设的旧字面色。 */
+  version: 2
   templates: NodeStyleTemplate[]
   /** 新建节点 / 无自定义样式节点 / 模板被删时的回落目标 */
   defaultTemplateId: string
 }
 
+/**
+ * 内置预设的颜色策略：
+ *  - 中性预设（清爽 / 极简）跟随主题语义变量，深色主题下自动适配（「清爽」用 'theme'
+ *    哨兵，「极简」显式绑定变量表达「标题区与卡片同底、只靠边框区分」）；
+ *  - 彩色预设（蓝调 / 高对比 / 暖纸）保留固定配色：它们是用户主动选择的彩条样式，
+ *    配色自身自洽且深浅色下都可读；设置页每个颜色字段都提供「跟随主题」随时改回。
+ */
 export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
   {
     id: 'preset-clean',
@@ -57,10 +70,10 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     builtinId: 'preset-clean',
     style: {
       headerFontSize: 11, bodyFontSize: 12,
-      headerColor: '#475569', headerBackgroundColor: '#f8fafc',
+      headerColor: NODE_STYLE_THEME_COLOR, headerBackgroundColor: NODE_STYLE_THEME_COLOR,
       headerFontWeight: 'normal',       headerFontStyle: 'normal',
       headerTextAlign: 'center',
-      borderColor: '#e2e8f0', borderWidth: 1, borderRadius: 0,
+      borderColor: NODE_STYLE_THEME_COLOR, borderWidth: 1, borderRadius: 0,
     },
   },
   {
@@ -105,10 +118,11 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
     builtinId: 'preset-minimal',
     style: {
       headerFontSize: 11, bodyFontSize: 12,
-      headerColor: '#334155', headerBackgroundColor: '#ffffff',
+      // 显式绑定语义变量：标题区与卡片同底色（不叠横条），标题用主文本色、边框比「清爽」重一档。
+      headerColor: 'var(--color-text-primary)', headerBackgroundColor: 'var(--color-surface)',
       headerFontWeight: 'normal',       headerFontStyle: 'normal',
       headerTextAlign: 'center',
-      borderColor: '#cbd5e1', borderWidth: 1, borderRadius: 0,
+      borderColor: 'var(--color-border)', borderWidth: 1, borderRadius: 0,
     },
   },
 ]
@@ -116,6 +130,24 @@ export const NODE_STYLE_TEMPLATE_PRESETS: readonly NodeStyleTemplate[] = [
 export const DEFAULT_NODE_STYLE_TEMPLATE_ID = 'preset-clean'
 
 const PRESET_IDS = new Set(NODE_STYLE_TEMPLATE_PRESETS.map((preset) => preset.id))
+
+/**
+ * 版本 1 内置预设里写死的浅色值 → 版本 2 的语义引用。
+ * 仅在读回 version !== 2 的存量库且字段仍等于旧字面值时逐字段升级；
+ * 用户改过的字段保持原样，升级后再写死同名 hex 不会被重复升级（版本已升到 2）。
+ */
+const LEGACY_PRESET_COLOR_UPGRADES: Record<string, NodeStyleColorUpgradeMap> = {
+  'preset-clean': {
+    headerColor: { legacy: '#475569', next: NODE_STYLE_THEME_COLOR },
+    headerBackgroundColor: { legacy: '#f8fafc', next: NODE_STYLE_THEME_COLOR },
+    borderColor: { legacy: '#e2e8f0', next: NODE_STYLE_THEME_COLOR },
+  },
+  'preset-minimal': {
+    headerColor: { legacy: '#334155', next: 'var(--color-text-primary)' },
+    headerBackgroundColor: { legacy: '#ffffff', next: 'var(--color-surface)' },
+    borderColor: { legacy: '#cbd5e1', next: 'var(--color-border)' },
+  },
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -131,9 +163,11 @@ export function stableStyleHash(text: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
+export const NODE_STYLE_TEMPLATE_LIBRARY_VERSION = 2
+
 export function cloneDefaultTemplateLibrary(): NodeStyleTemplateLibrary {
   return {
-    version: 1,
+    version: NODE_STYLE_TEMPLATE_LIBRARY_VERSION,
     templates: NODE_STYLE_TEMPLATE_PRESETS.map((preset) => ({
       id: preset.id,
       name: preset.name,
@@ -148,11 +182,13 @@ export function cloneDefaultTemplateLibrary(): NodeStyleTemplateLibrary {
  * _config.json 读回边界：id / name 去重、style 归一化补齐 10 项、默认 id 必须有效。
  * 空库 = 首次启用模板化，补齐 5 个预设；用户删过的预设不会被悄悄补回来
  * （要找回必须显式走 restoreNodeStyleTemplatePreset）。
+ * 版本 1 存量库的内置预设旧字面色在这里惰性升级为语义引用（幂等，见升级表）。
  */
 export function normalizeNodeStyleTemplateLibrary(raw: unknown): NodeStyleTemplateLibrary {
   if (!isRecord(raw) || !Array.isArray(raw.templates) || raw.templates.length === 0) {
     return cloneDefaultTemplateLibrary()
   }
+  const legacyUpgrade = raw.version !== NODE_STYLE_TEMPLATE_LIBRARY_VERSION
   const templates: NodeStyleTemplate[] = []
   const usedIds = new Set<string>()
   const usedNames = new Set<string>()
@@ -169,14 +205,15 @@ export function normalizeNodeStyleTemplateLibrary(raw: unknown): NodeStyleTempla
     }
     usedIds.add(id)
     usedNames.add(name)
-    const template: NodeStyleTemplate = {
-      id,
-      name,
-      style: normalizeDefaultNodeStyle(entry.style),
+    const builtinId = typeof entry.builtinId === 'string' && PRESET_IDS.has(entry.builtinId)
+      ? entry.builtinId
+      : undefined
+    const style = normalizeDefaultNodeStyle(entry.style)
+    if (legacyUpgrade && builtinId) {
+      applyLegacyNodeStyleColorUpgrade(style, LEGACY_PRESET_COLOR_UPGRADES[builtinId] ?? {})
     }
-    if (typeof entry.builtinId === 'string' && PRESET_IDS.has(entry.builtinId)) {
-      template.builtinId = entry.builtinId
-    }
+    const template: NodeStyleTemplate = { id, name, style }
+    if (builtinId) template.builtinId = builtinId
     templates.push(template)
   }
   if (templates.length === 0) return cloneDefaultTemplateLibrary()
@@ -185,7 +222,7 @@ export function normalizeNodeStyleTemplateLibrary(raw: unknown): NodeStyleTempla
   const defaultTemplateId = usedIds.has(rawDefaultId)
     ? rawDefaultId
     : (usedIds.has(DEFAULT_NODE_STYLE_TEMPLATE_ID) ? DEFAULT_NODE_STYLE_TEMPLATE_ID : templates[0].id)
-  return { version: 1, templates, defaultTemplateId }
+  return { version: NODE_STYLE_TEMPLATE_LIBRARY_VERSION, templates, defaultTemplateId }
 }
 
 /** 渲染 / 新建节点唯一解析入口：未知 id 一律回落默认模板，绝不返回 undefined。 */

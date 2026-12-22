@@ -12,8 +12,18 @@
  * and `--color-accent` (interaction / selected) resolve to the SAME color in the
  * light theme; they stay as two tokens only to keep semantic intent readable.
  *
+ * ===== 主题系统（2026-12-22 收敛为两块）=====
+ * 令牌唯一真源只有两块：
+ *   · :root —— 浅色主题（github-light）的完整令牌集，同时也是任何主题加载前的静态默认；
+ *   · html[data-theme='dark'], html[data-theme-base='dark'] —— 唯一的深色覆盖块。
+ * 运行时 html 同时带 data-theme（主题 id）与 data-theme-base（light | dark，见
+ * src/domain/theme/themeDefinition.ts）。新增主题只需在自己的 data-theme 块里声明与
+ * 基准不同的令牌：base=light 继承 :root，base=dark 经 data-theme-base='dark' 继承深色块。
+ * 禁止再复制一份完整的浅色覆盖块：旧的 html[data-theme='github-light'] 副本已删除，
+ * 它漏抄了 20+ 个令牌、靠继承 :root 才没出错，本身就是两份真源的漂移风险。
+ *
  * ===== 主题色统一管理（2026-11-23）=====
- * 下列 8 个 token 构成「主题色族」，三套主题块里都不再各自写死一份，而是统一引用
+ * 下列 8 个 token 构成「主题色族」，两块里都不再各自写死一份，而是统一引用
  * --tm-brand-* 变量（fallback 只是 JS 未就绪时的静态默认外观）：
  *   primary / primary-hover / accent / accent-hover / soft / selected /
  *   highlight / titlebar-active
@@ -25,11 +35,10 @@
  */
 :root {
   /* ===== Colors ===== */
-  /* Light defaults: must stay identical to html[data-theme='github-light']
-     (the only light theme at runtime), otherwise these values would be dead
-     code that never renders. 主题色族统一读 --tm-brand-*；下面的字面值只是
-     JS 未就绪时的静态 fallback，必须与 buildAccentTokens(DEFAULT,'light') 逐字一致
-     （由 verify-critical-regressions.mts 锁死），否则恢复默认色时会有色阶跳变。 */
+  /* 浅色基准（= github-light 主题的完整令牌集，也是 JS 未就绪时的静态默认）。
+     主题色族统一读 --tm-brand-*；下面的字面值只是静态 fallback，必须与
+     buildAccentTokens(DEFAULT,'light') 逐字一致（由 verify-critical-regressions.mts 锁死），
+     否则恢复默认色时会有色阶跳变。 */
   --color-primary: var(--tm-brand-primary, #0969da);
   --color-primary-hover: var(--tm-brand-primary-hover, #0753ab);
   --color-accent: var(--tm-brand-accent, #0969da);
@@ -57,10 +66,10 @@
   /* 极淡悬停底色：用于卡片内已可点击的小装饰（emoji 等），需要比 --color-hover-bg
      轻得多，否则会盖过它承载的图形本身。原为 KnowledgeCard 里的
      hover:bg-black/[0.045] / dark:hover:bg-white/[0.06] 调色板类（2026-12-07 收敛）。
-     三套主题各自取值，深色下用白色叠加而非黑色叠加。 */
+     两套主题各自取值，深色下用白色叠加而非黑色叠加。 */
   --color-hover-subtle: rgba(0, 0, 0, 0.045);
   /* 模态遮罩（11 个对话框共用底板，色值统一收进本文件这个唯一允许字面色值的真源）。
-     浅色两套（静态默认与 github-light）仍为 0.4，深色单独加深到 0.6：
+     浅色基准（:root）仍为 0.4，深色块单独加深到 0.6：
      深色下 modal 面板与背景区分不足，正是本段原先预留的「可单独加深而不必改组件」优化点。 */
   --color-overlay: rgba(0, 0, 0, 0.4);
   --color-active-bg: #eaeef2;
@@ -169,7 +178,7 @@
   --ai-settings-content-max: 920px;
   /* Π 形连体：活跃 tab 的底色必须与它下方的工作区一致，才像「页面从 tab 里长出来」。
      默认取内容区 surface；画布页由 controls.css 按 data-tm-active-view 换成 canvas-bg。
-     前提：顶栏底色必须比内容区深一档（见 github-light 的 --titlebar-bg），
+     前提：顶栏底色必须比内容区深一档（见 :root 的 --titlebar-bg），
      否则白 tab 落在近白顶栏上完全没有轮廓，融合感等于没有。 */
   --tab-active-bg: var(--color-surface);
 
@@ -237,16 +246,6 @@
   --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.05);
   --shadow-inset-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-focus-ring: 0 0 0 1px var(--color-accent), 0 0 0 3px var(--color-accent-soft);
-  /* 存量局部阴影的语义别名（2026-12-13 设计基线清零）。值逐字保持不变，
-     组件侧一律写 shadow-[var(--shadow-*)]，不再内联手写阴影尺寸/色值。 */
-  --shadow-status-bar: 0 -1px 2px rgba(15, 23, 42, 0.02);
-  --shadow-danger-edge: -10px 0 20px rgba(239, 68, 68, 0.15);
-  --shadow-panel-edge: -4px 0 24px rgba(0, 0, 0, 0.06);
-  --shadow-node-handle: 0 2px 4px var(--color-accent-soft);
-  --shadow-title-edit: inset 0 0 0 1px var(--color-border-light);
-  --shadow-title-edit-focus: inset 0 0 0 1px var(--color-border), 0 0 0 2px var(--color-accent-soft);
-  --shadow-row-active: inset 2px 0 0 var(--color-accent);
-  --shadow-paper-card: 0 1px 2px rgba(0, 0, 0, 0.03);
 
   /* ===== Z-Index ===== */
   --z-canvas: 0;
@@ -265,10 +264,6 @@
      否则选中成员后它的 resize 手柄会盖住组边框与组角手柄，组就点不到了。
      整层 pointer-events: none，不会拦截节点交互。 */
   --z-group-frames: 1001;
-  /* 组感知态淡色面：独立 portal，必须是负值才能稳定落在 .react-flow__nodes
-     （z-index:auto）与选中节点（1000）之下，不受 portal 的 DOM 顺序影响。
-     --z-group-frames 自己创建了 stacking context，淡色面不能挂在它里面。 */
-  --z-group-scope-tint: -1;
 
   /* ===== 控件级语义 token（统一设计契约，见 styles/controls.css）=====
      这些是别名而非新色值：深浅主题自动跟随，禁止在组件里另写一份字面值。
@@ -374,7 +369,7 @@
   --paper-kraft-shade: rgba(0, 0, 0, 0.04);
 }
 
-html[data-theme='dark'], html.dark {
+html[data-theme='dark'], html[data-theme-base='dark'], html.dark {
   /* Dark theme: primary/accent are lightness variants of the SAME hue (primary
      更亮一档用于文字 / 浅底填充，accent 用于交互填充)，不是两个色相。
      这两档亮度现在由 src/domain/theme/accentColor.ts 统一派生；下面的字面值
@@ -455,9 +450,9 @@ html[data-theme='dark'], html.dark {
   --shadow-focus-ring: 0 0 0 1px var(--color-accent), 0 0 0 3px var(--color-accent-soft);
 }
 
-/* 纸张主题的暗色变体：选择器与 SmartDocumentEditor.css 原有定义逐字一致
-   （html[data-theme='dark'], .dark），保证 .dark 局部作用域下的纸张纹理不变。 */
-html[data-theme='dark'], .dark {
+/* 纸张主题的暗色变体：深色系主题经 data-theme-base='dark' 继承，
+   同时保留 .dark 以兼容整体与局部（.dark 作用域）写法。 */
+html[data-theme='dark'], html[data-theme-base='dark'], .dark {
   --paper-bg: #21242c;
   --paper-line: rgba(255, 255, 255, 0.07);
   --paper-grid: rgba(255, 255, 255, 0.045);
@@ -467,75 +462,13 @@ html[data-theme='dark'], .dark {
   --paper-kraft-bg: #2f2a20;
 }
 
-/* ===== GitHub Light Theme (the only light theme at runtime) ===== */
-/* Monochrome brand: primary === accent here on purpose. UI that wants to look
-   "interactive/selected" uses accent, "brand/CTA" uses primary — same pixel
-   color, different intent. */
-html[data-theme='github-light'] {
-  --color-primary: var(--tm-brand-primary, #0969da);
-  --color-primary-hover: var(--tm-brand-primary-hover, #0753ab);
-  --color-accent: var(--tm-brand-accent, #0969da);
-  --color-accent-hover: var(--tm-brand-accent-hover, #0753ab);
-  --color-accent-soft: var(--tm-brand-soft, rgba(9, 105, 218, 0.1));
-  --color-page-bg: #ffffff;
-  --color-panel-bg: #f6f8fa;
-  --color-surface: #ffffff;
-  --color-surface-elevated: #ffffff;
-  --color-bg: #f6f8fa;
-  --color-bg-app: #ffffff;
-  --color-bg-muted: #f6f8fa;
-  --color-canvas-bg: #ffffff;
-  --color-canvas-grid: #e8ecf1;
-  --color-text: #24292f;
-  --color-text-primary: #24292f;
-  --color-text-secondary: #57606a;
-  --color-text-muted: #6a737d;
-  --color-text-inverse: #ffffff;
-  --color-border: #d0d7de;
-  --color-border-light: #e1e6ec;
-  --color-border-subtle: #eef2f6;
-  --color-border-strong: #afb8c1;
-  --color-hover-bg: #f3f4f6;
-  --color-hover-subtle: rgba(0, 0, 0, 0.045);
-  --color-overlay: rgba(0, 0, 0, 0.4);
-  --color-active-bg: #eaeef2;
-  --color-selected-bg: var(--tm-brand-selected, rgba(9, 105, 218, 0.08));
-  --color-danger: #cf222e;
-  --color-danger-hover: #a40e26;
-  --color-danger-soft: rgba(207, 34, 46, 0.1);
-  --color-warning: #9a6700;
-  --color-warning-soft: rgba(154, 103, 0, 0.1);
-  --color-warning-border: rgba(154, 103, 0, 0.3);
-  --color-success: #1a7f37;
-  --color-success-soft: rgba(26, 127, 55, 0.1);
-  --color-search-match: #bf8700;
-  --color-hover-highlight: var(--tm-brand-highlight, #0969da);
-  --color-context-system: #0969da;
-  --color-context-history: #8250df;
-  --color-context-documents: #1b7c83;
-  --color-context-tools: #bc4c00;
-  --color-context-thinking: #bf3989;
-  --color-context-output: #1a7f37;
-  --titlebar-bg: #f6f6f6;
-  --titlebar-bg-top: #fafafa;
-  --titlebar-bg-unfocused: #f0f0f0;
-  --titlebar-border: #e6e6e6;
-  --titlebar-text: #24292f;
-  --titlebar-text-unfocused: #8c959f;
-  --titlebar-muted: #57606a;
-  --titlebar-muted-unfocused: #afb8c1;
-  --titlebar-hover: rgba(36, 41, 47, 0.08);
-  --titlebar-active: var(--tm-brand-titlebar-active, rgba(9, 105, 218, 0.12));
-  --titlebar-command-bg: rgba(255, 255, 255, 0.86);
-  --titlebar-command-bg-hover: #ffffff;
-  --titlebar-command-border: rgba(208, 215, 222, 0.95);
-  --titlebar-menu-bg: rgba(255, 255, 255, 0.98);
-  --debug-hud-translucent-bg: rgba(255, 255, 255, 0.52);
-  --debug-hud-translucent-border: rgba(208, 215, 222, 0.6);
-  --debug-hud-translucent-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
-  --debug-hud-translucent-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
-  --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.05);
-}
+/* ===== 主题块约定 =====
+   浅色主题（github-light）没有自己的覆盖块：直接使用 :root —— 上面已经证明两份值逐字一致，
+   删掉副本后新增浅色系主题只需写 html[data-theme='<id>'] { 差异令牌 }。
+   深色覆盖块（上方 html[data-theme='dark'], html[data-theme-base='dark'], html.dark）
+   已覆盖全部色彩 / 顶栏 / 阴影 / 调试 HUD 令牌；domain 色、媒体叠加色、预设色是
+   与明暗无关的固定色板，故意只在 :root 声明一次（verify-design-system 校验
+   dark 块声明的每个令牌都在 :root 有定义，杜绝孤儿覆盖）。 */
 
 /* 失焦变量挂在根层，标题栏与左侧导航栏才能同步换色。 */
 html[data-tm-window-focused='false'] {

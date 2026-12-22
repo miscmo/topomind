@@ -222,7 +222,7 @@ export const HtmlCardSourcePanel = memo(function HtmlCardSourcePanel() {
                   </Button>
                 </div>
                 <div
-                  className="rounded-md border border-[var(--color-border)] bg-[var(--color-muted)] px-3 py-2 text-[length:var(--font-size-sm)] leading-5"
+                  className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-muted)] px-3 py-2 text-[length:var(--font-size-sm)] leading-5"
                   data-tm-htmlcard-source-summary="true"
                 >
                   {content.summary || '（该卡片没有摘要）'}
@@ -237,7 +237,7 @@ export const HtmlCardSourcePanel = memo(function HtmlCardSourcePanel() {
                   </span>
                 </h3>
                 <pre
-                  className="max-h-[320px] overflow-auto rounded-md border border-[var(--color-border)] bg-[var(--color-muted)] px-3 py-2 font-mono text-[length:var(--font-size-xs)] leading-5 whitespace-pre-wrap break-words"
+                  className="max-h-[320px] overflow-auto rounded-md border border-[var(--color-border)] bg-[var(--color-bg-muted)] px-3 py-2 font-mono text-[length:var(--font-size-xs)] leading-5 whitespace-pre-wrap break-words"
                   data-tm-htmlcard-source-html="true"
                 >
                   {content.html || '（空白卡片 · 内容由 AI 编写）'}

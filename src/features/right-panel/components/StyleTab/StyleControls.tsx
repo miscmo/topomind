@@ -106,7 +106,7 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
   return (
     <div className="flex flex-col gap-[6px] w-full">
       <div className="flex items-center gap-2 bg-[var(--color-surface)] border border-[var(--color-border-strong)] rounded-md p-[2px] h-8 box-border w-full">
-        <div className="w-[26px] h-[26px] rounded border border-black/10 overflow-hidden relative" style={{ backgroundColor: value || '#ffffff' }}>
+        <div className="w-[26px] h-[26px] rounded border border-[var(--color-border)] overflow-hidden relative" style={{ backgroundColor: value || '#ffffff' }}>
           <input
             aria-label="选择颜色"
             className="absolute -top-2.5 -left-2.5 w-[50px] h-[50px] p-0 border-none cursor-pointer opacity-0"
@@ -135,7 +135,7 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
             <button
               type="button"
               key={c}
-              className="w-4 h-4 rounded border border-black/10 cursor-pointer p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
+              className="w-4 h-4 rounded border border-[var(--color-border)] cursor-pointer p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
               style={{ backgroundColor: c }}
               onClick={() => handleChange(c)}
               title={c}
@@ -150,7 +150,7 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
                 <button
                   type="button"
                   key={c}
-                  className="w-4 h-4 rounded border border-black/10 cursor-pointer p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
+                  className="w-4 h-4 rounded border border-[var(--color-border)] cursor-pointer p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
                   style={{ backgroundColor: c }}
                   onClick={() => handleChange(c)}
                   title={`最近使用: ${c}`}

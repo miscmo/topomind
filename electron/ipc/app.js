@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * app:* IPC 通道（10 个）——工作区进入/切换/回首页、打开文件/外链、窗口控制。
+ * app:* IPC 通道（11 个）——工作区进入/切换/回首页、打开文件/外链、窗口控制与底色同步。
  *
  * 窗口尺寸恢复与约束统一委托 app/window.js::restoreWorkspaceWindowState，
  * 退出/切换前的脏数据确认统一委托 app/close-guard.js::confirmAndFlushBeforeExit。
@@ -87,6 +87,12 @@ export function registerAppHandlers() {
   });
   ipcMain.handle('app:window:getState', function() {
     return getWindowControlsState();
+  });
+  ipcMain.handle('app:window:setBackgroundColor', function(e, color) {
+    // 只接受 6 位 hex：渲染层传入值不得跨进程进原生窗口属性，避免任意字符串注入。
+    if (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)) return;
+    const win = getMainWindow();
+    if (win && !win.isDestroyed()) win.setBackgroundColor(color);
   });
   ipcMain.handle('app:window:minimize', function() {
     const win = getMainWindow();

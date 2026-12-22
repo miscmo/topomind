@@ -48,8 +48,6 @@ export type EditorPaperBackground = 'plain' | 'ruled' | 'dot-grid' | 'grid' | 'k
 export interface DefaultEditorStyle {
   fontSize: number
   fontFamily: string
-  backgroundColor: string
-  textColor: string
   lineHeight: number
   /** 内容最大宽度（px）。实际宽度 = min(编辑器可用宽度, 本值)：
    *  右栏很宽时铺到上限、两侧留白；右栏变窄时自动占满可用宽度，不浪费空间。 */

@@ -140,7 +140,7 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
                 title={preset}
                 aria-label={`颜色 ${preset}`}
                 aria-pressed={active}
-                className="h-4 w-4 shrink-0 cursor-pointer rounded border border-black/10 p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
+                className="h-4 w-4 shrink-0 cursor-pointer rounded border border-[var(--color-border)] p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
                 style={{
                   backgroundColor: preset,
                   outline: active ? '2px solid var(--color-accent)' : undefined,

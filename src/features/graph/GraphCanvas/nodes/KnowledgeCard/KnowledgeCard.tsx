@@ -21,6 +21,7 @@ import { useDetailPanelStore } from '../../../../../features/right-panel/model/d
 import { useActiveCanvasReadOnly } from '../../../../../stores/canvasReadOnlyStore'
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { resolveNodeTitleAlign } from '../../../../../domain/style/nodeTitleAlign'
+import { resolveNodeStyleColor } from '../../../../../domain/style/nodeStyleColors'
 import { detailLevelForCanvasTier } from '../../../../../domain/graph/canvasDetailBudget.ts'
 import {
   NodeHeader,
@@ -196,7 +197,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         ? 'var(--color-success)'
         : visuallySelected
           ? 'var(--color-accent)'
-          : nodeStyle.borderColor,
+          : resolveNodeStyleColor('borderColor', nodeStyle.borderColor),
       width: nodeWidth,
       height: nodeHeight,
     }
@@ -218,7 +219,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
 
   // 描边层：视觉壳的**最后一个子节点**，绝对定位铺满，盖在所有内容之上。
   // 【为什么不能挂在视觉壳自己身上】box-shadow 的 inset 那一半画在「背景之上、
-  // 内容之下」，而视觉壳里的内容层（标题栏默认 #f8fafc 不透明、无正文时还 h-full
+  // 内容之下」，而视觉壳里的内容层（标题栏默认跟随主题底色不透明、无正文时还 h-full
   // 铺满整张卡；正文预览 / 容器预览同理）会整块盖掉它 —— 结果只剩外扩的 0.5px
   // 可见；接缝处这半边又被邻居的不透明底色盖掉，于是「右边有邻居」的竖边比
   // 「右边留空」的整整偏 1px（真机实测：自由边落在边界右侧 1px、接缝边落在左侧

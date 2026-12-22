@@ -77,6 +77,7 @@ export const IPC_INVOKE_CHANNELS = Object.freeze([
   'app:switchWorkDir',
   'app:openFileDialog',
   'app:window:getState',
+  'app:window:setBackgroundColor',
   'app:window:minimize',
   'app:window:toggleMaximize',
   'app:window:toggleDevTools',

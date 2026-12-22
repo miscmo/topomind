@@ -1355,7 +1355,7 @@ try {
   '透明开关未持久化，或开启时未联动真穿透')
   for (const token of ['bg', 'border', 'shadow', 'text-shadow']) {
     const count = (c14Tokens.match(new RegExp(`--debug-hud-translucent-${token}:`, 'g')) ?? []).length
-    expect('C14', count === 3, `透明 token --debug-hud-translucent-${token} 未覆盖三套主题（实际 ${count}）`)
+    expect('C14', count === 2, `透明 token --debug-hud-translucent-${token} 未覆盖浅色基准与深色覆盖块（实际 ${count}）`)
   }
   expect('C14', !/text-\[\d+px\]|\bz-\[\d+\]|#[0-9a-fA-F]{3,8}\b|rgba\(/.test(stripComments(c14SurfaceSrc)),
     '透明表面决策层混入了硬编码视觉值（应只用 tokens.css 变量）')

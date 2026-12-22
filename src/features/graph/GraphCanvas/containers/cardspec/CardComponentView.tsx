@@ -105,7 +105,7 @@ function MediaVideo({ src, label, poster, cardPath, visible }: {
         preload="metadata"
         src={url}
         poster={posterAsset.url ?? undefined}
-        className="nodrag nowheel max-h-40 w-full rounded bg-black"
+        className="nodrag nowheel max-h-40 w-full rounded bg-[var(--color-media-backdrop)]"
       />
     </div>
   )

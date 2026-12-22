@@ -95,6 +95,10 @@ const checks: Array<[string, string]> = [
   ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'data-tm-node-template-preview'],
   ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'data-tm-node-template-impact'],
   ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'data-tm-node-template-field'],
+  // 【2026-12-21】颜色字段「跟随主题」开关与预览同源解析。
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'data-tm-node-template-theme'],
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'isNodeThemeColor'],
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'resolveNodeStyleColor'],
   // 选中节点稳定选择器
   ['../src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx', 'data-tm-selected-node-settings'],
   ['../src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx', 'data-tm-selected-node-count'],

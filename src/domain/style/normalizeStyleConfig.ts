@@ -4,6 +4,7 @@ import { STYLE_CONFIG_DEFAULTS } from './styleDefaults.ts'
 import { CURVE_MODE_DEFAULT_CONTROL, normalizeCurveControl } from '../graph/edgeCurve.ts'
 import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, EDITOR_STYLE_NUMBER_LIMITS, NODE_STYLE_NUMBER_LIMITS, clampNumber, finiteNumber } from './styleConstraints.ts'
 import { normalizeNodeTitleAlign } from './nodeTitleAlign.ts'
+import { LEGACY_DEFAULT_NODE_COLORS, applyLegacyNodeStyleColorUpgrade, normalizeNodeStyleColor } from './nodeStyleColors.ts'
 
 const PAPER_BACKGROUND_VALUES: EditorPaperBackground[] = ['plain', 'ruled', 'dot-grid', 'grid', 'kraft', 'manuscript']
 
@@ -55,12 +56,12 @@ export function normalizeDefaultNodeStyle(raw: unknown): DefaultNodeStyle {
   return {
     headerFontSize: clampNumber(finiteNumber(style.headerFontSize, defaults.headerFontSize), NODE_STYLE_NUMBER_LIMITS.headerFontSize.min, NODE_STYLE_NUMBER_LIMITS.headerFontSize.max),
     bodyFontSize: clampNumber(finiteNumber(style.bodyFontSize, defaults.bodyFontSize), NODE_STYLE_NUMBER_LIMITS.bodyFontSize.min, NODE_STYLE_NUMBER_LIMITS.bodyFontSize.max),
-    headerColor: typeof style.headerColor === 'string' ? style.headerColor : defaults.headerColor,
-    headerBackgroundColor: typeof style.headerBackgroundColor === 'string' ? style.headerBackgroundColor : defaults.headerBackgroundColor,
+    headerColor: normalizeNodeStyleColor(style.headerColor, defaults.headerColor),
+    headerBackgroundColor: normalizeNodeStyleColor(style.headerBackgroundColor, defaults.headerBackgroundColor),
     headerFontWeight: style.headerFontWeight === 'bold' ? 'bold' : defaults.headerFontWeight,
     headerFontStyle: style.headerFontStyle === 'italic' ? 'italic' : defaults.headerFontStyle,
     headerTextAlign: normalizeNodeTitleAlign(style.headerTextAlign ?? defaults.headerTextAlign),
-    borderColor: typeof style.borderColor === 'string' ? style.borderColor : defaults.borderColor,
+    borderColor: normalizeNodeStyleColor(style.borderColor, defaults.borderColor),
     borderWidth: clampNumber(finiteNumber(style.borderWidth, defaults.borderWidth), NODE_STYLE_NUMBER_LIMITS.borderWidth.min, NODE_STYLE_NUMBER_LIMITS.borderWidth.max),
     borderRadius: clampNumber(finiteNumber(style.borderRadius, defaults.borderRadius), NODE_STYLE_NUMBER_LIMITS.borderRadius.min, NODE_STYLE_NUMBER_LIMITS.borderRadius.max),
   }
@@ -90,8 +91,6 @@ export function normalizeDefaultEditorStyle(raw: unknown): DefaultEditorStyle {
   return {
     fontSize: clampNumber(finiteNumber(style.fontSize, defaults.fontSize), EDITOR_STYLE_NUMBER_LIMITS.fontSize.min, EDITOR_STYLE_NUMBER_LIMITS.fontSize.max),
     fontFamily: typeof style.fontFamily === 'string' ? style.fontFamily : defaults.fontFamily,
-    backgroundColor: typeof style.backgroundColor === 'string' ? style.backgroundColor : defaults.backgroundColor,
-    textColor: typeof style.textColor === 'string' ? style.textColor : defaults.textColor,
     lineHeight: clampNumber(finiteNumber(style.lineHeight, defaults.lineHeight), EDITOR_STYLE_NUMBER_LIMITS.lineHeight.min, EDITOR_STYLE_NUMBER_LIMITS.lineHeight.max),
     contentWidth: clampNumber(finiteNumber(style.contentWidth, defaults.contentWidth), EDITOR_STYLE_NUMBER_LIMITS.contentWidth.min, EDITOR_STYLE_NUMBER_LIMITS.contentWidth.max),
     // 旧存档的 contentWidth 语义与新的一致（固定 px 上限），直接沿用，不换算成比例。
@@ -110,7 +109,7 @@ export function normalizeStyleConfig(raw: unknown): StyleConfigDefaults & { edge
   return {
     edgeDefaultsVersion: 2,
     defaultEdgeStyle: normalizeDefaultEdgeStyle(config.defaultEdgeStyle, edgeDefaultsVersion),
-    defaultNodeStyle: normalizeDefaultNodeStyle(config.defaultNodeStyle),
+    defaultNodeStyle: applyLegacyNodeStyleColorUpgrade(normalizeDefaultNodeStyle(config.defaultNodeStyle), LEGACY_DEFAULT_NODE_COLORS),
     defaultNodeSize: normalizeDefaultNodeSize(config.defaultNodeSize),
     defaultEditorStyle: normalizeDefaultEditorStyle(config.defaultEditorStyle),
   }

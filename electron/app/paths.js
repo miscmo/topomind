@@ -34,6 +34,8 @@ export const WORKSPACE_MIN_WIDTH = 900;
 export const WORKSPACE_MIN_HEIGHT = 600;
 export const HOME_WINDOW_WIDTH = 1400;
 export const HOME_WINDOW_HEIGHT = 900;
+// 初始窗口底色（创建期渲染进程尚未恢复主题时的兜底）。渲染进程 applyTheme 会通过
+// app:window:setBackgroundColor 同步当前主题对应的窗口底色（见 src/stores/themeStore.ts）。
 export const WINDOW_BACKGROUND_COLOR = '#ffffff';
 export const IS_DEV = !!process.env.VITE_DEV_SERVER_URL;
 export const CLOSE_GUARD_REQUEST_TIMEOUT_MS = 5000;

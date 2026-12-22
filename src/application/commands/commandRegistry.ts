@@ -6,6 +6,7 @@ import { useTabStore } from '@/stores/tabs/tabStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { useThemeStore, type ThemeMode } from '@/stores/themeStore'
+import { isThemeId } from '@/domain/theme/themeDefinition'
 import { HOST_VIEW_IDS } from '@/shared/ui/hostViewIds'
 import type { RightPanelTab } from '@/types/uiStoreTypes'
 import { observeOperation } from '@/core/observe.ts'
@@ -38,10 +39,6 @@ export interface RegisteredCommand {
   pluginId?: string
 }
 
-function isThemeMode(value: unknown): value is ThemeMode {
-  return typeof value === 'string'
-}
-
 function isRightPanelTab(value: unknown): value is RightPanelTab {
   return value === 'detail' || value === 'style'
 }
@@ -49,7 +46,8 @@ function isRightPanelTab(value: unknown): value is RightPanelTab {
 function readThemeArg(args: unknown): ThemeMode {
   const theme = (args as { theme?: unknown } | undefined)?.theme
 
-  if (!isThemeMode(theme)) {
+  // 只接受注册表里的主题 id：任意字符串会写进 data-theme / localStorage 并导致 tokens 失配。
+  if (!isThemeId(theme)) {
     throw new Error('theme.set requires args.theme')
   }
 

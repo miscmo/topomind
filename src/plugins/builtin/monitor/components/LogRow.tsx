@@ -18,7 +18,7 @@ interface LogRowProps {
 
 export function LogRow({ entry, selected, onClick, keyword }: LogRowProps) {
   const level = entry.level || 'INFO'
-  const levelColor = LEVEL_COLORS[level] || '#888'
+  const levelColor = LEVEL_COLORS[level] || 'var(--color-fallback-muted)'
   const category = entry.category || 'internal'
 
   return (

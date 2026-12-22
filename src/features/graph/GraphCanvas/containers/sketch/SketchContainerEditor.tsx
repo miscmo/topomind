@@ -34,9 +34,13 @@ import {
   drawSketchElement,
   getElementBounds,
   hitTestSketchElements,
+  resolveSketchBackground,
+  resolveSketchStroke,
   resolveSketchViewTransform,
 } from './sketchRenderer'
+import { readSketchCanvasTheme } from './sketchCanvasTheme'
 import { SKETCH_STROKE_SWATCHES, SKETCH_STROKE_WIDTHS } from './sketchPalette'
+import { useThemeStore } from '@/stores/themeStore'
 
 type Tool = 'select' | SketchElementType
 
@@ -149,15 +153,14 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
   const [stroke, setStroke] = useState(SKETCH_DEFAULT_STROKE)
   const [strokeWidth, setStrokeWidth] = useState(2)
   const [cssSize, setCssSize] = useState({ width: 0, height: 0 })
+  // 主题 / 主题色切换后需要重绘：Canvas 颜色是绘制时取的计算值，不是 CSS 变量。
+  const theme = useThemeStore((state) => state.theme)
+  const accentColor = useThemeStore((state) => state.accentColor)
+  const palette = useMemo(() => readSketchCanvasTheme(theme, accentColor), [theme, accentColor])
 
   const holderRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  /**
-   * 选中框描边色。canvas 的 strokeStyle 不认 `var(--...)`，只能取计算值；
-   * 用 ref 而不是 state：它只在绘制时读，不该为一次主题读取多触发一轮渲染。
-   */
-  const accentRef = useRef('')
   /** 拖拽移动已选中元素时的起点快照（不落盘，松手才提交）。 */
   const moveRef = useRef<{ id: string; startX: number; startY: number; originX: number; originY: number } | null>(null)
 
@@ -360,11 +363,6 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
 
   // 尺寸跟随内容区；编辑页不做平移缩放，所以只有窗口 resize 会触发。
   useEffect(() => {
-    accentRef.current = getComputedStyle(document.documentElement)
-      .getPropertyValue('--color-accent').trim()
-  }, [])
-
-  useEffect(() => {
     const holder = holderRef.current
     if (!holder) return undefined
     const observer = new ResizeObserver(() => {
@@ -392,14 +390,14 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, pixelWidth, pixelHeight)
     // 画布外的留白用场景底色铺满：与预览同一套做法，避免出现异色边框。
-    ctx.fillStyle = block.props.background
+    ctx.fillStyle = resolveSketchBackground(block.props.background, palette)
     ctx.fillRect(0, 0, pixelWidth, pixelHeight)
 
     ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.offsetX, dpr * view.offsetY)
-    drawSketchBlock(ctx, block)
+    drawSketchBlock(ctx, block, palette)
 
     const draftElement = draft ? draftToElement(draft) : null
-    if (draftElement) drawSketchElement(ctx, draftElement)
+    if (draftElement) drawSketchElement(ctx, draftElement, palette)
 
     if (selectedId) {
       const target = block.props.elements.find((item) => item.id === selectedId)
@@ -408,7 +406,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
         const pad = 4 / view.scale
         ctx.save()
         ctx.globalAlpha = 1
-        ctx.strokeStyle = accentRef.current || SKETCH_DEFAULT_STROKE
+        ctx.strokeStyle = palette.accent || SKETCH_DEFAULT_STROKE
         ctx.lineWidth = 1 / view.scale
         ctx.setLineDash([4 / view.scale, 3 / view.scale])
         ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.w + pad * 2, bounds.h + pad * 2)
@@ -416,7 +414,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
       }
     }
     return undefined
-  }, [version, cssSize.width, cssSize.height, block, draft, selectedId, view])
+  }, [version, cssSize.width, cssSize.height, block, draft, selectedId, view, palette])
 
   useEffect(() => {
     if (textDraft) textareaRef.current?.focus()
@@ -486,7 +484,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
               className={`h-5 w-5 rounded-sm border ${
                 (selected?.stroke ?? stroke) === color ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]' : 'border-[var(--color-border)]'
               }`}
-              style={{ backgroundColor: color }}
+              style={{ backgroundColor: resolveSketchStroke(color, palette) }}
               onClick={() => {
                 setStroke(color)
                 if (selected) applyStyleToSelected({ stroke: color })
@@ -566,7 +564,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
               minWidth: '160px',
               minHeight: '32px',
               fontSize: `${Math.max(12, DEFAULT_FONT_SIZE * view.scale)}px`,
-              color: stroke,
+              color: resolveSketchStroke(stroke, palette),
             }}
             value={textDraft.value}
             maxLength={SKETCH_LIMITS.maxText}

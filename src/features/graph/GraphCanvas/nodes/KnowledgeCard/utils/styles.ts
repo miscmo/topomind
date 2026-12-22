@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import type { KnowledgeNodeStyle } from '../../../../../../types'
 import { deriveNodeDecorationScale } from '../../../../../../domain/style/nodeDecorationScale'
+import { resolveNodeStyleColor } from '../../../../../../domain/style/nodeStyleColors'
 
 /**
  * 徽章 / 文档图标尺寸一律由标题字号派生（nodeDecorationScale 唯一真源）：
@@ -32,12 +33,19 @@ export function getKnowledgeCardStyles(
     width: compactDocIconSize,
     height: compactDocIconSize,
   }
+  // 模板颜色存的是语义引用（'theme' / var(--color-*)）或固定 hex，渲染前统一解析成 CSS 值。
+  const headerBackgroundColor = nodeStyle.headerBackgroundColor
+    ? resolveNodeStyleColor('headerBackgroundColor', nodeStyle.headerBackgroundColor)
+    : undefined
+  const headerColor = nodeStyle.headerColor
+    ? resolveNodeStyleColor('headerColor', nodeStyle.headerColor)
+    : undefined
   const headerStyle: CSSProperties = {
     width: '100%',
     height: '100%',
     borderRadius,
-    ...(nodeStyle.headerBackgroundColor ? { backgroundColor: nodeStyle.headerBackgroundColor } : {}),
-    ...(nodeStyle.headerColor ? { color: nodeStyle.headerColor } : {}),
+    ...(headerBackgroundColor ? { backgroundColor: headerBackgroundColor } : {}),
+    ...(headerColor ? { color: headerColor } : {}),
   }
   const titleFieldStyle: CSSProperties = {
     flex: '1 1 auto',
@@ -48,7 +56,7 @@ export function getKnowledgeCardStyles(
     textAlign: 'center',
     lineHeight: 1.3,
     ...(nodeStyle.headerFontSize ? { fontSize: nodeStyle.headerFontSize } : {}),
-    ...(nodeStyle.headerColor ? { color: nodeStyle.headerColor } : {}),
+    ...(headerColor ? { color: headerColor } : {}),
     ...(nodeStyle.headerFontWeight ? { fontWeight: nodeStyle.headerFontWeight } : {}),
     ...(nodeStyle.headerFontStyle ? { fontStyle: nodeStyle.headerFontStyle } : {}),
   }
@@ -90,7 +98,7 @@ export function getKnowledgeCardStyles(
  * 坐标都不动。
  *
  * 【调用方必须把描边画在内容之上】inset 那一半位于「背景之上、内容之下」，标题栏
- * （默认 #f8fafc 不透明、无正文时铺满整张卡）/ 正文预览 / 容器预览都会整块盖掉它，
+ * （默认跟随主题底色不透明、无正文时铺满整张卡）/ 正文预览 / 容器预览都会整块盖掉它，
  * 只剩外扩的 0.5px；接缝处这半边又被邻居的不透明底色盖掉 —— 真机实测「右边留空」
  * 的竖边落在边界右侧 1px、「右边有邻居」的落在左侧 1px。所以描边必须挂在视觉壳的
  * **最后一个子节点**（绝对定位铺满 + pointer-events-none）上，不能挂在视觉壳自己身上。

@@ -89,6 +89,15 @@ export default tseslint.config(
     rules: { 'react-hooks/rules-of-hooks': 'off' },
   },
 
+  // public/ 下的经典脚本运行在渲染进程浏览器上下文（如首帧主题初始化脚本）。
+  {
+    files: ['public/**/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser },
+      sourceType: 'script',
+    },
+  },
+
   // Electron main/preload are CommonJS running in Node.
   {
     files: ['electron/**/*.{js,cjs}'],

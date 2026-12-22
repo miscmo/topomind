@@ -183,6 +183,7 @@ export const IPC_INVOKE_CHANNELS = [
   'app:switchWorkDir',
   'app:openFileDialog',
   'app:window:getState',
+  'app:window:setBackgroundColor',
   'app:window:minimize',
   'app:window:toggleMaximize',
   'app:window:toggleDevTools',
@@ -426,13 +427,15 @@ export interface IpcInvokeSignatures {
   'db:selectDirectory': { args: []; result: DBResult }
   'db:createWorkDir': { args: [dirPath: string]; result: DBResult }
 
-  // ===== app / storage（15 个） =====
+  // ===== app / storage（16 个） =====
   'app:navigateHome': { args: []; result: void }
   'app:enterWorkDir': { args: [workDir: string]; result: { ok?: boolean; error?: string } | undefined }
   'app:switchWorkDir': { args: []; result: { ok: boolean; cancelled?: boolean } }
   'app:openFileDialog': { args: [options?: unknown]; result: string[] | undefined }
   'app:openExternal': { args: [url: string]; result: boolean }
   'app:window:getState': { args: []; result: WindowControlsState }
+  // 渲染层切换明暗主题时同步原生窗口底色（6 位 hex），减少深色模式下窗口重绘 / 重载的白底闪烁。
+  'app:window:setBackgroundColor': { args: [color: string]; result: void }
   'app:window:minimize': { args: []; result: WindowControlsState }
   'app:window:toggleMaximize': { args: []; result: WindowControlsState }
   'app:window:toggleDevTools': { args: []; result: void }

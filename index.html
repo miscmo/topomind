@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="__TOPOMIND_CSP__" />
+    <!-- 首帧主题：同步外部脚本（PROD CSP 禁内联），在首帧绘制前设置 data-theme / .dark，消除深色模式启动白闪 -->
+    <script src="/theme-init.js"></script>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <title>TopoMind</title>
   </head>

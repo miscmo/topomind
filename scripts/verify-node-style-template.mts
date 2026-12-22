@@ -26,6 +26,8 @@ const loadBundled = async (relative: string) => {
 const readSource = (relative: string) => readGalaxyText(new URL(relative, import.meta.url))
 
 const tpl = await loadBundled('../src/domain/style/nodeStyleTemplate.ts')
+const colorMod = await loadBundled('../src/domain/style/nodeStyleColors.ts')
+const defaultsMod = await loadBundled('../src/domain/style/styleDefaults.ts')
 const normalizeConfigMod = await loadBundled('../src/core/storage/normalizeConfig.ts')
 const graphMetaMod = await loadBundled('../src/domain/graph/normalizeGraphMeta.ts')
 const mapperMod = await loadBundled('../src/domain/graph/graphMapper.ts')
@@ -64,7 +66,7 @@ assert.equal(NODE_STYLE_TEMPLATE_PRESETS.length, 5, '内置预设补足到 5 个
 assert.equal(NODE_APPEARANCE_KEYS.length, 10, '模板只管 10 项外观')
 assert.equal(DEFAULT_NODE_STYLE_TEMPLATE_ID, 'preset-clean', '初始默认模板 = 清爽')
 const defaultLibrary = cloneDefaultTemplateLibrary()
-assert.equal(defaultLibrary.version, 1)
+assert.equal(defaultLibrary.version, 2, '模板库版本 2（颜色语义引用版）')
 assert.equal(defaultLibrary.templates.length, 5)
 assert.equal(new Set(defaultLibrary.templates.map((t: any) => t.id)).size, 5, '预设 id 唯一')
 assert.equal(new Set(defaultLibrary.templates.map((t: any) => t.name)).size, 5, '预设名称唯一')
@@ -75,6 +77,84 @@ for (const preset of NODE_STYLE_TEMPLATE_PRESETS) {
 }
 assert.equal(stableStyleHash('abc'), stableStyleHash('abc'), '签名哈希稳定')
 assert.notEqual(stableStyleHash('abc'), stableStyleHash('abd'), '不同外观必须得到不同签名')
+
+// ── 1b) 颜色语义引用：中性预设跟随主题，彩色预设保持固定色 ─────────
+const colors = colorMod as Record<string, any>
+const defaults = defaultsMod as Record<string, any>
+assert.equal(colors.NODE_STYLE_THEME_COLOR, 'theme')
+assert.equal(colors.NODE_STYLE_THEME_VARS.headerColor, 'var(--color-text-secondary)')
+assert.equal(colors.NODE_STYLE_THEME_VARS.headerBackgroundColor, 'var(--color-bg-muted)')
+assert.equal(colors.NODE_STYLE_THEME_VARS.borderColor, 'var(--color-border-light)')
+for (const key of colors.NODE_STYLE_COLOR_KEYS as string[]) {
+  assert.ok(/^#[0-9a-fA-F]{6}$/.test(colors.NODE_STYLE_THEME_SAMPLES[key]), `取色器样本 ${key} 必须是合法 hex`)
+  assert.equal(colors.resolveNodeStyleColor(key, colors.NODE_STYLE_THEME_COLOR), colors.NODE_STYLE_THEME_VARS[key], `theme 哨兵必须解析成 ${key} 的语义变量`)
+  assert.equal(colors.resolveNodeStyleColor(key, '#123456'), '#123456', '固定 hex 原样返回')
+  assert.equal(colors.resolveNodeStyleColor(key, 'var(--color-surface)'), 'var(--color-surface)', '显式语义变量原样返回')
+}
+const cleanPreset = NODE_STYLE_TEMPLATE_PRESETS.find((p: any) => p.id === 'preset-clean')
+const minimalPreset = NODE_STYLE_TEMPLATE_PRESETS.find((p: any) => p.id === 'preset-minimal')
+const bluePreset = NODE_STYLE_TEMPLATE_PRESETS.find((p: any) => p.id === 'preset-blue')
+const contrastPreset = NODE_STYLE_TEMPLATE_PRESETS.find((p: any) => p.id === 'preset-contrast')
+const warmPreset = NODE_STYLE_TEMPLATE_PRESETS.find((p: any) => p.id === 'preset-warm')
+for (const key of ['headerColor', 'headerBackgroundColor', 'borderColor']) {
+  assert.equal(cleanPreset.style[key], 'theme', `清爽预设 ${key} 跟随主题`)
+  assert.ok(colors.isNodeThemeColor(minimalPreset.style[key]), `极简预设 ${key} 走语义变量`)
+  assert.ok(!colors.isNodeThemeColor(bluePreset.style[key]), '蓝调保持固定配色')
+}
+assert.equal(minimalPreset.style.headerBackgroundColor, 'var(--color-surface)', '极简标题区与卡片同底色')
+assert.equal(contrastPreset.style.headerColor, '#ffffff', '高对比保留白字深底固定配色')
+assert.equal(warmPreset.style.headerBackgroundColor, '#fffbeb', '暖纸保留固定配色')
+assert.equal(defaults.STYLE_CONFIG_DEFAULTS.defaultNodeStyle.headerColor, 'theme', '全局默认节点样式跟随主题')
+assert.equal(defaults.STYLE_CONFIG_DEFAULTS.defaultNodeStyle.headerBackgroundColor, 'theme')
+assert.equal(defaults.STYLE_CONFIG_DEFAULTS.defaultNodeStyle.borderColor, 'theme')
+assert.equal(colors.normalizeNodeStyleColor('#abc', '#000000'), '#000000', '非法色值回落 fallback')
+assert.equal(colors.normalizeNodeStyleColor('red', '#000000'), '#000000', '颜色名不放行')
+assert.equal(colors.normalizeNodeStyleColor('theme', '#000000'), 'theme')
+assert.equal(colors.normalizeNodeStyleColor('var(--color-border)', '#000000'), 'var(--color-border)')
+
+// ── 1c) 存量迁移：版本 1 内置预设旧字面色升级为语义引用（幂等 / 不覆盖用户改动） ──
+const legacyLibrary = normalizeNodeStyleTemplateLibrary({
+  version: 1,
+  defaultTemplateId: 'preset-clean',
+  templates: [
+    { id: 'preset-clean', name: '清爽', builtinId: 'preset-clean', style: { ...baseStyle } },
+    { id: 'preset-minimal', name: '极简', builtinId: 'preset-minimal', style: {
+      ...baseStyle, headerColor: '#334155', headerBackgroundColor: '#ffffff', borderColor: '#cbd5e1',
+    } },
+    { id: 'preset-clean-edited', name: '改过的清爽', builtinId: 'preset-clean', style: { ...baseStyle, borderColor: '#ff8800' } },
+  ],
+})
+assert.equal(legacyLibrary.version, 2, '读回即升级到版本 2')
+const upgradedClean = legacyLibrary.templates.find((t: any) => t.id === 'preset-clean')
+assert.equal(upgradedClean.style.headerColor, 'theme', '旧清爽标题色升级为跟随主题')
+assert.equal(upgradedClean.style.headerBackgroundColor, 'theme', '旧清爽标题底色升级为跟随主题')
+assert.equal(upgradedClean.style.borderColor, 'theme', '旧清爽边框色升级为跟随主题')
+const upgradedMinimal = legacyLibrary.templates.find((t: any) => t.id === 'preset-minimal')
+assert.equal(upgradedMinimal.style.headerColor, 'var(--color-text-primary)')
+assert.equal(upgradedMinimal.style.headerBackgroundColor, 'var(--color-surface)')
+assert.equal(upgradedMinimal.style.borderColor, 'var(--color-border)')
+const upgradedEdited = legacyLibrary.templates.find((t: any) => t.id === 'preset-clean-edited')
+assert.equal(upgradedEdited.style.borderColor, '#ff8800', '用户改过的颜色不被迁移覆盖')
+assert.equal(upgradedEdited.style.headerColor, 'theme', '同模板未改动的字段照常升级')
+// 版本 2 库里显式写死同名旧 hex 不得被再次升级（迁移只在 v1→v2 发生一次）。
+const v2Fixed = normalizeNodeStyleTemplateLibrary({
+  version: 2,
+  defaultTemplateId: 'preset-clean',
+  templates: [{ id: 'preset-clean', name: '清爽', builtinId: 'preset-clean', style: { ...baseStyle } }],
+})
+assert.equal(v2Fixed.templates[0].style.borderColor, '#e2e8f0', '版本 2 的显式固定色不再被迁移改写')
+// 全局默认样式旧字面色升级（normalizeConfig 读回边界）。
+const legacyDefaultConfig = normalizeConfigMod.normalizeConfig({
+  defaultNodeStyle: { headerFontSize: 11, bodyFontSize: 12, headerColor: '#475569', headerBackgroundColor: '#f8fafc', borderColor: '#e2e8f0' },
+})
+assert.equal(legacyDefaultConfig.defaultNodeStyle.headerColor, 'theme', '旧全局默认样式标题色升级')
+assert.equal(legacyDefaultConfig.defaultNodeStyle.headerBackgroundColor, 'theme')
+assert.equal(legacyDefaultConfig.defaultNodeStyle.borderColor, 'theme')
+const customDefaultConfig = normalizeConfigMod.normalizeConfig({
+  defaultNodeStyle: { borderColor: '#123456' },
+})
+assert.equal(customDefaultConfig.defaultNodeStyle.borderColor, '#123456', '用户自定义的默认样式颜色保留')
+assert.equal(customDefaultConfig.defaultNodeStyle.headerColor, 'theme', '缺省颜色取默认跟随主题')
 
 // ── 2) 归一化：字段白名单、去重、默认回落 ────────────────────────
 assert.deepEqual(
@@ -93,7 +173,7 @@ const dirty = normalizeNodeStyleTemplateLibrary({
     { id: '', name: '空 id' },
   ],
 })
-assert.equal(dirty.version, 1, 'version 恒为 1')
+assert.equal(dirty.version, 2, 'version 恒为当前版本')
 assert.equal(dirty.templates.length, 2, '重复 / 非法 id 被丢弃')
 assert.equal(dirty.defaultTemplateId, 'x', '无效默认 id 回落首个模板')
 assert.notEqual(dirty.templates[0].name, dirty.templates[1].name, '重名自动加序号')
@@ -328,6 +408,19 @@ const checks: Array<[string, string]> = [
   ['../src/domain/style/nodeTitleAlign.ts', "titleLayout === 'vertical'"],
   ['../src/domain/style/styleTypes.ts', 'headerTextAlign: NodeTitleAlign'],
   ['../src/domain/style/styleDefaults.ts', "headerTextAlign: 'center'"],
+  // 【2026-12-21 深色适配】模板颜色语义引用全链路：默认值 → 预设 → 迁移 → 渲染解析 → 设置 UI。
+  ['../src/domain/style/styleDefaults.ts', 'headerColor: NODE_STYLE_THEME_COLOR'],
+  ['../src/domain/style/nodeStyleColors.ts', 'export function resolveNodeStyleColor'],
+  ['../src/domain/style/nodeStyleColors.ts', 'LEGACY_DEFAULT_NODE_COLORS'],
+  ['../src/domain/style/nodeStyleTemplate.ts', 'version: 2'],
+  ['../src/domain/style/nodeStyleTemplate.ts', 'LEGACY_PRESET_COLOR_UPGRADES'],
+  ['../src/domain/style/normalizeStyleConfig.ts', 'normalizeNodeStyleColor(style.headerColor'],
+  ['../src/domain/style/normalizeStyleConfig.ts', 'applyLegacyNodeStyleColorUpgrade'],
+  ['../src/features/graph/GraphCanvas/nodes/KnowledgeCard/utils/styles.ts', "resolveNodeStyleColor('headerBackgroundColor'"],
+  ['../src/features/graph/GraphCanvas/nodes/KnowledgeCard/utils/styles.ts', "resolveNodeStyleColor('headerColor'"],
+  ['../src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx', "resolveNodeStyleColor('borderColor'"],
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'data-tm-node-template-theme'],
+  ['../src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx', 'resolveNodeStyleColor'],
   ['../src/domain/style/normalizeStyleConfig.ts', 'normalizeNodeTitleAlign(style.headerTextAlign'],
   ['../src/domain/style/nodeStyleTemplate.ts', "'headerTextAlign',"],
   ['../src/core/storage/types.ts', "headerTextAlign?: 'left' | 'center' | 'right'"],

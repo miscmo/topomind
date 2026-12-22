@@ -12,7 +12,7 @@
  *     tooltip + floating-ui 固定 Popover（flip/shift/autoUpdate 自动避让）+ useOverlay
  *     关闭 + 键盘可访问 + 两个操作按钮 + 底部脚注；
  *  4. 接线：AgentComposer 底栏插槽挂载（不再占据消息区大块）、store 加载态复位、
- *     tokens.css 三套主题都有 6 个分项色令牌。
+ *     tokens.css 浅色基准与深色覆盖块都有 6 个分项色令牌。
  */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -398,10 +398,10 @@ await check('底栏图标按钮展开态保持 24px 命中区，不切换 .tm-bt
   assert.ok(!composerSrc.includes('TM_UI.buttonActive'), '底栏图标按钮不得切到带左右 padding 的 .tm-btn--active')
 })
 
-await check('分项色令牌三套主题齐备 + 门禁已登记 verify-all 与 package.json', () => {
+await check('分项色令牌两主题齐备（浅色基准 + 深色覆盖）+ 门禁已登记 verify-all 与 package.json', () => {
   for (const id of ['system', 'history', 'documents', 'tools', 'thinking', 'output']) {
     const hits = (tokensCss.match(new RegExp(`--color-context-${id}:`, 'g')) ?? []).length
-    assert.ok(hits >= 3, `tokens.css 缺 --color-context-${id}（浅色 / 深色 / github-light 三套主题都要有，当前 ${hits} 处）`)
+    assert.ok(hits >= 2, `tokens.css 缺 --color-context-${id}（浅色基准 :root 与深色覆盖块都要有，当前 ${hits} 处）`)
   }
   const pkg = JSON.parse(pkgSrc)
   assert.ok(pkg.scripts['verify:ai:context:meter'], 'package.json 需登记 verify:ai:context:meter')

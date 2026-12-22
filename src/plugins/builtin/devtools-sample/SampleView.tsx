@@ -11,7 +11,7 @@ export function SampleView({ pluginId, activationReason, workspaceId }: SampleVi
       <p>pluginId: {pluginId}</p>
       <p>activationReason: {activationReason}</p>
       <p>workspaceId: {workspaceId || '未设置'}</p>
-      <p style={{ marginTop: 24, color: '#666' }}>
+      <p style={{ marginTop: 24, color: 'var(--color-fallback-neutral)' }}>
         此插件通过 Host API 与宿主交互，没有直接访问宿主内部模块或 IPC。
       </p>
     </section>

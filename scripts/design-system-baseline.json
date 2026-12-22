@@ -6,16 +6,26 @@
     "src/contexts/GraphContext.tsx",
     "src/core/platform-context.tsx",
     "src/core/storage/context.tsx",
+    "src/features/ai-agent/AgentPanel.parts/AgentMessageList.tsx",
+    "src/features/ai-agent/AgentPanel.parts/AgentPanelHeader.tsx",
     "src/features/ai-agent/AgentPanel.tsx",
     "src/features/ai-agent/AiMarkdown.tsx",
+    "src/features/ai-agent/components/AgentActivityLine.tsx",
     "src/features/ai-agent/components/AgentComposer.tsx",
+    "src/features/ai-agent/components/AgentContextMeter.tsx",
+    "src/features/ai-agent/components/AgentPlanCard.tsx",
     "src/features/ai-agent/components/AgentQuestionRail.tsx",
     "src/features/ai-agent/components/AgentSelector.tsx",
     "src/features/ai-agent/components/AgentSessionTabs.tsx",
     "src/features/ai-agent/components/AgentSettingsWindow.tsx",
+    "src/features/ai-agent/components/AgentTimelineView.tsx",
     "src/features/ai-agent/components/DelegationCard.tsx",
     "src/features/ai-agent/components/PatchPreview.tsx",
     "src/features/ai-agent/components/SessionHistory.tsx",
+    "src/features/ai-agent/components/SessionTreeDetailPane.tsx",
+    "src/features/ai-agent/components/SessionTreeLanePane.tsx",
+    "src/features/ai-agent/components/SessionTreeRawView.tsx",
+    "src/features/ai-agent/components/SessionTreeRow.tsx",
     "src/features/ai-agent/components/SessionTreeWindow.tsx",
     "src/features/debug/DebugHud.tsx",
     "src/features/debug/DebugHudHost.tsx",
@@ -23,6 +33,7 @@
     "src/features/documents/DocumentSidebar.tsx",
     "src/features/documents/DocumentWorkspace.tsx",
     "src/features/documents/ExcalidrawDocument/ExcalidrawDocumentEditor.tsx",
+    "src/features/documents/HtmlCardDocument/HtmlCardSourcePanel.tsx",
     "src/features/documents/HtmlDocument/HtmlDocumentViewer.tsx",
     "src/features/documents/MindMapDocumentEditor/MindMapDocumentEditor.tsx",
     "src/features/documents/SmartDocumentEditor/ExcalidrawBlockFullscreenEditor.tsx",
@@ -57,6 +68,7 @@
     "src/features/documents/unifiedTree/UnifiedTreeView.tsx",
     "src/features/graph/GraphCanvas/GraphCanvas.tsx",
     "src/features/graph/GraphCanvas/components/CanvasGroupFrames.tsx",
+    "src/features/graph/GraphCanvas/components/CanvasLayerPortals.tsx",
     "src/features/graph/GraphCanvas/components/CanvasOverlayScrollbars.tsx",
     "src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx",
     "src/features/graph/GraphCanvas/components/CanvasRulerHeaders.tsx",
@@ -78,18 +90,23 @@
     "src/features/graph/GraphCanvas/containers/cardspec/CardSpecEditor.tsx",
     "src/features/graph/GraphCanvas/containers/cardspec/CardSpecPreview.tsx",
     "src/features/graph/GraphCanvas/containers/containerRenderers.tsx",
+    "src/features/graph/GraphCanvas/containers/htmlcard/HtmlCardPreview.tsx",
     "src/features/graph/GraphCanvas/containers/image/ImageContainerEditor.tsx",
     "src/features/graph/GraphCanvas/containers/image/ImageContainerPreview.tsx",
     "src/features/graph/GraphCanvas/containers/registerContainers.tsx",
+    "src/features/graph/GraphCanvas/containers/sketch/SketchCanvasPreview.tsx",
+    "src/features/graph/GraphCanvas/containers/sketch/SketchContainerEditor.tsx",
+    "src/features/graph/GraphCanvas/edges/CanvasEdgesLayer.tsx",
     "src/features/graph/GraphCanvas/edges/EdgeAnchorHandles.tsx",
     "src/features/graph/GraphCanvas/edges/EdgeBendHandle.tsx",
     "src/features/graph/GraphCanvas/edges/EdgeToolbarAnchor.tsx",
     "src/features/graph/GraphCanvas/edges/FloatingEdge.tsx",
     "src/features/graph/GraphCanvas/edges/QuickEdgeStylePopover.tsx",
     "src/features/graph/GraphCanvas/edges/QuickEdgeToolbar.tsx",
+    "src/features/graph/GraphCanvas/edges/edgeArrowMarkers.tsx",
     "src/features/graph/GraphCanvas/group/GroupContextMenu.tsx",
     "src/features/graph/GraphCanvas/group/GroupFrameVisuals.tsx",
-    "src/features/graph/GraphCanvas/group/GroupScopeTint.tsx",
+    "src/features/graph/GraphCanvas/group/GroupHeader.tsx",
     "src/features/graph/GraphCanvas/nodes/ContainerCard/ContainerCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx",
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/NodeDocumentPreview.tsx",
@@ -98,6 +115,7 @@
     "src/features/graph/GraphPage/components/AgentPlaceholder.tsx",
     "src/features/graph/GraphPage/components/CanvasCellShiftSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasGridSettings.tsx",
+    "src/features/graph/GraphPage/components/CanvasGroupStyleSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasNewNodeSizeSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasNodeTemplateSettings.tsx",
     "src/features/graph/GraphPage/components/CanvasSelectedNodeSettings.tsx",
@@ -184,6 +202,7 @@
     "src/shared/ui/button.tsx",
     "src/shared/ui/emoji/EmojiGlyph.tsx",
     "src/shared/ui/emoji/EmojiPickerPanel.tsx",
+    "src/shared/ui/emoji/LazyEmojiPickerPanel.tsx",
     "src/shared/ui/input.tsx",
     "src/shared/ui/panelList.tsx",
     "src/stores/graphStore.tsx"
@@ -193,14 +212,10 @@
       "fontSize": 1
     },
     "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.css": {
-      "color": 29
+      "color": 15
     },
     "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx": {
       "zIndex": 2
-    },
-    "src/features/documents/SmartDocumentEditor/components/EditorStylePopover.tsx": {
-      "color": 2,
-      "palette": 1
     },
     "src/features/documents/components/DocumentContextMenu.tsx": {
       "zIndex": 2
@@ -217,8 +232,7 @@
     },
     "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx": {
       "zIndex": 1,
-      "fontSize": 1,
-      "palette": 1
+      "fontSize": 1
     },
     "src/features/graph/GraphCanvas/components/NodeSearchBox.tsx": {
       "zIndex": 1
@@ -229,19 +243,14 @@
     "src/features/graph/GraphCanvas/containers/ExcalidrawContainerEditor.tsx": {
       "color": 2
     },
-    "src/features/graph/GraphCanvas/containers/cardspec/CardComponentView.tsx": {
-      "palette": 1
-    },
     "src/features/graph/GraphCanvas/edges/EdgeBendHandle.tsx": {
       "radius": 1
     },
     "src/features/graph/GraphCanvas/edges/QuickEdgeStylePopover.tsx": {
-      "zIndex": 1,
-      "palette": 1
+      "zIndex": 1
     },
     "src/features/graph/GraphCanvas/edges/QuickEdgeToolbar.tsx": {
-      "zIndex": 1,
-      "palette": 1
+      "zIndex": 1
     },
     "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx": {
       "shadow": 1
@@ -251,12 +260,6 @@
     },
     "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx": {
       "zIndex": 1
-    },
-    "src/features/kb/components/KBSettingsDialog/KBSettingsDialog.tsx": {
-      "palette": 1
-    },
-    "src/features/kb/components/KnowledgeBaseGrid.tsx": {
-      "palette": 1
     },
     "src/features/layout/CustomTitleBar/CustomTitleBar.tsx": {
       "zIndex": 2
@@ -273,25 +276,17 @@
       "color": 1,
       "shadow": 1
     },
-    "src/features/right-panel/components/StyleTab/EdgeRelationPanel.tsx": {
-      "palette": 2
-    },
     "src/features/right-panel/components/StyleTab/StyleControls.tsx": {
-      "color": 3,
-      "palette": 3
+      "color": 3
     },
     "src/features/settings/ProfilePage.tsx": {
       "fontSize": 2
     },
     "src/features/settings/SettingsPage.tsx": {
-      "fontSize": 1,
-      "palette": 1
+      "fontSize": 1
     },
     "src/features/setup/SetupPage.tsx": {
       "fontSize": 1
-    },
-    "src/plugins/builtin/devtools-sample/SampleView.tsx": {
-      "color": 1
     },
     "src/plugins/builtin/learning-statistics/LearningDetailPanel.tsx": {
       "fontSize": 1
@@ -304,9 +299,6 @@
     },
     "src/plugins/builtin/learning-statistics/LearningStatisticsParts.tsx": {
       "fontSize": 2
-    },
-    "src/plugins/builtin/monitor/components/LogRow.tsx": {
-      "color": 1
     },
     "src/plugins/builtin/monitor/performance/PerformanceOverview.tsx": {
       "fontSize": 1

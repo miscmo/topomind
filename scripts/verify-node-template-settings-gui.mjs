@@ -416,6 +416,57 @@ async function main() {
         && savedAlignOf('preset-clean') === 'right'
         && (await titleAlignOf('tpl-node-a')) === 'right',
       `dom=${await titleAlignOf('tpl-node-a')} cfg=${savedAlignOf('preset-clean')}`)
+
+    // ===== 2026-12-21：深色适配（跟随主题哨兵 → 语义变量 → 深色 token） =====
+    const savedStyleOf = (templateId) => readConfig().nodeStyleTemplates?.templates
+      ?.find((t) => t.id === templateId)?.style ?? {}
+    await clickSel(page, '[data-tm-node-template-id="preset-clean"]')
+    await sleep(400)
+    const cleanStyle = savedStyleOf('preset-clean')
+    check('清爽预设默认三色跟随主题（哨兵 theme）',
+      cleanStyle.headerColor === 'theme' && cleanStyle.headerBackgroundColor === 'theme'
+        && cleanStyle.borderColor === 'theme',
+      JSON.stringify(cleanStyle))
+    check('跟随主题时取色器以亮色样本播种且开关按下', await page.evaluate(() => {
+      const input = document.querySelector('[data-tm-node-template-field="borderColor"]')
+      const btn = document.querySelector('[data-tm-node-template-theme="borderColor"]')
+      return input?.value === '#e1e6ec' && btn?.getAttribute('aria-pressed') === 'true'
+    }))
+    const themedBorder = await borderOf(page, 'tpl-node-a')
+    check('跟随主题时节点边框直接绑定语义变量', themedBorder === 'var(--color-border-light)', `实际 ${themedBorder}`)
+
+    await clickSel(page, '[data-tm-node-template-theme="borderColor"]')
+    await sleep(900)
+    const fixedBorderSaved = savedStyleOf('preset-clean').borderColor
+    check('取消跟随主题 → 落盘固定样本色且节点边框同步',
+      fixedBorderSaved === '#e1e6ec' && (await borderOf(page, 'tpl-node-a')) === '#e1e6ec',
+      `cfg=${fixedBorderSaved} dom=${await borderOf(page, 'tpl-node-a')}`)
+    await clickSel(page, '[data-tm-node-template-theme="borderColor"]')
+    await sleep(900)
+    check('再次点跟随主题 → 恢复语义哨兵',
+      savedStyleOf('preset-clean').borderColor === 'theme'
+        && (await borderOf(page, 'tpl-node-a')) === 'var(--color-border-light)',
+      `cfg=${savedStyleOf('preset-clean').borderColor} dom=${await borderOf(page, 'tpl-node-a')}`)
+
+    // 真机切深色主题：默认模板卡片的标题底色 / 字色必须落到深色 token。
+    const headerComputedOf = (nodeId) => page.evaluate((id) => {
+      const el = document.querySelector(`[data-tm-node-title="${id}"]`)
+      if (!el) return null
+      const cs = getComputedStyle(el)
+      return { backgroundColor: cs.backgroundColor, color: cs.color }
+    }, nodeId)
+    const lightHeader = await headerComputedOf('tpl-node-a')
+    check('浅色下默认卡片标题底色 / 字色取亮色 token',
+      lightHeader?.backgroundColor === 'rgb(246, 248, 250)' && lightHeader?.color === 'rgb(87, 96, 106)',
+      JSON.stringify(lightHeader))
+    await page.evaluate(() => { localStorage.setItem('topomind:theme-mode', 'dark') })
+    await enterWorkspace(page)
+    const darkHeader = await headerComputedOf('tpl-node-a')
+    check('切深色主题后默认卡片标题底色 / 字色跟随深色 token（不再残留浅色）',
+      darkHeader?.backgroundColor === 'rgb(32, 42, 55)' && darkHeader?.color === 'rgb(170, 182, 199)',
+      JSON.stringify(darkHeader))
+    await page.evaluate(() => { localStorage.setItem('topomind:theme-mode', 'github-light') })
+    await enterWorkspace(page)
   } finally {
     browser.disconnect()
     if (spawned) spawned.kill()

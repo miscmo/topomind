@@ -168,6 +168,12 @@ import { EDGE_COLOR_PRESETS, STYLE_CONFIG_DEFAULTS } from '../src/domain/style/s
 import { EDGE_ARROW_SIZE_LIMIT, EDGE_LINE_WIDTH_LIMIT, MAIN_EDGE_WIDTH_RATIO } from '../src/domain/style/styleConstraints.ts'
 import { buildEdgeView } from '../src/hooks/useGraph/edgeView.ts'
 import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../src/stores/themeStore.ts'
+import {
+  THEME_DEFINITIONS,
+  getThemeDefinition,
+  isThemeId,
+  themeBaseOf,
+} from '../src/domain/theme/themeDefinition.ts'
 
 {
   // 【P1】X6 flowchart 退场 + Excalidraw 容器载荷接入。
@@ -2412,8 +2418,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     assert.equal(calls[0].defaultEditorStyle.contentWidth, DEFAULT_EDITOR_LAYOUT.maxWidth)
   }
   {
-    // 顶部工具栏样式浮层的 10 个字段必须能经 writeConfig 完整往返。
+    // 顶部工具栏样式浮层的 8 个字段必须能经 writeConfig 完整往返。
     // 只查源码字面量会被字段白名单漂移蒙混：某天漏列 normalizeConfig 一项，UI 生效但永远不落盘。
+    // （2026-12-21 移除只存不用的 textColor / backgroundColor：编辑器从未消费它们。）
     const { store, calls } = makeStore()
     const patch = {
       fontSize: 19,
@@ -2423,8 +2430,6 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
       fontWeight: 500,
       headingSpacingRatio: 1.8,
       blockSpacing: 9,
-      textColor: '#123456',
-      backgroundColor: '#abcdef',
       paperBackground: 'ruled',
     }
     await store.writeConfig({ defaultEditorStyle: patch })
@@ -2550,9 +2555,9 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   )
   const migratedFields = [
     'fontSize', 'fontFamily', 'lineHeight', 'letterSpacing', 'fontWeight',
-    'headingSpacingRatio', 'blockSpacing', 'textColor', 'backgroundColor', 'paperBackground',
+    'headingSpacingRatio', 'blockSpacing', 'paperBackground',
   ]
-  // 数字/颜色项是通用行组件，运行时才把 field 写成 data 属性（源码里是 {field}）；
+  // 数字项是通用行组件，运行时才把 field 写成 data 属性（源码里是 {field}）；
   // 字体/纸张是静态 JSX，直接写死字面量。真实 DOM 的字段完整性由 GUI 用例再验一遍。
   for (const field of migratedFields) {
     assert.ok(
@@ -2560,6 +2565,12 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
       `顶部工具栏样式浮层必须提供 ${field} 设置项`,
     )
   }
+  // 只存不用的配置不得回流：颜色字段从未被编辑器渲染消费，留着只会让用户改了没反应。
+  assert.equal(stylePopover.includes("field=\"textColor\"") || stylePopover.includes("field=\"backgroundColor\""), false,
+    '顶部工具栏样式浮层不得再提供只存不用的文字颜色 / 背景颜色设置项')
+  assert.equal(/textColor|backgroundColor/.test(await readFile(
+    new URL('../src/domain/style/styleTypes.ts', import.meta.url), 'utf-8',
+  )), false, 'DefaultEditorStyle 不得残留只存不用的 textColor / backgroundColor 字段')
   assert.ok(
     stylePopover.includes('createPortal(') && stylePopover.includes('document.body'),
     '样式浮层必须 portal 到 body（工具栏 overflow-hidden 会裁掉它）',
@@ -9081,8 +9092,10 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   const settings68 = await read68('src/features/settings/SettingsPage.tsx')
   const main68 = await read68('src/main.tsx')
 
-  // 1) 八个语义 token 在 :root / dark / github-light 三套主题块里都必须绑定到同名
-  //    运行时变量；组件侧只允许引用 --color-*，禁止直接抓 --tm-brand-*。
+  // 1) 八个语义 token 在浅色基准（:root）与深色覆盖块里都必须绑定到同名运行时变量；
+  //    组件侧只允许引用 --color-*，禁止直接抓 --tm-brand-*。
+  //    （2026-12-22）旧的 html[data-theme='github-light'] 完整副本已删除：它与 :root 逐字一致
+  //    却漏抄 20+ 个令牌、靠继承 :root 才没出错；浅色主题直接使用 :root，只有深色需要覆盖块。
   const bindings68: ReadonlyArray<readonly [string, string]> = [
     ['--color-primary', '--tm-brand-primary'],
     ['--color-primary-hover', '--tm-brand-primary-hover'],
@@ -9099,8 +9112,8 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     assert.ok((ACCENT_TOKEN_NAMES as readonly string[]).includes(runtime68),
       `【主题色】${runtime68} 必须登记在 ACCENT_TOKEN_NAMES，否则切换主题色时不会被注入 / 清理`)
     assert.equal(
-      (tokens68.match(new RegExp(`${semantic68}:\\s*var\\(${runtime68},`, 'g')) ?? []).length, 3,
-      `【主题色】${semantic68} 必须在三套主题块统一引用 ${runtime68}，不得再写死自己的一份色值`)
+      (tokens68.match(new RegExp(`${semantic68}:\\s*var\\(${runtime68},`, 'g')) ?? []).length, 2,
+      `【主题色】${semantic68} 必须在 :root（浅色基准）与深色覆盖块统一引用 ${runtime68}，不得再写死自己的一份色值`)
   }
   const srcRoot68 = fileURLToPath(new URL('../src/', import.meta.url))
   const srcFiles68 = await readdir(srcRoot68, { recursive: true })
@@ -9120,13 +9133,20 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
   //    点「恢复默认」时，注入被清空、界面会突然跳到另一档亮度 / 色相。
   const derivedLight68 = buildAccentTokens(DEFAULT_ACCENT_COLOR, 'light')
   const derivedDark68 = buildAccentTokens(DEFAULT_ACCENT_COLOR, 'dark')
-  const rootBlock68 = tokens68.slice(tokens68.indexOf(':root {'), tokens68.indexOf("html[data-theme='dark']"))
-  const darkBlock68 = tokens68.slice(tokens68.indexOf("html[data-theme='dark']"), tokens68.indexOf('/* ===== GitHub Light Theme'))
-  const lightBlock68 = tokens68.slice(tokens68.indexOf("html[data-theme='github-light'] {"))
+  // 深色块选择器同时挂 data-theme='dark' / data-theme-base='dark' / .dark：
+  // base 钩子让未来新增的深色系主题无需复制覆盖块即可继承整套深色令牌。
+  const darkSelector68 = "html[data-theme='dark'], html[data-theme-base='dark'], html.dark {"
+  const rootStart68 = tokens68.indexOf(':root {')
+  const darkStart68 = tokens68.indexOf(`\n${darkSelector68}`)
+  assert.ok(rootStart68 >= 0 && darkStart68 > rootStart68,
+    '【主题色】tokens.css 必须保留 :root 浅色基准块与 html[data-theme-base=\'dark\'] 深色覆盖块')
+  const rootBlock68 = tokens68.slice(rootStart68, darkStart68)
+  const darkBlock68 = tokens68.slice(darkStart68, tokens68.indexOf('/* 纸张主题的暗色变体'))
+  assert.equal(/html\[data-theme='github-light'\]\s*\{/.test(tokens68), false,
+    "【主题色】浅色主题直接复用 :root，不得再复制一份 html[data-theme='github-light'] 完整覆盖块")
   for (const [label68, block68, derived68] of [
     [':root', rootBlock68, derivedLight68],
     ['dark', darkBlock68, derivedDark68],
-    ['github-light', lightBlock68, derivedLight68],
   ] as const) {
     assert.ok(block68.length > 100, `【主题色】找不到 ${label68} 主题块`)
     for (const name68 of ACCENT_TOKEN_NAMES) {
@@ -9290,6 +9310,208 @@ import { migrateRetiredTheme, DARK_THEME, LIGHT_THEME, isDarkTheme } from '../sr
     '【主题配置】store 读入口必须走版本化解析，不能自己再写一份兼容逻辑')
   assert.ok(store68.includes('window.localStorage.setItem(ACCENT_STORAGE_KEY, color)'),
     '【主题配置】v0 写盘格式保持不变，保证这次改造零行为变化')
+}
+
+// ===== 68b) 首帧主题：外部初始化脚本（PROD CSP 禁内联）+ Electron 窗口底色同步 =====
+// 旧状态：data-theme 只在主题 store 初始化时设置，而它晚于整个入口模块求值；深色主题用户
+// 每次启动都会先看到一帧浅色界面再跳深色。生产 CSP `script-src 'self' 'wasm-unsafe-eval'`
+// 不含 'unsafe-inline'，所以初始化脚本必须是同源外部文件（同步执行于 <head>）。
+{
+  const indexHtml68b = await readFile(new URL('../index.html', import.meta.url), 'utf-8')
+  const tokens68b = await readFile(new URL('../src/styles/tokens.css', import.meta.url), 'utf-8')
+  const store68b = await readGalaxyText(new URL('../src/stores/themeStore.ts', import.meta.url))
+  const appIpc68b = await readFile(new URL('../electron/ipc/app.js', import.meta.url), 'utf-8')
+  const initScript68b = await readFile(new URL('../public/theme-init.js', import.meta.url), 'utf-8')
+
+  // 1) index.html：同步外部脚本，位置在 </head> 之前；不得出现内联脚本。
+  assert.ok(
+    /<head>[\s\S]*?<script\b[^>]*src="\/theme-init\.js"[^>]*><\/script>[\s\S]*?<\/head>/.test(indexHtml68b),
+    '【首帧主题】index.html 必须在 <head> 同步加载外部 /theme-init.js',
+  )
+  assert.equal(
+    /<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/.test(indexHtml68b), false,
+    '【首帧主题】index.html 不得含内联脚本：PROD CSP 无 unsafe-inline 会被拦截，且不安全',
+  )
+  assert.equal(/__TOPOMIND_CSP__/.test(indexHtml68b), true, '【首帧主题】CSP 占位符必须保留给构建期替换')
+
+  // 2) 外部脚本行为在 vm 沙箱里真跑：必须与 themeStore 的存储键 / 下线主题迁移表 / 系统回落一致，
+  //    否则「首帧脚本」与「store 初始化」各按各的规则，会出现启动闪一下另一套主题。
+  const vm68b = await import('node:vm')
+  const runThemeInit68b = (stored: string | null, prefersDark: boolean, throwOnRead = false) => {
+    const classes = new Set<string>()
+    const root = {
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      classList: {
+        add: (name: string) => classes.add(name),
+        remove: (name: string) => classes.delete(name),
+      },
+    }
+    vm68b.runInNewContext(initScript68b, {
+      document: { documentElement: root },
+      window: {
+        localStorage: {
+          getItem: () => {
+            if (throwOnRead) throw new Error('denied')
+            return stored
+          },
+        },
+        matchMedia: (query: string) => ({ matches: prefersDark && query.includes('prefers-color-scheme: dark') }),
+      },
+    })
+    return {
+      theme: root.dataset.theme,
+      base: root.dataset.themeBase,
+      colorScheme: root.style.colorScheme,
+      darkClass: classes.has('dark'),
+    }
+  }
+  const themeKey68b = store68b.match(/const THEME_STORAGE_KEY = '([^']+)'/)?.[1] ?? ''
+  assert.ok(themeKey68b && initScript68b.includes(`THEME_STORAGE_KEY = '${themeKey68b}'`),
+    '【首帧主题】public/theme-init.js 的存储键必须与 themeStore 逐字一致')
+
+  const initDark68b = runThemeInit68b(DARK_THEME, false)
+  assert.deepEqual(initDark68b, { theme: DARK_THEME, base: 'dark', colorScheme: 'dark', darkClass: true },
+    '【首帧主题】存档为 dark 时必须首帧即挂 data-theme=dark / data-theme-base=dark / .dark / colorScheme=dark')
+  const initLight68b = runThemeInit68b(LIGHT_THEME, true)
+  assert.deepEqual(initLight68b, { theme: LIGHT_THEME, base: 'light', colorScheme: 'light', darkClass: false },
+    '【首帧主题】存档为 github-light 时不得被系统深色偏好覆盖')
+  assert.equal(runThemeInit68b(null, true).theme, DARK_THEME, '【首帧主题】无存档时深色系统偏好应回落 dark')
+  assert.equal(runThemeInit68b(null, false).theme, LIGHT_THEME, '【首帧主题】无存档且非深色偏好应回落 github-light')
+  assert.equal(runThemeInit68b('bogus-theme', true).theme, DARK_THEME, '【首帧主题】非法存档值必须回落系统偏好')
+  assert.equal(runThemeInit68b(null, true, true).theme, DARK_THEME, '【首帧主题】localStorage 读取抛错时不得中断主题初始化')
+
+  // 下线主题迁移表直接从 themeStore 源码抽取，逐项核对首帧脚本映射一致（新增映射漏同步会红）。
+  const retiredBlock68b = store68b.match(/const RETIRED_THEME_MAP: Record<string, ThemeMode> = \{([\s\S]*?)\n\}/)?.[1] ?? ''
+  const retiredEntries68b = [...retiredBlock68b.matchAll(/^\s*'?([a-z-]+)'?:\s*(LIGHT_THEME|DARK_THEME)/gm)]
+  assert.ok(retiredEntries68b.length >= 14, '【首帧主题】RETIRED_THEME_MAP 解析异常（应至少 14 条）')
+  for (const [, legacy68b, target68b] of retiredEntries68b) {
+    const expected68b = migrateRetiredTheme(legacy68b)
+    assert.equal(expected68b, target68b === 'DARK_THEME' ? DARK_THEME : LIGHT_THEME,
+      `【首帧主题】migrateRetiredTheme(${legacy68b}) 与源码表不一致`)
+    assert.equal(runThemeInit68b(legacy68b, false).theme, expected68b,
+      `【首帧主题】public/theme-init.js 缺少下线主题 ${legacy68b} 的迁移映射`)
+  }
+
+  // 主题注册表与首帧脚本的 THEME_BASES 逐项对齐：新增主题漏改脚本会在这里红。
+  const basesBlock68b = initScript68b.match(/var THEME_BASES = \{([\s\S]*?)\n {2}\}/)?.[1] ?? ''
+  const scriptBases68b = [...basesBlock68b.matchAll(/'?([a-z-]+)'?:\s*'(light|dark)'/g)]
+    .map(([, id68b, base68b]) => [id68b, base68b])
+  assert.deepEqual(scriptBases68b,
+    THEME_DEFINITIONS.map((def68b) => [def68b.id, def68b.base]),
+    '【首帧主题】public/theme-init.js 的 THEME_BASES 必须与 themeDefinition.THEME_DEFINITIONS 的 id / base 一一对应')
+  for (const def68b of THEME_DEFINITIONS) {
+    assert.deepEqual(runThemeInit68b(def68b.id, def68b.base !== 'dark'), {
+      theme: def68b.id,
+      base: def68b.base,
+      colorScheme: def68b.base,
+      darkClass: def68b.base === 'dark',
+    }, `【首帧主题】存档为 ${def68b.id} 时首帧必须与该主题 base=${def68b.base} 一致（且不被相反的 system 偏好覆盖）`)
+  }
+
+  // 3) Electron 窗口底色：真源在主题注册表（windowBackground），applyTheme 同步主进程；
+  //    每个主题的底色必须等于 tokens.css 中该主题 base 基准的 --color-bg-app；
+  //    主进程只接受 6 位 hex 再写原生窗口属性。
+  assert.ok(store68b.includes("invokeIpc('app:window:setBackgroundColor'")
+    && store68b.includes('def.windowBackground'),
+    '【窗口底色】切换 / 初始化主题时必须把注册表里的原生窗口底色同步给主进程')
+  assert.equal(/#[0-9a-fA-F]{6}/.test(store68b), false,
+    '【窗口底色】themeStore 不得内联窗口底色 hex，必须从主题注册表读取')
+  const darkSelector68b = "html[data-theme='dark'], html[data-theme-base='dark'], html.dark {"
+  const rootStart68b = tokens68b.indexOf(':root {')
+  const darkStart68b = tokens68b.indexOf(`\n${darkSelector68b}`)
+  assert.ok(rootStart68b >= 0 && darkStart68b > rootStart68b,
+    '【窗口底色】tokens.css 结构异常：找不到 :root 浅色基准块与深色覆盖块')
+  const lightAppBg68b = tokens68b.slice(rootStart68b, darkStart68b)
+    .match(/--color-bg-app: (#[0-9a-fA-F]{6})/)?.[1] ?? ''
+  const darkAppBg68b = tokens68b.slice(darkStart68b, tokens68b.indexOf('/* 纸张主题的暗色变体'))
+    .match(/--color-bg-app: (#[0-9a-fA-F]{6})/)?.[1] ?? ''
+  assert.ok(lightAppBg68b && darkAppBg68b, '【窗口底色】tokens.css 必须为浅色基准与深色覆盖块声明 --color-bg-app')
+  for (const def68b of THEME_DEFINITIONS) {
+    const bg68b = def68b.base === 'dark' ? darkAppBg68b : lightAppBg68b
+    assert.equal(def68b.windowBackground, bg68b,
+      `【窗口底色】${def68b.id} 的 windowBackground 必须与 tokens.css 中 ${def68b.base} 基准的 --color-bg-app 逐字一致`)
+  }
+  assert.ok(appIpc68b.includes("ipcMain.handle('app:window:setBackgroundColor'")
+    && appIpc68b.includes('/^#[0-9a-fA-F]{6}$/')
+    && appIpc68b.includes('win.setBackgroundColor(color)'),
+    '【窗口底色】主进程必须校验 6 位 hex 并调用 win.setBackgroundColor')
+}
+
+// ===== 68c) 主题注册表：base 驱动的扩展性契约（2026-12-22）=====
+// 旧状态：主题 id 分散在 themeStore / 标题栏菜单 / 设置页 / 命令校验 / sketch 绘制兜底里，
+// 每处各自比较 theme === 'dark'；新增主题要改五六个文件，漏一处就静默错色。
+// 新状态：src/domain/theme/themeDefinition.ts 是唯一注册表，其余消费点全部从它派生。
+{
+  const read68c = async (p: string) => readGalaxyText(new URL('../' + p, import.meta.url))
+  const [store68c, command68c, settings68c, titlebar68c, sketch68c, tokens68c] = await Promise.all([
+    read68c('src/stores/themeStore.ts'),
+    read68c('src/application/commands/commandRegistry.ts'),
+    read68c('src/features/settings/SettingsPage.tsx'),
+    read68c('src/features/layout/CustomTitleBar/CustomTitleBar.tsx'),
+    read68c('src/features/graph/GraphCanvas/containers/sketch/sketchCanvasTheme.ts'),
+    read68c('src/styles/tokens.css'),
+  ])
+
+  // 1) 注册表自身完整性：id 集合 = 当前两套、展示名唯一、base 合法、窗口底色 6 位 hex。
+  assert.deepEqual(THEME_DEFINITIONS.map((def68c) => def68c.id), [LIGHT_THEME, DARK_THEME],
+    '【主题注册表】必须恰好登记当前两套主题，顺序与菜单展示一致')
+  const labels68c = new Set<string>()
+  for (const def68c of THEME_DEFINITIONS) {
+    assert.ok(def68c.label.length > 0 && !labels68c.has(def68c.label),
+      `【主题注册表】${def68c.id} 的展示名缺失或与其他主题重复`)
+    labels68c.add(def68c.label)
+    assert.ok(def68c.base === 'light' || def68c.base === 'dark', `【主题注册表】${def68c.id} 的 base 非法`)
+    assert.ok(/^#[0-9a-fA-F]{6}$/.test(def68c.windowBackground),
+      `【主题注册表】${def68c.id} 的 windowBackground 必须是 6 位 hex`)
+    assert.equal(getThemeDefinition(def68c.id).id, def68c.id)
+    assert.equal(themeBaseOf(def68c.id), def68c.base)
+    assert.equal(isDarkTheme(def68c.id), def68c.base === 'dark',
+      `【主题注册表】isDarkTheme 必须按 base 判定，而不是比较具体 id（${def68c.id}）`)
+    assert.equal(isThemeId(def68c.id), true, `【主题注册表】${def68c.id} 必须通过 isThemeId 校验`)
+  }
+  assert.equal(new Set(THEME_DEFINITIONS.map((def68c) => def68c.base)).size, 2,
+    '【主题注册表】必须同时登记 light / dark 两种基类')
+  assert.ok(THEME_DEFINITIONS.some((def68c) => def68c.id === LIGHT_THEME && def68c.base === 'light')
+    && THEME_DEFINITIONS.some((def68c) => def68c.id === DARK_THEME && def68c.base === 'dark'),
+  '【主题注册表】LIGHT_THEME / DARK_THEME 必须分别是 light / dark 基类的登记项')
+  for (const bad68c of ['', 'bogus', 'light', 'notion-light', null, undefined, 123, {}]) {
+    assert.equal(isThemeId(bad68c), false,
+      `【主题注册表】非法主题值 ${String(bad68c)} 必须被拒绝（已下线主题只能走迁移表）`)
+  }
+
+  // 2) store 从注册表派生：data-theme-base / accent 档位 / 窗口底色 / 存档校验
+  assert.ok(store68c.includes("from '../domain/theme/themeDefinition.ts'")
+    && store68c.includes('getThemeDefinition(theme)')
+    && store68c.includes('def.windowBackground')
+    && store68c.includes('return themeBaseOf(theme)'),
+  '【主题注册表】themeStore 必须从主题注册表读取 id / 窗口底色，accent 档位按 base 派生')
+  assert.ok(store68c.includes('dataset.theme = def.id') && store68c.includes('dataset.themeBase = def.base'),
+    '【主题注册表】applyTheme 必须同时写 data-theme（主题 id）与 data-theme-base（明暗基类）')
+  assert.equal(/\btheme === 'dark'|\btheme !== 'dark'|value === DARK_THEME/.test(store68c), false,
+    '【主题注册表】themeStore 不得再按具体 id 字面比较明暗，必须走 isDarkTheme / themeBaseOf')
+  assert.ok(store68c.includes('if (isThemeId(raw)) return raw'),
+    '【主题注册表】存档恢复必须用注册表 isThemeId 校验当前主题 id')
+
+  // 3) 命令校验 / 设置页 / 标题栏菜单 / sketch 兜底全部收敛到注册表
+  assert.ok(command68c.includes("import { isThemeId } from '@/domain/theme/themeDefinition'")
+    && command68c.includes('if (!isThemeId(theme))'),
+  '【主题注册表】theme.set 必须用注册表 isThemeId 校验参数，不得再放行任意字符串')
+  assert.ok(settings68c.includes('THEME_DEFINITIONS.map')
+    && !settings68c.includes('theme === LIGHT_THEME') && !settings68c.includes('theme === DARK_THEME'),
+  '【主题注册表】设置页主题分段按钮必须由 THEME_DEFINITIONS 派生，不得写死两套 id')
+  assert.ok(titlebar68c.includes('THEME_DEFINITIONS.map')
+    && !titlebar68c.includes('theme === LIGHT_THEME') && !titlebar68c.includes('theme === DARK_THEME'),
+  '【主题注册表】标题栏「视图 → 主题」菜单必须由 THEME_DEFINITIONS 派生，不得写死两套 id')
+  assert.ok(sketch68c.includes('isDarkTheme(theme)') && !sketch68c.includes("theme === 'dark'"),
+    '【主题注册表】sketch 画布主题兜底必须走 isDarkTheme（按 base），不得再比较具体 id')
+
+  // 4) CSS 侧的 base 继承钩子与「唯一浅色基准」不变量
+  assert.ok(tokens68c.includes("html[data-theme='dark'], html[data-theme-base='dark'], html.dark {")
+    && tokens68c.includes("html[data-theme='dark'], html[data-theme-base='dark'], .dark {"),
+  '【主题注册表】tokens.css 的深色令牌块与暗色纸张块都必须挂 data-theme-base=\'dark\'，新增深色系主题才能直接继承')
+  assert.equal(/html\[data-theme='github-light'\]\s*\{/.test(tokens68c), false,
+    "【主题注册表】浅色主题不得再复制一份完整覆盖块（与 :root 同值，必然漂移）")
 }
 
 // ===== 69) 学习时长迁出标题栏 → 导航「学习记录」表盘（2026-11-25）=====
@@ -10391,6 +10613,20 @@ assert.ok(sketchBlockCalls.calls.some((call) => call.startsWith('fillText:开始
 // 只有 rect / ellipse 能填色：本块里只有 ellipse 有 fill，开放路径一律不得 fill。
 assert.equal(sketchBlockCalls.calls.filter((call) => call === 'fill').length, 1,
   '【sketch 几何】只有 rect / ellipse 能填色，开放路径不得被当成多边形涂满')
+// 深色适配：默认背景 / 默认描边是跟随主题的哨兵，显式选择的色值保持固定。
+assert.equal(sketchRenderer.SKETCH_THEME_BACKGROUND_SENTINEL, sketchTypes.SKETCH_DEFAULT_BACKGROUND,
+  '【sketch 主题】渲染器背景哨兵必须与 sketchDocumentTypes.SKETCH_DEFAULT_BACKGROUND 逐字一致')
+assert.equal(sketchRenderer.SKETCH_THEME_STROKE_SENTINEL, sketchTypes.SKETCH_DEFAULT_STROKE,
+  '【sketch 主题】渲染器描边哨兵必须与 sketchDocumentTypes.SKETCH_DEFAULT_STROKE 逐字一致')
+const sketchThemeProbe = { background: '#101820', gridLine: '#223344', ink: '#eef1f6', accent: '#3399ff' }
+assert.equal(sketchRenderer.resolveSketchBackground('#ffffff', sketchThemeProbe), '#101820',
+  '【sketch 主题】默认背景 #ffffff 必须解析为当前主题底色（深色下不再残留白底）')
+assert.equal(sketchRenderer.resolveSketchBackground('#f5f5f5', sketchThemeProbe), '#f5f5f5',
+  '【sketch 主题】显式设置的背景色保持固定，不随主题改写')
+assert.equal(sketchRenderer.resolveSketchStroke('#1f2937', sketchThemeProbe), '#eef1f6',
+  '【sketch 主题】默认描边 #1f2937 必须解析为当前主题墨色')
+assert.equal(sketchRenderer.resolveSketchStroke('#dc2626', sketchThemeProbe), '#dc2626',
+  '【sketch 主题】显式选择的描边色保持固定')
 
 // ---- 门禁 12：观测指标必须真的登记并上报 ----
 const perfContract = await import('../src/shared/observability/performanceContract.ts')

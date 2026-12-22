@@ -27,7 +27,14 @@ import {
   sketchSceneVersion,
   type SketchDocumentContent,
 } from '@/features/documents/public'
-import { buildSketchRenderPlan, drawSketchPlan, resolveSketchViewTransform } from './sketchRenderer'
+import {
+  buildSketchRenderPlan,
+  drawSketchPlan,
+  resolveSketchBackground,
+  resolveSketchViewTransform,
+} from './sketchRenderer'
+import { readSketchCanvasTheme } from './sketchCanvasTheme'
+import { useThemeStore } from '../../../../../stores/themeStore'
 import {
   acquireSketchBackingStore,
   getCachedSketchPlan,
@@ -79,6 +86,10 @@ export const SketchCanvasPreview = memo(function SketchCanvasPreview({
   const [loadErrorKey, setLoadErrorKey] = useState<string | null>(null)
   // 按 docId 订阅：别的文档写盘不会让本组件重读。
   const revision = useDocumentExternalRevision(documentId)
+  // 主题 / 主题色切换后需要重绘：Canvas 颜色是绘制时取的计算值，不是 CSS 变量。
+  const theme = useThemeStore((state) => state.theme)
+  const accentColor = useThemeStore((state) => state.accentColor)
+  const palette = useMemo(() => readSketchCanvasTheme(theme, accentColor), [theme, accentColor])
 
   const docKey = `${cardPath}:${documentId}`
   const content = loaded?.key === docKey ? loaded.value : undefined
@@ -158,7 +169,7 @@ export const SketchCanvasPreview = memo(function SketchCanvasPreview({
       ctx.clearRect(0, 0, allocation.pixelWidth, allocation.pixelHeight)
       // 先用场景底色铺满整个 backing store：等比居中后两侧的留白要跟画布同色，
       // 否则会出现一圈与场景不一致的边框。
-      ctx.fillStyle = plan.background
+      ctx.fillStyle = resolveSketchBackground(plan.background, palette)
       ctx.fillRect(0, 0, allocation.pixelWidth, allocation.pixelHeight)
 
       const view = resolveSketchViewTransform(block, cssSize.width, cssSize.height)
@@ -166,7 +177,7 @@ export const SketchCanvasPreview = memo(function SketchCanvasPreview({
         allocation.dpr * view.scale, 0, 0, allocation.dpr * view.scale,
         allocation.dpr * view.offsetX, allocation.dpr * view.offsetY,
       )
-      drawSketchPlan(ctx, plan)
+      drawSketchPlan(ctx, plan, palette)
       redrawTotal += 1
       recordPerformance(PERFORMANCE_METRICS.sketchRedraw, performance.now() - startedAt, {
         module: 'SketchCanvasPreview',
@@ -180,7 +191,7 @@ export const SketchCanvasPreview = memo(function SketchCanvasPreview({
         },
       })
     })
-  }, [version, cssSize.width, cssSize.height, block, documentId])
+  }, [version, cssSize.width, cssSize.height, block, documentId, palette])
 
   // 卸载时显式释放 backing store：Chromium 下仅摘掉 DOM 引用不保证及时回收位图，
   // 而 onlyRenderVisibleElements 会让同一节点反复 mount/unmount。

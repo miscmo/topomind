@@ -1,4 +1,5 @@
 import type { StyleConfigDefaults } from './styleTypes'
+import { NODE_STYLE_THEME_COLOR } from './nodeStyleColors.ts'
 
 /**
  * 连线颜色的预设色板。右侧样式面板与画布浮窗菜单共用同一份定义，
@@ -79,13 +80,14 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
   defaultNodeStyle: {
     headerFontSize: 11,
     bodyFontSize: 12,
-    headerColor: '#475569',
-    headerBackgroundColor: '#f8fafc',
+    // 三个颜色字段默认跟随主题（深色主题下自动换成深色 token，不再写死浅色值）。
+    headerColor: NODE_STYLE_THEME_COLOR,
+    headerBackgroundColor: NODE_STYLE_THEME_COLOR,
     headerFontWeight: 'normal',
     headerFontStyle: 'normal',
     // 标题文字默认居中：与模板化改造前的横向三段等分表现逐像素一致，老档零跳变。
     headerTextAlign: 'center',
-    borderColor: '#e2e8f0',
+    borderColor: NODE_STYLE_THEME_COLOR,
     borderWidth: 1,
     // 边框层恒直角：圆角会让四角弯离直线格线，破坏与格线的重合契约。
     // 该配置仍作用于卡片内部内容容器的裁切圆角，不影响边框描边层。
@@ -99,8 +101,6 @@ export const STYLE_CONFIG_DEFAULTS: StyleConfigDefaults = {
   defaultEditorStyle: {
     fontSize: 16,
     fontFamily: 'document-sans',
-    backgroundColor: '#ffffff',
-    textColor: '#333333',
     lineHeight: 1.75,
     contentWidth: 1200,
     contentMarginRatio: 0.5,

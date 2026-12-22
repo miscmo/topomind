@@ -1267,7 +1267,7 @@ async function main() {
     const stylePopoverReady = await waitFor(page, () => !!document.querySelector('[data-tm-editor-style-popover]'), 6000)
     const expectedStyleFields = [
       'fontSize', 'fontFamily', 'lineHeight', 'letterSpacing', 'fontWeight',
-      'headingSpacingRatio', 'blockSpacing', 'textColor', 'backgroundColor', 'paperBackground',
+      'headingSpacingRatio', 'blockSpacing', 'paperBackground',
     ]
     const styleFieldInfo = await page.evaluate(() => {
       const pop = document.querySelector('[data-tm-editor-style-popover]')
@@ -1279,8 +1279,11 @@ async function main() {
         inBody: pop.parentElement === document.body,
       }
     })
-    check('顶部工具栏「样式」浮层打开且 10 类设置项齐全', stylePopoverReady
+    check('顶部工具栏「样式」浮层打开且 8 类设置项齐全', stylePopoverReady
       && expectedStyleFields.every((field) => styleFieldInfo.fields.includes(field)), JSON.stringify(styleFieldInfo.fields))
+    check('样式浮层不再出现只存不用的文字颜色 / 背景颜色字段', stylePopoverReady
+      && !styleFieldInfo.fields.includes('textColor') && !styleFieldInfo.fields.includes('backgroundColor'),
+      JSON.stringify(styleFieldInfo.fields))
     check('风格预设 3 个与纸张 6 种都迁到浮层', styleFieldInfo.presets === 3 && styleFieldInfo.papers === 6,
       `presets=${styleFieldInfo.presets}, papers=${styleFieldInfo.papers}`)
     check('浮层 portal 到 body（不被工具栏 overflow 裁剪）', styleFieldInfo.inBody)
@@ -1315,8 +1318,9 @@ async function main() {
     for (let attempt = 0; attempt < 20 && !presetWritten; attempt += 1) {
       try {
         const config = JSON.parse(fs.readFileSync(configPathForStyle, 'utf8'))
-        presetWritten = config.defaultEditorStyle?.backgroundColor === '#f7f3e8'
-          && config.defaultEditorStyle?.fontSize === 16
+        presetWritten = config.defaultEditorStyle?.fontSize === 16
+          && config.defaultEditorStyle?.lineHeight === 1.75
+          && config.defaultEditorStyle?.backgroundColor === undefined
       } catch { /* 写盘尚未完成 */ }
       if (!presetWritten) await sleep(200)
     }

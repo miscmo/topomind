@@ -1,17 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { DefaultEditorStyle, EditorPaperBackground } from '../../../../domain/style/styleTypes'
 import { EDITOR_STYLE_NUMBER_LIMITS, clampNumber } from '../../../../domain/style/styleConstraints'
-import { EDGE_COLOR_PRESETS, resolveEditorFontChoice } from '../../../../domain/style/styleDefaults'
+import { resolveEditorFontChoice } from '../../../../domain/style/styleDefaults'
 import { EDITOR_FONT_OPTIONS, EDITOR_STYLE_PRESETS, PAPER_BACKGROUND_OPTIONS } from '../../../../domain/style/editorStyleOptions'
 
 const POPOVER_WIDTH = 320
 const POPOVER_MAX_HEIGHT = 460
 const EDGE_MARGIN = 8
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
 
 type NumberFieldKey = 'fontSize' | 'lineHeight' | 'letterSpacing' | 'fontWeight' | 'headingSpacingRatio' | 'blockSpacing'
-type ColorFieldKey = 'textColor' | 'backgroundColor'
 
 interface EditorStylePopoverProps {
   rect: { top: number; bottom: number; left: number; right: number }
@@ -92,83 +90,6 @@ function NumberRow({
         className="h-6 w-[88px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 text-right text-[length:var(--font-size-base)] tabular-nums text-[var(--color-text-primary)] box-border focus:border-[var(--color-accent)] focus:outline-none"
       />
     </label>
-  )
-}
-
-/**
- * 颜色项：原生取色器与右栏旧行为一致（change 即提交），hex 文本框走失焦/回车，
- * 色板点击一次提交一次。非法 hex 一律回退到原值，不写脏配置。
- */
-function ColorRow({
-  field,
-  label,
-  value,
-  onChange,
-}: {
-  field: ColorFieldKey
-  label: string
-  value: string
-  onChange: (patch: Partial<DefaultEditorStyle>) => void
-}) {
-  const [draft, setDraft] = useState(value || '')
-  const [prevValue, setPrevValue] = useState(value)
-  if (prevValue !== value) {
-    setPrevValue(value)
-    setDraft(value || '')
-  }
-
-  const commit = useCallback((next: string) => {
-    const color = next.trim()
-    if (!HEX_COLOR.test(color)) {
-      setDraft(value || '')
-      return
-    }
-    setDraft(color)
-    if (color.toLowerCase() !== (value || '').toLowerCase()) {
-      onChange({ [field]: color } as Partial<DefaultEditorStyle>)
-    }
-  }, [field, onChange, value])
-
-  return (
-    <div data-tm-editor-style-field={field} className="flex flex-col gap-1.5 py-0.5">
-      <div className="flex items-center justify-between gap-2 text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
-        <span>{label}</span>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="color"
-            aria-label={`${label}取色`}
-            value={HEX_COLOR.test(draft) ? draft : '#ffffff'}
-            onChange={(event) => commit(event.target.value)}
-            className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border-strong)] bg-transparent p-0"
-          />
-          <input
-            aria-label={`${label}色值`}
-            value={draft}
-            placeholder="#FFFFFF"
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => commit(draft)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
-              if (event.key === 'Escape') { setDraft(value || ''); event.currentTarget.blur() }
-            }}
-            className="h-6 w-[86px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-1.5 font-mono text-[length:var(--font-size-sm)] uppercase text-[var(--color-text-primary)] box-border focus:border-[var(--color-accent)] focus:outline-none"
-          />
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {EDGE_COLOR_PRESETS.map((color) => (
-          <button
-            key={color}
-            type="button"
-            title={color}
-            aria-label={`${label}设为 ${color}`}
-            onClick={() => commit(color)}
-            className="h-4 w-4 cursor-pointer rounded border border-black/10 p-0 transition-transform hover:scale-110"
-            style={{ backgroundColor: color }}
-          />
-        ))}
-      </div>
-    </div>
   )
 }
 
@@ -279,11 +200,6 @@ export const EditorStylePopover = memo(function EditorStylePopover({
         <Group title="段落">
           <NumberRow field="headingSpacingRatio" label="标题间距" unit="倍" value={editorStyle.headingSpacingRatio} onChange={onChange} />
           <NumberRow field="blockSpacing" label="段落间距" unit="px" value={editorStyle.blockSpacing} onChange={onChange} />
-        </Group>
-
-        <Group title="颜色">
-          <ColorRow field="textColor" label="文字颜色" value={editorStyle.textColor} onChange={onChange} />
-          <ColorRow field="backgroundColor" label="背景颜色" value={editorStyle.backgroundColor} onChange={onChange} />
         </Group>
 
         <Group title="纸张背景">

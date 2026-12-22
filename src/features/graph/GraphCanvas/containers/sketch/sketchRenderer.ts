@@ -14,9 +14,54 @@ import type {
   SketchElementType,
 } from '@/features/documents/public'
 
+/**
+ * 与 documents/SketchDocument/sketchDocumentTypes.ts 的 SKETCH_DEFAULT_BACKGROUND /
+ * SKETCH_DEFAULT_STROKE 逐字一致。跨 feature 深引违反架构边界，而 public.ts barrel
+ * 含 JSX 组件无法在 Node 门禁里加载，因此这里保留字面量哨兵，
+ * 由 verify-critical-regressions.mts 断言两处相等。
+ */
+export const SKETCH_THEME_BACKGROUND_SENTINEL = '#ffffff'
+export const SKETCH_THEME_STROKE_SENTINEL = '#1f2937'
+
 /** 箭头头部长度（逻辑像素）与张角。 */
 const ARROW_HEAD_LENGTH = 12
 const ARROW_HEAD_SPREAD = Math.PI / 7
+
+/**
+ * 画布渲染主题：Canvas 2D 的 fillStyle / strokeStyle 不识别 `var(--...)`，
+ * 必须由调用方（预览 / 编辑态）用 getComputedStyle 读出当前主题的计算值后传入。
+ */
+export interface SketchCanvasTheme {
+  /** 场景默认底色（持久化默认背景 #ffffff 的语义化替代）。 */
+  background: string
+  /** 网格线颜色。 */
+  gridLine: string
+  /** 默认墨色（持久化默认描边 #1f2937 的语义化替代）。 */
+  ink: string
+  /** 强调色（选中框等）。 */
+  accent: string
+}
+
+/** 无 DOM 环境（门禁脚本 / Node）的浅色兜底，与 tokens.css 浅色值对齐。 */
+export const DEFAULT_SKETCH_CANVAS_THEME: SketchCanvasTheme = {
+  background: SKETCH_THEME_BACKGROUND_SENTINEL,
+  gridLine: '#d0d7de',
+  ink: '#24292f',
+  accent: '#0969da',
+}
+
+/**
+ * 持久化的默认背景 / 默认描边是「跟随主题」的哨兵值：
+ * 空白文档与既有存档写的都是 #ffffff / #1f2937，渲染时映射到当前主题色；
+ * 用户显式选择的其他色值保持固定（与节点模板的 'theme' 哨兵同一口径）。
+ */
+export function resolveSketchBackground(background: string, theme: SketchCanvasTheme): string {
+  return background === SKETCH_THEME_BACKGROUND_SENTINEL ? theme.background : background
+}
+
+export function resolveSketchStroke(stroke: string, theme: SketchCanvasTheme): string {
+  return stroke === SKETCH_THEME_STROKE_SENTINEL ? theme.ink : stroke
+}
 
 export interface SketchViewTransform {
   /** 逻辑坐标 → CSS 像素的缩放。 */
@@ -48,10 +93,10 @@ export function resolveSketchViewTransform(
   }
 }
 
-function applyStyle(ctx: CanvasRenderingContext2D, element: SketchElement): void {
+function applyStyle(ctx: CanvasRenderingContext2D, element: SketchElement, theme: SketchCanvasTheme): void {
   ctx.globalAlpha = element.opacity
   ctx.lineWidth = element.strokeWidth
-  ctx.strokeStyle = element.stroke
+  ctx.strokeStyle = resolveSketchStroke(element.stroke, theme)
   ctx.fillStyle = element.fill
 }
 
@@ -157,13 +202,13 @@ function traceElementPath(target: PathTarget, element: SketchElement): boolean {
   }
 }
 
-function drawText(ctx: CanvasRenderingContext2D, element: SketchElement): void {
+function drawText(ctx: CanvasRenderingContext2D, element: SketchElement, theme: SketchCanvasTheme): void {
   if (!element.text) return
   const fontSize = element.fontSize ?? 16
   ctx.font = `${fontSize}px ${SKETCH_TEXT_FONT_STACK}`
   ctx.textBaseline = 'top'
   // 文本用 stroke 着色：与其它图元共用同一套颜色字段，不额外引入第二个颜色概念。
-  ctx.fillStyle = element.stroke
+  ctx.fillStyle = resolveSketchStroke(element.stroke, theme)
   ctx.fillText(element.text, element.x, element.y)
 }
 
@@ -171,10 +216,14 @@ function drawText(ctx: CanvasRenderingContext2D, element: SketchElement): void {
  * 画单个元素。导出给编辑态用：正在拖拽的草稿图元要能画出来，但草稿**不落盘**，
  * 所以不能走 drawSketchBlock（那会把它当成已提交内容）。
  */
-export function drawSketchElement(ctx: CanvasRenderingContext2D, element: SketchElement): void {
-  applyStyle(ctx, element)
+export function drawSketchElement(
+  ctx: CanvasRenderingContext2D,
+  element: SketchElement,
+  theme: SketchCanvasTheme = DEFAULT_SKETCH_CANVAS_THEME,
+): void {
+  applyStyle(ctx, element, theme)
   if (element.type === 'text') {
-    drawText(ctx, element)
+    drawText(ctx, element, theme)
     ctx.globalAlpha = 1
     return
   }
@@ -191,22 +240,26 @@ export function drawSketchElement(ctx: CanvasRenderingContext2D, element: Sketch
 }
 
 /**
- * 字体栈：不绑定具体字族，让浏览器按系统回退处理中英文与 emoji。
- * 文字不参与 measureText 排版 —— v1 只画单行，宽度由用户拖出来决定。
+ * 字体栈：Canvas 2D 的 ctx.font 不解析 CSS var() —— 写成 `var(--font-sans, …)` 会让
+ * 整条 font 赋值被浏览器忽略（文本退回初始 10px sans-serif，字号与字体全部失效），
+ * 所以这里必须是具体字族串。系统字族与 tokens.css 的 --font-family 对齐，再补中文 /
+ * emoji 回退。文字不参与 measureText 排版 —— v1 只画单行，宽度由用户拖出来决定。
+ * 门禁 verify:design 的 token 存在性校验会拦截任何写进 ctx.font 的 var()。
  */
-export const SKETCH_TEXT_FONT_STACK = 'var(--font-sans, system-ui), "PingFang SC", "Microsoft YaHei", sans-serif'
+export const SKETCH_TEXT_FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif'
 
 function drawGridLines(
   ctx: CanvasRenderingContext2D,
   gridSize: number,
   width: number,
   height: number,
+  gridLine: string,
 ): void {
   if (gridSize <= 0) return
   ctx.save()
   ctx.globalAlpha = 1
   ctx.lineWidth = 1
-  ctx.strokeStyle = 'rgba(127, 127, 127, 0.28)'
+  ctx.strokeStyle = gridLine
   ctx.beginPath()
   for (let x = gridSize; x < width; x += gridSize) {
     ctx.moveTo(x, 0)
@@ -224,17 +277,21 @@ function drawGridLines(
  * 画一整个块。调用前 ctx 的 transform 必须已按 resolveSketchViewTransform 设好。
  * 全量清空 + 全量重画是刻意的：立即模式没有局部更新，脏矩形优化留给以后再说。
  */
-export function drawSketchBlock(ctx: CanvasRenderingContext2D, block: SketchBlock): void {
+export function drawSketchBlock(
+  ctx: CanvasRenderingContext2D,
+  block: SketchBlock,
+  theme: SketchCanvasTheme = DEFAULT_SKETCH_CANVAS_THEME,
+): void {
   const { width, height, background, elements } = block.props
   ctx.save()
   ctx.globalAlpha = 1
-  ctx.fillStyle = background
+  ctx.fillStyle = resolveSketchBackground(background, theme)
   ctx.fillRect(0, 0, width, height)
-  drawGridLines(ctx, block.props.gridSize, width, height)
+  drawGridLines(ctx, block.props.gridSize, width, height, theme.gridLine)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   for (const element of elements) {
-    drawSketchElement(ctx, element)
+    drawSketchElement(ctx, element, theme)
   }
   ctx.restore()
 }
@@ -298,21 +355,25 @@ export function buildSketchRenderPlan(
  * 回放渲染计划。调用前 ctx 的 transform 必须已按 resolveSketchViewTransform 设好。
  * 与 `drawSketchBlock` 的差别只在「路径从哪来」，几何与样式完全同源。
  */
-export function drawSketchPlan(ctx: CanvasRenderingContext2D, plan: SketchRenderPlan): void {
+export function drawSketchPlan(
+  ctx: CanvasRenderingContext2D,
+  plan: SketchRenderPlan,
+  theme: SketchCanvasTheme = DEFAULT_SKETCH_CANVAS_THEME,
+): void {
   ctx.save()
   ctx.globalAlpha = 1
-  ctx.fillStyle = plan.background
+  ctx.fillStyle = resolveSketchBackground(plan.background, theme)
   ctx.fillRect(0, 0, plan.width, plan.height)
-  drawGridLines(ctx, plan.gridSize, plan.width, plan.height)
+  drawGridLines(ctx, plan.gridSize, plan.width, plan.height, theme.gridLine)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   for (const command of plan.commands) {
     const { element, path } = command
     if (!path) {
-      drawSketchElement(ctx, element)
+      drawSketchElement(ctx, element, theme)
       continue
     }
-    applyStyle(ctx, element)
+    applyStyle(ctx, element, theme)
     const hasFill = FILLABLE_TYPES.has(element.type) && element.fill !== 'transparent'
     const hasStroke = element.strokeWidth > 0
     if (hasFill) ctx.fill(path)

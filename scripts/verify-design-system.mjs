@@ -98,6 +98,53 @@ const SHADOW_COLOR_TRAP = /(?<![\w-])shadow-(?:popover|card|surface|background|f
 /** tokens.css 是唯一允许出现字面色值的文件（它就是色值真源）。 */
 const LITERAL_COLOR_ALLOWLIST = new Set(['src/styles/tokens.css'])
 
+/**
+ * 【2026-12-22】数据层 .ts 字面色值白名单。
+ *
+ * .ts 的 className 字符串早已纳入 palette 检查，但 PATTERNS.color 只扫 .tsx / .css，
+ * 于是 .ts 里散落的裸 hex 完全无人看管。下面这些是真正属于「数据」的常量
+ * （节点样式模板 / 色板预设 / Canvas 兜底色 / 落盘默认值），逐个登记并写明原因；
+ * 新增 .ts 想写字面色值必须先进这张表，否则门禁失败 —— 渲染层色值只能走 tokens.css。
+ */
+const TS_COLOR_DATA_ALLOWLIST = new Map([
+  ['src/domain/style/groupStyleTemplate.ts', '编组样式模板默认色（用户可编辑的模板数据）'],
+  ['src/domain/style/nodeStyleColors.ts', "'theme' 哨兵解析不出来时的静态回退色"],
+  ['src/domain/style/nodeStyleTemplate.ts', '节点样式模板预设色（模板库 v2 数据）'],
+  ['src/domain/style/styleDefaults.ts', '连线 / 编辑器默认样式与预设色板（EDGE_COLOR_PRESETS）'],
+  ['src/domain/theme/accentPresets.ts', '主题色预设色板（色板即数据，运行时再经调和派生）'],
+  ['src/domain/theme/themeDefinition.ts', '主题注册表：原生窗口底色（与 tokens.css --color-bg-app 由 verify-critical 68b 双向锁定）'],
+  ['src/features/documents/components/documentMeta.ts', '文档类型 / 标记的可选颜色数据'],
+  ['src/features/documents/ExcalidrawDocument/excalidrawDocumentTypes.ts', 'Excalidraw 文档默认背景（落盘数据）'],
+  ['src/features/documents/SketchDocument/sketchDocumentTypes.ts', 'Sketch 文档默认背景 / 描边哨兵（落盘数据）'],
+  ['src/features/graph/GraphCanvas/containers/htmlcard/htmlCardRuntime.ts', 'HTML 卡片 iframe 自带的 --tm-* 默认样式（独立沙箱主题，不读应用 tokens）'],
+  ['src/features/graph/GraphCanvas/containers/sketch/sketchCanvasTheme.ts', 'Canvas 2D 主题兜底（样式未注入时的静态默认，正常路径读 tokens 计算值）'],
+  ['src/features/graph/GraphCanvas/containers/sketch/sketchPalette.ts', 'Sketch 画笔调色板预设'],
+  ['src/features/graph/GraphCanvas/containers/sketch/sketchRenderer.ts', 'Sketch 默认主题与主题哨兵常量'],
+  ['src/features/right-panel/model/stylePresets.ts', '连线样式预设'],
+  ['src/types/constants.ts', '领域色板兜底（与 tokens.css --domain-color-* 同源）'],
+])
+
+/**
+ * 【2026-12-22】token 存在性校验的外部变量白名单。
+ *
+ * var(--x) 引用必须在 src 内找得到定义处（任意 .css 的 `--x:` 声明，或 .ts/.tsx 运行时
+ * 注入的 `'--x':` / setProperty('--x', …)）。只有下面这些由「外部运行时」注入、源码里
+ * 找不到声明处的变量可以豁免，每个都要写明来源。
+ */
+const EXTERNAL_TOKEN_ALLOWLIST = new Map([
+  ['--shiki-light', 'shiki 代码高亮运行时注入的行内颜色变量'],
+  ['--shiki-light-font-style', 'shiki 运行时注入'],
+  ['--shiki-light-font-weight', 'shiki 运行时注入'],
+  ['--shiki-light-text-decoration', 'shiki 运行时注入'],
+  ['--shiki-dark', 'shiki 运行时注入'],
+  ['--shiki-dark-font-style', 'shiki 运行时注入'],
+  ['--shiki-dark-font-weight', 'shiki 运行时注入'],
+  ['--shiki-dark-text-decoration', 'shiki 运行时注入'],
+  ['--tm-bg', 'HTML 卡片 iframe 自有 --tm-* 变量（htmlCardRuntime 注入到卡片文档，不是应用主题）'],
+  ['--tm-fg', 'HTML 卡片 iframe 自有 --tm-* 变量'],
+  ['--tm-font', 'HTML 卡片 iframe 自有 --tm-* 变量'],
+])
+
 function rel(absPath) {
   return path.relative(ROOT, absPath).split(path.sep).join('/')
 }
@@ -136,17 +183,30 @@ function countMatches(text, regex) {
 
 const files = walk(SRC).map(rel).sort()
 const current = {}
+const tsColorViolations = []
 for (const file of files) {
   const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
   const counts = {}
   const isTs = file.endsWith('.ts')
   for (const [kind, pattern] of Object.entries(PATTERNS)) {
     if (kind === 'color' && LITERAL_COLOR_ALLOWLIST.has(file)) continue
+    if (isTs && kind === 'color') {
+      // 数据层 .ts 色值不进 UI 基线（基线只管界面视觉值），单独按白名单卡口。
+      if (!TS_COLOR_DATA_ALLOWLIST.has(file)) {
+        const n = countMatches(text, pattern)
+        if (n > 0) tsColorViolations.push({ file, count: n })
+      }
+      continue
+    }
     if (isTs && !TS_ONLY_KINDS.has(kind)) continue
     const n = countMatches(text, pattern)
     if (n > 0) counts[kind] = n
   }
   if (Object.keys(counts).length > 0) current[file] = counts
+}
+for (const v of tsColorViolations) {
+  fail(`【数据层色值】${v.file} 出现 ${v.count} 处字面色值，但未登记在 TS_COLOR_DATA_ALLOWLIST：`
+    + '渲染层色值必须引用 tokens.css 变量；若确属落盘的预设 / 数据常量，请在白名单登记并写明理由')
 }
 
 // ---- 1) 契约完整性 ----
@@ -196,6 +256,33 @@ if (problems.length === 0) {
   }
   if (!pkg.scripts?.['verify:design']) fail('package.json 必须提供 verify:design 脚本')
   if (!pkg.scripts?.prebuild) fail('package.json 必须提供 prebuild 挂钩，保证构建前自动检查')
+
+  // ---- 主题令牌结构不变量（2026-12-22）----
+  // 令牌真源只有两块：:root（浅色基准 + 静态默认）与挂 data-theme-base='dark' 的深色覆盖块。
+  //   · 深色块只允许覆盖 :root 已定义过的令牌（孤儿覆盖 = 拼错 / 死令牌）；
+  //   · 禁止再出现完整的 html[data-theme='github-light'] 副本（与 :root 同值，必然漂移）；
+  //   · 暗色纸张块同样要挂 data-theme-base='dark'，未来深色系主题才能直接继承。
+  const rootStart = tokensCss.indexOf(':root {')
+  const darkStart = tokensCss.indexOf("\nhtml[data-theme='dark'], html[data-theme-base='dark'], html.dark {")
+  const paperStart = tokensCss.indexOf('/* 纸张主题的暗色变体')
+  if (rootStart < 0 || darkStart < 0 || paperStart < darkStart) {
+    fail("tokens.css 结构异常：必须保留 :root 浅色基准块、带 data-theme-base='dark' 的深色覆盖块，且暗色纸张块紧随其后")
+  } else {
+    const rootDecls = new Set(
+      [...tokensCss.slice(rootStart, darkStart).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]))
+    const darkDecls = [...tokensCss.slice(darkStart, paperStart).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)]
+      .map((m) => m[1])
+    const orphanDecls = [...new Set(darkDecls.filter((name) => !rootDecls.has(name)))]
+    if (orphanDecls.length > 0) {
+      fail(`tokens.css 深色覆盖块声明了 :root 不存在的令牌（拼错或已成死令牌）：${orphanDecls.join('、')}`)
+    }
+    if (/html\[data-theme='github-light'\]\s*\{/.test(tokensCss)) {
+      fail("tokens.css 不得再出现 html[data-theme='github-light'] 完整副本：浅色基准就是 :root，两份真源必然漂移")
+    }
+    if (!tokensCss.includes("html[data-theme='dark'], html[data-theme-base='dark'], .dark {")) {
+      fail("tokens.css 的暗色纸张块必须挂 html[data-theme-base='dark']")
+    }
+  }
 }
 
 // ---- 2) 契约文件本身必须零违规 ----
@@ -299,6 +386,36 @@ for (const file of files) {
   if (untyped > 0) {
     console.log(`[design] 提示：${untyped} 处 text-[var(--color-*)] 依赖 Tailwind 的隐式 color 推断`
       + `（当前恰好正确）。新增代码建议写 text-[color:var(--color-*)] 显式标注类型。`)
+  }
+}
+
+// ---- 7) token 存在性：var(--x) 引用的每个自定义属性都必须有定义处 ----
+// 【2026-12-22 补盲区】此前从未校验变量名是否真实存在：--color-background-primary、
+// --color-muted 这类拼错的变量在 CSS 里静默失效（回退初始值 / 透明），界面只是「有点怪」，
+// 门禁完全看不见。定义处从源码里真实收集：
+//   · .css：任意 `--x:` 声明（tokens.css / controls.css / motion.css / 各 feature css）；
+//   · .ts/.tsx：运行时注入的自定义属性（style 对象键 '--x': 或 setProperty('--x', …)）。
+// 仍找不到定义处的只能是外部运行时注入（shiki / 卡片 iframe），逐个登记在外部白名单。
+{
+  const tokenDefined = new Set()
+  const tokenRefs = new Map()
+  for (const file of files) {
+    const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+    if (file.endsWith('.css')) {
+      for (const m of text.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) tokenDefined.add(m[1])
+    } else {
+      for (const m of text.matchAll(/['"](--[a-zA-Z0-9-]+)['"]\s*:/g)) tokenDefined.add(m[1])
+      for (const m of text.matchAll(/setProperty\(\s*['"](--[a-zA-Z0-9-]+)['"]/g)) tokenDefined.add(m[1])
+    }
+    for (const m of text.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*(?:,|\))/g)) {
+      if (!tokenRefs.has(m[1])) tokenRefs.set(m[1], new Set())
+      tokenRefs.get(m[1]).add(file)
+    }
+  }
+  for (const [name, usedBy] of tokenRefs) {
+    if (tokenDefined.has(name) || EXTERNAL_TOKEN_ALLOWLIST.has(name)) continue
+    fail(`【token 存在性】${[...usedBy].sort().join('、')} 引用了未定义的 ${name}：`
+      + 'var() 会静默失效。请在 tokens.css / 对应样式表定义它；若由外部运行时注入，登记到 EXTERNAL_TOKEN_ALLOWLIST 并写明来源')
   }
 }
 

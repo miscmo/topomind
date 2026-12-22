@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 // Node 门禁直接加载本文件，显式 .ts 后缀不能省（见上方 accentColor 的注释）。
 import { attachStateObservation } from '../core/observabilityStoreMiddleware.ts'
+import { invokeIpc } from '../core/ipc.ts'
 // 相对路径 + 显式 .ts：scripts/verify-critical-regressions.mts 会以 Node ESM 直接导入
 // 本文件（断言主题迁移逻辑），Node 不认识 vite 的 @/ 别名。
 import {
@@ -10,19 +11,29 @@ import {
 } from '../domain/theme/accentColor.ts'
 import { applyAccentColor } from '../domain/theme/applyAccentColor.ts'
 import { parseThemeConfig } from '../domain/theme/themeConfig.ts'
+// 主题 id / 展示名 / 明暗基类 / 窗口底色统一由主题注册表提供；本 store 只负责编排与持久化。
+import {
+  DARK_THEME,
+  LIGHT_THEME,
+  getThemeDefinition,
+  isDarkTheme,
+  isThemeId,
+  themeBaseOf,
+  type ThemeId,
+} from '../domain/theme/themeDefinition.ts'
 
 /**
  * 界面主题只保留两套：浅色（GitHub Light）与深色（经典深色）。
- * 标题栏「视图 → 主题」菜单也只提供这两项。
+ * 标题栏「视图 → 主题」菜单与设置页分段按钮都从 THEME_DEFINITIONS 派生，不再各写一份。
  *
  * 主题色是独立于明暗模式的第二个外观维度，与主题同生命周期（都是 localStorage 级
  * 全局 UI 偏好，不绑工作区）。两者在这里统一编排：切换明暗时必须用同一基色重新派生
  * 色阶，否则浅色 / 深色的亮度层级会错位。
  */
-export type ThemeMode = 'github-light' | 'dark'
+export type ThemeMode = ThemeId
 
-export const LIGHT_THEME: ThemeMode = 'github-light'
-export const DARK_THEME: ThemeMode = 'dark'
+// 既有消费点（含 Node 门禁脚本）从 store 导入这三个符号，保持出口不变。
+export { DARK_THEME, LIGHT_THEME, isDarkTheme }
 
 const THEME_STORAGE_KEY = 'topomind:theme-mode'
 const ACCENT_STORAGE_KEY = 'topomind:accent-color'
@@ -54,16 +65,8 @@ export function migrateRetiredTheme(value: string): ThemeMode | null {
   return RETIRED_THEME_MAP[value] ?? null
 }
 
-function isThemeMode(value: unknown): value is ThemeMode {
-  return value === LIGHT_THEME || value === DARK_THEME
-}
-
-export function isDarkTheme(theme: ThemeMode): boolean {
-  return theme === DARK_THEME
-}
-
 function accentThemeOf(theme: ThemeMode): AccentTheme {
-  return isDarkTheme(theme) ? 'dark' : 'light'
+  return themeBaseOf(theme)
 }
 
 function getSystemTheme(): ThemeMode {
@@ -81,7 +84,7 @@ function readRawTheme(): string | null {
 
 function resolveStoredTheme(raw: string | null): ThemeMode | null {
   if (!raw) return null
-  if (isThemeMode(raw)) return raw
+  if (isThemeId(raw)) return raw
   return migrateRetiredTheme(raw)
 }
 
@@ -122,14 +125,23 @@ function persistAccentColor(color: string) {
 }
 
 function applyTheme(theme: ThemeMode) {
-  document.documentElement.dataset.theme = theme
-  document.documentElement.style.colorScheme = isDarkTheme(theme) ? 'dark' : 'light'
+  const def = getThemeDefinition(theme)
+  const dark = def.base === 'dark'
+  document.documentElement.dataset.theme = def.id
+  // 明暗基类单独落属性：tokens.css 的深色块挂 html[data-theme-base='dark']，
+  // 未来新增深色系主题只要 base='dark' 就自动继承整套深色令牌，无需复制覆盖块。
+  document.documentElement.dataset.themeBase = def.base
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
 
-  if (isDarkTheme(theme)) {
+  if (dark) {
     document.documentElement.classList.add('dark')
   } else {
     document.documentElement.classList.remove('dark')
   }
+  // 原生窗口底色（BrowserWindow backgroundColor）：窗口创建期主进程只能先用浅色兜底
+  // （见 electron/app/paths.js），恢复 / 切换主题后立即同步，避免深色下重绘露出白底。
+  // 非 Electron 环境（回归脚本 / 浏览器预览）invokeIpc 会 reject，静默忽略。
+  void invokeIpc('app:window:setBackgroundColor', def.windowBackground).catch(() => undefined)
 }
 
 interface ThemeStore {

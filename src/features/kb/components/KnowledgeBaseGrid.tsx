@@ -134,7 +134,7 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
             >
               <Settings className="h-4 w-4" />
             </button>
-            <div className="absolute left-2 top-2 cursor-grab rounded-md p-1 text-white/70 opacity-0 transition-opacity active:cursor-grabbing group-hover:opacity-100 drop-shadow-md">
+            <div className="absolute left-2 top-2 cursor-grab rounded-md p-1 text-[var(--color-on-media)] opacity-0 transition-opacity active:cursor-grabbing group-hover:opacity-100 drop-shadow-md">
                <GripVertical className="h-4 w-4" />
             </div>
           </div>

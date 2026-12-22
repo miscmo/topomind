@@ -127,7 +127,7 @@ function QuickEdgeToolbar({
                 )}
               >
                 <span
-                  className="h-2 w-2 shrink-0 rounded-full border border-black/10"
+                  className="h-2 w-2 shrink-0 rounded-full border border-[var(--color-border)]"
                   style={{ backgroundColor: item.style.color }}
                 />
                 <span className="min-w-0 flex-1">

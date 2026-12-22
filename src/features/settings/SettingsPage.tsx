@@ -25,7 +25,8 @@ import {
   normalizeAccentColor,
 } from '@/domain/theme/accentColor'
 import { useLayoutStore } from '@/stores/layoutStore'
-import { useThemeStore, LIGHT_THEME, DARK_THEME } from '@/stores/themeStore'
+import { useThemeStore } from '@/stores/themeStore'
+import { THEME_DEFINITIONS } from '@/domain/theme/themeDefinition'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import StorageSettingsSection from './StorageSettingsSection'
@@ -72,8 +73,22 @@ export default memo(function SettingsPage() {
           <div className={ROW}>
             <div className={LABEL}>主题</div>
             <div className="flex shrink-0 gap-1.5">
-              <button type="button" onClick={() => setTheme(LIGHT_THEME)} aria-pressed={theme === LIGHT_THEME} className={SEG_BTN(theme === LIGHT_THEME)}>浅色</button>
-              <button type="button" onClick={() => setTheme(DARK_THEME)} aria-pressed={theme === DARK_THEME} className={SEG_BTN(theme === DARK_THEME)}>深色</button>
+              {/* 主题列表来自主题注册表：新增主题后菜单 / 设置页 / 命令校验自动同步。 */}
+              {THEME_DEFINITIONS.map((def) => {
+                const active = theme === def.id
+                return (
+                  <button
+                    key={def.id}
+                    type="button"
+                    data-tm-theme-option={def.id}
+                    onClick={() => setTheme(def.id)}
+                    aria-pressed={active}
+                    className={SEG_BTN(active)}
+                  >
+                    {def.label}
+                  </button>
+                )
+              })}
             </div>
           </div>
           <div className="py-3">
@@ -217,9 +232,9 @@ function AccentColorControl() {
               className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-strong)] cursor-pointer transition-transform hover:scale-110 ${active ? 'ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-surface)]' : ''}`}
               style={{ backgroundColor: preset.hex }}
             >
-              {/* 色块是固定明度的品牌色阶，勾选标记恒用白色；不能用 --color-text-inverse，
-                  它在深色主题会翻成深色墨色，落在中明度色块上会看不见。 */}
-              {active && <Check className="h-3.5 w-3.5 text-white" />}
+              {/* 色块是固定明度的品牌色阶，勾选标记恒用白色（--color-preset-white 为全主题恒定值）；
+                  不能用 --color-text-inverse，它在深色主题会翻成深色墨色，落在中明度色块上会看不见。 */}
+              {active && <Check className="h-3.5 w-3.5 text-[var(--color-preset-white)]" />}
             </button>
           )
         })}

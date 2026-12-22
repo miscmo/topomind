@@ -1754,25 +1754,9 @@ html[data-theme='dark'] .bn-block-content[data-content-type="codeBlock"] .shiki 
    设计：纸张纹理直接铺满整个编辑器滚动区域（整页满铺，不再做居中卡片），
    滚动容器即“纸面”，.bn-container/.bn-editor 保持透明，纹理在其后整片显示。
    所有线条/网点颜色走 CSS 变量，浅色与深色主题分别定义，自动适配。
+   变量真源在 src/styles/tokens.css（:root 与 dark 块），这里不再重复声明，
+   否则后加载的本文件会覆盖 tokens.css，主题切换时两处易漂移。
    ========================================================================= */
-:root {
-  --paper-bg: #fdfcfa;
-  --paper-line: rgba(99, 115, 135, 0.16);
-  --paper-grid: rgba(99, 115, 135, 0.10);
-  --paper-dot: rgba(99, 115, 135, 0.30);
-  --paper-guide: rgba(99, 115, 135, 0.22);
-  --paper-margin: rgba(214, 69, 59, 0.55);
-  --paper-kraft-bg: #ecdfc4;
-}
-html[data-theme='dark'], .dark {
-  --paper-bg: #21242c;
-  --paper-line: rgba(255, 255, 255, 0.07);
-  --paper-grid: rgba(255, 255, 255, 0.045);
-  --paper-dot: rgba(255, 255, 255, 0.12);
-  --paper-guide: rgba(255, 255, 255, 0.13);
-  --paper-margin: rgba(239, 108, 99, 0.45);
-  --paper-kraft-bg: #2f2a20;
-}
 
 /* 编辑器正文滚动区：滚到边界后不要把滚动量继续往祖先容器传播
    （与代码块语言下拉的滚动穿透同一类问题）。 */

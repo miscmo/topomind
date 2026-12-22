@@ -19,7 +19,13 @@ import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { useActiveCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { NODE_STYLE_NUMBER_LIMITS, clampNumber } from '@/domain/style/styleConstraints'
 import { deriveNodeDecorationScale } from '@/domain/style/nodeDecorationScale'
-import { STYLE_CONFIG_DEFAULTS } from '@/domain/style/styleDefaults'
+import {
+  NODE_STYLE_THEME_COLOR,
+  NODE_STYLE_THEME_SAMPLES,
+  isNodeThemeColor,
+  resolveNodeStyleColor,
+  type NodeStyleColorKey,
+} from '@/domain/style/nodeStyleColors'
 import type { DefaultNodeStyle } from '@/domain/style/styleTypes'
 import {
   NODE_STYLE_TEMPLATE_PRESETS,
@@ -40,7 +46,6 @@ import { nextTemplateName, useNodeTemplateLibrary } from '../model/useNodeTempla
 
 const ROW = 'flex items-center gap-2'
 const ROW_LABEL = 'tm-label w-[56px] shrink-0'
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
 
 const NUMBER_FIELDS: Array<{
   key: 'headerFontSize' | 'bodyFontSize' | 'borderWidth' | 'borderRadius'
@@ -56,29 +61,26 @@ const NUMBER_FIELDS: Array<{
 const ALIGN_LABELS: Record<NodeTitleAlign, string> = { left: '左', center: '居中', right: '右' }
 const ALIGN_OPTIONS = NODE_TITLE_ALIGN_VALUES.map((value) => ({ value, label: ALIGN_LABELS[value] }))
 
-const COLOR_FIELDS: Array<{
-  key: 'headerColor' | 'headerBackgroundColor' | 'borderColor'
-  label: string
-}> = [
+const COLOR_FIELDS: Array<{ key: NodeStyleColorKey; label: string }> = [
   { key: 'headerColor', label: '文字色' },
   { key: 'headerBackgroundColor', label: '背景色' },
   { key: 'borderColor', label: '边框色' },
 ]
 
-function toHex(value: string, fallback: string): string {
-  return HEX_COLOR.test(value) ? value : fallback
-}
-
 /** 预览与 P0 的字号联动同源：改标题字号，徽章一起变大。 */
 function TemplatePreview({ style }: { style: DefaultNodeStyle }) {
   const scale = deriveNodeDecorationScale(style.headerFontSize)
+  // 与画布渲染同一解析入口：'theme' 换成主题变量、固定 hex 原样显示。
+  const borderColor = resolveNodeStyleColor('borderColor', style.borderColor)
+  const headerBackgroundColor = resolveNodeStyleColor('headerBackgroundColor', style.headerBackgroundColor)
+  const headerColor = resolveNodeStyleColor('headerColor', style.headerColor)
   return (
     <div
       data-tm-node-template-preview=""
       className="overflow-hidden rounded-md"
       style={{
         borderStyle: 'solid',
-        borderColor: style.borderColor,
+        borderColor,
         borderWidth: style.borderWidth,
         borderRadius: style.borderRadius,
         background: 'var(--color-surface)',
@@ -87,8 +89,8 @@ function TemplatePreview({ style }: { style: DefaultNodeStyle }) {
       <div
         className="flex items-center justify-between gap-2 px-2 py-1.5"
         style={{
-          background: style.headerBackgroundColor,
-          color: style.headerColor,
+          background: headerBackgroundColor,
+          color: headerColor,
           fontSize: style.headerFontSize,
           fontWeight: style.headerFontWeight,
           fontStyle: style.headerFontStyle,
@@ -370,19 +372,33 @@ export default memo(function CanvasNodeTemplateSettings() {
               />
             </label>
           ))}
-          {COLOR_FIELDS.map((field) => (
-            <label key={field.key} className="flex min-w-0 items-center gap-1.5">
-              <span className="tm-hint w-[52px] shrink-0">{field.label}</span>
-              <input
-                type="color"
-                aria-label={field.label}
-                data-tm-node-template-field={field.key}
-                value={toHex(active.style[field.key], STYLE_CONFIG_DEFAULTS.defaultNodeStyle.borderColor)}
-                onChange={(event) => updateField({ [field.key]: event.target.value })}
-                className={TM_UI.colorInput + ' min-w-0 flex-1'}
-              />
-            </label>
-          ))}
+          {COLOR_FIELDS.map((field) => {
+            const value = active.style[field.key]
+            const isTheme = isNodeThemeColor(value)
+            return (
+              <div key={field.key} className="col-span-full flex items-center gap-1.5">
+                <span className="tm-hint w-[52px] shrink-0">{field.label}</span>
+                <input
+                  type="color"
+                  aria-label={field.label}
+                  data-tm-node-template-field={field.key}
+                  value={isTheme ? NODE_STYLE_THEME_SAMPLES[field.key] : value}
+                  onChange={(event) => updateField({ [field.key]: event.target.value })}
+                  className={TM_UI.colorInput + ' min-w-0 flex-1'}
+                />
+                <button
+                  type="button"
+                  data-tm-node-template-theme={field.key}
+                  aria-pressed={isTheme}
+                  title={isTheme ? '取消跟随主题，改为固定色' : '跟随主题（深浅色自动适配）'}
+                  onClick={() => updateField({
+                    [field.key]: isTheme ? NODE_STYLE_THEME_SAMPLES[field.key] : NODE_STYLE_THEME_COLOR,
+                  })}
+                  className={isTheme ? 'tm-btn tm-btn--active shrink-0' : 'tm-btn shrink-0'}
+                >跟随主题</button>
+              </div>
+            )
+          })}
           <div className="col-span-full flex items-center gap-1.5">
             <span className="tm-hint w-[52px] shrink-0">字形</span>
             <button

@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeCommand } from '../../../application/commands'
 import { logger } from '../../../core/logger'
-import { useThemeStore, DARK_THEME, LIGHT_THEME } from '../../../stores/themeStore'
+import { useThemeStore } from '../../../stores/themeStore'
+import { THEME_DEFINITIONS } from '../../../domain/theme/themeDefinition'
 import { useLayoutStore } from '../../../stores/layoutStore'
 import { useRightPanelStore } from '../../../stores/rightPanelStore'
 import { useTabStore } from '../../../stores/tabs/tabStore'
@@ -155,10 +156,12 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
     view: [
       {
         label: '主题',
-        submenu: [
-          { label: '浅色', checked: theme === LIGHT_THEME, action: () => runCommand('theme.set', { theme: LIGHT_THEME }) },
-          { label: '深色', checked: theme === DARK_THEME, action: () => runCommand('theme.set', { theme: DARK_THEME }) },
-        ]
+        // 菜单项来自主题注册表：新增主题后标题栏 / 设置页 / 命令校验自动同步。
+        submenu: THEME_DEFINITIONS.map((def) => ({
+          label: def.label,
+          checked: theme === def.id,
+          action: () => runCommand('theme.set', { theme: def.id }),
+        }))
       },
       { label: '系统日志', action: () => runCommand('monitor.open') },
       { label: '学习统计', action: () => runCommand('learning.open') },
