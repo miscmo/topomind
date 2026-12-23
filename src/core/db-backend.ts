@@ -2,7 +2,7 @@
  * SQLite 存储能力后端（Electron 端）ES Module 版本
  * 通过 window.electronAPI (IPC) 调用主进程 SQLite 能力
  *
- * 68 个 `db:*` 通道的 args / result 单一真源是 `src/shared/ipc/contract.ts` 的
+ * 69 个 `db:*` 通道的 args / result 单一真源是 `src/shared/ipc/contract.ts` 的
  * `IpcInvokeSignatures`：`_call` 泛型按通道名自动推导参数元组与返回类型，
  * 本文件不再手写 `as Promise<T>` 断言；DTO 定义统一在 `src/shared/ipc/db-types.ts`。
  */
@@ -27,6 +27,8 @@ import type {
   DBTrashTopoDocumentItem,
   DocumentResolution,
   ImportedDocumentView,
+  LearningStatsFlushRequest,
+  LearningStatsFlushResult,
   LearningStatsPayload,
   LinkedDocumentRef,
   LocalMarkdownFileSelection,
@@ -68,6 +70,8 @@ export type {
   EdgeRelation,
   EdgeWeight,
   GraphNodeKind,
+  LearningStatsFlushRequest,
+  LearningStatsFlushResult,
   LearningStatsPayload,
   LinkedDocumentRef,
   MoveTopoDocumentToCardResult,
@@ -182,6 +186,8 @@ export interface DB {
   readAllLearningStatsData: (rootDir: string) => Promise<Record<string, LearningStatsPayload>>
   readLearningStatsSummary: (rootDir: string, days: number) => Promise<Record<string, number>>
   writeLearningStatsData: (rootDir: string, dateStr: string | undefined | null, content: LearningStatsPayload) => Promise<void>
+  /** P0-7：60s 学习统计落盘单一事务；内容未变时主进程直接 no-op（changed=false）。 */
+  flushLearningStats: (rootDir: string, request: LearningStatsFlushRequest) => Promise<LearningStatsFlushResult>
   isValidWorkDir: (dirPath: string) => Promise<DBResult>
   selectDirectory: () => Promise<DBResult>
   createWorkDir: (dirPath: string) => Promise<DBResult>
@@ -301,6 +307,7 @@ const DBImpl: DB = {
   readAllLearningStatsData: (rootDir) => _call('db:readAllLearningStatsData', rootDir),
   readLearningStatsSummary: (rootDir, days) => _call('db:readLearningStatsSummary', rootDir, days),
   writeLearningStatsData: (rootDir, dateStr, content) => _call('db:writeLearningStatsData', rootDir, dateStr, content),
+  flushLearningStats: (rootDir, request) => _call('db:flushLearningStats', rootDir, request),
 
   isValidWorkDir: (dirPath) => _call('db:isValidWorkDir', dirPath),
   selectDirectory: () => _call('db:selectDirectory'),

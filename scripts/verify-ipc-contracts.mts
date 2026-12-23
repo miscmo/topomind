@@ -203,7 +203,7 @@ async function main() {
     assert.ok(invokeKeys.length > 0 && sendKeys.length > 0 && receiveKeys.length > 0, '签名表解析为空')
   })
 
-  await check('68 个 db:* 通道全部有精确签名且 db-backend 不再手写结果断言', () => {
+  await check('69 个 db:* 通道全部有精确签名且 db-backend 不再手写结果断言', () => {
     const contract = read('src/shared/ipc/contract.ts')
     const start = contract.indexOf('export interface IpcInvokeSignatures')
     const end = contract.indexOf('export interface IpcSendSignatures', start)
@@ -211,7 +211,7 @@ async function main() {
     const block = contract.slice(start, end)
     const signed = new Set([...block.matchAll(/^\s*'(db:[^']+)':\s*/gm)].map((m) => m[1]))
     const dbChannels = IPC_INVOKE_CHANNELS.filter((channel) => channel.startsWith('db:'))
-    assert.equal(dbChannels.length, 68, `db:* 通道数应为 68，实际 ${dbChannels.length}`)
+    assert.equal(dbChannels.length, 69, `db:* 通道数应为 69，实际 ${dbChannels.length}`)
     const missing = dbChannels.filter((channel) => !signed.has(channel))
     assert.deepEqual(missing, [], `IpcInvokeSignatures 缺少 db 通道签名：${missing.join(', ')}`)
     const backend = read('src/core/db-backend.ts')

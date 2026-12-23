@@ -68,6 +68,7 @@ export const IPC_INVOKE_CHANNELS = Object.freeze([
   'db:readAllLearningStatsData',
   'db:writeLearningStatsData',
   'db:readLearningStatsSummary',
+  'db:flushLearningStats',
   'db:isValidWorkDir',
   'db:selectDirectory',
   'db:createWorkDir',

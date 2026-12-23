@@ -39,11 +39,11 @@ const mainChannels = channels(main, /ipcMain\.handle\('(db:[^']+)'/g)
 const preloadChannels = channels(preload, /'(db:[^']+)'/g)
 const backendChannels = channels(backend, /_call\('(db:[^']+)'/g)
 
-check('68 个 db:* 能力在 main / preload / db-backend 三处一一对应', () => {
-  assert.equal(mainChannels.length, 68, `main.js handler 数: ${mainChannels.length}`)
-  assert.equal(new Set(mainChannels).size, 68)
-  assert.equal(new Set(preloadChannels).size, 68)
-  assert.equal(new Set(backendChannels).size, 68)
+check('69 个 db:* 能力在 main / preload / db-backend 三处一一对应', () => {
+  assert.equal(mainChannels.length, 69, `main.js handler 数: ${mainChannels.length}`)
+  assert.equal(new Set(mainChannels).size, 69)
+  assert.equal(new Set(preloadChannels).size, 69)
+  assert.equal(new Set(backendChannels).size, 69)
   for (const channel of mainChannels) {
     assert.ok(preloadChannels.includes(channel), `preload 白名单缺少 ${channel}`)
     assert.ok(backendChannels.includes(channel), `db-backend 缺少 ${channel}`)
@@ -215,6 +215,27 @@ check('门禁入口登记新 db 验证项', () => {
   assert.ok(all.includes('verify:db:contracts'))
   assert.ok(pkg.scripts['verify:db:core'])
   assert.ok(pkg.scripts['verify:db:contracts'])
+})
+
+check('P0-7 学习统计落盘收敛为 db:flushLearningStats 单一事务通道', () => {
+  assert.ok(mainChannels.includes('db:flushLearningStats'))
+  assert.ok(preloadChannels.includes('db:flushLearningStats'))
+  assert.ok(backendChannels.includes('db:flushLearningStats'))
+  assert.ok(repository.includes('function flushLearningStats(workDir, request)'))
+  const flushBody = repository.slice(
+    repository.indexOf('function flushLearningStats(workDir, request)'),
+    repository.indexOf('function writeLearningStatsData(workDir'),
+  )
+  const txBody = flushBody.slice(flushBody.indexOf('connection.transaction(() => {'), flushBody.indexOf('// 事务成功后才更新内存缓存'))
+  assert.ok(txBody.includes("upsert.run(dateKey"), '日期写入必须在同一事务内')
+  assert.ok(txBody.includes("upsert.run('meta'"), 'meta 写入必须在同一事务内')
+  assert.ok(txBody.includes('compactExpiredLearningStats(database)'), '过期压缩必须在同一事务内')
+  const trackerStore = read('src/features/learning-tracker/model/learningTrackerStore.ts')
+  const doFlush = trackerStore.slice(trackerStore.indexOf('const doFlush ='), trackerStore.indexOf('const enqueueFlush ='))
+  assert.ok(doFlush.includes('DB.flushLearningStats('), 'doFlush 必须走单一事务通道')
+  assert.ok(!doFlush.includes('DB.writeLearningStatsData('), 'doFlush 不得再分步写库')
+  assert.ok(!doFlush.includes('DB.readLearningStatsData('), 'doFlush 不得再分步读当日')
+  assert.ok(!doFlush.includes('DB.readLearningStatsSummary('), 'doFlush 不得再单独读摘要')
 })
 
 const failed = results.filter((r) => !r.ok)

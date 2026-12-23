@@ -27,6 +27,8 @@ import type {
   DBTrashTopoDocumentItem,
   DocumentResolution,
   ImportedDocumentView,
+  LearningStatsFlushRequest,
+  LearningStatsFlushResult,
   LearningStatsPayload,
   LinkedDocumentRef,
   LocalMarkdownFileSelection,
@@ -174,6 +176,7 @@ export const IPC_INVOKE_CHANNELS = [
   'db:readAllLearningStatsData',
   'db:writeLearningStatsData',
   'db:readLearningStatsSummary',
+  'db:flushLearningStats',
   'db:isValidWorkDir',
   'db:selectDirectory',
   'db:createWorkDir',
@@ -279,7 +282,7 @@ export type IpcReceiveChannel = (typeof IPC_RECEIVE_CHANNELS)[number]
 export type IpcMainOnlyChannel = (typeof MAIN_ONLY_INVOKE_CHANNELS)[number]
 
 // ---------------------------------------------------------------------------
-// 载荷类型：129 个渲染侧 invoke 通道已全部声明精确签名（db 68 + app/storage 15 +
+// 载荷类型：130 个渲染侧 invoke 通道已全部声明精确签名（db 69 + app/storage 15 +
 // log 10 + ai 9 + pi 27）；DTO 分布在 ./db-types、./ai-types、./agent-types、./pi-types
 // 与 ../observability/logContract，本文件只做类型引用与签名表。
 // Signatures 未列出的通道（未来新增）仍受通道名约束，载荷类型回退 unknown。
@@ -371,7 +374,7 @@ export interface StorageConfigChangedPayload {
 
 /** 已声明精确签名的 invoke 通道。 */
 export interface IpcInvokeSignatures {
-  // ===== db:*（68 个，SQLite 唯一真源能力出口；DTO 见 ./db-types） =====
+  // ===== db:*（69 个，SQLite 唯一真源能力出口；DTO 见 ./db-types） =====
   'db:listKBs': { args: [rootDir: string]; result: DBKBInfo[] }
   'db:listTrashKBs': { args: [rootDir: string]; result: DBTrashItem[] }
   'db:restoreTrashKB': { args: [rootDir: string, trashName: string]; result: string }
@@ -437,6 +440,7 @@ export interface IpcInvokeSignatures {
   'db:readAllLearningStatsData': { args: [rootDir: string]; result: Record<string, LearningStatsPayload> }
   'db:writeLearningStatsData': { args: [rootDir: string, dateStr: string | null | undefined, content: LearningStatsPayload]; result: void }
   'db:readLearningStatsSummary': { args: [rootDir: string, days: number]; result: Record<string, number> }
+  'db:flushLearningStats': { args: [rootDir: string, request: LearningStatsFlushRequest]; result: LearningStatsFlushResult }
   'db:isValidWorkDir': { args: [dirPath: string]; result: DBResult }
   'db:selectDirectory': { args: []; result: DBResult }
   'db:createWorkDir': { args: [dirPath: string]; result: DBResult }

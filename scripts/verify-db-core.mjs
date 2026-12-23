@@ -869,6 +869,346 @@ await check('AI 倒排索引经 SQLite 派生视图读图与正文，改名即�
   closeAllDatabases()
 })
 
+// ---------- P0-7 学习统计单一事务刷新（db:flushLearningStats） ----------
+const pad2 = (value) => String(value).padStart(2, '0')
+const dateKeyOffset = (offsetDays) => {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+const timestampOf = (dateKey, hour = 9, minute = 0) => {
+  const [year, month, day] = dateKey.split('-').map(Number)
+  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
+}
+const baseLearningMeta = () => ({
+  version: '1.0',
+  settings: { idleThreshold: 180, dailyGoal: 7200 },
+  summary: { totalDuration: 0, currentStreak: 0, longestStreak: 0, lastActiveDate: '' },
+})
+const learningRows = (workDir) => Object.fromEntries(
+  core.db(workDir).prepare('SELECT date_key, payload_json FROM learning_stats ORDER BY date_key').all()
+    .map((row) => [row.date_key, JSON.parse(row.payload_json)]),
+)
+const seedLearningDay = (workDir, dateKey, totalDuration, sessionId) => {
+  core.writeLearningStatsData(workDir, dateKey, {
+    date: dateKey,
+    totalDuration,
+    sessions: sessionId
+      ? [{ id: sessionId, startTime: timestampOf(dateKey, 9), endTime: timestampOf(dateKey, 9, 1), duration: totalDuration, date: dateKey }]
+      : [],
+  })
+}
+/** 旧渲染侧 doFlush 的参考实现（读日期 → 合并片段 → 写日期 → 读时长索引派生摘要 → 写 meta）。 */
+const parseLocalDateKey = (dateStr) => {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  return new Date(year, (month || 1) - 1, day || 1)
+}
+const referenceSummary = (durationByDate) => {
+  const activeDates = Object.entries(durationByDate)
+    .filter(([, duration]) => Number.isFinite(duration) && duration > 0)
+    .map(([date]) => date)
+    .sort()
+  let totalDuration = 0
+  Object.values(durationByDate).forEach((duration) => { if (Number.isFinite(duration)) totalDuration += duration })
+  let longestStreak = 0
+  let currentLongestRun = 0
+  activeDates.forEach((date, index) => {
+    if (index === 0) {
+      currentLongestRun = 1
+    } else {
+      const previous = parseLocalDateKey(activeDates[index - 1])
+      const current = parseLocalDateKey(date)
+      const diffDays = Math.floor((current.getTime() - previous.getTime()) / (1000 * 3600 * 24))
+      currentLongestRun = diffDays === 1 ? currentLongestRun + 1 : 1
+    }
+    if (currentLongestRun > longestStreak) longestStreak = currentLongestRun
+  })
+  let currentStreak = 0
+  let lastActiveDate = ''
+  if (activeDates.length > 0) {
+    lastActiveDate = activeDates[activeDates.length - 1]
+    currentStreak = 1
+    for (let index = activeDates.length - 1; index > 0; index -= 1) {
+      const current = parseLocalDateKey(activeDates[index])
+      const previous = parseLocalDateKey(activeDates[index - 1])
+      const diffDays = Math.floor((current.getTime() - previous.getTime()) / (1000 * 3600 * 24))
+      if (diffDays !== 1) break
+      currentStreak += 1
+    }
+  }
+  return { totalDuration, currentStreak, longestStreak, lastActiveDate }
+}
+const legacyFlushLearningStats = (workDir, request) => {
+  const affected = new Set([request.currentDate, ...request.segments.map((segment) => segment.date)])
+  const dayRecords = new Map()
+  for (const dateStr of affected) {
+    let dayData = core.readLearningStatsData(workDir, dateStr)
+    if (!dayData || !dayData.date) dayData = { date: dateStr, totalDuration: 0, sessions: [] }
+    else if (!Array.isArray(dayData.sessions)) dayData.sessions = []
+    dayRecords.set(dateStr, dayData)
+  }
+  for (const segment of request.segments) {
+    const dayData = dayRecords.get(segment.date)
+    if (!dayData) continue
+    const previousTotal = dayData.totalDuration || 0
+    const existingIdx = dayData.sessions.findIndex((session) => session.id === segment.id)
+    const previousDuration = existingIdx >= 0 ? Math.max(0, dayData.sessions[existingIdx].duration || 0) : 0
+    if (existingIdx >= 0) dayData.sessions[existingIdx] = segment
+    else dayData.sessions.push(segment)
+    dayData.totalDuration = Math.max(0, previousTotal + (segment.duration - previousDuration))
+    dayData.sessions.sort((a, b) => a.startTime - b.startTime)
+  }
+  for (const [dateStr, dayData] of dayRecords.entries()) {
+    core.writeLearningStatsData(workDir, dateStr, dayData)
+  }
+  const nextMeta = JSON.parse(JSON.stringify(request.meta))
+  nextMeta.summary = referenceSummary(core.readLearningStatsSummary(workDir, 1000))
+  core.writeLearningStatsData(workDir, null, nextMeta)
+}
+
+await check('P0-7 学习统计单事务刷新与旧链路逐字段一致（跨日 rollover / 长时长累加）', () => {
+  const flushWork = path.join(ROOT, 'learning-flush-work')
+  const legacyWork = path.join(ROOT, 'learning-legacy-work')
+  core.createWorkDir(flushWork)
+  core.createWorkDir(legacyWork)
+  for (const work of [flushWork, legacyWork]) {
+    seedLearningDay(work, dateKeyOffset(-5), 100, 'h5')
+    seedLearningDay(work, dateKeyOffset(-4), 120, 'h4')
+    seedLearningDay(work, dateKeyOffset(-3), 130, 'h3')
+    seedLearningDay(work, dateKeyOffset(-2), 0, null)
+    seedLearningDay(work, dateKeyOffset(-1), 300, 'h1')
+  }
+  const today = dateKeyOffset(0)
+  const yesterday = dateKeyOffset(-1)
+  const runBoth = (request) => {
+    const result = core.flushLearningStats(flushWork, request)
+    legacyFlushLearningStats(legacyWork, request)
+    assert.deepEqual(
+      learningRows(flushWork),
+      learningRows(legacyWork),
+      `flushLearningStats 与旧链路结果必须逐字段一致（currentDate=${request.currentDate}）`,
+    )
+    return result
+  }
+
+  // A) 首次刷新：写入当日 50s，摘要形状与旧链路一致
+  const stepA = runBoth({
+    currentDate: today,
+    segments: [{
+      id: 's1', startTime: timestampOf(today, 9), endTime: timestampOf(today, 9, 1), duration: 50, date: today,
+      context: { pageType: 'document', kbPath: 'KB', documentId: 'doc-1', documentTitle: '性能笔记' },
+    }],
+    meta: baseLearningMeta(),
+  })
+  assert.equal(stepA.changed, true)
+  assert.equal(stepA.totals[today], 50)
+  assert.deepEqual(stepA.meta.summary, {
+    totalDuration: 700, currentStreak: 2, longestStreak: 3, lastActiveDate: today,
+  })
+  const todayRowA = learningRows(flushWork)[today]
+  assert.equal(todayRowA.totalDuration, 50)
+  assert.equal(todayRowA.sessions.length, 1)
+  assert.equal(todayRowA.sessions[0].context.documentTitle, '性能笔记')
+  assert.equal(learningRows(flushWork).meta.compactedAt, today)
+
+  // B) 长时长累加：同一 session id duration 50 → 120（delta +70）
+  const stepB = runBoth({
+    currentDate: today,
+    segments: [{
+      id: 's1', startTime: timestampOf(today, 9), endTime: timestampOf(today, 10), duration: 120, date: today,
+      context: { pageType: 'document', kbPath: 'KB' },
+    }],
+    meta: { ...stepA.meta },
+  })
+  assert.equal(stepB.changed, true)
+  assert.equal(stepB.totals[today], 120)
+  assert.equal(stepB.meta.summary.totalDuration, 770)
+  assert.equal(learningRows(flushWork)[today].sessions.length, 1, '同 id 会话替换而不是重复追加')
+
+  // C) 跨日 rollover：旧的一天 30s + 新的一天 10s
+  const rollOld = { id: 'roll', startTime: timestampOf(yesterday, 23, 30), endTime: timestampOf(today, 0, 0), duration: 30, date: yesterday, context: { pageType: 'document' } }
+  const rollNew = { id: 'roll', startTime: timestampOf(today, 0, 0), endTime: timestampOf(today, 0, 10), duration: 10, date: today, context: { pageType: 'document' } }
+  const stepC = runBoth({ currentDate: yesterday, segments: [rollOld, rollNew], meta: { ...stepB.meta } })
+  assert.equal(stepC.changed, true)
+  assert.equal(stepC.totals[yesterday], 330)
+  assert.equal(stepC.totals[today], 130)
+  assert.equal(stepC.meta.summary.totalDuration, 810)
+  const todaySessions = learningRows(flushWork)[today].sessions
+  assert.deepEqual(todaySessions.map((s) => s.id), ['roll', 's1'], '按 startTime 升序')
+  assert.equal(todaySessions[0].duration, 10)
+
+  // D) 旧日期快照补记（已切到新日期后回写昨天 30 → 45）
+  const stepD = runBoth({
+    currentDate: yesterday,
+    segments: [{ ...rollOld, duration: 45 }],
+    meta: { ...stepC.meta },
+  })
+  assert.equal(stepD.totals[yesterday], 345)
+  assert.deepEqual(Object.keys(stepD.totals), [yesterday], 'totals 只含本次涉及日期')
+  assert.equal(learningRows(flushWork)[today].totalDuration, 130, '未涉及的今日记录保持不变')
+  assert.equal(stepD.meta.summary.totalDuration, 825)
+
+  // D2) 同日多个 session 乱序写入后按 startTime 排序
+  const stepE = runBoth({
+    currentDate: today,
+    segments: [
+      { id: 'late', startTime: timestampOf(today, 15), endTime: timestampOf(today, 15, 10), duration: 5, date: today },
+      { id: 'early', startTime: timestampOf(today, 7), endTime: timestampOf(today, 7, 10), duration: 7, date: today },
+    ],
+    meta: { ...stepD.meta },
+  })
+  assert.deepEqual(learningRows(flushWork)[today].sessions.map((s) => s.id), ['roll', 'early', 's1', 'late'])
+  assert.equal(stepE.totals[today], 142)
+})
+
+await check('P0-7 学习统计刷新同内容 no-op 不写库，外部写入后按 updated_at 重读', () => {
+  const work = path.join(ROOT, 'learning-noop-work')
+  core.createWorkDir(work)
+  const today = dateKeyOffset(0)
+  const request = {
+    currentDate: today,
+    segments: [{ id: 's-noop', startTime: timestampOf(today, 8), endTime: timestampOf(today, 8, 5), duration: 60, date: today }],
+    meta: baseLearningMeta(),
+  }
+  const first = core.flushLearningStats(work, request)
+  assert.equal(first.changed, true)
+  assert.equal(first.totals[today], 60)
+  assert.deepEqual(first.meta.summary, { totalDuration: 60, currentStreak: 1, longestStreak: 1, lastActiveDate: today })
+  const stampsBefore = core.db(work).prepare('SELECT date_key, updated_at FROM learning_stats ORDER BY date_key').all()
+
+  // 渲染侧下一轮 meta 已去掉主进程独占的 compactedAt
+  const rendererMeta = { version: first.meta.version, settings: first.meta.settings, summary: first.meta.summary }
+  const second = core.flushLearningStats(work, { ...request, meta: rendererMeta })
+  assert.equal(second.changed, false, '相同内容必须 no-op')
+  assert.equal(second.totals[today], 60)
+  assert.deepEqual(second.meta, first.meta)
+  assert.deepEqual(
+    core.db(work).prepare('SELECT date_key, updated_at FROM learning_stats ORDER BY date_key').all(),
+    stampsBefore,
+    'no-op 不得刷新 updated_at',
+  )
+
+  // 外部写入同一行（updated_at 变化）：缓存必须失效，不能拿旧内存记录继续合并
+  core.db(work).prepare('UPDATE learning_stats SET payload_json = ?, updated_at = updated_at + 7 WHERE date_key = ?')
+    .run(JSON.stringify({
+      date: today,
+      totalDuration: 100,
+      sessions: [{ id: 'external', startTime: timestampOf(today, 7), endTime: timestampOf(today, 7, 10), duration: 100, date: today }],
+    }), today)
+  const third = core.flushLearningStats(work, {
+    currentDate: today,
+    segments: [{ id: 's-later', startTime: timestampOf(today, 9), endTime: timestampOf(today, 9, 5), duration: 20, date: today }],
+    meta: rendererMeta,
+  })
+  assert.equal(third.changed, true)
+  assert.equal(third.totals[today], 120, '读取必须包含外部写入的 100s，而非缓存中的 60s')
+  const row = core.readLearningStatsData(work, today)
+  assert.deepEqual(row.sessions.map((s) => s.id), ['external', 's-later'])
+  assert.equal(row.totalDuration, 120)
+  assert.deepEqual(third.meta.summary, { totalDuration: 120, currentStreak: 1, longestStreak: 1, lastActiveDate: today })
+
+  // 退出重启：关闭连接后重新打开，meta / 当日记录完整恢复，后续计时继续累加
+  closeAllDatabases()
+  const reopenedToday = core.readLearningStatsData(work, today)
+  const reopenedMeta = core.readLearningStatsData(work)
+  assert.equal(reopenedToday.totalDuration, 120)
+  assert.deepEqual(reopenedToday.sessions.map((s) => s.id), ['external', 's-later'])
+  assert.deepEqual(reopenedMeta.summary, third.meta.summary)
+  const resumed = core.flushLearningStats(work, {
+    currentDate: today,
+    segments: [{ id: 's-resume', startTime: timestampOf(today, 10), endTime: timestampOf(today, 10, 10), duration: 10, date: today }],
+    meta: { version: '1.0', settings: { idleThreshold: 180, dailyGoal: 7200 }, summary: reopenedMeta.summary },
+  })
+  assert.equal(resumed.changed, true)
+  assert.equal(resumed.totals[today], 130)
+  assert.deepEqual(resumed.meta.summary, { totalDuration: 130, currentStreak: 1, longestStreak: 1, lastActiveDate: today })
+})
+
+await check('P0-7 学习统计刷新：每日一次压缩、事务失败不污染 meta / 缓存 / 日期行', () => {
+  // 1) 每日一次压缩
+  const compactWork = path.join(ROOT, 'learning-compact-work')
+  core.createWorkDir(compactWork)
+  const today = dateKeyOffset(0)
+  const expired = dateKeyOffset(-120)
+  const recent = dateKeyOffset(-1)
+  // 直接写 meta（不走 writeLearningStatsData 的压缩挂点），模拟旧库尚未压缩的状态
+  core.db(compactWork).prepare('INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)')
+    .run('meta', JSON.stringify(baseLearningMeta()), 1000)
+  seedLearningDay(compactWork, expired, 100, 'old')
+  seedLearningDay(compactWork, recent, 200, 'recent')
+  const first = core.flushLearningStats(compactWork, {
+    currentDate: today,
+    segments: [{ id: 's', startTime: timestampOf(today, 9), endTime: timestampOf(today, 9, 5), duration: 30, date: today }],
+    meta: baseLearningMeta(),
+  })
+  assert.equal(first.compactedCount, 1)
+  const afterFirst = learningRows(compactWork)
+  assert.deepEqual(afterFirst[expired].sessions, [], '过期明细压缩为 []')
+  assert.equal(afterFirst[expired].totalDuration, 100, '每日统计结果保留')
+  assert.equal(afterFirst[recent].sessions.length, 1, '保留期内明细不得压缩')
+  assert.equal(afterFirst.meta.compactedAt, today)
+
+  // 同一天再次写入旧日期明细也不得二次压缩（每日一次）
+  core.db(compactWork).prepare("UPDATE learning_stats SET payload_json = json_set(payload_json, '$.sessions', json('[{\"id\":\"back\"}]')) WHERE date_key = ?")
+    .run(expired)
+  const second = core.flushLearningStats(compactWork, {
+    currentDate: today,
+    segments: [{ id: 's', startTime: timestampOf(today, 9), endTime: timestampOf(today, 9, 10), duration: 40, date: today }],
+    meta: { version: '1.0', settings: { idleThreshold: 180, dailyGoal: 7200 }, summary: first.meta.summary },
+  })
+  assert.equal(second.compactedCount, 0, '每日只压缩一次')
+  assert.equal(learningRows(compactWork)[expired].sessions.length, 1, '同日不重复压缩')
+  assert.equal(learningRows(compactWork).meta.compactedAt, today)
+  assert.equal(second.totals[today], 40)
+
+  // 2) 事务失败回滚且不污染 meta / 缓存
+  const failWork = path.join(ROOT, 'learning-fail-work')
+  core.createWorkDir(failWork)
+  core.db(failWork).prepare('INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)')
+    .run('meta', JSON.stringify(baseLearningMeta()), 222)
+  core.db(failWork).prepare('INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)')
+    .run(today, JSON.stringify({
+      date: today,
+      totalDuration: 10,
+      sessions: [{ id: 'a', startTime: timestampOf(today, 8), endTime: timestampOf(today, 8, 1), duration: 10, date: today }],
+    }), 111)
+  seedLearningDay(failWork, expired, 100, 'old-expired')
+  core.db(failWork).exec("CREATE TRIGGER tm_fail_meta BEFORE UPDATE ON learning_stats WHEN NEW.date_key = 'meta' BEGIN SELECT RAISE(ABORT, 'injected meta failure'); END")
+  const failingMeta = { version: '1.0', settings: { idleThreshold: 180, dailyGoal: 9999 }, summary: { totalDuration: 0, currentStreak: 0, longestStreak: 0, lastActiveDate: '' } }
+  assert.throws(() => core.flushLearningStats(failWork, {
+    currentDate: today,
+    segments: [{ id: 'b', startTime: timestampOf(today, 9), endTime: timestampOf(today, 9, 2), duration: 20, date: today }],
+    meta: failingMeta,
+  }), /injected meta failure/)
+
+  const afterFail = learningRows(failWork)
+  assert.equal(afterFail[today].totalDuration, 10, '失败回滚后日期总时长不变')
+  assert.deepEqual(afterFail[today].sessions.map((s) => s.id), ['a'])
+  assert.deepEqual(afterFail.meta, baseLearningMeta(), '失败回滚后 meta 不变（settings/summary/compactedAt 均不得写脏）')
+  assert.equal(afterFail[expired].sessions.length, 1, '同事务内的压缩也必须回滚')
+  assert.equal(core.db(failWork).prepare('SELECT updated_at FROM learning_stats WHERE date_key = ?').get(today).updated_at, 111)
+  assert.equal(core.db(failWork).prepare('SELECT updated_at FROM learning_stats WHERE date_key = ?').get('meta').updated_at, 222)
+
+  // 用不同 session 重试：若失败请求的合并结果污染了缓存，这里会得到 35 而非 15
+  core.db(failWork).exec('DROP TRIGGER tm_fail_meta')
+  const retry = core.flushLearningStats(failWork, {
+    currentDate: today,
+    segments: [{ id: 'c', startTime: timestampOf(today, 9), endTime: timestampOf(today, 9, 2), duration: 5, date: today }],
+    meta: failingMeta,
+  })
+  assert.equal(retry.changed, true)
+  assert.equal(retry.compactedCount, 1, '失败时本应执行的压缩在重试事务内完成')
+  assert.equal(retry.totals[today], 15, '失败请求的合并结果不得留在缓存里')
+  assert.deepEqual(retry.meta.summary, { totalDuration: 115, currentStreak: 1, longestStreak: 1, lastActiveDate: today })
+  assert.deepEqual(learningRows(failWork)[today].sessions.map((s) => s.id), ['a', 'c'])
+  assert.deepEqual(learningRows(failWork)[expired].sessions, [])
+  assert.throws(
+    () => core.flushLearningStats(failWork, { currentDate: 'not-a-date', segments: [], meta: {} }),
+    /currentDate/,
+  )
+  closeAllDatabases()
+})
+
 const failed = results.filter((r) => !r.ok)
 console.log(`\nDB_CORE: ${results.length - failed.length}/${results.length} passed`)
 if (failed.length) {

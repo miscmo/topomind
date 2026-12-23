@@ -190,54 +190,21 @@ export const useLearningTrackerStore = create<LearningTrackerState>((set, get) =
     try {
       const nextMeta = normalizeMeta(state.meta)
       const sessionSegments = state.currentSession ? splitSessionAcrossDates(state.currentSession) : []
-      const affectedDates = new Set<string>([state.currentDateStr, ...sessionSegments.map(segment => segment.date)])
-      const dayRecords = new Map<string, DailyRecord>()
-
-      for (const dateStr of affectedDates) {
-        let dayData = await DB.readLearningStatsData(rootDir, dateStr) as DailyRecord
-        if (!dayData || !dayData.date) {
-          dayData = { date: dateStr, totalDuration: 0, sessions: [] }
-        } else if (!Array.isArray(dayData.sessions)) {
-          dayData.sessions = []
-        }
-        dayRecords.set(dateStr, dayData)
-      }
-
-      for (const segment of sessionSegments) {
-        const dayData = dayRecords.get(segment.date)
-        if (!dayData) continue
-
-        const previousTotal = dayData.totalDuration || 0
-        const existingIdx = dayData.sessions.findIndex(session => session.id === segment.id)
-        const previousDuration = existingIdx >= 0 ? Math.max(0, dayData.sessions[existingIdx].duration || 0) : 0
-
-        if (existingIdx >= 0) {
-          dayData.sessions[existingIdx] = segment
-        } else {
-          dayData.sessions.push(segment)
-        }
-
-        const nextTotal = Math.max(0, previousTotal + (segment.duration - previousDuration))
-        dayData.totalDuration = nextTotal
-        dayData.sessions.sort((a, b) => a.startTime - b.startTime)
-      }
-
-      for (const [dateStr, dayData] of dayRecords.entries()) {
-        await DB.writeLearningStatsData(rootDir, dateStr, dayData)
-      }
-
-      // 增量落盘：summary 只由时长索引派生（主进程一次 SQL），
-      // 不再每 60s 全量读回 5.7MB 明细做重算。
-      nextMeta.summary = await readDerivedSummary(rootDir)
-
-      await DB.writeLearningStatsData(rootDir, null, nextMeta)
+      // P0-7：读当日 + 写当日 + 读摘要 + 写 meta 收敛为单一主进程事务（db:flushLearningStats）；
+      // 无变化时主进程直接 no-op，渲染侧不再为每次 60s flush 发起 4–6 次 IPC。
+      const result = await DB.flushLearningStats(rootDir, {
+        currentDate: state.currentDateStr,
+        segments: sessionSegments,
+        meta: nextMeta,
+      })
+      const flushedMeta = normalizeMeta((result?.meta ?? nextMeta) as LearningStatsMeta)
 
       set(current => {
         if (stateSnapshot && current.currentDateStr !== stateSnapshot.currentDateStr) {
-          return { meta: nextMeta }
+          return { meta: flushedMeta }
         }
         return {
-          meta: nextMeta,
+          meta: flushedMeta,
           lastFlushedDuration: state.todayDuration
         }
       })

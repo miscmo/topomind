@@ -113,6 +113,150 @@ export function createRepository(options = {}) {
   const LEARNING_DATE_GLOB = "date_key GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
   const dateKeyOf = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
+  // ---------- P0-7 学习统计单一事务刷新（db:flushLearningStats） ----------
+  /** 主进程内存保留的日期记录缓存：不命中时按行 updated_at 校验，避免每次 flush 重新解析 payload_json。 */
+  const learningStatsRecordCache = new Map()
+  const LEARNING_SUMMARY_LOOKBACK_DAYS = 1000
+
+  const normalizeLearningDateKey = (value) => String(value ?? '').replace(/[^0-9-]/g, '').slice(0, 10)
+  const isLearningDateKey = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)
+
+  /** 稳定序列化（对象键排序）：用于 no-op 判定，避免键顺序变化被误判为内容变化。 */
+  function canonicalLearningJson(value) {
+    if (value === undefined) return 'null'
+    if (value === null || typeof value !== 'object') return JSON.stringify(value)
+    if (Array.isArray(value)) return `[${value.map(canonicalLearningJson).join(',')}]`
+    const keys = Object.keys(value).sort()
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalLearningJson(value[key])}`).join(',')}}`
+  }
+
+  function cloneLearningJson(value) {
+    if (value === null || typeof value !== 'object') return value
+    return JSON.parse(JSON.stringify(value))
+  }
+
+  function readLearningMetaRow(database) {
+    const row = database.prepare("SELECT payload_json FROM learning_stats WHERE date_key = 'meta'").get()
+    const parsed = jsonParse(row?.payload_json, {})
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  }
+
+  /** 兼容历史库：旧写入经 json_set 文本参数把日期存成了带引号字符串（'"YYYY-MM-DD"'）。 */
+  function normalizeCompactedAt(value) {
+    if (typeof value !== 'string') return ''
+    return value.replace(/^"+|"+$/g, '')
+  }
+
+  /** 过期明细压缩（与 maybeCompactLearningStatsData 的口径一致，供事务内复用）。 */
+  function compactExpiredLearningStats(database) {
+    const cutoff = new Date()
+    cutoff.setDate(cutoff.getDate() - LEARNING_STATS_RETENTION_DAYS)
+    return database.prepare(
+      `UPDATE learning_stats
+       SET payload_json = json_set(payload_json, '$.sessions', json('[]')), updated_at = ?
+       WHERE date_key < ? AND ${LEARNING_DATE_GLOB}
+         AND json_type(payload_json, '$.sessions') = 'array'
+         AND json_array_length(json_extract(payload_json, '$.sessions')) > 0`,
+    ).run(now(), dateKeyOf(cutoff)).changes
+  }
+
+  /** 摘要回看窗口（与渲染侧 LEARNING_SUMMARY_LOOKBACK_DAYS / readLearningStatsSummary 同口径）。 */
+  function learningSummaryRange(today = new Date()) {
+    const from = new Date(today)
+    from.setDate(today.getDate() - (LEARNING_SUMMARY_LOOKBACK_DAYS - 1))
+    const todayKey = dateKeyOf(today)
+    return { fromKey: dateKeyOf(from), toKey: todayKey, todayKey }
+  }
+
+  /** 「日期 → 当日时长」轻量索引：一次 SQL + json_extract，不解析 sessions 明细。 */
+  function readLearningDurationIndex(database, range) {
+    const rows = database.prepare(
+      `SELECT date_key, json_extract(payload_json, '$.totalDuration') AS total
+       FROM learning_stats WHERE date_key >= ? AND date_key <= ? AND ${LEARNING_DATE_GLOB}`,
+    ).all(range.fromKey, range.toKey)
+    const result = {}
+    for (const row of rows) {
+      if (typeof row.total === 'number' && Number.isFinite(row.total)) result[row.date_key] = row.total
+    }
+    return result
+  }
+
+  /** 与渲染侧 parseDateStr 一致：按本地日期解析 YYYY-MM-DD，避免 UTC 时区偏移。 */
+  function parseLearningDate(dateStr) {
+    const [year, month, day] = dateStr.split('-').map(Number)
+    return new Date(year, (month || 1) - 1, day || 1)
+  }
+
+  /**
+   * 摘要派生与渲染侧 shared/utils/learningAnalytics.ts#deriveSummaryFromDurationByDate 逐行同口径：
+   * totalDuration 汇总所有有限值；活跃日期（>0）按本地日期判定连续天数。
+   */
+  function summarizeLearningDurations(durationByDate) {
+    const activeDates = Object.entries(durationByDate)
+      .filter(([, duration]) => Number.isFinite(duration) && duration > 0)
+      .map(([key]) => key)
+      .sort()
+
+    let totalDuration = 0
+    for (const duration of Object.values(durationByDate)) {
+      if (Number.isFinite(duration)) totalDuration += duration
+    }
+
+    let longestStreak = 0
+    let currentLongestRun = 0
+    activeDates.forEach((key, index) => {
+      if (index === 0) {
+        currentLongestRun = 1
+      } else {
+        const previous = parseLearningDate(activeDates[index - 1])
+        const current = parseLearningDate(key)
+        const diffDays = Math.floor((current.getTime() - previous.getTime()) / (1000 * 3600 * 24))
+        currentLongestRun = diffDays === 1 ? currentLongestRun + 1 : 1
+      }
+      if (currentLongestRun > longestStreak) longestStreak = currentLongestRun
+    })
+
+    let currentStreak = 0
+    let lastActiveDate = ''
+    if (activeDates.length > 0) {
+      lastActiveDate = activeDates[activeDates.length - 1]
+      currentStreak = 1
+      for (let index = activeDates.length - 1; index > 0; index -= 1) {
+        const current = parseLearningDate(activeDates[index])
+        const previous = parseLearningDate(activeDates[index - 1])
+        const diffDays = Math.floor((current.getTime() - previous.getTime()) / (1000 * 3600 * 24))
+        if (diffDays !== 1) break
+        currentStreak += 1
+      }
+    }
+
+    return { totalDuration, currentStreak, longestStreak, lastActiveDate }
+  }
+
+  /** 读取刷新所需的基础日期记录：命中缓存时只做一次轻量 updated_at 校验，返回可安全修改的副本。 */
+  function readLearningDayForFlush(database, workDir, dateKey) {
+    const row = database.prepare('SELECT payload_json, updated_at FROM learning_stats WHERE date_key = ?').get(dateKey)
+    if (!row) {
+      return { existed: false, updatedAt: 0, record: { date: dateKey, totalDuration: 0, sessions: [] } }
+    }
+    const updatedAt = Number(row.updated_at) || 0
+    const cacheKey = `${workDir}\u0000${dateKey}`
+    const cached = learningStatsRecordCache.get(cacheKey)
+    let raw = cached && cached.updatedAt === updatedAt ? cached.record : null
+    if (!raw) {
+      raw = jsonParse(row.payload_json, {})
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {}
+      learningStatsRecordCache.set(cacheKey, { updatedAt, record: raw })
+    }
+    const record = cloneLearningJson(raw)
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      return { existed: true, updatedAt, record: { date: dateKey, totalDuration: 0, sessions: [] } }
+    }
+    if (!record.date) record.date = dateKey
+    if (!Array.isArray(record.sessions)) record.sessions = []
+    return { existed: true, updatedAt, record }
+  }
+
   /**
    * 轻量「每日时长索引」：一次 SQL + json_extract 只回日期与数字，
    * 不再把 131 天 / 5.7MB 的 payload_json 解析或跨 IPC 传给渲染层。
@@ -144,26 +288,141 @@ export function createRepository(options = {}) {
     const connection = conn(workDir)
     const database = connection.db
     const today = dateKeyOf(new Date())
-    const meta = jsonParse(
-      database.prepare("SELECT payload_json FROM learning_stats WHERE date_key = 'meta'").get()?.payload_json,
-      {},
-    )
-    if (meta?.compactedAt === today) return 0
-    const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - LEARNING_STATS_RETENTION_DAYS)
+    const meta = readLearningMetaRow(database)
+    if (normalizeCompactedAt(meta?.compactedAt) === today) return 0
     return connection.transaction(() => {
-      const compacted = database.prepare(
-        `UPDATE learning_stats
-         SET payload_json = json_set(payload_json, '$.sessions', json('[]')), updated_at = ?
-         WHERE date_key < ? AND ${LEARNING_DATE_GLOB}
-           AND json_type(payload_json, '$.sessions') = 'array'
-           AND json_array_length(json_extract(payload_json, '$.sessions')) > 0`,
-      ).run(now(), dateKeyOf(cutoff)).changes
+      const compacted = compactExpiredLearningStats(database)
       database.prepare(
-        "UPDATE learning_stats SET payload_json = json_set(payload_json, '$.compactedAt', ?) WHERE date_key = 'meta'",
+        "UPDATE learning_stats SET payload_json = json_set(payload_json, '$.compactedAt', json(?)) WHERE date_key = 'meta'",
       ).run(JSON.stringify(today))
       return compacted
     })
+  }
+
+  /**
+   * P0-7：一次 60s 落盘收敛为一个事务 —— 读当日（内存缓存 + updated_at 校验）、
+   * 合并会话片段、写当日、派生摘要、写 meta、每日一次过期压缩全部在本事务内完成。
+   * 日期内容、meta 与今日压缩标记均未变化时直接 no-op（不开启事务）。
+   */
+  function flushLearningStats(workDir, request) {
+    const payload = requireObject(request, '学习统计刷新载荷')
+    const currentDate = normalizeLearningDateKey(payload.currentDate)
+    if (!isLearningDateKey(currentDate)) throw new Error('学习统计刷新缺少合法的 currentDate')
+    const segments = Array.isArray(payload.segments)
+      ? payload.segments.filter((segment) => segment && typeof segment === 'object')
+      : []
+    const incomingMeta = payload.meta && typeof payload.meta === 'object' && !Array.isArray(payload.meta)
+      ? payload.meta
+      : null
+    const connection = conn(workDir)
+    const database = connection.db
+
+    // 涉及日期与旧实现一致：当前日期 + 所有跨日分段归属日期。
+    const affected = new Set([currentDate])
+    for (const segment of segments) {
+      const key = normalizeLearningDateKey(segment.date)
+      if (isLearningDateKey(key)) affected.add(key)
+    }
+
+    // 1) 读取基础记录（缓存命中只校验 updated_at），在副本上合并片段，保持与旧渲染侧算法一致。
+    const beforeRecords = new Map()
+    for (const dateKey of affected) {
+      beforeRecords.set(dateKey, readLearningDayForFlush(database, workDir, dateKey))
+    }
+    const nextRecords = new Map()
+    for (const [dateKey, entry] of beforeRecords) {
+      // 必须基于副本合并：entry.record 是变化比对基线，原地改写会把变化误判为未变化。
+      const record = cloneLearningJson(entry.record)
+      for (const segment of segments) {
+        if (normalizeLearningDateKey(segment.date) !== dateKey) continue
+        const sessionId = typeof segment.id === 'string' ? segment.id : String(segment.id ?? '')
+        if (!sessionId) continue
+        const existingIdx = record.sessions.findIndex((item) => item && item.id === sessionId)
+        const previousDuration = existingIdx >= 0
+          ? Math.max(0, Number(record.sessions[existingIdx]?.duration) || 0)
+          : 0
+        const nextDuration = Math.max(0, Number(segment.duration) || 0)
+        const toStore = { ...segment, duration: nextDuration }
+        if (existingIdx >= 0) record.sessions[existingIdx] = toStore
+        else record.sessions.push(toStore)
+        record.totalDuration = Math.max(0, (Number(record.totalDuration) || 0) + (nextDuration - previousDuration))
+      }
+      record.sessions.sort((a, b) => (Number(a?.startTime) || 0) - (Number(b?.startTime) || 0))
+      nextRecords.set(dateKey, record)
+    }
+
+    const changedDates = []
+    for (const [dateKey, record] of nextRecords) {
+      const entry = beforeRecords.get(dateKey)
+      if (!entry.existed || canonicalLearningJson(entry.record) !== canonicalLearningJson(record)) {
+        changedDates.push(dateKey)
+      }
+    }
+
+    const nowDate = new Date()
+    const todayKey = dateKeyOf(nowDate)
+    const range = learningSummaryRange(nowDate)
+    const previousMeta = readLearningMetaRow(database)
+    const previousCompactedAt = normalizeCompactedAt(previousMeta.compactedAt)
+    const compactDue = previousCompactedAt !== todayKey
+    /** 比较 meta 时忽略主进程派生的 summary 与独占的 compactedAt（summary 始终以库内时长索引为准）。 */
+    const metaComparable = (meta) => {
+      const copy = { ...meta }
+      delete copy.compactedAt
+      delete copy.summary
+      return canonicalLearningJson(copy)
+    }
+    const incomingMetaChanged = incomingMeta
+      ? metaComparable(incomingMeta) !== metaComparable(previousMeta)
+      : false
+
+    // 2) 摘要以库内「日期 → 当日时长」索引为准，并把本次刚合并的日期覆盖进去；
+    //    与旧链路「先写日期再读摘要」的结果等价，且读取放在写事务之外。
+    const durationIndex = readLearningDurationIndex(database, range)
+    for (const dateKey of changedDates) {
+      if (dateKey < range.fromKey || dateKey > range.toKey) continue
+      const total = Number(nextRecords.get(dateKey)?.totalDuration)
+      if (Number.isFinite(total)) durationIndex[dateKey] = total
+      else delete durationIndex[dateKey]
+    }
+    const derivedSummary = summarizeLearningDurations(durationIndex)
+
+    const targetMeta = incomingMeta ? { ...incomingMeta } : { ...previousMeta }
+    delete targetMeta.compactedAt
+    targetMeta.summary = derivedSummary
+    // 每日压缩标记由主进程独占；写完即规整为干净的 YYYY-MM-DD（兼容历史带引号值）。
+    targetMeta.compactedAt = todayKey
+    const summaryChanged = canonicalLearningJson(derivedSummary)
+      !== canonicalLearningJson(previousMeta.summary ?? null)
+    const metaNeedsWrite = compactDue || incomingMetaChanged || summaryChanged
+
+    const totals = {}
+    for (const [dateKey, record] of nextRecords) totals[dateKey] = Number(record.totalDuration) || 0
+    if (changedDates.length === 0 && !metaNeedsWrite) {
+      return { changed: false, meta: previousMeta, totals, compactedCount: 0 }
+    }
+
+    let compactedCount = 0
+    connection.transaction(() => {
+      const upsert = database.prepare(`INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(date_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`)
+      for (const dateKey of changedDates) {
+        upsert.run(dateKey, JSON.stringify(nextRecords.get(dateKey)), now())
+      }
+      if (compactDue) compactedCount = compactExpiredLearningStats(database)
+      if (metaNeedsWrite) upsert.run('meta', JSON.stringify(targetMeta), now())
+    })
+
+    // 事务成功后才更新内存缓存（失败回滚时不污染缓存）。
+    for (const dateKey of changedDates) {
+      const stampRow = database.prepare('SELECT updated_at FROM learning_stats WHERE date_key = ?').get(dateKey)
+      learningStatsRecordCache.set(`${workDir}\u0000${dateKey}`, {
+        updatedAt: Number(stampRow?.updated_at) || 0,
+        record: cloneLearningJson(nextRecords.get(dateKey)),
+      })
+    }
+
+    return { changed: true, meta: targetMeta, totals, compactedCount }
   }
 
   function writeLearningStatsData(workDir, dateStr, content) {
@@ -174,11 +433,11 @@ export function createRepository(options = {}) {
     if (key === 'meta') {
       // 压缩标记由主进程独占：渲染层写回 meta 时不能把它抹掉，否则每天每次 flush
       // 都会重跑压缩检查。
-      const previous = jsonParse(
-        database.prepare("SELECT payload_json FROM learning_stats WHERE date_key = 'meta'").get()?.payload_json,
-        {},
-      )
+      const previous = readLearningMetaRow(database)
       if (previous?.compactedAt && !('compactedAt' in value)) value.compactedAt = previous.compactedAt
+    } else {
+      // 其它 IPC/导入写入日期行后立即失效读缓存，下一次 flush 会按 updated_at 重新读取。
+      learningStatsRecordCache.delete(`${workDir}\u0000${key}`)
     }
     database.prepare(`INSERT INTO learning_stats(date_key, payload_json, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(date_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`)
@@ -812,6 +1071,7 @@ export function createRepository(options = {}) {
     requireStorage, storageKeyFor, cardKeyFor, requireWorkDir,
     readAppConfig, writeAppConfig, patchAppConfig,
     readLearningStatsData, readAllLearningStatsData, readLearningStatsSummary, writeLearningStatsData,
+    flushLearningStats,
     isValidWorkDir, createWorkDir,
     listKBs, createKbsDir, deleteKbsDir, renameKB, listTrashKBs, restoreTrashKB, clearTrashKBs,
     readCardChildren, getGraphMeta, setGraphMeta, backupRoomGraph, readRoomNodeSummaries,

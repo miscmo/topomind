@@ -2,7 +2,7 @@
  * IPC 契约共用的纯类型 DTO —— 单一真源。
  *
  * 为什么集中在这里：
- *   - `src/shared/ipc/contract.ts` 要给 68 个 `db:*` 通道声明精确的 args / result 签名；
+ *   - `src/shared/ipc/contract.ts` 要给 69 个 `db:*` 通道声明精确的 args / result 签名；
  *   - `src/shared/**` 受 `verify:plugins:boundaries` 约束，不得相对引用 shared 之外的文件，
  *     因此 DTO 必须落在 shared 内且不依赖任何外部模块；
  *   - 本文件只有可擦除的 TS 类型（无 import、无运行时代码），可被 Node 类型擦除直接加载，
@@ -467,3 +467,35 @@ export type TopoDocumentContent = object
  * 具体形状由消费方收窄（LearningStatsMeta / DailyRecord / LearningStatsMetaSnapshot）。
  */
 export type LearningStatsPayload = object
+
+/** 一次学习统计刷新中的会话片段（splitSessionAcrossDates 产物，带归属日期）。 */
+export interface LearningStatsFlushSegment {
+  id: string
+  startTime: number
+  endTime: number
+  duration: number
+  date: string
+  context?: object
+}
+
+/**
+ * P0-7：60s 学习统计落盘的单一事务请求。
+ * 渲染侧只传当前日期与会话片段；读当日、合并、写当日、派生摘要、写 meta、每日压缩
+ * 都在主进程同一个 SQLite 事务内完成，内容未变直接 no-op。
+ */
+export interface LearningStatsFlushRequest {
+  currentDate: string
+  segments: LearningStatsFlushSegment[]
+  meta: LearningStatsPayload
+}
+
+/** 单一事务刷新结果：changed=false 表示本次内容与库内一致、未发生写入。 */
+export interface LearningStatsFlushResult {
+  changed: boolean
+  /** 落库后的 meta（summary 由主进程按库内时长索引派生，含 compactedAt 等主进程独占字段）。 */
+  meta: LearningStatsPayload
+  /** 本次涉及日期的当日总时长（日期 → 秒）。 */
+  totals: Record<string, number>
+  /** 本次事务内实际压缩过期明细的日期行数（每日最多一次）。 */
+  compactedCount: number
+}
