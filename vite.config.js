@@ -60,6 +60,14 @@ export default defineConfig({
               },
             },
           },
+          // electron/db/connection.js 用 new Worker(new URL('./integrity-worker.js', import.meta.url))
+          // 把全库 integrity_check 放到独立线程。Vite 会把该写法静态识别成 worker 入口单独打包，
+          // 但默认按浏览器环境构建：node:worker_threads / node:sqlite 被替换成空壳，报
+          // "workerData is not exported"。主进程 worker 必须保持 ESM 并外置 node 内建模块。
+          worker: {
+            format: 'es',
+            rollupOptions: { external: [/^node:/] },
+          },
         },
         processAsync: true,
         onstart({ startup }) {
