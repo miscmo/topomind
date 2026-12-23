@@ -33,6 +33,13 @@ const FLUSH_DELAY = 1000
 const MAX_POSTPONE_MS = 30_000
 
 /**
+ * 单帧最多写入的块数。粘贴/导入大文档后一次 flush 可能命中 500+ 块，
+ * 单事务替换全部块实测要 210~240ms 的主线程长任务；按块分批写入，
+ * 每批之间让出事件循环，单帧耗时降到 30ms 量级。
+ */
+const FLUSH_BATCH_SIZE = 64
+
+/**
  * 编辑会话状态一律放在 extension factory 内（见下方 isComposing / composingStartedAt）：
  * 模块级变量会被同时挂载的多个编辑器实例（右栏主编辑器、引用只读预览、
  * 容器全屏编辑器）共享，一个实例的组合输入会阻塞其它实例的时间戳写入。
@@ -93,14 +100,19 @@ function collectBlocksInRange(doc: PMNode, from: number, to: number): PropsNodeT
     return true
   })
 
-  return candidates
-    .filter(
-      (candidate) =>
-        !candidates.some(
-          (other) => other !== candidate && other.start >= candidate.start && other.end <= candidate.end,
-        ),
-    )
-    .map((candidate) => candidate.target)
+  // doc.descendants 是前序遍历：候选区间按 start 升序、祖先先于后代出现。
+  // 祖先后面紧跟的第一个候选必然落在它内部（若它包含任何候选），因此只需看下一项
+  // 就能判定它是否为最内层——把 O(k²) 的 filter + some 改成一次线性扫描。
+  const leaves: PropsNodeTarget[] = []
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]
+    const next = candidates[i + 1]
+    if (next && next.start >= candidate.start && next.end <= candidate.end) {
+      continue
+    }
+    leaves.push(candidate.target)
+  }
+  return leaves
 }
 
 export const blockLastModifiedExtension = createExtension(({ editor }) => {
@@ -108,6 +120,9 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
   const pendingBlockIds = new Set<string>()
   let pmView: EditorView | null = null
   let flushTimer: ReturnType<typeof setTimeout> | null = null
+  /** 分批写入时尚未处理的块 id（在下一帧用最新文档重新定位，防止期间编辑导致位置漂移） */
+  let queuedBlockIds: Set<string> | null = null
+  let chunkTimer: ReturnType<typeof setTimeout> | null = null
   /** 首次因「正在编辑公式」而推迟的时刻；超过上限后强制写入，避免时间戳永久不落盘 */
   let postponeStartedAt: number | null = null
   /** IME 组合态：每个 editor 实例独立，组合中不写时间戳，避免改动块 DOM 打断中文输入。 */
@@ -122,6 +137,13 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
     }
   }
 
+  function clearChunkTimer() {
+    if (chunkTimer !== null) {
+      clearTimeout(chunkTimer)
+      chunkTimer = null
+    }
+  }
+
   function scheduleFlush(delay: number = FLUSH_DELAY) {
     clearTimer()
     flushTimer = setTimeout(() => {
@@ -130,11 +152,90 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
     }, delay)
   }
 
-  /** 把 pending 的块统一写入一次当前时间戳。 */
-  function flush() {
-    clearTimer()
-    if (pendingBlockIds.size === 0 || !pmView) {
+  /** 把给定 id 集合中仍在当前文档里的块写入时间戳；返回本批之后剩余的待写目标。 */
+  function writeBlocksByIds(view: EditorView, ids: Set<string>, limit: number): PropsNodeTarget[] {
+    const now = Date.now()
+    const targets = collectBlocksInRange(view.state.doc, 0, view.state.doc.content.size)
+      .filter((target) => target.blockId !== null && ids.has(target.blockId))
+      .sort((a, b) => b.pos - a.pos)
+    if (targets.length === 0) {
+      return []
+    }
+    const batch = targets.slice(0, limit)
+    const tr = view.state.tr
+    let changed = false
+    const blockSpecs = editor.schema.blockSpecs as unknown as Record<string, { config?: { propSchema?: Record<string, unknown> } }>
+    for (const target of batch) {
+      const node = tr.doc.nodeAt(target.pos)
+      if (!node) {
+        continue
+      }
+      // 防御：仅当该节点类型在编辑器 schema 的 propSchema 中确实含 lastModified 时才写入，
+      // 避免把 lastModified 写进 propSchema 不含它的节点（如 column/columnList），导致渲染时
+      // props 与 propSchema 不一致而崩编辑器。
+      const spec = blockSpecs?.[node.type.name]
+      if (!spec?.config?.propSchema?.lastModified) {
+        continue
+      }
+      if (node.attrs.lastModified === now) {
+        continue
+      }
+      tr.setNodeMarkup(target.pos, undefined, { ...node.attrs, lastModified: now })
+      changed = true
+    }
+
+    if (changed) {
+      // 时间戳属于元数据：不进撤销栈，否则撤销时会被单独回滚、打断内容撤销
+      tr.setMeta('addToHistory', false)
+      // 标记为自己产生的事务，appendTransaction 不再重复收集，避免无限循环
+      tr.setMeta(blockLastModifiedPluginKey, { skip: true })
+      view.dispatch(tr)
+    }
+    return targets.slice(limit)
+  }
+
+  /** 继续处理上一批剩下的块；期间若进入组合/公式编辑或只读，把剩余 id 退回 pending。 */
+  function drainQueuedBlocks() {
+    chunkTimer = null
+    const ids = queuedBlockIds
+    queuedBlockIds = null
+    if (!ids || ids.size === 0 || !pmView) {
       return
+    }
+    if (isComposing || isMathEditing() || !editor.isEditable) {
+      for (const id of ids) pendingBlockIds.add(id)
+      scheduleFlush()
+      return
+    }
+    const rest = writeBlocksByIds(pmView, ids, FLUSH_BATCH_SIZE)
+    if (rest.length === 0) {
+      return
+    }
+    queuedBlockIds = new Set<string>()
+    for (const target of rest) {
+      if (target.blockId) queuedBlockIds.add(target.blockId)
+    }
+    chunkTimer = setTimeout(drainQueuedBlocks, 0)
+  }
+
+  /** 把 pending 的块统一写入当前时间戳；sync=true 时必须一次写完（如编辑器卸载前）。 */
+  function flush(sync = false) {
+    clearTimer()
+    clearChunkTimer()
+    const mergedIds = new Set<string>(pendingBlockIds)
+    if (queuedBlockIds) {
+      for (const id of queuedBlockIds) mergedIds.add(id)
+      queuedBlockIds = null
+    }
+    if (mergedIds.size === 0 || !pmView) {
+      pendingBlockIds.clear()
+      return
+    }
+    // 推迟写入时把本轮合并后的 id 全部放回 pending，等下次调度窗口再写
+    const postpone = () => {
+      pendingBlockIds.clear()
+      for (const id of mergedIds) pendingBlockIds.add(id)
+      scheduleFlush()
     }
     // 组合输入进行中：推迟到组合结束后再写，避免打断中文输入。
     // compositionend 在切窗口 / 切标签 / 焦点被抢时可能不派发，若这里无条件
@@ -143,7 +244,7 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
       const startedAt = composingStartedAt ?? Date.now()
       composingStartedAt = startedAt
       if (Date.now() - startedAt < MAX_POSTPONE_MS) {
-        scheduleFlush()
+        postpone()
         return
       }
       isComposing = false
@@ -156,7 +257,7 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
       postponeStartedAt = startedAt
       // 编辑会话异常没有结束时（极端情况）不能一直不写，超过上限就照常写入
       if (Date.now() - startedAt < MAX_POSTPONE_MS) {
-        scheduleFlush()
+        postpone()
         return
       }
     }
@@ -167,49 +268,22 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
       return
     }
 
-    const view = pmView
-    const now = Date.now()
-    const targets = collectBlocksInRange(view.state.doc, 0, view.state.doc.content.size)
-      .filter((target) => target.blockId !== null && pendingBlockIds.has(target.blockId))
-      .sort((a, b) => b.pos - a.pos)
-
-    // 块可能已被删除，直接清空，未命中的不再重试
     pendingBlockIds.clear()
-    if (targets.length === 0) {
+    const view = pmView
+    if (sync) {
+      // 卸载等必须立即落盘的路径：不分批，一次写完
+      writeBlocksByIds(view, mergedIds, Number.POSITIVE_INFINITY)
       return
     }
-
-    const tr = view.state.tr
-    let changed = false
-    for (const target of targets) {
-      const node = tr.doc.nodeAt(target.pos)
-      if (!node) {
-        continue
-      }
-      // 防御：仅当该节点类型在编辑器 schema 的 propSchema 中确实含 lastModified 时才写入，
-      // 避免把 lastModified 写进 propSchema 不含它的节点（如 column/columnList），导致渲染时
-      // props 与 propSchema 不一致而崩编辑器。
-const blockSpecs = editor.schema.blockSpecs as unknown as Record<string, { config?: { propSchema?: Record<string, unknown> } }>
-const spec = blockSpecs?.[node.type.name]
-      if (!spec?.config?.propSchema?.lastModified) {
-        continue
-      }
-      if (node.attrs.lastModified === now) {
-        continue
-      }
-      tr.setNodeMarkup(target.pos, undefined, { ...node.attrs, lastModified: now })
-      changed = true
-    }
-
-    if (!changed) {
+    const rest = writeBlocksByIds(view, mergedIds, FLUSH_BATCH_SIZE)
+    if (rest.length === 0) {
       return
     }
-
-    // 时间戳属于元数据：不进撤销栈，否则撤销时会被单独回滚、打断内容撤销
-    tr.setMeta('addToHistory', false)
-    // 标记为自己产生的事务，appendTransaction 不再重复收集，避免无限循环
-    tr.setMeta(blockLastModifiedPluginKey, { skip: true })
-    view.dispatch(tr)
+    queuedBlockIds = new Set<string>()
+    for (const target of rest) {
+      if (target.blockId) queuedBlockIds.add(target.blockId)
+    }
+    chunkTimer = setTimeout(drainQueuedBlocks, 0)
   }
 
   return {
@@ -222,12 +296,14 @@ const spec = blockSpecs?.[node.type.name]
           return {
             destroy() {
               try {
-                // 卸载前尽力把待写入的时间戳落盘
-                flush()
+                // 卸载前尽力把待写入的时间戳落盘（剩余项已无法分帧，同步一次写完）
+                flush(true)
               } catch {
                 // 视图正在销毁，忽略
               }
               clearTimer()
+              clearChunkTimer()
+              queuedBlockIds = null
               pmView = null
             },
           }

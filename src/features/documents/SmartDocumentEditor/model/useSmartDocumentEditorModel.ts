@@ -14,6 +14,7 @@ import { containsMathDelimiters, containsMarkdownDelimiters, convertMixedHtmlToH
 import { smartDocumentSchema } from '../smartDocumentSchema'
 import { currentBlockHighlightExtension } from '../currentBlockHighlightExtension'
 import { blockLastModifiedExtension } from '../blockLastModifiedExtension'
+import { editorDestroyFastPathExtension } from '../editorDestroyFastPathExtension'
 import { SmartDocumentSideMenuExtension } from './smartSideMenuExtension'
 import { resolveBlockLastModified } from '../blockLastModifiedTime'
 import { emitEditorLinkClick, shouldInterceptLink } from '../editorLinkInterceptor'
@@ -388,6 +389,7 @@ export function useSmartDocumentEditorModel({
       currentBlockHighlightExtension(),
       quoteEnterExtension(),
       blockLastModifiedExtension(),
+      editorDestroyFastPathExtension(),
     ],
     _tiptapOptions: {
       // `[[` 触发文档双链选择器；与行内公式输入规则并列，互不干扰。
