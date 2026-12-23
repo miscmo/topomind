@@ -54,14 +54,32 @@ const _call = <C extends IpcInvokeChannel>(
 }
 
 // ------------------------------------------------------------
-// 未就绪窗口期的预缓冲：preload 注入之前产生的日志不丢弃。
+// P0-6 异步批量队列：有界内存队列 + 定时合并 IPC + 生命周期/致命立即 flush。
+//
+// 设计取舍：
+//  - 渲染侧不再逐条 await `log:write`（调用链不被磁盘落盘与 IPC 往返拖慢），
+//    而是把规整后的条目推入队列，每 150–250ms 合并成一个数组送主进程。
+//  - 队列上限 MAX_PENDING=500；溢出只丢 DEBUG/高频类（performance / ipc 审计等），
+//    ERROR 与语义事件保留。高水位（FLUSH_HIGH_WATER）提前触发 flush，避免突发洪峰丢日志。
+//  - 致命日志（ERROR / app.error / app.crash*）立即 flush；窗口隐藏 / beforeunload /
+//    pagehide 时也立即 flush，把崩溃前的未落盘窗口压到一个 IPC 往返。
+//  - API 未注入时沿用启动期预缓冲 + 指数退避重试，不丢启动早期日志。
 // ------------------------------------------------------------
-const MAX_PENDING = 200
+const MAX_PENDING = 500
+const MAX_BATCH_ENTRIES = 200
+const FLUSH_HIGH_WATER = 120
+const BATCH_WINDOW_MS = 200
+const PREBUFFER_WINDOW_MS = 120
+const MAX_FLUSH_ATTEMPTS = 20
+
 const _pending: Array<Partial<LogEntry>> = []
 let _flushTimer: ReturnType<typeof setTimeout> | null = null
+let _flushPromise: Promise<void> | null = null
+let _flushRequested = false
 let _flushAttempts = 0
 let _warnedOnce = false
-/** 预缓冲溢出时被丢弃的条数；只记数不写日志（避免自我放大），供诊断读取。 */
+let _lifecycleInstalled = false
+/** 队列溢出时被丢弃的条数；只记数不写日志（避免自我放大），供诊断读取。 */
 let _pendingDropped = 0
 
 function _warnFailure(message: string, error: unknown) {
@@ -72,44 +90,169 @@ function _warnFailure(message: string, error: unknown) {
   console.error('[log-backend]', message, error)
 }
 
+/** 高频/低价值类型：背压时优先丢弃；error 类与语义事件不在此列。 */
+function _isDroppableEntry(entry: Partial<LogEntry>): boolean {
+  if (entry.level === 'DEBUG') return true
+  if (entry.category === 'error') return false
+  if (entry.module === 'performance') return true
+  if (entry.source === 'preload') return true
+  const action = entry.action
+  return typeof action === 'string' && (action.startsWith('ipc.') || action.startsWith('store.'))
+}
+
+/** 致命日志（ERROR 级）立即 flush，缩短崩溃前未落盘窗口。 */
+function _isFatalEntry(entry: Partial<LogEntry>): boolean {
+  return entry.level === 'ERROR'
+}
+
+/** 失败回滚时按同一策略裁剪超限队列，保持内存上限。 */
+function _trimPending(): void {
+  while (_pending.length > MAX_PENDING) {
+    let index = _pending.findIndex(_isDroppableEntry)
+    if (index < 0) index = _pending.findIndex((queued) => queued.category !== 'error')
+    if (index < 0) index = 0
+    _pending.splice(index, 1)
+    _pendingDropped += 1
+  }
+}
+
+/** 入队 + 背压：默认仅丢 DEBUG/高频类；error 类优先级最高，其次致命错误，最后淘汰最早普通条目。 */
+function _enqueuePending(entry: Partial<LogEntry>): void {
+  if (_pending.length < MAX_PENDING) {
+    _pending.push(entry)
+    return
+  }
+  if (_isDroppableEntry(entry)) {
+    _pendingDropped += 1
+    return
+  }
+  if (entry.category === 'error') {
+    const victimIndex = _pending.findIndex((queued) => queued.category !== 'error')
+    if (victimIndex >= 0) {
+      _pending.splice(victimIndex, 1)
+      _pendingDropped += 1
+      _pending.push(entry)
+      return
+    }
+  }
+  const droppableIndex = _pending.findIndex(_isDroppableEntry)
+  if (droppableIndex >= 0) {
+    _pending.splice(droppableIndex, 1)
+    _pendingDropped += 1
+    _pending.push(entry)
+    return
+  }
+  if (_isFatalEntry(entry)) {
+    const victimIndex = _pending.findIndex((queued) => !_isFatalEntry(queued))
+    if (victimIndex >= 0) {
+      _pending.splice(victimIndex, 1)
+      _pendingDropped += 1
+      _pending.push(entry)
+      return
+    }
+  }
+  _pendingDropped += 1
+}
+
 /** 失败后按指数退避继续重调度；API 未就绪时也不会把启动期日志永久留在队列里。 */
-function _scheduleFlush(retry = false) {
+function _scheduleFlush(delayMs: number, retry = false): void {
   if (_flushTimer || _pending.length === 0) return
   // Node 回归脚本没有 window / IPC，重调度会形成永动定时器让进程无法退出。
   // 浏览器里也设上限：API 长期不注入时保留队列、停止唤醒，由后续写入重新触发。
   if (typeof window === 'undefined') return
-  if (retry && _flushAttempts >= 20) return
-  const delay = retry ? Math.min(120 * 2 ** Math.min(_flushAttempts, 5), 4000) : 120
+  if (retry && _flushAttempts >= MAX_FLUSH_ATTEMPTS) return
   if (retry) _flushAttempts += 1
   _flushTimer = setTimeout(() => {
     _flushTimer = null
-    void _flushPending()
-  }, delay)
+    void _requestFlush()
+  }, delayMs)
 }
 
-/** 逐条确认成功后再出队；任何一条失败都保留队列并安排重试，不丢日志。 */
-async function _flushPending() {
-  if (_pending.length === 0) {
-    _flushAttempts = 0
-    return
+function _scheduleFlushRetry(): void {
+  if (typeof window === 'undefined') return
+  if (_flushAttempts >= MAX_FLUSH_ATTEMPTS) return
+  const delay = Math.min(120 * 2 ** Math.min(_flushAttempts, 5), 4000)
+  _scheduleFlush(delay, true)
+}
+
+/** 单飞刷新循环：任一批失败时把整批放回队首并退避重试，不丢日志。 */
+function _requestFlush(): Promise<void> {
+  _flushRequested = true
+  if (!_flushPromise) {
+    _flushPromise = _runFlushLoop().finally(() => { _flushPromise = null })
   }
-  const api = _api()
-  if (!api) {
-    _scheduleFlush(true)
-    return
-  }
-  while (_pending.length > 0) {
-    const entry = _pending[0]
-    try {
-      await _call('log:write', entry)
-      _pending.shift()
-    } catch (error) {
-      _warnFailure('flush pending log failed', error)
-      _scheduleFlush(true)
+  return _flushPromise
+}
+
+async function _runFlushLoop(): Promise<void> {
+  while (_flushRequested) {
+    _flushRequested = false
+    const ok = await _flushOnce()
+    if (!ok) {
+      _flushRequested = false
       return
     }
   }
+}
+
+async function _flushOnce(): Promise<boolean> {
+  if (typeof window === 'undefined') return true
+  if (_pending.length === 0) {
+    _flushAttempts = 0
+    return true
+  }
+  const api = _api()
+  if (!api) {
+    _scheduleFlushRetry()
+    return false
+  }
+  while (_pending.length > 0) {
+    const batch = _pending.splice(0, MAX_BATCH_ENTRIES)
+    try {
+      await _call('log:write', batch)
+    } catch (error) {
+      _pending.unshift(...batch)
+      _trimPending()
+      _warnFailure('flush pending log failed', error)
+      _scheduleFlushRetry()
+      return false
+    }
+  }
   _flushAttempts = 0
+  return true
+}
+
+/** 立即刷出队列（致命日志 / 窗口隐藏 / beforeunload / 回归与诊断用）。 */
+export async function logFlushPending(): Promise<void> {
+  if (_flushTimer) {
+    clearTimeout(_flushTimer)
+    _flushTimer = null
+  }
+  await _requestFlush()
+}
+
+function _installLifecycleHooks(): void {
+  if (_lifecycleInstalled) return
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  _lifecycleInstalled = true
+  try {
+    const flushNow = () => {
+      if (_flushTimer) {
+        clearTimeout(_flushTimer)
+        _flushTimer = null
+      }
+      void _requestFlush()
+    }
+    window.addEventListener('pagehide', flushNow)
+    window.addEventListener('beforeunload', flushNow)
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushNow()
+      })
+    }
+  } catch {
+    // 环境不支持生命周期事件时仅依赖定时批量与致命立即 flush。
+  }
 }
 
 export function logGetPendingStats(): { queued: number; dropped: number } {
@@ -118,7 +261,8 @@ export function logGetPendingStats(): { queued: number; dropped: number } {
 
 /**
  * 写入一条日志。所有来源的唯一 IPC 出口：先经 buildLogEntry 规整字段，
- * 再交给主进程。返回是否已被主进程接受（等级过滤/校验失败返回 false）。
+ * 再进入有界批量队列。返回是否已被本地队列接纳（构造失败返回 false）；
+ * 主进程等级过滤 / 落盘结果异步发生，需要确认时用 logFlushPending / drain。
  */
 export async function logWrite(raw: LogEntryInput): Promise<boolean> {
   let entry: Partial<LogEntry>
@@ -142,22 +286,33 @@ export async function logWrite(raw: LogEntryInput): Promise<boolean> {
     }
   }
 
+  _installLifecycleHooks()
   const api = _api()
   if (!api) {
-    // 保留最早的启动期条目（诊断价值最高），溢出只记数不写日志。
-    if (_pending.length < MAX_PENDING) _pending.push(entry)
-    else _pendingDropped += 1
-    _scheduleFlush()
+    // 启动早期 preload 尚未注入：进入同一有界队列并安排重试，不丢启动期日志。
+    _enqueuePending(entry)
+    _scheduleFlush(PREBUFFER_WINDOW_MS)
     return false
   }
-  try {
-    const result = await _call('log:write', entry)
-    return Boolean(result?.accepted)
-  } catch (error) {
-    // 不再静默吞掉：一次性告警，且调用方能通过 false 感知写入失败。
-    _warnFailure('log:write failed', error)
-    return false
+  _enqueuePending(entry)
+  if (_isFatalEntry(entry)) {
+    // 致命日志立即 flush，缩短崩溃前未落盘窗口。
+    if (_flushTimer) {
+      clearTimeout(_flushTimer)
+      _flushTimer = null
+    }
+    void _requestFlush()
+  } else if (_pending.length >= FLUSH_HIGH_WATER) {
+    // 突发洪峰：提前触发，避免等到 200ms 窗口把队列撑到上限而丢弃。
+    if (_flushTimer) {
+      clearTimeout(_flushTimer)
+      _flushTimer = null
+    }
+    void _requestFlush()
+  } else {
+    _scheduleFlush(BATCH_WINDOW_MS)
   }
+  return true
 }
 
 export async function logGetBuffer(): Promise<LogEntry[]> {

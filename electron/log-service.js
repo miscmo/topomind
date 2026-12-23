@@ -75,6 +75,12 @@ const DIAGNOSTIC_MAX_PER_CATEGORY = 200;
 const DIAGNOSTIC_TAIL_BYTES = 128 * 1024;
 // P7 M5：同一交互内相同事实的短窗口去重（error 类不参与，崩溃前必达）。
 const DEDUPE_WINDOW_MS = 1500;
+// P0-6：error 类缺省异步批量写，仅致命的 ERROR 级错误保留同步 appendFileSync 保证必达；
+// 预期内的 UI 拒绝（htmlcard.*_rejected 等 WARN）不再占用同步错误通道。
+// 非致命 error 的面包屑来源（crashDumps 目录扫描）做短窗口缓存，避免高频拒绝事件反复同步扫目录。
+const DUMP_REF_CACHE_MS = 2000;
+// 单条批量 IPC 的硬上限：渲染侧按 200 条分批，主进程仍做防御性截断。
+const MAX_BATCH_WRITE = 1000;
 const FACT_KINDS = ['intent', 'state', 'process', 'periodic', 'failure', 'metric'];
 
 const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
@@ -138,6 +144,9 @@ let _appVersion = null;
 let _sessionStatus = 'unknown';
 let _sessionHistory = [];
 let _recoveredFrom = null;
+/** 非致命 error 的 dumpRef 短窗口缓存：{ at, ref }；致命错误始终实时扫描。 */
+/** @type {{ at: number, ref: { available: boolean, dir: string, file?: string, size?: number, createdAt?: string } | null }} */
+let _dumpRefCache = { at: 0, ref: null };
 
 // ============================================================
 // 3. 初始化与目录切换
@@ -189,6 +198,7 @@ function _resolveCategory(raw) {
 function _activateLogDir(dir) {
   if (!dir) return false;
   _invalidateIndexes();
+  _dumpRefCache = { at: 0, ref: null };
   try {
     _logDir = _ensureLogDir(dir);
     _logDirReady = true;
@@ -413,14 +423,6 @@ function _completeEntry(clean) {
 }
 
 /**
- * 写入一条日志。
- *
- * 语义（v3 §7 P0 + P3）：`accepted` 只表示「已被日志服务接纳」——已进内存缓冲、
- * 已广播、已排入写队列或已同步落盘；非 error 类的落盘仍是异步的，调用方不得把
- * accepted:true 当写入成功，需要确认时用 await drain()。
- * `durable` 仅当 error 类通过独立 appendFileSync 通道写入成功时为 true。
- */
-/**
  * P7 M5：同一交互内「同一事实」只落一条。重复不静默丢弃 —— 计入
  * getWriteStats().duplicates，并在内存缓冲的保留条目上累加 repeatCount，
  * 因此订阅者（Debug HUD / 事件流）能看到「该事实重复了 N 次」。
@@ -453,7 +455,52 @@ function _applyDedupe(entry) {
   return false;
 }
 
+/**
+ * P0-6：error 类缺省异步批量写；只有致命的 ERROR 级错误（app.crash / app.crash_recovered /
+ * app.error 及未处理异常）保留独立同步句柄，保证崩溃前最后一条日志必达。
+ * WARN 级失败事件（如高频 htmlcard.*_rejected 预期拒绝）走异步批量队列。
+ */
+function _isFatalErrorEntry(entry) {
+  return entry.category === 'error' && entry.level === 'ERROR';
+}
+
+/**
+ * 写入一条日志（或一批日志，P0-6 批量 IPC 兼容）。
+ *
+ * 语义（v3 §7 P0 + P3）：`accepted` 只表示「已被日志服务接纳」——已进内存缓冲、
+ * 已广播、已排入写队列或已同步落盘；非致命类的落盘仍是异步的，调用方不得把
+ * accepted:true 当写入成功，需要确认时用 await drain()。
+ * `durable` 仅当致命 error 类通过独立 appendFileSync 通道写入成功时为 true。
+ */
 function write(raw) {
+  if (Array.isArray(raw)) return _writeBatchEntries(raw);
+  return _writeOne(raw);
+}
+
+function _writeBatchEntries(list) {
+  const total = Math.min(list.length, MAX_BATCH_WRITE);
+  const result = {
+    accepted: false,
+    acceptedCount: 0,
+    rejectedCount: 0,
+    durableCount: 0,
+    deduplicatedCount: 0,
+    pendingWrites: _pending.length,
+  };
+  for (let i = 0; i < total; i += 1) {
+    const item = _writeOne(list[i]);
+    if (item?.accepted) result.acceptedCount += 1;
+    else result.rejectedCount += 1;
+    if (item?.durable) result.durableCount += 1;
+    if (item?.deduplicated) result.deduplicatedCount += 1;
+  }
+  if (list.length > total) result.rejectedCount += list.length - total;
+  result.accepted = total === 0 || result.acceptedCount > 0;
+  result.pendingWrites = _pending.length;
+  return result;
+}
+
+function _writeOne(raw) {
   const clean = _validateEntry(raw);
   if (!clean) return { accepted: false, reason: 'invalid' };
   if (LEVEL_ORDER[clean.level] < _minLevel) return { accepted: false, reason: 'filtered' };
@@ -468,7 +515,8 @@ function write(raw) {
     };
   }
   // P3：error 专属上下文只在服务端生成，渲染侧无法伪造。
-  if (fullEntry.category === 'error') _enrichErrorEntry(fullEntry);
+  const fatal = fullEntry.category === 'error' && _isFatalErrorEntry(fullEntry);
+  if (fullEntry.category === 'error') _enrichErrorEntry(fullEntry, fatal);
   _pushToBuffer(fullEntry);
   _broadcast(fullEntry);
 
@@ -481,7 +529,7 @@ function write(raw) {
   if (clean.level === 'DEBUG') {
     return { accepted: true, durable: false, pendingWrites: _pending.length };
   }
-  // P3：error 类走独立同步句柄，绕开异步批量队列（崩溃前最后一条日志必达）。
+  // P3 + P0-6：只有致命 error 走独立同步句柄；其余 error（预期拒绝、可恢复失败）走异步批量队列。
   const durable = _dispatchEntry(fullEntry, 0);
   return { accepted: true, durable, pendingWrites: _pending.length };
 }
@@ -1161,6 +1209,8 @@ function _registerIpcHandlers() {
 }
 
 function _broadcast(entry) {
+  // P0-6：没有订阅者（Debug HUD / 事件流未开启）时直接返回，不枚举窗口、不构造消息。
+  if (_subscribers.size === 0) return;
   // 顺便回收已销毁窗口的订阅，避免 senderId 越积越多、每次广播做无效遍历。
   const alive = new Map();
   for (const win of BrowserWindow.getAllWindows()) {
@@ -1324,12 +1374,26 @@ function getBreadcrumbs(limit = BREADCRUMB_DUMP) {
 }
 
 /** error 专属上下文只在服务端生成；渲染侧传同名字段会被 _validateEntry 丢弃。 */
-function _enrichErrorEntry(entry) {
+function _enrichErrorEntry(entry, fatal = false) {
   entry.fingerprint = _fingerprint(entry.error || entry.message);
   entry.breadcrumbs = _recentBreadcrumbs(BREADCRUMB_DUMP);
-  entry.dumpRef = _dumpRef();
+  entry.dumpRef = _dumpRefCached(fatal);
   entry.env = _envSnapshot();
   return entry;
+}
+
+/**
+ * 非致命 error（如高频 UI 拒绝）的 dumpRef 短窗口缓存：避免每条拒绝都同步扫描
+ * crashDumps 目录；致命错误始终实时扫描，保证崩溃现场引用准确。
+ */
+function _dumpRefCached(fresh) {
+  const now = Date.now();
+  if (!fresh && _dumpRefCache.ref && now - _dumpRefCache.at <= DUMP_REF_CACHE_MS) {
+    return { ..._dumpRefCache.ref };
+  }
+  const ref = _dumpRef();
+  _dumpRefCache = { at: now, ref };
+  return { ...ref };
 }
 
 /**
@@ -1361,7 +1425,7 @@ function _writeErrorSync(entry) {
 
 function _dispatchEntry(entry, attempts) {
   if (entry.level === 'DEBUG') return false;
-  if (entry.category === 'error') {
+  if (entry.category === 'error' && _isFatalErrorEntry(entry)) {
     if (_writeErrorSync(entry)) return true;
     if (attempts < MAX_WRITE_RETRIES) {
       _writeStats.retried += 1;

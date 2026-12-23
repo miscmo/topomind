@@ -461,7 +461,8 @@ export interface IpcInvokeSignatures {
   'storage:test': { args: [draft: StorageTestDraft]; result: StorageTestResult }
 
   // ===== log:*（10 个，日志读写 / 查询 / 等级 / 导出；DTO 见 ../observability/logContract.ts） =====
-  'log:write': { args: [entry: Partial<LogEntry>]; result: LogWriteResult }
+  // P0-6：兼容单条与批量数组（渲染侧按 200ms 窗口合并发送）。
+  'log:write': { args: [entry: Partial<LogEntry> | Array<Partial<LogEntry>>]; result: LogWriteResult }
   'log:getBuffer': { args: []; result: LogEntry[] }
   'log:query': { args: [opts: LogQueryInput]; result: LogQueryResult }
   'log:setLevel': { args: [level: LogLevel | number]; result: LogLevel }

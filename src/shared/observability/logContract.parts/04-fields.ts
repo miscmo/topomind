@@ -151,15 +151,26 @@ export interface LogWriteResult {
   /**
    * 仅表示「已被日志服务接纳」：已进内存缓冲、已广播、已排入写队列。
    * **不代表已落盘**；落盘是异步的，真实状态看 durable / pendingWrites / drain()。
+   * P0-6 批量数组入参时为「批次中至少一条被接纳」（空批为 true）。
    */
   accepted: boolean
   reason?: 'filtered' | 'invalid' | 'write-failed' | 'not-ready' | 'queued'
   entry?: LogEntry
+  /** P7：同一窗口内重复事实被合并（error 类不参与）。 */
+  deduplicated?: boolean
+  repeatCount?: number
   /**
-   * 此刻是否已同步落盘。非 error 类走异步批量写队列，恒为 false；
-   * P3 起 error 类走独立 appendFileSync 通道，写入成功才为 true。
+   * 此刻是否已同步落盘。非 error 类与 WARN 级可恢复 error 走异步批量写队列，恒为 false；
+   * P0-6 起仅 category=error 且 level=ERROR 的真实失败/崩溃事件（app.crash / app.error /
+   * app.crash_recovered 及已登记的 ERROR 级失败事件）走独立 appendFileSync 通道，
+   * 写入成功才为 true。
    */
   durable?: boolean
+  /** P0-6 批量数组入参的聚合计数；单条对象入参不返回这些字段。 */
+  acceptedCount?: number
+  rejectedCount?: number
+  durableCount?: number
+  deduplicatedCount?: number
   /** 当前仍待写入的条目数（含预缓冲）。 */
   pendingWrites?: number
 }

@@ -671,8 +671,12 @@ const c10Global = globalThis as unknown as { window?: unknown }
 const previousWindow = c10Global.window
 c10Global.window = {
   electronAPI: {
-    invoke: (channel: string, entry: unknown) => {
-      if (channel.startsWith('log:')) c10Captured.push(entry as C10Entry)
+    invoke: (channel: string, payload: unknown) => {
+      // P0-6：渲染侧按 200ms 窗口批量发送，log:write 的入参可能是数组。
+      if (channel.startsWith('log:')) {
+        if (Array.isArray(payload)) c10Captured.push(...(payload as C10Entry[]))
+        else if (payload && typeof payload === 'object') c10Captured.push(payload as C10Entry)
+      }
       return Promise.resolve({ accepted: true })
     },
     on() {}, off() {}, send() {}, setTraceContext() {},
@@ -690,6 +694,7 @@ try {
     void obs.recordInternal({ action: 'ipc.invoke', source: 'preload', params: { channel: 'db:listKBs' } })
     void obs.recordInternal({ action: 'plugin.state', source: 'plugin-lifecycle' })
   })
+  await backend.logFlushPending()
   expect('C10', c10Captured.length === 3, `一次操作应产生 1 user + 2 internal 共 3 条，实际 ${c10Captured.length}`)
   expect('C10', new Set(c10Captured.map((e) => e.traceId)).size === 1, '同一次操作的 traceId 不一致（因果链断裂）')
   const userEntry = c10Captured.find((e) => e.action === 'user.command')
@@ -706,6 +711,7 @@ try {
   timer.tick('failure', 7)
   expect('C10', c10Captured.length === 0, '高频 tick 未按分钟聚合（会淹没可读日志）')
   timer.flush()
+  await backend.logFlushPending()
   const aggregate = c10Captured[0]
   expect('C10', aggregate?.action === 'timer.aggregate' && aggregate?.category === 'internal', '定时任务汇总事件缺失')
   expect('C10', aggregate?.params?.runs === 2 && aggregate?.params?.failures === 1 && aggregate?.params?.maxMs === 7,
@@ -715,6 +721,7 @@ try {
   c10Captured.length = 0
   await backend.logAction('node.create', 'graph', { nodeId: 'n1' })
   await backend.logAction('document.save_failed', 'document', {})
+  await backend.logFlushPending()
   expect('C10', c10Captured.length === 2, 'logAction 写入数量异常')
   expect('C10', c10Captured[0]?.target?.type === 'graph' && c10Captured[0]?.result === 'success'
     && typeof c10Captured[0]?.traceId === 'string' && c10Captured[0]?.category === 'user',
@@ -1158,8 +1165,12 @@ try {
   const c13PrevWindow = c13Global.window
   c13Global.window = {
     electronAPI: {
-      invoke: (channel: string, entry: unknown) => {
-        if (channel.startsWith('log:')) c13Captured.push(entry as C10Entry)
+      invoke: (channel: string, payload: unknown) => {
+        // P0-6：渲染侧按 200ms 窗口批量发送，log:write 的入参可能是数组。
+        if (channel.startsWith('log:')) {
+          if (Array.isArray(payload)) c13Captured.push(...(payload as C10Entry[]))
+          else if (payload && typeof payload === 'object') c13Captured.push(payload as C10Entry)
+        }
         return Promise.resolve({ accepted: true })
       },
       on() {}, off() {}, send() {},
@@ -1179,6 +1190,7 @@ try {
     await c13Obs.recordUser('user.node_click', { target: { type: 'node', id: 'n1' } })
     await c13Backend.logAction('document.open', 'document', { docId: 'd1' })
     await c13Obs.recordInternal({ action: 'ipc.invoke', source: 'preload', params: { channel: 'db:readTopoDocument' } })
+    await c13Backend.logFlushPending()
     expect('C13', c13Captured.length === 3, `真实链路应产生 3 条日志，实际 ${c13Captured.length}`)
     const c13Trace = c13Captured[0]?.traceId
     expect('C13', typeof c13Trace === 'string' && c13Captured.every((e) => e.traceId === c13Trace),
@@ -1198,6 +1210,7 @@ try {
     const c13Timer = c13Obs.createTimerAudit('c13-probe', 60_000)
     c13Timer.tick('success', 2)
     c13Timer.flush()
+    await c13Backend.logFlushPending()
     expect('C13', c13Captured[0]?.action === 'timer.aggregate', '定时任务汇总事件缺失')
     expect('C13', !('traceId' in (c13Captured[0] ?? {})), '60s 周期汇总被误归到某次用户操作')
 
@@ -1205,6 +1218,7 @@ try {
     c13Captured.length = 0
     c13Contract.startInteraction('c13-expired', 0)
     await c13Backend.logAction('kb.open', 'kb', {})
+    await c13Backend.logFlushPending()
     expect('C13', c13Captured[0]?.traceId !== 'c13-expired', '过期交互窗口仍把日志归到上一次操作')
 
     // C13-5 契约三态：显式独立 / 跟随窗口 / 显式指定
@@ -1569,6 +1583,160 @@ try {
   c15Contract.startInteraction('')
 } catch (error) {
   expect('C15', false, `C15 事实唯一性用例异常: ${String(error)}`)
+}
+
+// ------------------------------------------------------------
+// C16 P0-6 日志链路：批量合并、error 降级、致命立即 flush、背压、生命周期
+// ------------------------------------------------------------
+try {
+  expect('C16', service.includes('MAX_BATCH_WRITE') && service.includes('_writeBatchEntries('),
+    '主进程 log:write 未兼容批量数组')
+  expect('C16', service.includes('DUMP_REF_CACHE_MS') && service.includes('_dumpRefCached('),
+    '非致命 error enrichment 未做短窗缓存')
+  expect('C16', service.includes('_subscribers.size === 0'),
+    '无订阅者时仍广播 log:entry（空转构造与遍历窗口）')
+  expect('C16', backend.includes('MAX_PENDING') && backend.includes('BATCH_WINDOW_MS')
+    && backend.includes('PREBUFFER_WINDOW_MS') && backend.includes('FLUSH_HIGH_WATER')
+    && backend.includes('MAX_FLUSH_ATTEMPTS'), '渲染侧缺少有界队列/批量窗口/背压/重试常量')
+  expect('C16', backend.includes('export async function logFlushPending('), '缺少立即 flush 入口')
+  expect('C16', backend.includes("addEventListener('pagehide'") && backend.includes("addEventListener('beforeunload'")
+    && backend.includes('visibilitychange'), '缺少生命周期 flush 挂载')
+  expect('C16', /_call\('log:write',\s*batch\)/.test(backend), '渲染侧未按批发送 log:write')
+
+  // C16-1 主进程批量写：数组入参、聚合计数、仅致命 ERROR 同步 durable
+  const c16Tmp = await mkdtemp(path.join(os.tmpdir(), 'topomind-log-p06-'))
+  const c16Day = localDay()
+  try {
+    const c16Svc = (await import(`${moduleUrl}#c16-batch`)).default
+    c16Svc.init({ logDir: c16Tmp, level: 'DEBUG', appVersion: '9.9.9' })
+    await c16Svc.drain(2000)
+    const c16ErrorFile = path.join(c16Tmp, c16Day, 'error.log')
+    const c16Batch = c16Svc.write([
+      { level: 'INFO', module: 'app', action: 'app.startup', message: 'c16 batch info 1' },
+      { level: 'INFO', module: 'app', action: 'app.startup', message: 'c16 batch info 2' },
+      { level: 'WARN', module: 'htmlcard', action: 'htmlcard.action_rejected', message: 'c16 nonfatal rejected' },
+      { level: 'ERROR', module: 'app', action: 'app.error', message: 'c16 fatal batch error', error: { name: 'E', message: 'fatal' } },
+      null,
+    ])
+    expect('C16', c16Batch?.accepted === true && c16Batch.acceptedCount === 4 && c16Batch.rejectedCount === 1,
+      `批量写入计数不正确: ${JSON.stringify(c16Batch)}`)
+    expect('C16', c16Batch.durableCount === 1, '批量中仅致命 ERROR 应为 durable')
+    const c16Immediate = readFileSync(c16ErrorFile, 'utf8')
+    expect('C16', c16Immediate.includes('c16 fatal batch error'), '致命 ERROR 未在未 drain 时立即落盘')
+    expect('C16', !c16Immediate.includes('c16 nonfatal rejected'), 'WARN 级预期拒绝仍占用同步 error 通道')
+    await c16Svc.drain(2000)
+    const c16AllLines = existsSync(c16ErrorFile)
+      ? readFileSync(c16ErrorFile, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+      : []
+    const c16NonfatalLine = c16AllLines.find((e: { message?: string }) => e.message === 'c16 nonfatal rejected')
+    expect('C16', Boolean(c16NonfatalLine) && typeof c16NonfatalLine.fingerprint === 'string'
+      && Array.isArray(c16NonfatalLine.breadcrumbs), '非致命 error 异步落盘后缺少 fingerprint/breadcrumbs')
+    const c16DayText = await readFile(c16ErrorFile, 'utf8')
+    expect('C16', c16DayText.includes('c16 fatal batch error') && c16DayText.includes('c16 nonfatal rejected'),
+      'error 日志批量落盘与单条不一致')
+    const c16Single = c16Svc.write({ level: 'INFO', module: 'app', action: 'app.startup', message: 'c16 single compat' })
+    expect('C16', c16Single?.accepted === true && c16Single.durable === false,
+      '单条对象写入兼容性被破坏（不应出现 acceptedCount 或 durable=true）')
+    await c16Svc.drain(2000)
+  } finally {
+    await rm(c16Tmp, { recursive: true, force: true })
+  }
+
+  // C16-2 渲染侧队列：合并窗口 / 致命立即 flush / 背压保留 ERROR / pagehide 立即 flush
+  const c16Any = globalThis as unknown as { window?: unknown; document?: unknown }
+  const c16PrevWindow = c16Any.window
+  const c16PrevDocument = c16Any.document
+  const c16Calls: Array<{ channel: string; payload: unknown }> = []
+  const c16WindowListeners: Record<string, Array<() => void>> = {}
+  const c16DocListeners: Record<string, Array<() => void>> = {}
+  let c16GatePromise: Promise<void> | null = null
+  c16Any.window = {
+    addEventListener: (name: string, fn: () => void) => {
+      (c16WindowListeners[name] ||= []).push(fn)
+    },
+    electronAPI: {
+      invoke: async (channel: string, payload: unknown) => {
+        c16Calls.push({ channel, payload })
+        if (channel === 'log:write' && c16GatePromise) await c16GatePromise
+        return { accepted: true }
+      },
+      on() {}, off() {}, send() {}, setTraceContext() {},
+    },
+  }
+  c16Any.document = {
+    visibilityState: 'visible',
+    addEventListener: (name: string, fn: () => void) => {
+      (c16DocListeners[name] ||= []).push(fn)
+    },
+  }
+  try {
+    const c16BackendModule = await import(pathToFileURL(path.join(root, 'src/core/log-backend.ts')).href)
+    await c16BackendModule.logFlushPending()
+    c16Calls.length = 0
+
+    // C16-3 合并窗口：10 条日志不逐条 IPC，flush 后一次批量数组送达。
+    for (let i = 0; i < 10; i += 1) {
+      await c16BackendModule.logWrite({ level: 'INFO', module: 'app', action: 'app.startup', message: `c16 merge ${i}` })
+    }
+    expect('C16', c16Calls.length === 0, '批量窗口内不应逐条发 IPC')
+    await c16BackendModule.logFlushPending()
+    expect('C16', c16Calls.length === 1, `合并窗口应只发 1 次 IPC，实际 ${c16Calls.length}`)
+    expect('C16', c16Calls[0]?.channel === 'log:write' && Array.isArray(c16Calls[0]?.payload)
+      && (c16Calls[0].payload as unknown[]).length === 10, '合并批次不是预期长度的数组')
+    expect('C16', c16BackendModule.logGetPendingStats().queued === 0, 'flush 后队列未清空')
+
+    // C16-4 致命 ERROR 无需等窗口或手动 flush。
+    c16Calls.length = 0
+    await c16BackendModule.logWrite({ level: 'ERROR', module: 'app', action: 'app.error', message: 'c16 fatal immediate' })
+    await c16BackendModule.logFlushPending()
+    expect('C16', c16Calls.length === 1 && Array.isArray(c16Calls[0]?.payload)
+      && (c16Calls[0].payload as Array<{ message?: string }>).some((e) => e.message === 'c16 fatal immediate'),
+    '致命 ERROR 未立即触发批量 flush')
+
+    // C16-5 背压：700 条可丢高频条目 → 队列不超上限且计数丢弃；ERROR 必须存活。
+    c16Calls.length = 0
+    let c16Release: (() => void) | null = null
+    c16GatePromise = new Promise<void>((resolve) => { c16Release = resolve })
+    const c16BeforeDropped = c16BackendModule.logGetPendingStats().dropped
+    for (let i = 0; i < 700; i += 1) {
+      await c16BackendModule.logWrite({ level: 'DEBUG', module: 'performance', message: `c16 flood ${i}` })
+    }
+    const c16Mid = c16BackendModule.logGetPendingStats()
+    expect('C16', c16Mid.queued <= 500, `队列突破上限: ${c16Mid.queued}`)
+    expect('C16', c16Mid.dropped - c16BeforeDropped > 0, '队满后未丢弃可丢条目')
+    await c16BackendModule.logWrite({ level: 'ERROR', module: 'app', action: 'app.error', message: 'c16 must survive' })
+    await c16BackendModule.logWrite({ level: 'WARN', module: 'htmlcard', action: 'htmlcard.action_rejected', message: 'c16 warn error survive' })
+    c16Release?.()
+    c16GatePromise = null
+    await c16BackendModule.logFlushPending()
+    const c16FloodEntries = c16Calls.flatMap((call) => (
+      call.channel === 'log:write' && Array.isArray(call.payload) ? call.payload as Array<{ message?: string }> : []
+    ))
+    expect('C16', c16FloodEntries.some((e) => e.message === 'c16 must survive'), '背压下 ERROR 条目被挤掉')
+    expect('C16', c16FloodEntries.some((e) => e.message === 'c16 warn error survive'), '背压下 WARN 级 error 条目被挤掉')
+    expect('C16', c16BackendModule.logGetPendingStats().queued === 0, '背压用例结束后队列未清空')
+
+    // C16-6 生命周期：pagehide 立即 flush，且三个钩子均已挂载。
+    c16Calls.length = 0
+    await c16BackendModule.logWrite({ level: 'INFO', module: 'app', action: 'app.startup', message: 'c16 pagehide flush' })
+    expect('C16', c16Calls.length === 0, '生命周期 flush 前不应提前发 IPC')
+    expect('C16', (c16WindowListeners.beforeunload?.length ?? 0) >= 1
+      && (c16DocListeners.visibilitychange?.length ?? 0) >= 1,
+    '缺少 beforeunload / visibilitychange 生命周期钩子')
+    for (const fn of c16WindowListeners.pagehide ?? []) fn()
+    await c16BackendModule.logFlushPending()
+    const c16PagehideEntries = c16Calls.flatMap((call) => (
+      call.channel === 'log:write' && Array.isArray(call.payload) ? call.payload as Array<{ message?: string }> : []
+    ))
+    expect('C16', c16PagehideEntries.some((e) => e.message === 'c16 pagehide flush'), 'pagehide 未触发立即 flush')
+  } finally {
+    if (c16PrevWindow === undefined) delete c16Any.window
+    else c16Any.window = c16PrevWindow
+    if (c16PrevDocument === undefined) delete c16Any.document
+    else c16Any.document = c16PrevDocument
+  }
+} catch (error) {
+  expect('C16', false, `C16 P0-6 日志链路用例异常: ${String(error)}`)
 }
 
 if (violations.length > 0) {
