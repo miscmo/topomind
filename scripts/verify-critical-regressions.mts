@@ -6546,6 +6546,10 @@ import {
     assert.ok(spec.sampleRate > 0 && spec.sampleRate <= 1, `【P0】${spec.id} 采样率必须落在 (0,1]`)
     assert.ok(spec.minIntervalMs >= 0, `【P0】${spec.id} 节流间隔不得为负`)
   }
+  const longTaskSpec38 = contract38.PERFORMANCE_METRIC_SPECS.find((spec) => spec.id === 'long_task')
+  assert.equal(longTaskSpec38?.minIntervalMs, 0,
+    '【P0】long_task 不得配置节流间隔：连续长任务相距 <200ms 会被整条丢弃')
+  assert.equal(longTaskSpec38?.sampleRate, 1, '【P0】long_task 必须全量采样')
   assert.equal(contract38.resolvePerformanceMetricSpec('not_a_metric'), null, '【P0】未知指标必须被拒绝')
   assert.equal(contract38.resolvePerformanceMetricSpec('room_load')?.id, 'room_load')
   assert.equal(metrics38.PERFORMANCE_METRIC_DEFINITION_LIST.length, 24,

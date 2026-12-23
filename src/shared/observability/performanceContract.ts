@@ -149,7 +149,9 @@ export const PERFORMANCE_METRIC_SPECS: readonly PerformanceMetricSpec[] = [
   },
   {
     id: PERFORMANCE_METRICS.longTask, label: '主线程长任务', shortLabel: '长任务',
-    category: 'runtime', thresholdMs: 200, sampleRate: 1, minIntervalMs: 200,
+    // 长任务彼此独立，不能节流：连续两个 >50ms 任务（如房间批量渲染、编辑后 flush）
+    // 相距常不足 200ms，旧 minIntervalMs=200 会把后者整条丢弃。
+    category: 'runtime', thresholdMs: 200, sampleRate: 1, minIntervalMs: 0,
     description: 'PerformanceObserver 捕获的 ≥50ms 主线程阻塞，durationMs 为阻塞时长；>200ms 计慢并带最近操作上下文',
   },
   {

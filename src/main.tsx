@@ -90,8 +90,27 @@ console.warn = (...args: unknown[]) => {
 
 // 渲染进程全局异常接管（规范 §3.5），走统一日志入口。
 // capture 阶段先跑：ResizeObserver 噪音只抑制、不上报；其余异常全部入库。
-window.addEventListener('error', (event: ErrorEvent) => {
-  if (isResizeObserverNoise(event.message, event.error)) {
+window.addEventListener('error', (event: Event) => {
+  // capture 阶段的资源加载失败（img/script/link 等）不是 JS 异常：事件是普通 Event，
+  // target 是具体元素且没有 message/error。旧实现统一写成「渲染进程未捕获异常」，
+  // 落盘后 params 为空、无 error 字段，污染 error.log 并抬高异常告警。
+  if (event.target instanceof Element) {
+    const tag = event.target.tagName.toLowerCase()
+    const url = (event.target as HTMLImageElement).currentSrc
+      || (event.target as HTMLImageElement).src
+      || (event.target as HTMLLinkElement).href
+      || ''
+    void writeEntry({
+      level: 'WARN',
+      module: 'app',
+      action: 'app.error',
+      message: `渲染进程资源加载失败: <${tag}>`,
+      params: { resource: tag, url },
+    })
+    return
+  }
+  const errorEvent = event as ErrorEvent
+  if (isResizeObserverNoise(errorEvent.message, errorEvent.error)) {
     event.preventDefault()
     event.stopImmediatePropagation()
     return
@@ -100,9 +119,9 @@ window.addEventListener('error', (event: ErrorEvent) => {
     level: 'ERROR',
     module: 'app',
     action: 'app.error',
-    message: `渲染进程未捕获异常: ${event.message ?? ''}`,
-    error: event.error ?? event.message,
-    params: { source: event.filename, line: event.lineno, column: event.colno },
+    message: `渲染进程未捕获异常: ${errorEvent.message ?? ''}`,
+    error: errorEvent.error ?? errorEvent.message,
+    params: { source: errorEvent.filename, line: errorEvent.lineno, column: errorEvent.colno },
   })
 }, true)
 

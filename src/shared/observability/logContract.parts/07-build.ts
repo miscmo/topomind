@@ -99,7 +99,10 @@ export function buildLogEntry(input: LogEntryInput): Partial<LogEntry> {
   const target = cleanTarget(input.target)
   // P7 M5：同一交互内「同一事实」共用一个幂等键；独立事件（traceId=null）不参与去重，
   // 周期聚合各自成立，不会被误合并。key 只含不可逆短哈希，不落明文 target。
-  const dedupeKey = resolvedTraceId
+  // 性能样本（kind=metric）是一次独立计量而不是可合并的「同一事实」：同一交互里
+  // 一次长任务链路会先写 detail_read / room_load 再写 long_task，若共用幂等键，
+  // 主进程 1500ms 窗口会把长任务当重复条目吃掉（实测 19 个长任务仅 6 个落盘）。
+  const dedupeKey = resolvedTraceId && kind !== 'metric'
     ? `dk_${stableHash32(`${kind}|${action ?? ''}|${target?.type ?? ''}|${target?.id ?? ''}|${resolvedTraceId}`)}`
     : null
 

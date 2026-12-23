@@ -208,6 +208,7 @@ export function useDetailDocumentSession({
         nodePath,
         documentPath: activeDocumentPath,
         contentLength: savedContentLength,
+        contextKey: activeDocumentPath || nodePath,
       }, 'DetailPanel')
     } catch (e) {
       void logPerformanceMetric(PERFORMANCE_METRICS.detailSave, performance.now() - saveStartedAt, {
@@ -216,6 +217,7 @@ export function useDetailDocumentSession({
         nodePath,
         documentPath: activeDocumentPath,
         contentLength: getDocumentContentLength(contentSnapshot),
+        contextKey: activeDocumentPath || nodePath,
         error: e instanceof Error ? e.message : String(e),
       }, 'DetailPanel')
       logger.catch('DetailPanel', 'handleSave', e)
@@ -440,6 +442,7 @@ export function useDetailDocumentSession({
         nodePath,
         documentPath: activeDocumentPath,
         contentLength,
+        contextKey: activeDocumentPath || nodePath,
       }, 'DetailPanel')
       setDetailContent(currentDocumentKey, content)
       setLoadedDocumentKey(currentDocumentKey)
@@ -476,6 +479,7 @@ export function useDetailDocumentSession({
         nodeId: selectedNodeId,
         nodePath,
         documentPath: activeDocumentPath,
+        contextKey: activeDocumentPath || nodePath,
       }, 'DetailPanel')
       setLoadedDocumentKey(currentDocumentKey)
 

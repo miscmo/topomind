@@ -26,7 +26,7 @@
 | 事件 id | 标签 | 事实类型 | 基数 | 采样率 | 状态 | 产生点 | 静态引用点 / 保留理由 |
 | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
 | `app.crash` | 进程崩溃 | failure | per-event | 1 | 已接入 | 3 | 3 处：`electron/app/startup.js`、`electron/app/window.js`、`electron/main.js` |
-| `app.error` | 未处理异常 | failure | per-event | 1 | 已接入 | 6 | 4 处：`src/features/layout/ErrorBoundary.tsx`、`src/main.tsx`、`electron/app/startup.js` … |
+| `app.error` | 未处理异常 | failure | per-event | 1 | 已接入 | 7 | 4 处：`src/features/layout/ErrorBoundary.tsx`、`src/main.tsx`、`electron/app/startup.js` … |
 | `app.crash_recovered` | 异常退出恢复报告 | failure | per-event | 1 | 已接入 | 1 | 1 处：`electron/log-service.js` |
 | `workspace.create_failed` | 创建工作目录失败 | failure | per-event | 1 | 已接入 | 3 | 2 处：`src/features/setup/SetupPage.tsx`、`electron/ipc/db.js` |
 | `workspace.open_failed` | 打开工作目录失败 | failure | per-event | 1 | 已接入 | 3 | 3 处：`src/features/setup/SetupPage.tsx`、`electron/ipc/app.js`、`electron/ipc/db.js` |

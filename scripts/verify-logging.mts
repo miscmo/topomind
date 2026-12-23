@@ -252,6 +252,8 @@ expect('C6', /log\(level, pluginId[^)]*\)\s*\{[\s\S]{0,600}?writeEntry\(/.test(b
 const mainTsx = await read('src/main.tsx')
 expect('C6', mainTsx.includes("addEventListener('unhandledrejection'"), '渲染进程缺少 unhandledrejection 接管')
 expect('C6', mainTsx.includes("addEventListener('error'"), '渲染进程缺少 window error 接管')
+expect('C6', mainTsx.includes('event.target instanceof Element') && mainTsx.includes('资源加载失败'),
+  'capture 阶段的资源加载失败不是未捕获异常，必须区分记录（否则 error.log 混入空 params 假异常）')
 expect('C6', main.includes("process.on('uncaughtException'") && main.includes("process.on('unhandledRejection'"), '主进程缺少全局异常接管')
 expect('C6', main.includes('render-process-gone') && main.includes('unresponsive'), '主进程缺少渲染进程崩溃事件接管')
 expect('C6', main.includes('LogService.init(') && main.includes('LogService.enterWorkDir('), '启动兜底 init 或工作目录切换缺失')
@@ -1438,6 +1440,14 @@ try {
   expect('C15', !('dedupeKey' in c15Independent), '独立事件不应参与去重')
   const c15Intent = c15Contract.buildLogEntry({ action: 'user.node_click', kind: 'intent', traceId: 'c15-trace' })
   expect('C15', c15Intent.category === 'user', '显式 intent 未归到 user')
+  const c15Metric = c15Contract.buildLogEntry({
+    action: '性能:记录', traceId: 'c15-trace', kind: 'metric',
+    params: { metric: 'long_task', durationMs: 408 },
+  })
+  expect('C15', c15Metric.kind === 'metric' && c15Metric.category === 'performance',
+    '性能样本未按 metric 事实归到 performance')
+  expect('C15', !('dedupeKey' in c15Metric),
+    '性能样本是独立计量，不得生成 dedupeKey 被 1500ms 窗口当同一事实合并（会吃掉长任务）')
   expect('C15', c15Contract.inferFactKind('node.select') === 'state' && c15Contract.inferFactKind('user.node_click') === 'intent',
     '事实类型显式声明分组失效')
 
