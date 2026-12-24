@@ -181,8 +181,10 @@ assert.ok(cardModelSrc.includes('canvasDetailTier,'), '卡片模型必须把档�
 const cardSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
 assert.ok(cardSrc.includes("from '../../../../../domain/graph/canvasDetailBudget.ts'"), '卡片必须消费档位真源')
 assert.ok(cardSrc.includes('detailLevelForCanvasTier(canvasDetailTier)'), 'detailLevel 必须由档位派生')
-assert.ok(cardSrc.includes('zoomDegradedDuringZoom ? 0 : detailLevelForCanvasTier(canvasDetailTier)'),
-  '缩放手势降级仍优先于档位（大房间缩放期强制最低档）')
+assert.ok(cardSrc.includes('const detailLevel = detailLevelForCanvasTier(canvasDetailTier)'),
+  'detailLevel 只能由镜头档位派生，不得在缩放手势中临时降级')
+assert.equal(cardSrc.includes('zoomDegradedDuringZoom'), false,
+  '真实 DOM 直出模式下不得存在缩放期间强制最低档的视觉降级')
 assert.ok(cardSrc.includes('isLowDetail ? undefined : <NodeHeaderLeading'), 'L1/L2 不渲染标题左侧装饰')
 assert.ok(cardSrc.includes('isLowDetail ? undefined : <NodeHeaderTrailing'), 'L1/L2 不渲染标题右侧装饰')
 assert.ok(cardSrc.includes('hasNodeBody && primaryDocumentId && !isMinimalDetail'), 'L2 不挂节点正文')
@@ -219,8 +221,11 @@ assert.ok(htmlSrc.includes('acquireFrameLease(storeApi,'), '挂载预算租约�
 assert.ok(htmlSrc.includes('data-tm-htmlcard-lod="true"'), '远景降级摘要宿主仍保留')
 
 const canvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-assert.ok(canvasSrc.includes('const canvasDetailTier = useGraphUiStore((s) => s.canvasDetailTier)'), '画布根宿主必须订阅档位')
-assert.ok(canvasSrc.includes('data-tm-canvas-detail-tier={canvasDetailTier}'), '根宿主必须暴露 data-tm-canvas-detail-tier')
+assert.ok(canvasSrc.includes('useGraphUiStore.subscribe(')
+  && canvasSrc.includes("host.setAttribute('data-tm-canvas-detail-tier', tier)"),
+  '画布根宿主必须通过 store 订阅直写 detail-tier 属性，不订阅 React state 重渲染整棵树')
+assert.equal(canvasSrc.includes('data-tm-canvas-detail-tier={canvasDetailTier}'), false,
+  '根宿主不得把 detail-tier 放进 React 渲染属性（跨档会重渲染 GraphCanvas 全树）')
 assert.ok(canvasSrc.includes('NORMAL_SEMANTIC_ZOOM_VARS') && !canvasSrc.includes('semanticZoomVarsForZoom('),
   '语义变量恒等契约不变')
 

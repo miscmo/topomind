@@ -52,9 +52,9 @@ function CanvasReadOnlyBannerBody({ state }: CanvasReadOnlyBannerProps) {
       data-tm-canvas-readonly-banner=""
       data-tm-canvas-readonly-reason={state.reason}
       data-tm-canvas-readonly-hidden={state.hiddenNodeCount}
-      className="nodrag nowheel pointer-events-auto gap-2 px-3 py-2 text-[length:var(--font-size-base)] text-[var(--color-text)] tm-pill"
+      className="nodrag nowheel pointer-events-auto gap-2 px-3 py-2 text-[length:var(--font-size-base)] text-[color:var(--color-text)] tm-pill"
     >
-      <Lock className="tm-icon text-[var(--color-accent)]" aria-hidden="true" />
+      <Lock className="tm-icon text-[color:var(--color-accent)]" aria-hidden="true" />
       <span>
         画布只读 · 当前 {formatZoomPercent(zoomLevel)}{reasonText}，恢复 100% 后可编辑
       </span>
@@ -62,7 +62,7 @@ function CanvasReadOnlyBannerBody({ state }: CanvasReadOnlyBannerProps) {
         type="button"
         data-tm-canvas-readonly-restore=""
         onClick={handleRestore}
-        className="nodrag nowheel pointer-events-auto ml-1 flex items-center gap-1 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-inverse)] hover:opacity-90"
+        className="nodrag nowheel pointer-events-auto ml-1 flex items-center gap-1 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[length:var(--font-size-sm)] font-medium text-[color:var(--color-text-inverse)] hover:opacity-90"
       >
         <Focus className="tm-icon tm-icon--sm" aria-hidden="true" />
         恢复 100%

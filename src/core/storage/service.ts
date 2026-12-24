@@ -8,7 +8,7 @@ import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import type { KBListItem } from '../../types'
 import type { GraphMeta } from '../../domain/graph/model'
 import { SaveCoordinator } from './saveCoordinator'
-import { normalizeGraphMeta } from '../../domain/graph/normalizeGraphMeta'
+import { normalizeGraphMeta, readGraphMetaCounts } from '../../domain/graph/normalizeGraphMeta'
 import { normalizeLinkedDocuments } from '../../domain/graph/linkedDocuments'
 import { isImportableDocumentType, isTopoDocumentType, type TopoDocumentType } from '../topoDocumentTypes'
 import { normalizeConfig } from './normalizeConfig'
@@ -66,8 +66,7 @@ export function createStore(backend: StorageBackend) {
     save: async (kbPath, meta) => {
       // 这里才是真正的 IPC 写盘：debounce 的 300ms 等待发生在 SaveCoordinator 之前，
       // 计进去会让所有样本恒为 ~300ms，失去诊断价值。
-      const nodeCount = Object.keys(meta?.nodes ?? {}).length
-      const edgeCount = Array.isArray(meta?.edges) ? meta.edges.length : 0
+      const { nodeCount, edgeCount } = readGraphMetaCounts(meta)
       const span = startPerformanceSpan(PERFORMANCE_METRICS.graphMetaFlush, {
         module: 'storage',
         contextKey: kbPath,
@@ -215,6 +214,9 @@ export function createStore(backend: StorageBackend) {
     },
     async resolveDocumentById(docId: string, cardRef?: string) {
       try { return await backend.resolveDocumentById(docId, cardRef) } catch (e) { logger.catch('Store.resolveDocumentById', `解析文档失败: ${docId}`, e); throw e }
+    },
+    async resolveDocumentsByIds(docIds: string[]) {
+      try { return await backend.resolveDocumentsByIds(docIds) } catch (e) { logger.catch('Store.resolveDocumentsByIds', `批量解析文档失败: ${docIds.length} 个`, e); throw e }
     },
     async updateNodeLinkedDocuments(nodePath: string, links: unknown) {
       const safeLinks = normalizeLinkedDocuments(links) ?? []

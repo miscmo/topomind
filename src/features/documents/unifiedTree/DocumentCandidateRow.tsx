@@ -50,22 +50,22 @@ export const DocumentCandidateRow = memo(function DocumentCandidateRow({
       {showCheckbox ? (
         <span className={`mt-[2px] flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
           selected
-            ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+            ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[color:var(--color-text-inverse)]'
             : 'border-[var(--color-border)]'
         }`}>
           {selected ? <Check className="h-3 w-3" /> : null}
         </span>
       ) : (
-        <FileText className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
+        <FileText className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[color:var(--color-text-muted)]" />
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">{candidate.title}</span>
-        <span className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
+        <span className="block truncate text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)]">{candidate.title}</span>
+        <span className="block truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">
           {isSelf ? '本节点 · ' : ''}{candidate.breadcrumb}
         </span>
         {candidate.documentPathLabel ? (
           <span
-            className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]"
+            className="block truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-secondary)]"
             title={`节点内文档路径：${candidate.documentPathLabel}`}
             {...{ [pathLabelAttribute]: '' }}
           >

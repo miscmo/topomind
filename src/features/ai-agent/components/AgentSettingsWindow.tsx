@@ -2,11 +2,10 @@
  * 画布页覆盖式「AI 设置」窗口。
  *
  * 几何契约（见 useWorkspaceGeometry / workspaceGeometry）：
- *   left = --tm-workspace-left-boundary（导航栏 + 左栏对话页的右缘 B）、right = 0、
- *   inset-y = 0。因此窗口贴住应用右边界，铺满左侧对话页之外的整个知识库画布区；
- *   画布与右栏文档面板都留在原位、只是被盖住，画布宽度 / React Flow viewport 不变。
- *   层级 --z-ai-settings-window 高于右栏 z-30 与画布浮层，低于 fixed 右键菜单 /
- *   全局模态；与 NavRail 零重叠靠同一个边界变量保证，不靠 z-index 互相遮挡。
+ *   left = geometry.boundary（导航栏 + 左栏对话页的右缘 B）、right = 0、inset-y = 0。
+ *   因此窗口贴住应用右边界，铺满左侧对话页之外的整个知识库画布区；画布与右栏文档
+ *   面板都留在原位、只是被盖住，画布宽度 / React Flow viewport 不变。层级
+ *   --z-ai-settings-window 高于右栏 z-30 与画布浮层，低于 fixed 右键菜单 / 全局模态。
  *
  * 交互：左栏对话面板完全可见且可输入，设置改动立即生效，可边调边聊。
  * 根上的 data-tm-keep-right-panel 让右栏的失焦自动折叠把本窗口当作「浮层」：
@@ -31,7 +30,7 @@ const TAB_ICONS: Record<AiSettingsTabId, typeof Sparkles> = {
   agents: Bot,
 }
 
-export default function AgentSettingsWindow() {
+export default function AgentSettingsWindow({ leftBoundary = 0 }: { leftBoundary?: number }) {
   const open = useAgentSettingsWindowStore((state) => state.open)
   const activeTab = useAgentSettingsWindowStore((state) => state.activeTab)
   const setActiveTab = useAgentSettingsWindowStore((state) => state.setActiveTab)
@@ -64,8 +63,9 @@ export default function AgentSettingsWindow() {
       data-tm-ai-settings-window=""
       data-tm-ai-settings-active-tab={activeTab}
       data-tm-keep-right-panel=""
+      data-tm-left-boundary-follow=""
       className={tmUI(TM_UI.aiSettingsWindow, 'absolute inset-y-0 right-0 tm-fade-enter')}
-      style={{ left: 'var(--tm-workspace-left-boundary, 0px)' }}
+      style={{ left: leftBoundary }}
     >
       <div className={TM_UI.aiSettingsHeader} data-tm-ai-settings-header="">
         <span className={TM_UI.aiSettingsTitle}>

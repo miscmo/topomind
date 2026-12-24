@@ -51,6 +51,7 @@
     "src/features/documents/SmartDocumentEditor/components/SmartDocumentDragHandleButton.tsx",
     "src/features/documents/SmartDocumentEditor/components/SmartDocumentFormattingToolbar.tsx",
     "src/features/documents/SmartDocumentEditor/components/SmartDocumentSideMenu.tsx",
+    "src/features/documents/SmartDocumentEditor/components/SmartDocumentSideMenuController.tsx",
     "src/features/documents/SmartDocumentEditor/docLinkSupport.tsx",
     "src/features/documents/SmartDocumentEditor/excalidrawBlockSupport.tsx",
     "src/features/documents/SmartDocumentEditor/mathSupport.tsx",
@@ -70,6 +71,7 @@
     "src/features/graph/GraphCanvas/components/CanvasGroupFrames.tsx",
     "src/features/graph/GraphCanvas/components/CanvasLayerPortals.tsx",
     "src/features/graph/GraphCanvas/components/CanvasOverlayScrollbars.tsx",
+    "src/features/graph/GraphCanvas/components/CanvasProjectionLayer.tsx",
     "src/features/graph/GraphCanvas/components/CanvasReadOnlyBanner.tsx",
     "src/features/graph/GraphCanvas/components/CanvasRulerHeaders.tsx",
     "src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx",
@@ -136,6 +138,7 @@
     "src/features/layout/CustomTitleBar/CustomTitleBar.tsx",
     "src/features/layout/ErrorBoundary.tsx",
     "src/features/layout/LeftDockCollapseButton.tsx",
+    "src/features/layout/LeftDockLockButton.tsx",
     "src/features/layout/NavRail/LearningDialIcon.tsx",
     "src/features/layout/NavRail/NavRail.tsx",
     "src/features/layout/NavRail/NavRailSlot.tsx",
@@ -207,107 +210,5 @@
     "src/shared/ui/panelList.tsx",
     "src/stores/graphStore.tsx"
   ],
-  "violations": {
-    "src/features/documents/MindMapDocumentEditor/MindMapDocumentEditor.tsx": {
-      "fontSize": 1
-    },
-    "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.css": {
-      "color": 15
-    },
-    "src/features/documents/SmartDocumentEditor/SmartDocumentEditor.tsx": {
-      "zIndex": 2
-    },
-    "src/features/documents/components/DocumentContextMenu.tsx": {
-      "zIndex": 2
-    },
-    "src/features/documents/components/DocumentMetaPicker.tsx": {
-      "color": 1
-    },
-    "src/features/documents/components/Layout/DocumentStatusBar.tsx": {
-      "color": 1,
-      "shadow": 1
-    },
-    "src/features/graph/GraphCanvas/GraphCanvas.tsx": {
-      "zIndex": 1
-    },
-    "src/features/graph/GraphCanvas/components/EdgeRelationPicker.tsx": {
-      "zIndex": 1,
-      "fontSize": 1
-    },
-    "src/features/graph/GraphCanvas/components/NodeSearchBox.tsx": {
-      "zIndex": 1
-    },
-    "src/features/graph/GraphCanvas/containers/ContainerSvgPreview.tsx": {
-      "color": 2
-    },
-    "src/features/graph/GraphCanvas/containers/ExcalidrawContainerEditor.tsx": {
-      "color": 2
-    },
-    "src/features/graph/GraphCanvas/edges/EdgeBendHandle.tsx": {
-      "radius": 1
-    },
-    "src/features/graph/GraphCanvas/edges/QuickEdgeStylePopover.tsx": {
-      "zIndex": 1
-    },
-    "src/features/graph/GraphCanvas/edges/QuickEdgeToolbar.tsx": {
-      "zIndex": 1
-    },
-    "src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx": {
-      "shadow": 1
-    },
-    "src/features/graph/GraphCanvas/nodes/shared/nodeHeader.tsx": {
-      "shadow": 2
-    },
-    "src/features/graph/GraphPage/components/GraphPageContextMenu.tsx": {
-      "zIndex": 1
-    },
-    "src/features/layout/CustomTitleBar/CustomTitleBar.tsx": {
-      "zIndex": 2
-    },
-    "src/features/layout/ErrorBoundary.tsx": {
-      "fontSize": 1
-    },
-    "src/features/right-panel/RightPanelContainer.tsx": {
-      "color": 1,
-      "zIndex": 3,
-      "shadow": 1
-    },
-    "src/features/right-panel/RightPanelShell.tsx": {
-      "color": 1,
-      "shadow": 1
-    },
-    "src/features/right-panel/components/StyleTab/StyleControls.tsx": {
-      "color": 3
-    },
-    "src/features/settings/ProfilePage.tsx": {
-      "fontSize": 2
-    },
-    "src/features/settings/SettingsPage.tsx": {
-      "fontSize": 1
-    },
-    "src/features/setup/SetupPage.tsx": {
-      "fontSize": 1
-    },
-    "src/plugins/builtin/learning-statistics/LearningDetailPanel.tsx": {
-      "fontSize": 1
-    },
-    "src/plugins/builtin/learning-statistics/LearningOverviewPanel.tsx": {
-      "fontSize": 2
-    },
-    "src/plugins/builtin/learning-statistics/LearningStatisticsPage.tsx": {
-      "fontSize": 1
-    },
-    "src/plugins/builtin/learning-statistics/LearningStatisticsParts.tsx": {
-      "fontSize": 2
-    },
-    "src/plugins/builtin/monitor/performance/PerformanceOverview.tsx": {
-      "fontSize": 1
-    },
-    "src/plugins/host/PluginViewHost.tsx": {
-      "fontSize": 1
-    },
-    "src/shared/ui/panelList.tsx": {
-      "shadow": 1
-    }
-  }
+  "violations": {}
 }

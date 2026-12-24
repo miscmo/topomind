@@ -20,6 +20,11 @@
  * 主契约：右栏可拖到的最大宽度 = C = W − B（左栏展开时停在左栏边，折叠时到工作区左边缘）；
  * 最大化即铺满 B 右侧的整个可用区。只有窄窗口（C 连「右栏下限 + 画布留白」都放不下）
  * 才强制保留 CANVAS_MIN_VISIBLE，并优先压缩左栏上限，保证还有画布可点。
+ *
+ * 【2026-12-23 锁定/浮窗统一】左右栏默认是覆盖画布的浮窗（不改变画布几何）；
+ * 锁定（leftLocked / rightLocked）后变成与画布并列的常驻栏，画布按
+ * canvasInsetLeft / canvasInsetRight 让出对应宽度（#graph-panel 消费这两个值）。
+ * 未锁定的边栏即使展开也最多盖在画布上方，不参与内缩计算。
  */
 
 /** 右栏偏好下限（与 rightPanelStore 的 floor 一致）。 */
@@ -44,6 +49,10 @@ export interface GeometryInput {
   rightDesiredWidth: number
   rightCollapsed: boolean
   maximized: boolean
+  /** 左栏锁定：与画布并列展示，画布左侧让位。缺省 false（浮窗）。 */
+  leftLocked?: boolean
+  /** 右栏锁定：与画布并列展示，画布右侧让位。缺省 false（浮窗）。 */
+  rightLocked?: boolean
 }
 
 export interface WorkspaceGeometry {
@@ -64,6 +73,10 @@ export interface WorkspaceGeometry {
   rightLeft: number
   /** 右栏左侧仍可见的画布宽度 */
   canvasVisible: number
+  /** 画布左侧内缩：仅左栏锁定且展开时等于 leftWidth，否则 0 */
+  canvasInsetLeft: number
+  /** 画布右侧内缩：仅右栏锁定且展开时等于 rightWidth，否则 0 */
+  canvasInsetRight: number
   /** 窄窗口保护是否生效，供手柄提示文案使用 */
   smallViewport: boolean
 }
@@ -79,6 +92,8 @@ function clamp(value: number, lo: number, hi: number): number {
 
 export function computeGeometry(input: GeometryInput): WorkspaceGeometry {
   const viewportWidth = Math.max(0, Math.round(finite(input.viewportWidth, 0)))
+  const leftLocked = input.leftLocked === true
+  const rightLocked = input.rightLocked === true
 
   // 左栏上限：先给右栏绝对下限和一小段画布留位，剩下的才允许左栏占用。
   const roomForDocks = Math.max(0, viewportWidth - CANVAS_MIN_VISIBLE)
@@ -108,6 +123,9 @@ export function computeGeometry(input: GeometryInput): WorkspaceGeometry {
       ? rightMax
       : clamp(Math.round(finite(input.rightDesiredWidth, RIGHT_WIDTH_FLOOR)), rightMin, rightMax)
   const rightLeft = viewportWidth - rightWidth
+  // 只有锁定的边栏才参与画布内缩；未锁定的浮窗仍盖在画布上方，不改变画布宽度。
+  const canvasInsetLeft = leftLocked ? leftWidth : 0
+  const canvasInsetRight = rightLocked ? rightWidth : 0
 
   return {
     viewportWidth,
@@ -121,6 +139,8 @@ export function computeGeometry(input: GeometryInput): WorkspaceGeometry {
     rightWidth,
     rightLeft,
     canvasVisible: Math.max(0, rightLeft - boundary),
+    canvasInsetLeft,
+    canvasInsetRight,
     smallViewport,
   }
 }

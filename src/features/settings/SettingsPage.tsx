@@ -31,17 +31,15 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import StorageSettingsSection from './StorageSettingsSection'
 import { HOST_VIEW_IDS } from '@/features/layout/public'
+import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 const SECTION = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
-const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]'
+const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[color:var(--color-text-primary)]'
 const ROW = 'flex items-center justify-between gap-4 border-b border-[var(--color-border-light)] py-3 last:border-b-0'
-const LABEL = 'text-[length:var(--font-size-md)] text-[var(--color-text-primary)]'
-const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]'
-const BTN = 'h-8 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)]'
-const SEG_BTN = (active: boolean) =>
-  `h-8 rounded-md border px-3 text-[length:var(--font-size-base)] cursor-pointer transition-colors ${active
-    ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-    : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]'}`
+const LABEL = 'text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)]'
+const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]'
+const BTN = tmUI(TM_UI.buttonLg, 'shrink-0')
+const SEG_BTN = (active: boolean) => (active ? TM_UI.buttonActiveLg : TM_UI.buttonLg)
 
 export default memo(function SettingsPage() {
   const resetNavigation = useLayoutStore((state) => state.resetNavigation)
@@ -54,11 +52,11 @@ export default memo(function SettingsPage() {
     <div className="h-full overflow-y-auto bg-[var(--color-bg-app)] px-8 py-10">
       <div className="mx-auto w-full max-w-[720px]">
         <div className="mb-6">
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--color-text-primary)]">设置</h1>
+          <h1 className="text-[length:var(--font-size-heading)] font-semibold tracking-tight text-[color:var(--color-text-primary)]">设置</h1>
         </div>
 
         <div className={SECTION}>
-          <h2 className={SECTION_TITLE}><Layers3 className="h-4 w-4 text-[var(--color-accent)]" />导航与布局</h2>
+          <h2 className={SECTION_TITLE}><Layers3 className="h-4 w-4 text-[color:var(--color-text-muted)]" />导航与布局</h2>
           <div className={ROW}>
             <div>
               <div className={LABEL}>重置导航与布局偏好</div>
@@ -69,7 +67,7 @@ export default memo(function SettingsPage() {
         </div>
 
         <div className={`${SECTION} mt-4`} data-tm-settings-accent="">
-          <h2 className={SECTION_TITLE}><SunMoon className="h-4 w-4 text-[var(--color-accent)]" />外观</h2>
+          <h2 className={SECTION_TITLE}><SunMoon className="h-4 w-4 text-[color:var(--color-text-muted)]" />外观</h2>
           <div className={ROW}>
             <div className={LABEL}>主题</div>
             <div className="flex shrink-0 gap-1.5">
@@ -99,7 +97,7 @@ export default memo(function SettingsPage() {
 
         {/* 画布相关配置已集中到画布页左栏：这里只留入口指引，不渲染第二份控件。 */}
         <div className={`${SECTION} mt-4`} data-tm-settings-canvas-entry="">
-          <h2 className={SECTION_TITLE}><SlidersHorizontal className="h-4 w-4 text-[var(--color-accent)]" />画布设置</h2>
+          <h2 className={SECTION_TITLE}><SlidersHorizontal className="h-4 w-4 text-[color:var(--color-text-muted)]" />画布设置</h2>
           <div className={ROW}>
             <div>
               <div className={LABEL}>入口位置</div>
@@ -109,7 +107,7 @@ export default memo(function SettingsPage() {
         </div>
 
         <div className={`${SECTION} mt-4`}>
-          <h2 className={SECTION_TITLE}><FolderOpen className="h-4 w-4 text-[var(--color-accent)]" />工作区</h2>
+          <h2 className={SECTION_TITLE}><FolderOpen className="h-4 w-4 text-[color:var(--color-text-muted)]" />工作区</h2>
           <div className={ROW}>
             <div className="min-w-0">
               <div className={LABEL}>当前工作目录</div>
@@ -139,7 +137,7 @@ export default memo(function SettingsPage() {
 
         {/* AI 相关配置已整体迁出全局设置页：入口在画布页左栏 AI Agent 页顶部齿轮按钮。 */}
         <div className={`${SECTION} mt-4`} data-tm-settings-ai-entry="">
-          <h2 className={SECTION_TITLE}><Sparkles className="h-4 w-4 text-[var(--color-accent)]" />AI 设置</h2>
+          <h2 className={SECTION_TITLE}><Sparkles className="h-4 w-4 text-[color:var(--color-text-muted)]" />AI 设置</h2>
           <div className={ROW}>
             <div>
               <div className={LABEL}>入口位置</div>
@@ -162,7 +160,7 @@ export default memo(function SettingsPage() {
         </div>
 
         <div className={`${SECTION} mt-4`}>
-          <h2 className={SECTION_TITLE}><Book className="h-4 w-4 text-[var(--color-accent)]" />快捷键</h2>
+          <h2 className={SECTION_TITLE}><Book className="h-4 w-4 text-[color:var(--color-accent)]" />快捷键</h2>
           <div className="grid grid-cols-[1fr_auto] gap-y-2 text-[length:var(--font-size-base)]">
             {[
               ['Ctrl + 1 … 9', '直达导航项（首页 / 插件视图 / 设置 / 账户）'],
@@ -177,8 +175,8 @@ export default memo(function SettingsPage() {
         </div>
 
         <div className={`${SECTION} mt-4`}>
-          <h2 className={SECTION_TITLE}><ExternalLink className="h-4 w-4 text-[var(--color-accent)]" />关于</h2>
-          <div className="flex items-center justify-between text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
+          <h2 className={SECTION_TITLE}><ExternalLink className="h-4 w-4 text-[color:var(--color-text-muted)]" />关于</h2>
+          <div className="flex items-center justify-between text-[length:var(--font-size-base)] text-[color:var(--color-text-secondary)]">
             <span>TopoMind · 可漫游拓扑知识大脑</span>
             <span className="tabular-nums">v5.2.1</span>
           </div>
@@ -229,12 +227,12 @@ function AccentColorControl() {
               aria-pressed={active}
               data-tm-accent-preset={preset.id}
               onClick={() => setAccentColor(preset.hex)}
-              className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-strong)] cursor-pointer transition-transform hover:scale-110 ${active ? 'ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-surface)]' : ''}`}
+              className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-strong)] cursor-pointer transition-opacity hover:opacity-90 ${active ? 'ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-surface)]' : ''}`}
               style={{ backgroundColor: preset.hex }}
             >
               {/* 色块是固定明度的品牌色阶，勾选标记恒用白色（--color-preset-white 为全主题恒定值）；
                   不能用 --color-text-inverse，它在深色主题会翻成深色墨色，落在中明度色块上会看不见。 */}
-              {active && <Check className="h-3.5 w-3.5 text-[var(--color-preset-white)]" />}
+              {active && <Check className="h-3.5 w-3.5 text-[color:var(--color-preset-white)]" />}
             </button>
           )
         })}
@@ -265,22 +263,22 @@ function AccentColorControl() {
           }}
           placeholder="输入十六进制色值"
           spellCheck={false}
-          className="h-8 w-[132px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-xs text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
+          className="h-8 w-[132px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-xs text-[color:var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
         />
         <button type="button" onClick={resetAccentColor} disabled={isDefault} className={`${BTN} disabled:opacity-50`}>
           恢复默认
         </button>
         {harmonized.adjusted && (
-          <span className="text-xs text-[var(--color-text-muted)]">已自动微调为 {harmonized.hex}</span>
+          <span className="text-xs text-[color:var(--color-text-muted)]">已自动微调为 {harmonized.hex}</span>
         )}
       </div>
 
       {/* 预览直接引用 --color-* 语义 token：用户看到的就是全软件实际换上的效果。 */}
       <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-border-light)] bg-[var(--color-bg-muted)] p-3">
-        <span className="text-xs text-[var(--color-text-muted)]">效果预览</span>
-        <span className="inline-flex h-7 items-center rounded-md bg-[var(--color-primary)] px-3 text-xs text-[var(--color-text-inverse)]">主按钮</span>
-        <span className="inline-flex h-7 items-center rounded-md border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3 text-xs text-[var(--color-accent)]">选中项</span>
-        <span className="inline-flex h-7 items-center rounded-md px-3 text-xs text-[var(--color-accent)] underline">链接 / 焦点</span>
+        <span className="text-xs text-[color:var(--color-text-muted)]">效果预览</span>
+        <span className="inline-flex h-7 items-center rounded-md bg-[var(--color-primary)] px-3 text-xs text-[color:var(--color-text-inverse)]">主按钮</span>
+        <span className="inline-flex h-7 items-center rounded-md border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3 text-xs text-[color:var(--color-accent)]">选中项</span>
+        <span className="inline-flex h-7 items-center rounded-md px-3 text-xs text-[color:var(--color-accent)] underline">链接 / 焦点</span>
       </div>
     </div>
   )
@@ -289,8 +287,8 @@ function AccentColorControl() {
 function FragmentRow({ shortcut, description }: { shortcut: string; description: string }) {
   return (
     <>
-      <span className="font-mono text-[length:var(--font-size-sm)] text-[var(--color-accent)]">{shortcut}</span>
-      <span className="pl-4 text-[var(--color-text-secondary)]">{description}</span>
+      <span className="font-mono text-[length:var(--font-size-sm)] text-[color:var(--color-accent)]">{shortcut}</span>
+      <span className="pl-4 text-[color:var(--color-text-secondary)]">{description}</span>
     </>
   )
 }

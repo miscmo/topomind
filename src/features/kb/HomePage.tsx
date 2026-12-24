@@ -11,6 +11,7 @@ import { KBSettingsDialog } from './components/KBSettingsDialog'
 import { KnowledgeBaseGrid } from './components/KnowledgeBaseGrid'
 import { TrashDialog } from './components/TrashDialog'
 import { EmptyState } from '../../shared/ui/EmptyState'
+import { TM_UI } from '../../shared/ui/controlStyles'
 
 export default function HomePage() {
   const currentWorkDir = useWorkspaceStore((s) => s.currentWorkDir)
@@ -47,62 +48,56 @@ export default function HomePage() {
       <div className="flex-1 overflow-y-auto bg-background p-8 md:p-12 relative">
         <div className="mx-auto w-full max-w-7xl">
           {loading && (
-            <div className="tm-fade-enter absolute inset-0 z-50 flex items-center justify-center bg-background/50 backdrop-blur-sm">
+            <div className="tm-fade-enter absolute inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--color-bg-app)_50%,transparent)]">
               <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent"></div>
               <span className="ml-3 text-sm font-medium text-muted-foreground">加载中...</span>
             </div>
           )}
 
-          <div className="mb-8 flex items-end justify-between">
-            <div className="flex flex-col gap-2">
-              <h2 className="text-3xl font-bold tracking-tight text-foreground">我的知识库</h2>
-              <p className="text-sm text-muted-foreground">管理和构建您的专属知识网络</p>
-            </div>
+          <div className="mb-8 flex items-center justify-between">
+            <h1 className="text-[length:var(--font-size-hero)] font-bold tracking-tight text-foreground">我的知识库</h1>
             
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setShowTrashDialog(true)}
-                className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-md border border-input bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground  disabled:pointer-events-none disabled:opacity-50"
+                className={TM_UI.buttonXl}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
+                <Trash2 className="h-4 w-4" />
                 回收站
               </button>
               <button
                 onClick={openCreateSheet}
-                className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90  disabled:pointer-events-none disabled:opacity-50"
+                className={TM_UI.buttonPrimaryXl}
               >
-                <Plus className="mr-2 h-4 w-4" />
+                <Plus className="h-4 w-4" />
                 新建
               </button>
             </div>
           </div>
           
           {message && (
-            <div className={`mb-6 rounded-lg px-4 py-3 text-sm ${messageError ? 'bg-destructive/10 text-destructive' : 'bg-[var(--color-success-soft)] text-[var(--color-success)]'}`}>
+            <div className={`mb-6 rounded-lg px-4 py-3 text-sm ${messageError ? 'bg-[var(--color-danger-soft)] text-[color:var(--color-danger)]' : 'bg-[var(--color-success-soft)] text-[color:var(--color-success)]'}`}>
               {message}
             </div>
           )}
           
           {!loading && kbs.length === 0 ? (
-            <div className="flex min-h-[400px] flex-col items-center justify-center rounded-xl border border-dashed border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg-muted)_45%,transparent)]">
-              <EmptyState
-                size="lg"
-                icon={<Book className="h-10 w-10" strokeWidth={1.5} />}
-                title="暂无知识库"
-                description="您还没有创建任何知识库。创建一个新的知识库，开始构建您的知识网络。"
-                action={
-                  <>
-                    <button
-                      onClick={openCreateSheet}
-                      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-md bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-text-inverse)] shadow transition-opacity hover:opacity-90"
-                    >
-                      <Plus className="mr-2 h-4 w-4" />
-                      新建知识库
-                    </button>
-                  </>
-                }
-              />
-            </div>
+            <EmptyState
+              size="lg"
+              className="min-h-[360px]"
+              icon={<Book className="h-10 w-10" strokeWidth={1.5} />}
+              title="暂无知识库"
+              description="创建第一个知识库，开始梳理你的知识关系。"
+              action={
+                <button
+                  onClick={openCreateSheet}
+                  className={TM_UI.buttonPrimary2xl}
+                >
+                  <Plus className="h-4 w-4" />
+                  新建知识库
+                </button>
+              }
+            />
           ) : (
             <KnowledgeBaseGrid
               kbs={kbs}

@@ -39,7 +39,7 @@ import {
 } from './navModel'
 
 const ITEM_BUTTON =
-  'relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border-none bg-transparent cursor-pointer text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]'
+  'relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border-none bg-transparent cursor-pointer text-[color:var(--color-text-secondary)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]'
 
 interface NavButtonProps {
   item: NavItemDescriptor
@@ -64,17 +64,17 @@ function NavButton({ item, active, onClick }: NavButtonProps) {
         aria-current={active ? 'page' : undefined}
         data-tm-nav-item={item.id}
         data-tm-nav-active={active ? 'true' : 'false'}
-        className={`${ITEM_BUTTON} ${active ? 'bg-[var(--color-accent-soft)] !text-[var(--color-accent)]' : ''}`}
+        className={`${ITEM_BUTTON} ${active ? 'bg-[var(--color-accent-soft)] !text-[color:var(--color-accent)]' : ''}`}
       >
         {isLearning ? (
           <LearningDialIcon />
         ) : item.id === 'profile' ? (
-          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[length:var(--font-size-sm)] font-medium text-[var(--color-accent)]">本</span>
+          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--color-accent-soft)] bg-[var(--color-surface)] text-[length:var(--font-size-sm)] font-medium text-[color:var(--color-accent)]">本</span>
         ) : (
           <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
         )}
       </button>
-      <span className="pointer-events-none absolute left-[46px] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[length:var(--font-size-sm)] text-[var(--color-text-primary)] opacity-0 shadow-[var(--shadow-popover)] transition-opacity duration-150 group-hover:opacity-100">
+      <span className="pointer-events-none absolute left-[46px] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)] opacity-0 shadow-[var(--shadow-popover)] transition-opacity duration-150 group-hover:opacity-100">
         {isLearning ? <LearningDialTooltip /> : item.title}
       </span>
     </div>

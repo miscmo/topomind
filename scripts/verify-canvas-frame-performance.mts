@@ -1,15 +1,14 @@
 /**
- * 画布帧性能改造（2026-12-22，macOS 掉帧专项）验证：纯状态机真跑 + 静态契约。
+ * 画布帧性能契约验证：真实 DOM 直出 + 静态契约。
  *
  * 跑法：npm run verify:canvas:frame-performance
  *
  * 锁住四层：
- *  P0 手势期绘制降级（canvasPaintLite + base.css + 拖拽 hold + 边箭头 marker 退场）：
- *     - 属性名 / 恢复延时 / 不写内联样式 / useSyncExternalStore 订阅；
- *     - base.css 只挂在 .tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] 下，
- *       隐藏描边层 / 正文 / 标题装饰 / handle / 缩放控件 / 边标签层；
- *     - 拖拽阈值处 begin hold、松手 end hold、卸载 reset；scroll 同步 touch；
- *     - EdgeArrowMarkerDefs 在手势期不渲染 <marker>。
+ *  P0 真实 DOM 直出（手势期不得替换/隐藏画布视觉层）：
+ *     - base.css / controls.css 不得再出现 paint-lite / projection 隐藏规则；
+ *     - CanvasProjectionLayer / canvasProjectionModel / canvasPaintLite 必须已移除；
+ *     - CanvasScrollFrame / 平移手势 / EdgeArrowMarkerDefs 不得再切换手势降级；
+ *     - 缩放期间不得用 isViewportZooming 强制降级节点细节，节点细节只由 zoom 档位决定。
  *  P1 击杀每帧强制布局与标头 React 重渲染：
  *     - CanvasScrollFrame 以 hostSizeRef + readHostSize 缓存宿主尺寸，ResizeObserver
  *       是唯一常规 DOM 读点；syncFromScroll / applySpacerSize / publish* 不再读
@@ -26,6 +25,7 @@
  * 最后：新门禁必须登记进 package.json 与 verify-all.mjs STEPS。
  */
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { readGalaxyText } from './lib/source-galaxy.mjs'
 
@@ -47,89 +47,6 @@ async function loadBundled(relative: string): Promise<Record<string, any>> {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
-
-// ============================================================
-// 1) P0 canvasPaintLite 状态机真跑
-// ============================================================
-const paintLite = await loadBundled('../src/features/graph/GraphCanvas/model/canvasPaintLite.ts')
-const {
-  CANVAS_PAINT_LITE_ATTR,
-  CANVAS_PAINT_LITE_RESTORE_MS,
-  beginCanvasPaintLiteHold,
-  endCanvasPaintLiteHold,
-  touchCanvasPaintLite,
-  resetCanvasPaintLite,
-} = paintLite
-
-assert.equal(CANVAS_PAINT_LITE_ATTR, 'data-tm-canvas-paint-lite')
-assert.equal(CANVAS_PAINT_LITE_RESTORE_MS, 150, '手势停止后恢复延时必须是 150ms')
-
-// Node 里给状态机一个最小 window 计时器桩（模块只在调用时读 window.setTimeout/clearTimeout）
-;(globalThis as any).window = {
-  setTimeout: (handler: () => void, timeout?: number) => setTimeout(handler, timeout),
-  clearTimeout: (timer: any) => clearTimeout(timer),
-}
-
-function createFakeHost() {
-  const attrs = new Map<string, string>()
-  const host = {
-    getAttribute: (name: string) => attrs.get(name) ?? null,
-    setAttribute: (name: string, value: string) => { attrs.set(name, value) },
-    removeAttribute: (name: string) => { attrs.delete(name) },
-  } as unknown as HTMLElement
-  return { host, attrs }
-}
-
-// 1a) touch：置位属性，延时后自动摘除
-{
-  const { host } = createFakeHost()
-  touchCanvasPaintLite(host, 20)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true', 'scroll 同步必须立刻挂上降级属性')
-  await sleep(70)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), null, '停止滚动后必须摘掉降级属性')
-}
-
-// 1b) 拖拽 hold 引用计数：touch 不得缩短保持期；计数归零后延时恢复
-{
-  const { host } = createFakeHost()
-  beginCanvasPaintLiteHold(host)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true')
-  touchCanvasPaintLite(host, 15)
-  await sleep(60)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true', '拖拽 hold 期间滚动 touch 不得触发恢复')
-  beginCanvasPaintLiteHold(host)
-  endCanvasPaintLiteHold(host, 15)
-  await sleep(60)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true', '还有一层 hold 时必须保持降级')
-  endCanvasPaintLiteHold(host, 15)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true', 'end 只安排恢复计时，不得同步摘属性')
-  await sleep(70)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), null, '计数归零且延时结束后必须恢复')
-}
-
-// 1c) reset：卸载立即摘属性并清掉挂起的计时器，不污染下一个房间
-{
-  const { host } = createFakeHost()
-  beginCanvasPaintLiteHold(host)
-  endCanvasPaintLiteHold(host, 15)
-  resetCanvasPaintLite(host)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), null, '卸载 reset 必须立即摘属性')
-  beginCanvasPaintLiteHold(host)
-  await sleep(60)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true', 'reset 后重新 hold 不得被旧计时器摘掉')
-  resetCanvasPaintLite(host)
-}
-
-// 1d) 多次 end 不会把计数压成负数导致后续 hold 失效
-{
-  const { host } = createFakeHost()
-  endCanvasPaintLiteHold(host, 10)
-  await sleep(40)
-  beginCanvasPaintLiteHold(host)
-  endCanvasPaintLiteHold(host, 10)
-  await sleep(40)
-  assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), null, '多余 end 后单次 hold/end 仍能正常恢复')
-}
 
 // ============================================================
 // 2) P3 farViewDetailBudget 淘汰语义真跑
@@ -277,59 +194,116 @@ assert.equal(FAR_VIEW_DETAIL_MAX_ACTIVE, 96, '每 scope 远景完整骨架上限
   assert.equal(/\.style\.|document\.|window\./.test(farSrc), false, '远景预算不得触碰 DOM')
 }
 
-// ============================================================
-// 3) P0 静态契约：base.css / 手势 / 边箭头
-// ============================================================
-const paintLiteSrc = await readSrc('src/features/graph/GraphCanvas/model/canvasPaintLite.ts')
-assert.ok(paintLiteSrc.includes('useSyncExternalStore(subscribe, getSnapshot, getSnapshot)'), 'marker 订阅必须走 useSyncExternalStore')
-assert.equal(/\.style\./.test(paintLiteSrc), false, 'paint-lite 不得写任何内联样式（只切属性）')
-
-const baseCss = await readSrc('src/styles/base.css')
-for (const selector of [
-  "[data-tm-node-stroke='true']",
-  '[data-tm-node-body]',
-  '[data-tm-node-body-static]',
-  '[data-tm-node-title-leading]',
-  '[data-tm-node-title-trailing]',
-  '[data-tm-node-title-emojis]',
-  '.react-flow__handle',
-  '.react-flow__resize-control',
-  '[data-tm-resize-label]',
-]) {
-  assert.ok(
-    baseCss.includes(`.tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] ${selector}`),
-    `base.css 缺少 paint-lite 规则：${selector}（必须挂在滚动宿主属性下，不能全局隐藏）`,
-  )
+// 2h) 视口平移后，被淘汰但更靠近中心的卡片必须能恢复（不永久骨架化）
+{
+  resetFarViewDetailBudget()
+  const scope: Record<string, unknown> = {}
+  let transform: [number, number, number] = [0, 0, 1]
+  const nodeLookup = new Map<string, unknown>()
+  nodeLookup.set('far', { internals: { positionAbsolute: { x: 500, y: 500 }, userNode: { measured: { width: 10, height: 10 } } } })
+  for (let i = 1; i <= FAR_VIEW_DETAIL_MAX_ACTIVE; i += 1) {
+    nodeLookup.set(`near${i}`, { internals: { positionAbsolute: { x: 100000 + i, y: 0 }, userNode: { measured: { width: 10, height: 10 } } } })
+  }
+  const listeners: Array<(next: unknown, prev: unknown) => void> = []
+  scope.getState = () => ({ transform, width: 1000, height: 1000, nodeLookup })
+  scope.subscribe = (listener: (next: unknown, prev: unknown) => void) => {
+    listeners.push(listener)
+    return () => {
+      const index = listeners.indexOf(listener)
+      if (index >= 0) listeners.splice(index, 1)
+    }
+  }
+  let restored = 0
+  const releases: Array<() => void> = []
+  const releaseFar = acquireFarViewDetailLease(scope, 'far', 1000, () => {}, {
+    restore: () => { restored += 1 }, width: 10, height: 10,
+  })
+  releases.push(releaseFar)
+  for (let i = 1; i < FAR_VIEW_DETAIL_MAX_ACTIVE; i += 1) {
+    releases.push(acquireFarViewDetailLease(scope, `near${i}`, i, () => {}, { width: 10, height: 10 }))
+  }
+  releases.push(acquireFarViewDetailLease(scope, `near${FAR_VIEW_DETAIL_MAX_ACTIVE}`, 1, () => {}, { width: 10, height: 10 }))
+  assert.equal(activeFarViewDetailCount(scope), FAR_VIEW_DETAIL_MAX_ACTIVE)
+  assert.equal(restored, 0, '刚被淘汰时不应立刻恢复')
+  const prevState = (scope.getState as () => unknown)()
+  transform = [1, 0, 1]
+  const nextState = (scope.getState as () => unknown)()
+  for (const listener of listeners.slice()) listener(nextState, prevState)
+  await sleep(30)
+  assert.equal(restored, 1, '视口平移后靠近中心的被淘汰卡片必须恢复')
+  assert.equal(activeFarViewDetailCount(scope), FAR_VIEW_DETAIL_MAX_ACTIVE)
+  for (const release of releases) release()
+  assert.equal(activeFarViewDetailCount(scope), 0)
 }
-assert.ok(
-  baseCss.includes('.tm-canvas-scroll-host[data-tm-canvas-paint-lite=\'true\'] .react-flow__edgelabel-renderer{opacity:0!important}'),
-  'paint-lite 必须隐藏边标签层',
-)
-assert.ok(baseCss.includes('opacity:0!important;box-shadow:none!important'), 'paint-lite 必须同时去 opacity 与 box-shadow')
+
+// 2i) React Flow useStoreApi() 每次返回新包装对象：共享底层 getState 时必须归一到同一预算域
+{
+  resetFarViewDetailBudget()
+  let subscribeCalls = 0
+  const sharedGetState = () => ({ transform: [0, 0, 1], width: 1000, height: 1000, nodeLookup: new Map<string, unknown>() })
+  const sharedSubscribe = () => {
+    subscribeCalls += 1
+    return () => {}
+  }
+  const wrapper = () => ({ getState: sharedGetState, setState: () => {}, subscribe: sharedSubscribe })
+  const demoted: string[] = []
+  const releases: Array<() => void> = []
+  for (let i = 1; i <= FAR_VIEW_DETAIL_MAX_ACTIVE; i += 1) {
+    releases.push(acquireFarViewDetailLease(wrapper(), `w${i}`, i, () => { demoted.push(`w${i}`) }))
+  }
+  const extraWrapper = wrapper()
+  const releaseExtra = acquireFarViewDetailLease(extraWrapper, 'w-extra', 1, () => { demoted.push('w-extra') })
+  assert.equal(activeFarViewDetailCount(extraWrapper), FAR_VIEW_DETAIL_MAX_ACTIVE,
+    '不同包装对象共享同一底层 store 时必须归一到同一预算上限')
+  assert.deepEqual(demoted, [`w${FAR_VIEW_DETAIL_MAX_ACTIVE}`], '第 97 张卡片必须触发同域淘汰')
+  assert.equal(subscribeCalls, 1, '同一底层 store 只允许挂一份 transform 订阅（不得每卡片各挂一份）')
+  releaseExtra()
+  for (const release of releases) release()
+  assert.equal(activeFarViewDetailCount(extraWrapper), 0)
+}
+
+// ============================================================
+// 3) 静态契约：真实 DOM 直出（手势期不得隐藏任何画布视觉层）
+// ============================================================
+const baseCss = await readSrc('src/styles/base.css')
+assert.equal(baseCss.includes('data-tm-canvas-paint-lite'), false, 'base.css 不得再按手势隐藏节点内容')
+assert.equal(baseCss.includes('data-tm-canvas-projection'), false, 'base.css 不得再按手势隐藏整层 DOM')
+assert.ok(baseCss.includes('.react-flow__viewport{\n  will-change:transform;'), '画布视口必须保留 GPU 合成层')
+
+const realDomControlsCss = await readSrc('src/styles/controls.css')
+assert.equal(realDomControlsCss.includes('.tm-canvas-projection'), false, 'controls.css 不得保留投影画布样式')
 
 const panGestureSrc = await readSrc('src/features/graph/GraphCanvas/model/useFixedCanvasPanGesture.ts')
-assert.ok(panGestureSrc.includes("import {\n  beginCanvasPaintLiteHold,\n  endCanvasPaintLiteHold,\n  resetCanvasPaintLite,") || panGestureSrc.includes('beginCanvasPaintLiteHold,'),
-  '拖拽手势必须引入 paint-lite 三函数')
-assert.ok(panGestureSrc.includes('beginCanvasPaintLiteHold(host)'), '越过拖拽阈值必须开始 hold')
-assert.ok(panGestureSrc.includes('if (session?.dragging) endCanvasPaintLiteHold(host)'), '拖拽结束必须释放 hold（仅限真实拖拽态）')
-assert.ok(panGestureSrc.includes('resetCanvasPaintLite(host)'), '手势卸载必须 reset')
-{
-  const thresholdIdx = panGestureSrc.indexOf("host.setAttribute('data-tm-canvas-pan-dragging', 'true')")
-  const beginIdx = panGestureSrc.indexOf('beginCanvasPaintLiteHold(host)')
-  assert.ok(thresholdIdx > 0 && beginIdx > thresholdIdx && beginIdx - thresholdIdx < 400,
-    'begin hold 必须和 data-tm-canvas-pan-dragging 同一处越过阈值分支')
-}
+assert.equal(/canvasPaintLite|beginCanvasPaintLiteHold|endCanvasPaintLiteHold|resetCanvasPaintLite/.test(panGestureSrc), false,
+  '平移手势不得再切换 paint-lite / 投影状态')
+assert.ok(panGestureSrc.includes("host.setAttribute('data-tm-canvas-pan-dragging', 'true')"), '平移手势仍须维护拖拽态属性')
 
 const arrowSrc = await readSrc('src/features/graph/GraphCanvas/edges/edgeArrowMarkers.tsx')
-assert.ok(arrowSrc.includes("import { useCanvasPaintLite } from '../model/canvasPaintLite'"), '边箭头必须订阅 paint-lite')
-assert.ok(arrowSrc.includes('const paintLite = useCanvasPaintLite()'), '边箭头必须读取 paint-lite 快照')
-assert.ok(arrowSrc.includes('if (specs.length === 0 || paintLite) return null'), '手势期必须不渲染 <marker>（引用失效即不画箭头）')
+assert.equal(arrowSrc.includes('useCanvasPaintLite'), false, '边箭头不得在手势期卸载 marker')
+assert.ok(arrowSrc.includes('if (specs.length === 0) return null'), '仅在没有箭头定义时卸载 marker')
+
+const projectionPaths = [
+  'src/features/graph/GraphCanvas/components/CanvasProjectionLayer.tsx',
+  'src/features/graph/GraphCanvas/model/canvasProjectionModel.ts',
+  'src/features/graph/GraphCanvas/model/canvasPaintLite.ts',
+]
+for (const rel of projectionPaths) {
+  assert.equal(existsSync(new URL(`../${rel}`, import.meta.url)), false, `投影/降级模块应已移除: ${rel}`)
+}
+const uiStoreSrc = await readSrc('src/stores/graphUiStore.ts')
+assert.equal(uiStoreSrc.includes('isViewportZooming'), false, '缩放期间不得再强制降低节点细节档位')
+const cardModelSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/useKnowledgeCardModel.ts')
+assert.equal(cardModelSrc.includes('zoomDegradedDuringZoom'), false, '卡片模型不得在缩放手势中切换低细节渲染')
+const cardViewSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
+assert.ok(cardViewSrc.includes('const detailLevel = detailLevelForCanvasTier(canvasDetailTier)'),
+  '节点细节档位只能由镜头 zoom 档位决定，不随手势临场切换')
 
 // ============================================================
 // 4) P1 静态契约：尺寸缓存 / 标头脱离 React / transform 定位
 // ============================================================
 const frameSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasScrollFrame.tsx')
-assert.ok(frameSrc.includes("import { resetCanvasPaintLite, touchCanvasPaintLite } from '../model/canvasPaintLite'"))
+assert.equal(frameSrc.includes('CanvasProjectionLayer'), false, '画布外壳不得再挂投影层')
+assert.equal(/CanvasPaintLite/.test(frameSrc), false, '画布外壳不得再驱动手势绘制降级')
 assert.ok(frameSrc.includes('const hostSizeRef = useRef({ width: 0, height: 0 })'), '宿主尺寸必须按 ref 缓存')
 assert.ok(frameSrc.includes('const readHostSize = useCallback((host: HTMLElement)'), '必须有统一 readHostSize 读取入口')
 assert.ok(frameSrc.includes('if (cached.width === 0 && cached.height === 0) {'), '仅 0x0 兜底时才读一次真实尺寸')
@@ -351,7 +325,7 @@ assert.ok(frameSrc.includes('hostSizeRef.current.width = next.width') && frameSr
   const body = frameSrc.slice(start, end)
   assert.equal(/\.client(Width|Height)/.test(body), false, 'syncFromScroll 每帧路径不得读 clientWidth/clientHeight')
   assert.ok(body.includes('const size = readHostSize(host)'), 'syncFromScroll 必须复用尺寸缓存')
-  assert.ok(body.includes('touchCanvasPaintLite(host)'), 'syncFromScroll 必须刷新 paint-lite')
+  assert.equal(body.includes('CanvasPaintLite'), false, 'syncFromScroll 不得再触发 paint-lite')
   assert.ok(body.includes('panZoom.syncViewport(next)'), 'scroll → transform 同步通道契约不变')
 }
 {
@@ -375,7 +349,6 @@ assert.ok(frameSrc.includes('hostSizeRef.current.width = next.width') && frameSr
   assert.ok(frameSrc.includes('function publishScrollbarState(\n  host: HTMLElement,\n  size: { width: number; height: number },'),
     'publishScrollbarState 必须以 size 为参数')
 }
-assert.ok(frameSrc.includes('if (host) resetCanvasPaintLite(host)'), '外壳卸载必须 reset paint-lite')
 assert.ok(frameSrc.includes('publishFrameState(host, readHostSize(host), boundsRef.current'),
   '标头开关切换必须复用尺寸缓存')
 
@@ -444,11 +417,14 @@ assert.ok(busSrc.includes('target.addEventListener(type, (event) => dispatchInpu
 // 6) P3 静态契约：KnowledgeCard 远景骨架分支
 // ============================================================
 const cardSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
-assert.ok(cardSrc.includes("import { acquireFarViewDetailLease } from './model/farViewDetailBudget'"), '卡片必须引入远景预算')
+assert.ok(cardSrc.includes("from './model/farViewDetailBudget'")
+  && cardSrc.includes('acquireFarViewDetailLease') && cardSrc.includes('updateFarViewDetailPriority'),
+  '卡片必须引入远景预算（acquire + priority 更新）')
 assert.ok(cardSrc.includes('const budgetKey = isMinimalDetail && !visuallySelected && !isConnectTarget && !isConnectSource'),
   '只有 L2 且非选中 / 非连线态才占预算名额')
-assert.ok(cardSrc.includes('acquireFarViewDetailLease(flowStore, budgetKey, priority, demoteCard)'),
-  '优先级必须按距视口中心距离计算，scope 用本标签页 flowStore')
+assert.ok(cardSrc.includes('acquireFarViewDetailLease(flowStore, budgetKey, computeBudgetPriority(')
+  && cardSrc.includes('restore: restoreCard'),
+  '优先级必须按距视口中心距离计算，scope 用本标签页 flowStore，并登记恢复回调')
 assert.ok(cardSrc.includes('if (budgetSkeleton) {'), '必须有被淘汰后的骨架早退分支')
 {
   const start = cardSrc.indexOf('if (budgetSkeleton) {')
@@ -459,9 +435,41 @@ assert.ok(cardSrc.includes('if (budgetSkeleton) {'), '必须有被淘汰后的�
     '骨架壳必须保留锚点壳与视觉壳语义宿主')
   assert.ok(branch.includes('data-tm-node-budget-skeleton="true"'), '骨架壳必须暴露 data-tm-node-budget-skeleton')
   assert.ok(branch.includes('onPointerDownCapture={selectNode}'), '骨架壳必须仍可点选')
-  assert.equal(/<NodeHeader|<Handle|<NodeResizer|data-tm-node-stroke/.test(branch), false,
-    '骨架壳不得挂标题 / 描边 / Handle / 缩放控件')
+  assert.ok(branch.includes('{nodeHandleElements}'), '骨架壳必须保留 Handle 供 React Flow 测量连线端点')
+  assert.equal(/<NodeHeader|<NodeResizer|data-tm-node-stroke/.test(branch), false,
+    '骨架壳不得挂标题 / 描边 / 缩放控件')
 }
+
+// ============================================================
+// 6.5) 静态契约：真实 DOM 直出接线
+// ============================================================
+assert.equal(frameSrc.includes('CanvasProjectionLayer'), false, '画布外壳不得挂载投影层')
+assert.equal(/touchCanvasPaintLite|resetCanvasPaintLite/.test(frameSrc), false, '滚轮/滚动同步不得再触发 paint-lite')
+assert.ok(frameSrc.includes('syncingFromScrollRef.current = true')
+  && frameSrc.includes('if (syncingFromScrollRef.current) return'),
+  'scroll → transform 自己写 store 时必须跳过 store.subscribe 的重复收敛/发布')
+assert.ok(frameSrc.includes('<FixedCanvasZoomControl />'), '缩放控件仍保持挂载')
+assert.ok(baseCss.includes('.react-flow__node{\n  contain:layout style;\n}'),
+  '节点 DOM 必须有 layout/style containment，避免内部挂载向整层扩散布局/样式计算')
+const graphCanvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
+assert.ok(graphCanvasSrc.includes('onlyRenderVisibleElements'), '仍保留可见节点裁剪，避免离屏节点 DOM 常驻')
+assert.ok(graphCanvasSrc.includes('<CanvasGridBackground')
+  && !graphCanvasSrc.includes('<Background'), '背景必须使用直写 DOM 的 CanvasGridBackground，不每帧走 React 重渲染')
+const gridBackgroundSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasGridBackground.tsx')
+assert.ok(gridBackgroundSrc.includes('store.subscribe(')
+  && gridBackgroundSrc.includes("pattern.setAttribute('patternTransform'"),
+  '格线 pattern 必须在 store 订阅回调里直写 DOM')
+const scrollbarSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasOverlayScrollbars.tsx')
+assert.ok(scrollbarSrc.includes('translate3d(')
+  && !scrollbarSrc.includes('el.style.top = `${thumb.offset}px`'),
+  '滑块位移必须走 transform（不每帧写 top/left 触发布局）')
+assert.ok(panGestureSrc.includes('requestAnimationFrame(applyPendingScroll)')
+  && panGestureSrc.includes('scheduleScroll(session.startLeft - dx'),
+  '拖拽平移必须按 rAF 合并 pointermove 写入 scrollLeft/Top')
+const viewportGestureSrc = await readSrc('src/features/graph/GraphCanvas/model/useGraphCanvasModel.parts/useCanvasViewportGesture.ts')
+assert.equal(viewportGestureSrc.includes('setLodZoom') || viewportGestureSrc.includes('lodZoom'), false,
+  '缩放不得再维护无消费方的 lodZoom/lodTier React 状态（跨 2% 台阶会整树重渲染）')
+assert.equal(viewportGestureSrc.includes('setViewportZooming'), false, '缩放不得在每帧/阈值写全局 React 降级状态')
 
 // ============================================================
 // 7) 总入口登记
@@ -472,5 +480,5 @@ const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url
 assert.ok(typeof pkg.scripts['verify:canvas:frame-performance'] === 'string', 'package.json 必须登记 verify:canvas:frame-performance')
 
 console.log(
-  `CANVAS_FRAME_PERFORMANCE_VERIFIED: paint-lite ${CANVAS_PAINT_LITE_RESTORE_MS}ms 恢复 · 宿主尺寸缓存 0 热帧读取 · 标头脱离 React + translate3d · wheel/scroll/resize passive · 远景硬预算 ${FAR_VIEW_DETAIL_MAX_ACTIVE}/scope`,
+  `CANVAS_FRAME_PERFORMANCE_VERIFIED: 真实 DOM 直出（无 paint-lite / 手势投影）· 宿主尺寸缓存 0 热帧读取 · 标头脱离 React + translate3d · wheel/scroll/resize passive · 远景硬预算 ${FAR_VIEW_DETAIL_MAX_ACTIVE}/scope`,
 )

@@ -77,21 +77,28 @@ function computeThumbForAxis(axis: Axis, snap: CanvasScrollbarSnapshot): CanvasS
       })
 }
 
-/** 索引直写：字段不变就不写属性 / 样式，滑动每帧只更新真正变化的几项。 */
+/** 索引直写：位置只走 transform（合成层平移，不触发布局）；长度变化才写宽高。 */
 function applyThumbGeometry(el: HTMLDivElement, axis: Axis, thumb: CanvasScrollbarThumb): void {
   const lengthAttr = String(Math.round(thumb.length))
   const offsetAttr = String(Math.round(thumb.offset))
+  const applyOffset = (offset: number) => {
+    el.style.transform = axis === 'vertical'
+      ? `translate3d(0, ${offset}px, 0)`
+      : `translate3d(${offset}px, 0, 0)`
+  }
+  const applyLength = (length: number) => {
+    if (axis === 'vertical') el.style.height = `${length}px`
+    else el.style.width = `${length}px`
+  }
   const cached = thumbGeometryCache.get(el)
   if (!cached) {
     el.setAttribute('data-tm-canvas-scrollbar-length', lengthAttr)
     el.setAttribute('data-tm-canvas-scrollbar-offset', offsetAttr)
-    if (axis === 'vertical') {
-      el.style.top = `${thumb.offset}px`
-      el.style.height = `${thumb.length}px`
-    } else {
-      el.style.left = `${thumb.offset}px`
-      el.style.width = `${thumb.length}px`
-    }
+    // 固定起点后由 transform 承担滚动位移；CSS 只保留横轴/纵轴的居中对齐。
+    if (axis === 'vertical') el.style.top = '0'
+    else el.style.left = '0'
+    applyLength(thumb.length)
+    applyOffset(thumb.offset)
     thumbGeometryCache.set(el, { length: thumb.length, offset: thumb.offset, lengthAttr, offsetAttr })
     return
   }
@@ -103,16 +110,13 @@ function applyThumbGeometry(el: HTMLDivElement, axis: Axis, thumb: CanvasScrollb
     cached.offsetAttr = offsetAttr
     el.setAttribute('data-tm-canvas-scrollbar-offset', offsetAttr)
   }
-  if (cached.length !== thumb.length || cached.offset !== thumb.offset) {
+  if (cached.length !== thumb.length) {
     cached.length = thumb.length
+    applyLength(thumb.length)
+  }
+  if (cached.offset !== thumb.offset) {
     cached.offset = thumb.offset
-    if (axis === 'vertical') {
-      el.style.top = `${thumb.offset}px`
-      el.style.height = `${thumb.length}px`
-    } else {
-      el.style.left = `${thumb.offset}px`
-      el.style.width = `${thumb.length}px`
-    }
+    applyOffset(thumb.offset)
   }
 }
 

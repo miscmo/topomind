@@ -1,4 +1,4 @@
-import { recordStep } from '../../core/traceBuffer'
+import { hasActiveTrace, recordStep } from '../../core/traceBuffer'
 import { applyNodeSelection } from './selectionCore'
 import type { GraphState } from '../../stores/graphStore'
 import type { KnowledgeNode } from '../../types'
@@ -28,11 +28,13 @@ export function buildSelectionOperations(deps: SelectionOpsDeps) {
 
     // P7：选中态是运行时视图字段（不落盘、不进 undo），不是一条需要落盘的事实。
     // 只记内存步骤，异常 / 诊断包导出时按需 dump，避免一次点击写 3 条 node.select。
-    recordStep({
-      name: 'node.select',
-      outcome: changed ? 'changed' : 'unchanged',
-      params: { nodeId },
-    })
+    if (hasActiveTrace()) {
+      recordStep({
+        name: 'node.select',
+        outcome: changed ? 'changed' : 'unchanged',
+        params: { nodeId },
+      })
+    }
   }
 
   const deselectNode = () => {
@@ -47,11 +49,13 @@ export function buildSelectionOperations(deps: SelectionOpsDeps) {
   const selectNodeIds = (nodeIds: readonly string[]) => {
     const ids = new Set(nodeIds)
     const changed = applySelection((node) => ids.has(node.id))
-    recordStep({
-      name: 'node.select',
-      outcome: changed ? 'changed' : 'unchanged',
-      params: { nodeIds: [...ids] },
-    })
+    if (hasActiveTrace()) {
+      recordStep({
+        name: 'node.select',
+        outcome: changed ? 'changed' : 'unchanged',
+        params: { nodeIds: [...ids] },
+      })
+    }
   }
 
   return {

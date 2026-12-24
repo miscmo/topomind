@@ -98,11 +98,11 @@ function TemplatePreview({ style }: { style: DefaultNodeStyle }) {
       >
         <span className="min-w-0 flex-1 truncate" style={{ textAlign: style.headerTextAlign }}>节点标题</span>
         <span
-          className="inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[var(--color-accent)]"
+          className="inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]"
           style={{ width: scale.badgeSize, height: scale.badgeSize, fontSize: scale.badgeFontSize }}
         >3</span>
       </div>
-      <div className="px-2 py-1.5 text-[var(--color-text-secondary)]" style={{ fontSize: style.bodyFontSize }}>
+      <div className="px-2 py-1.5 text-[color:var(--color-text-secondary)]" style={{ fontSize: style.bodyFontSize }}>
         正文示例文字
       </div>
     </div>

@@ -9,7 +9,9 @@
  *   - 每个 scope（= 每个标签页的 ReactFlow store api 实例）同时最多保留
  *     `FAR_VIEW_DETAIL_MAX_ACTIVE` 张「完整 L2 骨架」卡片；
  *   - 超出时淘汰 priority 最大（= 距视口中心最远）的一张，被淘汰方收到 `demote()`
- *     回调后降为纯底色壳（只留锚点壳 + 视觉壳底色，不挂标题 / 描边 / Handle）；
+ *     回调后降为纯底色壳（保留锚点壳 / 视觉壳 / Handle，不挂标题 / 描边）；
+ *   - 被淘汰卡片进入 waitlist，视口平移 / 缩放（scope.subscribe 的 transform 变化）
+ *     时按最新距视口中心距离重新评估，必要时与最远活跃卡片互换并调用 `restore()`；
  *   - 租约幂等：重复 acquire 同一 nodeId 只更新 priority / 回调；释放只删自己那一份；
  *   - 选中 / 连线目标节点由调用方直接跳过预算（不占名额、恒完整渲染）。
  *
@@ -19,21 +21,55 @@
 /** 每个 scope 同时保留完整 L2 骨架的卡片上限。 */
 export const FAR_VIEW_DETAIL_MAX_ACTIVE = 96
 
+export interface FarViewDetailLeaseOptions {
+  /** 被淘汰后重新获得名额时的回调（宿主应恢复完整 L2 骨架渲染）。 */
+  restore?: () => void
+  width?: number
+  height?: number
+}
+
 interface DetailLease {
   /** 距视口中心的世界坐标距离：越大越远，优先被淘汰。 */
   priority: number
   /** 通知宿主降为纯底色壳（必须幂等：预算侧已经把它从表里摘掉了）。 */
   demote: () => void
+  restore?: () => void
+  width: number
+  height: number
 }
 
-const scopes = new Map<object, Map<string, DetailLease>>()
+interface ScopeState {
+  leases: Map<string, DetailLease>
+  demoted: Map<string, DetailLease>
+  unsubscribe: (() => void) | null
+  cancelScheduled: (() => void) | null
+}
+
+const scopes = new Map<object, ScopeState>()
 let evictedTotal = 0
+
+/**
+ * React Flow 的 `useStoreApi()` 每次调用都会 useMemo 出一个新的
+ * `{ getState, setState, subscribe }` 包装对象（同一个底层 store 的 getState
+ * 引用是稳定的）。卡片各自拿自己的包装对象当 scope 会让每张卡退化成独立预算域：
+ * 上限失效，且每帧 transform 触发 N 份 subscribe → N 个 rAF 回调。
+ * 这里按稳定的 `getState` 函数引用归一到同一个 scope。
+ */
+const canonicalScopeByGetState = new WeakMap<object, object>()
+function canonicalScope(scope: object): object {
+  const getState = (scope as { getState?: unknown }).getState
+  if (typeof getState !== 'function') return scope
+  const existing = canonicalScopeByGetState.get(getState as object)
+  if (existing) return existing
+  canonicalScopeByGetState.set(getState as object, scope)
+  return scope
+}
 
 /** 当前保留完整骨架的卡片数；不传 scope 时返回所有 scope 的合计。 */
 export function activeFarViewDetailCount(scope?: object): number {
-  if (scope) return scopes.get(scope)?.size ?? 0
+  if (scope) return scopes.get(canonicalScope(scope))?.leases.size ?? 0
   let total = 0
-  for (const leases of scopes.values()) total += leases.size
+  for (const state of scopes.values()) total += state.leases.size
   return total
 }
 
@@ -47,23 +83,189 @@ function normalizePriority(priority: number): number {
   return Math.max(0, priority)
 }
 
-function evictFarthest(leases: Map<string, DetailLease>): boolean {
+function releaseLease(scope: object, state: ScopeState, nodeId: string, lease: DetailLease): void {
+  let removed = false
+  if (state.leases.get(nodeId) === lease) {
+    state.leases.delete(nodeId)
+    removed = true
+  }
+  if (state.demoted.get(nodeId) === lease) {
+    state.demoted.delete(nodeId)
+    removed = true
+  }
+  if (!removed || state.leases.size > 0 || state.demoted.size > 0) return
+  state.cancelScheduled?.()
+  state.cancelScheduled = null
+  state.unsubscribe?.()
+  state.unsubscribe = null
+  if (scopes.get(scope) === state) scopes.delete(scope)
+}
+
+function evictFarthest(state: ScopeState): boolean {
   let victimId: string | null = null
   let victimPriority = Number.NEGATIVE_INFINITY
-  for (const [id, lease] of leases) {
+  for (const [id, lease] of state.leases) {
     if (lease.priority > victimPriority) {
       victimPriority = lease.priority
       victimId = id
     }
   }
   if (victimId === null) return false
-  const victim = leases.get(victimId)
-  leases.delete(victimId)
+  const victim = state.leases.get(victimId)
+  if (!victim) return false
+  state.leases.delete(victimId)
+  state.demoted.set(victimId, victim)
   evictedTotal += 1
   // 先摘表再回调：demote() 会让宿主 setState → 触发它自己的 cleanup → 再次 release，
   // 顺序反了就会把刚换上的新租约一起删掉。
-  victim?.demote()
+  victim.demote()
   return true
+}
+
+function priorityOf(scope: object, nodeId: string, lease: DetailLease): number | null {
+  const source = scope as { getState?: () => unknown }
+  if (typeof source.getState !== 'function') return null
+  let state: {
+    nodeLookup?: Map<string, { internals?: { positionAbsolute?: { x: number; y: number }; userNode?: { measured?: { width?: number; height?: number } } } }>
+    transform?: [number, number, number]
+    width?: number
+    height?: number
+  }
+  try {
+    state = (source.getState() ?? {}) as typeof state
+  } catch {
+    return null
+  }
+  const internals = state.nodeLookup?.get(nodeId)?.internals
+  const position = internals?.positionAbsolute
+  if (!position) return 0
+  const transform = state.transform ?? [0, 0, 1]
+  const zoom = transform[2] || 1
+  const centerX = ((state.width ?? 0) / 2 - transform[0]) / zoom
+  const centerY = ((state.height ?? 0) / 2 - transform[1]) / zoom
+  const measuredWidth = internals?.userNode?.measured?.width ?? lease.width
+  const measuredHeight = internals?.userNode?.measured?.height ?? lease.height
+  return Math.hypot(
+    position.x + measuredWidth / 2 - centerX,
+    position.y + measuredHeight / 2 - centerY,
+  )
+}
+
+function scheduleRebalance(scope: object, state: ScopeState): void {
+  if (state.cancelScheduled) return
+  let settled = false
+  const run = () => {
+    if (settled) return
+    settled = true
+    state.cancelScheduled = null
+    rebalanceScope(scope, state)
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    const id = requestAnimationFrame(run)
+    state.cancelScheduled = () => {
+      if (settled) return
+      settled = true
+      cancelAnimationFrame(id)
+      state.cancelScheduled = null
+    }
+  } else {
+    const id = setTimeout(run, 0)
+    state.cancelScheduled = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(id)
+      state.cancelScheduled = null
+    }
+  }
+}
+
+function attachTicker(scope: object, state: ScopeState): void {
+  const source = scope as {
+    subscribe?: (listener: (next: unknown, prev: unknown) => void) => unknown
+    getState?: () => unknown
+  }
+  if (typeof source.subscribe !== 'function' || typeof source.getState !== 'function') return
+  try {
+    const unsubscribe = source.subscribe((next, prev) => {
+      const nextTransform = next && typeof next === 'object' ? (next as { transform?: unknown }).transform : null
+      const prevTransform = prev && typeof prev === 'object' ? (prev as { transform?: unknown }).transform : null
+      if (nextTransform === prevTransform) return
+      scheduleRebalance(scope, state)
+    })
+    state.unsubscribe = typeof unsubscribe === 'function' ? unsubscribe as () => void : null
+  } catch {
+    state.unsubscribe = null
+  }
+}
+
+function ensureScope(scope: object): ScopeState {
+  scope = canonicalScope(scope)
+  let state = scopes.get(scope)
+  if (!state) {
+    state = { leases: new Map(), demoted: new Map(), unsubscribe: null, cancelScheduled: null }
+    scopes.set(scope, state)
+    attachTicker(scope, state)
+  }
+  return state
+}
+
+function rebalanceScope(scope: object, state: ScopeState): void {
+  for (const [id, lease] of state.leases) {
+    const next = priorityOf(scope, id, lease)
+    if (next !== null) lease.priority = normalizePriority(next)
+  }
+  for (const [id, lease] of state.demoted) {
+    const next = priorityOf(scope, id, lease)
+    if (next !== null) lease.priority = normalizePriority(next)
+  }
+  while (state.leases.size < FAR_VIEW_DETAIL_MAX_ACTIVE && state.demoted.size > 0) {
+    let bestId: string | null = null
+    let bestPriority = Number.POSITIVE_INFINITY
+    for (const [id, lease] of state.demoted) {
+      if (lease.priority < bestPriority) {
+        bestPriority = lease.priority
+        bestId = id
+      }
+    }
+    if (bestId === null) break
+    const lease = state.demoted.get(bestId)
+    if (!lease) continue
+    state.demoted.delete(bestId)
+    state.leases.set(bestId, lease)
+    lease.restore?.()
+  }
+  // 视口变化后，让被淘汰但更靠近中心的卡片与当前最远活跃卡片互换，避免永久骨架化。
+  let guard = 0
+  while (state.leases.size > 0 && state.demoted.size > 0 && guard < FAR_VIEW_DETAIL_MAX_ACTIVE * 2) {
+    guard += 1
+    let farId: string | null = null
+    let farPriority = Number.NEGATIVE_INFINITY
+    for (const [id, lease] of state.leases) {
+      if (lease.priority > farPriority) {
+        farPriority = lease.priority
+        farId = id
+      }
+    }
+    let nearId: string | null = null
+    let nearPriority = Number.POSITIVE_INFINITY
+    for (const [id, lease] of state.demoted) {
+      if (lease.priority < nearPriority) {
+        nearPriority = lease.priority
+        nearId = id
+      }
+    }
+    if (farId === null || nearId === null || nearPriority >= farPriority) break
+    const farLease = state.leases.get(farId)
+    const nearLease = state.demoted.get(nearId)
+    if (!farLease || !nearLease) break
+    state.leases.delete(farId)
+    state.demoted.set(farId, farLease)
+    state.demoted.delete(nearId)
+    state.leases.set(nearId, nearLease)
+    evictedTotal += 1
+    farLease.demote()
+    nearLease.restore?.()
+  }
 }
 
 /**
@@ -79,50 +281,67 @@ export function acquireFarViewDetailLease(
   nodeId: string,
   priority: number,
   demote: () => void,
+  options: FarViewDetailLeaseOptions = {},
 ): () => void {
-  let leases = scopes.get(scope)
-  if (!leases) {
-    leases = new Map()
-    scopes.set(scope, leases)
-  }
-  const table = leases
+  scope = canonicalScope(scope)
+  const state = ensureScope(scope)
   const normalized = normalizePriority(priority)
-  const existing = table.get(nodeId)
+  const width = Math.max(0, Number(options.width) || 0)
+  const height = Math.max(0, Number(options.height) || 0)
+  const existing = state.leases.get(nodeId)
   if (existing) {
     // 重复申请：换一张新租约对象替换旧表项，不占新名额、不触发淘汰。
     // 旧 release 闭包按身份比对自然失效，不会误删新租约。
-    const renewed: DetailLease = { priority: normalized, demote }
-    table.set(nodeId, renewed)
-    return () => {
-      if (table.get(nodeId) === renewed) {
-        table.delete(nodeId)
-        if (table.size === 0 && scopes.get(scope) === table) scopes.delete(scope)
-      }
+    const renewed: DetailLease = {
+      priority: normalized,
+      demote,
+      restore: options.restore ?? existing.restore,
+      width: width || existing.width,
+      height: height || existing.height,
     }
+    state.leases.set(nodeId, renewed)
+    return () => releaseLease(scope, state, nodeId, renewed)
+  }
+  const demotedExisting = state.demoted.get(nodeId)
+  if (demotedExisting) {
+    state.demoted.delete(nodeId)
+    const renewed: DetailLease = {
+      priority: normalized,
+      demote,
+      restore: options.restore ?? demotedExisting.restore,
+      width: width || demotedExisting.width,
+      height: height || demotedExisting.height,
+    }
+    state.leases.set(nodeId, renewed)
+    options.restore?.()
+    return () => releaseLease(scope, state, nodeId, renewed)
   }
   // 预留一个位置：先腾位置再入表，保证表大小任何时刻都不超过上限。
-  while (table.size >= FAR_VIEW_DETAIL_MAX_ACTIVE && evictFarthest(table)) {
+  while (state.leases.size >= FAR_VIEW_DETAIL_MAX_ACTIVE && evictFarthest(state)) {
     // evictFarthest 返回 false 表示表已空（理论上不会发生，防御性兜底）
   }
-  const lease: DetailLease = { priority: normalized, demote }
-  table.set(nodeId, lease)
-  return () => {
-    if (table.get(nodeId) === lease) {
-      table.delete(nodeId)
-      if (table.size === 0 && scopes.get(scope) === table) scopes.delete(scope)
-    }
-  }
+  const lease: DetailLease = { priority: normalized, demote, restore: options.restore, width, height }
+  state.leases.set(nodeId, lease)
+  return () => releaseLease(scope, state, nodeId, lease)
 }
 
 /** 只更新淘汰优先级（节点拖拽 / 视口移动后调用），不重挂卡片。 */
 export function updateFarViewDetailPriority(scope: object, nodeId: string, priority: number): void {
-  const lease = scopes.get(scope)?.get(nodeId)
+  scope = canonicalScope(scope)
+  const state = scopes.get(scope)
+  if (!state) return
+  const lease = state.leases.get(nodeId) ?? state.demoted.get(nodeId)
   if (!lease) return
   lease.priority = normalizePriority(priority)
+  if (state.demoted.size > 0) rebalanceScope(scope, state)
 }
 
 /** 测试 / 门禁用：清空登记表与计数，避免跨用例串味。 */
 export function resetFarViewDetailBudget(): void {
+  for (const state of scopes.values()) {
+    state.cancelScheduled?.()
+    state.unsubscribe?.()
+  }
   scopes.clear()
   evictedTotal = 0
 }

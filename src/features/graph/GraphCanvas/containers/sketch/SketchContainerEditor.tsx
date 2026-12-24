@@ -442,7 +442,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
 
   if (!block) {
     return (
-      <div className="flex h-full w-full items-center justify-center text-[length:var(--font-size-md)] text-[var(--color-text-muted)]">
+      <div className="flex h-full w-full items-center justify-center text-[length:var(--font-size-md)] text-[color:var(--color-text-muted)]">
         载荷缺少可绘制的块，原始数据已保留，不提供编辑入口
       </div>
     )
@@ -465,7 +465,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
               className={`rounded border px-2.5 py-1 text-[length:var(--font-size-sm)] ${
                 tool === item.id
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[color:var(--color-text-inverse)]'
-                  : 'border-[var(--color-border)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
+                  : 'border-[var(--color-border)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
               }`}
               onClick={() => { setTool(item.id); if (textDraft) commitText() }}
             >
@@ -501,8 +501,8 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
               data-tm-sketch-width={width}
               className={`rounded border px-2 py-1 text-[length:var(--font-size-sm)] ${
                 (selected?.strokeWidth ?? strokeWidth) === width
-                  ? 'border-[var(--color-accent)] text-[var(--color-text-primary)]'
-                  : 'border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)]'
+                  ? 'border-[var(--color-accent)] text-[color:var(--color-text-primary)]'
+                  : 'border-[var(--color-border)] text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)]'
               }`}
               onClick={() => {
                 setStrokeWidth(width)
@@ -517,7 +517,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
-            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40"
+            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40"
             disabled={undoStack.length === 0}
             onClick={handleUndo}
           >
@@ -525,7 +525,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
           </button>
           <button
             type="button"
-            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40"
+            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40"
             disabled={redoStack.length === 0}
             onClick={handleRedo}
           >
@@ -533,7 +533,7 @@ export function SketchContainerEditor({ content, title, onChange }: ContainerEdi
           </button>
           <button
             type="button"
-            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40"
+            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40"
             disabled={!selectedId}
             onClick={deleteSelected}
           >

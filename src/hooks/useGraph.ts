@@ -21,6 +21,7 @@ import { useGraphRoomLoader } from './useGraph/useGraphRoomLoader'
 import { useGraphStorageApi } from './useGraph/useGraphStorageApi'
 import { useGraphPersistence } from './useGraph/useGraphPersistence'
 import { useGraphStoreApi } from '../stores/graphStore'
+import { subscribeInput } from '../shared/input/inputBus'
 
 import { generateId } from './useGraph/graphBuilder'
 import { DEFAULT_EDGE_RELATION_ID } from '../domain/graph/edgeRelations'
@@ -89,6 +90,33 @@ export function useGraph(tabId: string) {
   useEffect(() => {
     gridAlignedSaveRef.current = (dirPath: string) => { void ops.saveLater(dirPath) }
   }, [ops])
+
+  // 手势采样持有 rAF 循环与撤销历史暂停：卸载 / 窗口失焦 / 切换房间时必须中断收口，
+  // 否则被中断的拖拽/缩放会让采样循环泄漏并阻塞后续同类手势。
+  useEffect(() => () => ops.cancelActiveGestures(), [ops])
+  useEffect(() => {
+    const unsubscribeBlur = subscribeInput({
+      id: `graph-ops-cancel-gestures:${tabId}`,
+      types: ['windowblur'],
+      phase: 'observer',
+      handle: () => ops.cancelActiveGestures(),
+    })
+    let lastRoom = (() => {
+      const session = getActiveGraphSession()
+      return session.roomPath || session.kbPath || ''
+    })()
+    const unsubscribeTab = tabStore.subscribe(() => {
+      const session = getActiveGraphSession()
+      const nextRoom = session.roomPath || session.kbPath || ''
+      if (nextRoom === lastRoom) return
+      lastRoom = nextRoom
+      ops.cancelActiveGestures()
+    })
+    return () => {
+      unsubscribeBlur()
+      unsubscribeTab()
+    }
+  }, [getActiveGraphSession, ops, tabId])
 
   // ===== React Flow event handlers =====
 

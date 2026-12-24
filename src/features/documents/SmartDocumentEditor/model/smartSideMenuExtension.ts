@@ -140,17 +140,19 @@ export const SmartDocumentSideMenuExtension = createExtension(({ editor: rawEdit
             types: ['pointermove'],
             phase: 'observer',
             handle: (ctx) => {
+              // 块编辑菜单展开期间侧栏锚定当前块：指针移出编辑器也不收起，
+              // 由点击外部 / 菜单关闭（unfreezeMenu）统一收起。
+              if (frozen) return
               const target = ctx.target
               const owner = classifySideMenuPointerTarget(target, surfaceRoot, editable)
               if (owner === 'menu') return
               if (owner !== 'editor' || !editor.isEditable) {
-                if (state || frozen) dismiss()
+                if (state) dismiss()
                 lastPointer = null
                 return
               }
               const event = ctx.event
               lastPointer = { x: event.clientX, y: event.clientY }
-              if (frozen) return
               updateFromPoint(event.clientX, event.clientY, editable)
             },
           }))

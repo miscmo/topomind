@@ -114,14 +114,14 @@ export const ShortcutsDialog = memo(function ShortcutsDialog() {
                       key={row.label}
                       className="flex items-center justify-between gap-4 rounded-md px-2 py-1.5"
                     >
-                      <span className="text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">
+                      <span className="text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)]">
                         {row.label}
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
                         {row.keys.map((key, index) => (
                           <span key={`${row.label}-${key}`} className="flex items-center gap-1">
                             {index > 0 && (
-                              <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">+</span>
+                              <span className="text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]">+</span>
                             )}
                             <kbd
                               className={tmUI(

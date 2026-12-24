@@ -7,6 +7,7 @@ import { Activity } from 'lucide-react'
 import { ExternalLink } from 'lucide-react'
 
 import { EmptyState } from '@/shared/ui/EmptyState'
+import { TM_UI } from '@/shared/ui/controlStyles'
 import { useMonitorStore } from '@/plugins/public/monitorStore'
 import { useMonitorHost } from './hostContext'
 import {
@@ -124,24 +125,22 @@ export default function PerformanceTab() {
 
       {selectedTraceId && (
         <div className="flex items-center gap-2 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] px-4 py-2 shrink-0" style={{ fontSize: 'var(--font-size-sm)' }}>
-          <ExternalLink className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-          <span className="text-[var(--color-text-muted)]">已选性能链路</span>
-          <span className="font-mono text-[var(--color-text-secondary)]">{selectedTraceId}</span>
+          <ExternalLink className="h-3.5 w-3.5 text-[color:var(--color-accent)]" />
+          <span className="text-[color:var(--color-text-muted)]">已选性能链路</span>
+          <span className="font-mono text-[color:var(--color-text-secondary)]">{selectedTraceId}</span>
           <button
-            className="tm-perf-lookup ml-2 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)]"
-            style={{ fontSize: 'var(--font-size-xs)' }}
+            className={TM_UI.button}
             onClick={() => void handleTraceLookup()}
           >
             反查触发它的用户事件
           </button>
           <button
-            className="tm-perf-clear rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[var(--color-text-muted)] cursor-pointer hover:bg-[var(--color-hover-bg)]"
-            style={{ fontSize: 'var(--font-size-xs)' }}
+            className={TM_UI.button}
             onClick={() => setSelectedTraceId(null)}
           >
             清除
           </button>
-          <span className="ml-auto text-[var(--color-text-muted)]">反查会按 traceId 拉取该链路全部四类日志并在事件流中回放</span>
+          <span className="ml-auto text-[color:var(--color-text-muted)]">反查会按 traceId 拉取该链路全部四类日志并在事件流中回放</span>
         </div>
       )}
 

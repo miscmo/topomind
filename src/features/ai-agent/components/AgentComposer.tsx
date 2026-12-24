@@ -543,6 +543,7 @@ export default function AgentComposer({
       <input
         ref={fileInputRef}
         type="file"
+        aria-label="添加附件"
         accept={`image/png,image/jpeg,image/webp,image/gif,${TEXT_FILE_ACCEPT}`}
         multiple
         className="hidden"

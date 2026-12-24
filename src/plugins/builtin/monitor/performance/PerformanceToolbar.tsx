@@ -15,6 +15,7 @@ import {
   type ScaleBucketId,
   type TimeRangePreset,
 } from '@/shared/observability/performanceStatistics'
+import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 interface PerformanceToolbarProps {
   filters: PerformanceFilters
@@ -32,7 +33,7 @@ interface PerformanceToolbarProps {
   onExport: () => void
 }
 
-const INPUT_CLASS = 'h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]'
+const INPUT_CLASS = 'h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]'
 
 export function PerformanceToolbar({
   filters, onFiltersChange, onReset, onRefresh, streaming, onStreamingChange,
@@ -49,14 +50,14 @@ export function PerformanceToolbar({
     <div className="shrink-0 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-5 py-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[length:var(--font-size-2xl)] font-semibold text-[var(--color-text-primary)]">性能监控</h1>
-          <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
+          <h1 className="text-[length:var(--font-size-2xl)] font-semibold text-[color:var(--color-text-primary)]">性能监控</h1>
+          <div className="mt-1 text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">
             已接入 {metricCount} 项指标 · {selectedDate ? `日志日期 ${selectedDate}` : '全部日志日期'}
             {' · '}同期错误日志 {errorCount} 条
           </div>
         </div>
-        <div className="text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]">
-          显示 <span className="font-semibold text-[var(--color-text-primary)]">{sampleCount}</span> / {totalCount} 条样本
+        <div className="text-[length:var(--font-size-base)] text-[color:var(--color-text-secondary)]">
+          显示 <span className="font-semibold text-[color:var(--color-text-primary)]">{sampleCount}</span> / {totalCount} 条样本
         </div>
       </div>
 
@@ -132,7 +133,7 @@ export function PerformanceToolbar({
         </div>
 
         <div className="relative flex min-w-[160px] flex-1 items-center">
-          <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--color-text-muted)]" />
+          <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[color:var(--color-text-muted)]" />
           <input
             className={`${INPUT_CLASS} w-full pl-[26px] pr-[26px]`}
             aria-label="搜索样本"
@@ -143,8 +144,9 @@ export function PerformanceToolbar({
           {filters.keyword && (
             <button
               type="button"
-              className="absolute right-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+              className={tmUI(TM_UI.iconButton, "absolute right-1 top-1/2 -translate-y-1/2")}
               onClick={() => onFiltersChange({ ...filters, keyword: '' })}
+              aria-label="清空关键词"
               title="清空关键词"
             >
               <X className="h-3.5 w-3.5" />
@@ -152,7 +154,7 @@ export function PerformanceToolbar({
           )}
         </div>
 
-        <label className="flex shrink-0 items-center gap-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)] [&>input]:accent-[var(--color-primary)]">
+        <label className="flex shrink-0 items-center gap-1 text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)] [&>input]:accent-[var(--color-primary)]">
           <input
             type="checkbox"
             checked={streaming}
@@ -162,23 +164,25 @@ export function PerformanceToolbar({
         </label>
         <button
           type="button"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)]"
+          className={tmUI(TM_UI.iconButtonMd, "shrink-0")}
           onClick={onRefresh}
+          aria-label="重新读取样本"
           title="重新读取样本"
         >
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)]"
+          className={tmUI(TM_UI.iconButtonMd, "shrink-0")}
           onClick={onReset}
+          aria-label="重置筛选"
           title="重置筛选"
         >
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-50"
+          className={tmUI(TM_UI.buttonSm, "shrink-0")}
           onClick={onExport}
           disabled={totalCount === 0}
           title={`导出当前日期全部 ${totalCount} 条样本（JSON，可直接用于 perf:calibrate --input）`}

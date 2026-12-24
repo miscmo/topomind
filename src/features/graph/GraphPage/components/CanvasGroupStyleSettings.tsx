@@ -71,7 +71,7 @@ function GroupStylePreview({ style }: { style: GroupStyle }) {
       >
         <span className="truncate">编组标题</span>
       </div>
-      <div className="px-1.5 py-2 text-[var(--color-text-muted)]" style={{ fontSize: 10 }}>
+      <div className="px-1.5 py-2 text-[color:var(--color-text-muted)]" style={{ fontSize: 10 }}>
         组内成员节点（外观各自独立）
       </div>
     </div>

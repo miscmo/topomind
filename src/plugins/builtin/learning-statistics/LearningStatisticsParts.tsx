@@ -5,7 +5,7 @@ import { formatDurationCompact } from './analytics.ts'
 
 export const PANEL_CLASS = 'rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]'
 
-export const MUTED_CLASS = 'text-[var(--color-text-muted)]'
+export const MUTED_CLASS = 'text-[color:var(--color-text-muted)]'
 
 /**
  * 页面统一使用 accent 单色色阶；空记录用中性底色，避免硬编码橙红破坏主题。
@@ -108,7 +108,7 @@ export function SectionCard({
   return (
     <section className={`${PANEL_CLASS} p-5 ${className}`} data-tm-learning-section={testId ?? ''}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
+        <h2 className="text-[length:var(--font-size-body-lg)] font-semibold">{title}</h2>
         {aside}
       </div>
       {children}
@@ -128,7 +128,7 @@ export function MetricTile({
   return (
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] px-4 py-3">
       <div className={`text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>{label}</div>
-      <div className="mt-1.5 text-[19px] leading-none font-semibold text-[var(--color-text-primary)]">
+      <div className="mt-1.5 text-[length:var(--font-size-title-sm)] leading-none font-semibold text-[color:var(--color-text-primary)]">
         {value}
       </div>
       {hint ? <div className={`mt-1.5 text-[length:var(--font-size-sm)] ${MUTED_CLASS}`}>{hint}</div> : null}

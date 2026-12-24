@@ -31,23 +31,41 @@ export function useResolvedLinkedDocuments({ nodeId, nodePath, links, refreshTok
   useEffect(() => {
     if (isEmpty) return
     let cancelled = false
-    void Promise.all(links.map(async (link): Promise<ResolvedLinkedDocument> => {
+    const adapt = (link: LinkedDocumentRef, result: {
+      status: 'ok' | 'trashed' | 'missing'
+      title?: string
+      cardPath?: string
+      type?: string
+      trashName?: string
+      nodeName?: string
+      sourceLabel?: string
+    }): ResolvedLinkedDocument => ({
+      ...link,
+      status: result.status,
+      cardPath: result.cardPath ?? '',
+      title: result.status === 'missing' ? link.title : (result.title || link.title),
+      type: result.type || 'smart',
+      trashName: result.trashName,
+      nodeName: result.nodeName,
+      sourceLabel: result.sourceLabel || '未知位置',
+    })
+    const resolveIndividually = () => Promise.all(links.map(async (link): Promise<ResolvedLinkedDocument> => {
       try {
-        const result = await storage.resolveDocumentById(link.docId, link.cardRef)
-        return {
-          ...link,
-          status: result.status,
-          cardPath: result.cardPath,
-          title: result.status === 'missing' ? link.title : (result.title || link.title),
-          type: result.type || 'smart',
-          trashName: result.trashName,
-          nodeName: result.nodeName,
-          sourceLabel: result.sourceLabel || '未知位置',
-        }
+        return adapt(link, await storage.resolveDocumentById(link.docId, link.cardRef))
       } catch {
         return { ...link, status: 'missing', cardPath: '', type: 'smart', sourceLabel: '未知位置' }
       }
-    })).then((list) => {
+    }))
+    const loadResolved = (): Promise<ResolvedLinkedDocument[]> => {
+      // 关联视图最多 8 条链接：一次 IPC + 批量 SQL 替代 N 次 invoke + N 次单行查询。
+      if (typeof storage.resolveDocumentsByIds !== 'function') return resolveIndividually()
+      return storage.resolveDocumentsByIds(links.map((link) => link.docId))
+        .then((results) => links.map((link, index) => adapt(link, results[index] ?? {
+          status: 'missing', docId: link.docId, cardPath: '', title: '', type: 'smart', nodeName: '', sourceLabel: '未知位置',
+        })))
+        .catch(() => resolveIndividually())
+    }
+    void loadResolved().then((list) => {
       if (cancelled) return
       setResolved(list)
       const healed = links.map((link, index) => {

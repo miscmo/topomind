@@ -61,7 +61,11 @@ export function CanvasLayerPortalProvider({ children }: { children: ReactNode })
   const containers = useMemo<CanvasLayerContainers | null>(() => {
     const resolved = resolveCanvasLayers(domNode)
     if (!resolved) return null
-    return { edgeLabel: resolved.edgeLabel, viewport: resolved.viewport, edges: resolved.edges }
+    return {
+      edgeLabel: resolved.edgeLabel,
+      viewport: resolved.viewport,
+      edges: resolved.edges,
+    }
   }, [domNode])
   return (
     <CanvasLayerPortalsContext.Provider value={containers}>

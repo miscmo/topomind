@@ -171,14 +171,14 @@ export const PasteImportDialog = memo(function PasteImportDialog({
       >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <div id="paste-import-title" className="text-sm font-medium text-[var(--color-text-primary)]">
+            <div id="paste-import-title" className="text-sm font-medium text-[color:var(--color-text-primary)]">
               从粘贴文本导入节点
             </div>
-            <div className="text-xs text-[var(--color-text-muted)]">
+            <div className="text-xs text-[color:var(--color-text-muted)]">
               粘贴从表格复制的纯文本，确认预览后导入到右键点击的位置
             </div>
           </div>
-          <span className="text-xs text-[var(--color-text-muted)]" data-tm-paste-import-count>
+          <span className="text-xs text-[color:var(--color-text-muted)]" data-tm-paste-import-count>
             {placements.length} 个节点 · {plan.rows} 行 × {plan.cols} 列
           </span>
         </div>
@@ -186,7 +186,7 @@ export const PasteImportDialog = memo(function PasteImportDialog({
         <div className="grid min-h-0 flex-1 grid-cols-2 gap-4">
           <div className="flex min-h-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-primary)]">源文本</span>
+              <span className="text-xs font-medium text-[color:var(--color-text-primary)]">源文本</span>
               <Button variant="outline" onClick={() => void readClipboard()}>
                 <ClipboardPaste className="mr-1 h-3.5 w-3.5" />
                 读取剪贴板
@@ -203,9 +203,9 @@ export const PasteImportDialog = memo(function PasteImportDialog({
               data-tm-paste-import-textarea
             />
             {clipboardHint && (
-              <div className="text-xs text-[var(--color-text-muted)]">{clipboardHint}</div>
+              <div className="text-xs text-[color:var(--color-text-muted)]">{clipboardHint}</div>
             )}
-            <label className="flex items-center gap-2 text-xs text-[var(--color-text-primary)]">
+            <label className="flex items-center gap-2 text-xs text-[color:var(--color-text-primary)]">
               <input
                 type="checkbox"
                 checked={padCategoryColumns}
@@ -218,8 +218,8 @@ export const PasteImportDialog = memo(function PasteImportDialog({
 
           <div className="flex min-h-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-primary)]">导入后效果</span>
-              <span className="text-xs text-[var(--color-text-muted)]">
+              <span className="text-xs font-medium text-[color:var(--color-text-primary)]">导入后效果</span>
+              <span className="text-xs text-[color:var(--color-text-muted)]">
                 每格占 {plan.cellColumns} × {plan.cellRows} 格
               </span>
             </div>
@@ -274,7 +274,7 @@ export const PasteImportDialog = memo(function PasteImportDialog({
               data-tm-paste-import-preview
             >
               {placements.length === 0 ? (
-                <div className="flex h-full min-h-[200px] items-center justify-center text-xs text-[var(--color-text-muted)]">
+                <div className="flex h-full min-h-[200px] items-center justify-center text-xs text-[color:var(--color-text-muted)]">
                   粘贴文本后这里会显示节点将落在的格位
                 </div>
               ) : (
@@ -305,21 +305,21 @@ export const PasteImportDialog = memo(function PasteImportDialog({
                         data-tm-paste-import-col={cell.col}
                         data-tm-paste-import-inferred={cell.inferred ? 'true' : 'false'}
                       >
-                        <span className="truncate text-[var(--color-text-primary)]">{cell.text}</span>
+                        <span className="truncate text-[color:var(--color-text-primary)]">{cell.text}</span>
                       </div>
                     )
                   })}
                 </div>
               )}
             </div>
-            <div className="text-xs text-[var(--color-text-muted)]">
+            <div className="text-xs text-[color:var(--color-text-muted)]">
               蓝色 = 推断补齐的行；红色 = 文字较长，建议导入后挂节点正文
             </div>
           </div>
         </div>
 
         {plan.warnings.length > 0 && (
-          <div className="flex flex-col gap-1 rounded-lg bg-[var(--color-hover-bg)] p-2 text-xs text-[var(--color-text-muted)]">
+          <div className="flex flex-col gap-1 rounded-lg bg-[var(--color-hover-bg)] p-2 text-xs text-[color:var(--color-text-muted)]">
             {plan.warnings.map((warning) => <div key={warning}>{warning}</div>)}
           </div>
         )}

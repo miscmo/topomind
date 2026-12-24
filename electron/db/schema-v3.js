@@ -84,9 +84,14 @@ export const SCHEMA_V3_STATEMENTS = [
   `CREATE INDEX idx_edges_source ON edges(source_id)`,
   `CREATE INDEX idx_edges_target ON edges(target_id)`,
 
+  // 列顺序是物理布局契约：所有元数据列必须排在 content_json / content_bytes 之前。
+  // SQLite 行记录读取「大字段之后」的列需要跨越溢出页；旧布局把 deleted_at /
+  // legacy_scope 放在正文之后，导致任何元数据查询都要读整篇正文（200 篇 170KB
+  // 文档实测 27–43ms，前置后 0.1–0.3ms）。v4 迁移会把旧库重排到这一顺序。
   `CREATE TABLE documents (
     id TEXT PRIMARY KEY,
     node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+    legacy_scope TEXT,
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     parent_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
@@ -99,19 +104,19 @@ export const SCHEMA_V3_STATEMENTS = [
     version INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    content_json TEXT,
-    content_bytes BLOB,
-    mime TEXT,
-    source_name TEXT,
     original_parent_id TEXT,
     original_document_id TEXT,
     deleted_at INTEGER,
-    legacy_scope TEXT
+    content_json TEXT,
+    content_bytes BLOB,
+    mime TEXT,
+    source_name TEXT
   )`,
   `CREATE INDEX idx_docs_node ON documents(node_id)`,
   `CREATE INDEX idx_docs_parent ON documents(node_id, parent_id)`,
   `CREATE INDEX idx_docs_legacy_scope ON documents(legacy_scope)`,
   `CREATE INDEX idx_docs_orphan ON documents(id) WHERE node_id IS NULL`,
+  `CREATE INDEX idx_docs_live_node ON documents(node_id) WHERE deleted_at IS NULL`,
 
   `CREATE TABLE attachment_refs (
     node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -163,6 +168,9 @@ export const SCHEMA_V3_STATEMENTS = [
     src_doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     dst_doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'inline',
+    -- 写侧从正文解析时物化的目标引用次数；旧库为 NULL 时按需从正文回填，
+    -- 避免每次打开「引用关系」都重新解析全部来源文档的正文。
+    ref_count INTEGER,
     PRIMARY KEY (src_doc_id, dst_doc_id, kind)
   )`,
   `CREATE INDEX idx_links_dst ON doc_links(dst_doc_id)`,

@@ -118,11 +118,14 @@
   }
 }
 
-/* 高对比度 / 系统强制颜色：焦点环改用系统色，辅助文字并入主文字对比度。
-   只覆盖两个语义变量，不触碰 --tm-brand-* 主题色族的 fallback。 */
+/* 高对比度 / 系统强制颜色：焦点环、控件边框改用系统色，辅助文字并入主文字对比度。
+   只覆盖交互 / 文字语义变量，不触碰 --tm-brand-* 主题色族的 fallback。 */
 @media (prefers-contrast: more), (forced-colors: active) {
   :root, :root[data-theme] {
     --shadow-focus-ring: 0 0 0 2px CanvasText;
+    --color-focus-ring: CanvasText;
+    --color-control-border: CanvasText;
+    --color-border-strong: CanvasText;
     --color-text-muted: var(--color-text-secondary);
   }
 }

@@ -18,6 +18,7 @@ import { useDraftStore } from './draftStore'
 import { useGraphStoreApi } from '../../../stores/graphStore'
 import { toast } from '../../../shared/ui/Toaster/toastStore'
 import { areDocumentContentsEqual, getDocumentContentLength, prepareStructuredDocumentContentForSave } from '../../../features/documents/model/documentContentSession'
+import { ensureStableBlockIds, type BlockNoteBlock } from '../../../features/documents/public'
 import { isImportableDocumentType } from '../../../core/topoDocumentTypes'
 import { useDetailPanelStore } from './detailPanelStore'
 
@@ -164,6 +165,15 @@ export function useDetailDocumentSession({
         }
 
         if (contentToWrite === null) contentToWrite = {}
+        // 智能文档保存边界兜底：输入过程不再逐键遍历全树补 id（见 withSmartDocumentUpdatedAt），
+        // 落盘前统一次补齐兼容性 id；已有 id 的块会原样返回原数组引用，不产生额外拷贝。
+        if (typeof contentToWrite.schema === 'string'
+          && contentToWrite.schema === 'topomind.smart-document'
+          && Array.isArray(contentToWrite.blocks)) {
+          const blocks = contentToWrite.blocks as BlockNoteBlock[]
+          const ensured = ensureStableBlockIds(blocks)
+          if (ensured !== blocks) contentToWrite = { ...contentToWrite, blocks: ensured }
+        }
         if (activeTopoDocumentId
           && getDocumentExternalRevision(activeTopoDocumentId) !== externalRevisionAtStart) {
           // 外部写入的认领 effect 已把新内容设为干净基线，但这份 draft 尚未落盘。

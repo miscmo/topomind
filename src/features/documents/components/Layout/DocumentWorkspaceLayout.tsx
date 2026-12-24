@@ -1,5 +1,5 @@
 import { memo, useState, useCallback, useRef, useEffect, type PointerEvent as ReactPointerEvent } from 'react'
-import { FileText, Link2, ListTree, Pin, PinOff } from 'lucide-react'
+import { FileText, Link2, ListTree, Lock, LockOpen, Pin, PinOff } from 'lucide-react'
 import type { DetailSidebarTab, DocumentSaveStatus, DocumentWorkspaceLayoutProps, TocItem } from '../../types/workspaceTypes'
 import { useResizePanel } from '../../../../hooks/useResizePanel'
 import { logAction } from '../../../../core/log-backend'
@@ -9,6 +9,11 @@ import { useDetailLockStore } from '../../../right-panel/model/detailLockStore'
 import { useGraphStore, useSelectedNodeId } from '../../../../stores/graphStore'
 import { useTabStore, useGraphSession } from '../../../../stores/tabs/tabStore'
 import { scrollChildIntoView } from '../../SmartDocumentEditor/smartDocumentUtils'
+import {
+  freezeHeavyEditorWidthIn,
+  restoreEditorWidthFreeze,
+  type EditorWidthFreezeEntry,
+} from '../../model/editorDragWidthFreeze'
 
 // 目录固定状态持久化；旧的 topomind_toc_panel_position（自由拖动位置）已废弃，不再读取。
 const TOC_PINNED_KEY = 'topomind_toc_pinned'
@@ -41,8 +46,8 @@ const TOC_MORPH_MS = 300
 // 标准缓动而非前载的 easeOutQuint：前 1/4 时间只张开约 1/3，才看得出「竖条在长成面板」。
 const TOC_MORPH_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
 // 左侧分区导航：图标按钮，与面板内列表共用同一套细边框 / 圆角 / hover 语言。
-const RAIL_BUTTON = 'flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-text-muted)] bg-transparent cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed'
-const RAIL_BUTTON_ACTIVE = '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]'
+const RAIL_BUTTON = 'flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[color:var(--color-text-muted)] bg-transparent cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed'
+const RAIL_BUTTON_ACTIVE = '!bg-[var(--color-accent-soft)] !text-[color:var(--color-accent)]'
 
 export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
   isDirty,
@@ -305,6 +310,10 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
     scrollChildIntoView(tocListRef.current, activeEl)
   }, [effectiveActiveId, tocExpanded])
   const containerRef = useRef<HTMLDivElement>(null)
+  const detailSidebarRef = useRef<HTMLElement>(null)
+  const sidebarFreezeRef = useRef<EditorWidthFreezeEntry[]>([])
+  const sidebarFreezeAttemptedRef = useRef(false)
+  const sidebarPreviewActiveRef = useRef(false)
   
   const tocItems = providedTocItems ?? []
 
@@ -391,28 +400,93 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
 
   const isMaximized = useRightPanelStore((s) => s.rightPanelMaximized)
   const toggleMaximized = useRightPanelStore((s) => s.toggleRightPanelMaximized)
-  const isRightPanelPinned = useRightPanelStore((s) => s.rightPanelPinned)
-  const toggleRightPanelPinned = useRightPanelStore((s) => s.toggleRightPanelPinned)
+  const isRightPanelLocked = useRightPanelStore((s) => s.rightPanelLocked)
+  const toggleRightPanelLocked = useRightPanelStore((s) => s.toggleRightPanelLocked)
 
-  // 锁定按知识库(kbPath)维度隔离：只取当前知识库自己的锁定状态，避免切库后串扰
+  // 锁定按知识库(kbPath)维度隔离：只取当前知识库自己的锁定状态，避免切库后串扰。
+  // 面板锁定同时固定当前展示节点（与画布并列入驻期间不随选中变化切换文档）。
   const selectedNodeIdRaw = useSelectedNodeId()
   const activeTabId = useTabStore((s) => s.activeTabId)
   const graphSession = useGraphSession(activeTabId)
   const kbPath = graphSession.kbPath
   const lockedTarget = useDetailLockStore((s) => (kbPath ? (s.lockedByKb[kbPath] ?? null) : null))
-  const toggleLock = useDetailLockStore((s) => s.toggleLock)
-  const isLocked = lockedTarget !== null
-  const lockedGraphLabel = useGraphStore((s) => (lockedTarget?.nodeId ? s.nodesMap.get(lockedTarget.nodeId)?.data.label ?? '' : ''))
-  const lockedNodeLabel = lockedTarget?.label || lockedGraphLabel
+  const lockNode = useDetailLockStore((s) => s.lockNode)
+  const unlock = useDetailLockStore((s) => s.unlock)
   const selectedNodeLabel = useGraphStore((s) => (selectedNodeIdRaw ? s.nodesMap.get(selectedNodeIdRaw)?.data.label ?? '' : ''))
   const selectedNodeChildCount = useGraphStore((s) => (selectedNodeIdRaw ? s.nodesMap.get(selectedNodeIdRaw)?.data.childCount ?? 0 : 0))
 
+  const handleToggleRightPanelLock = useCallback(() => {
+    const willLock = !useRightPanelStore.getState().rightPanelLocked
+    toggleRightPanelLocked()
+    if (!willLock) {
+      unlock(kbPath)
+      return
+    }
+    if (lockedTarget) {
+      lockNode(kbPath, lockedTarget)
+      return
+    }
+    if (!selectedNodeIdRaw) return
+    lockNode(kbPath, {
+      nodeId: selectedNodeIdRaw,
+      roomPath: graphSession.roomPath || graphSession.kbPath,
+      label: selectedNodeLabel,
+      childCount: selectedNodeChildCount,
+    })
+  }, [
+    kbPath,
+    graphSession.kbPath,
+    graphSession.roomPath,
+    lockNode,
+    lockedTarget,
+    selectedNodeChildCount,
+    selectedNodeIdRaw,
+    selectedNodeLabel,
+    toggleRightPanelLocked,
+    unlock,
+  ])
+
+  const restoreSidebarPreview = useCallback(() => {
+    const entries = sidebarFreezeRef.current
+    sidebarFreezeRef.current = []
+    sidebarFreezeAttemptedRef.current = false
+    sidebarPreviewActiveRef.current = false
+    restoreEditorWidthFreeze(entries)
+  }, [])
+
+  const applySidebarPreviewWidth = useCallback((width: number) => {
+    // 先冻结超长正文宽度（以变更前宽度为基准），再改侧栏宽度：避免每帧整篇重排。
+    if (!sidebarFreezeAttemptedRef.current) {
+      sidebarFreezeAttemptedRef.current = true
+      const entries = freezeHeavyEditorWidthIn(containerRef.current)
+      if (entries.length > 0) sidebarFreezeRef.current = entries
+    }
+    const aside = detailSidebarRef.current
+    if (!aside) return
+    sidebarPreviewActiveRef.current = true
+    aside.style.width = `${width}px`
+  }, [])
+
+  const finishSidebarResize = useCallback(({ width }: { width: number }) => {
+    restoreSidebarPreview()
+    if (!Number.isFinite(width) || width <= 0) {
+      const aside = detailSidebarRef.current
+      if (aside) aside.style.width = `${detailSidebarWidth}px`
+      return
+    }
+    setDetailSidebarWidth(width)
+    localStorage.setItem('topomind_detail_sidebar_width', String(width))
+  }, [detailSidebarWidth, restoreSidebarPreview])
+
+  // 拖拽中被卸载时还原正文冻结样式。
+  useEffect(() => () => {
+    if (sidebarPreviewActiveRef.current) restoreSidebarPreview()
+  }, [restoreSidebarPreview])
+
   const { isResizing: isSidebarResizing, handleMouseDown: handleSidebarResizeMouseDown } = useResizePanel({
     initialWidth: detailSidebarWidth,
-    onWidthChange: (width) => {
-      setDetailSidebarWidth(width)
-      localStorage.setItem('topomind_detail_sidebar_width', String(width))
-    },
+    onWidthChange: applySidebarPreviewWidth,
+    onResizeEnd: finishSidebarResize,
     minWidth: 180,
     maxWidth: 360,
     direction: 'left',
@@ -505,7 +579,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
     >
       <div className="flex flex-1 overflow-hidden relative">
         {documentType === 'detail' && !effectiveFloating && (
-          /* 顶部 40px 让给容器层的常驻折叠按钮；rail 自身顺序仍是 全屏 → 固定。 */
+          /* 顶部 40px 让给容器层的常驻折叠按钮；rail 自身顺序是 全屏 → 锁定。 */
           <div className="w-9 shrink-0 border-r border-[var(--color-border-light)] bg-[var(--color-surface)] flex flex-col items-center gap-1 pt-10 pb-2 z-10">
             <button
               type="button"
@@ -522,32 +596,13 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
             </button>
             <button
               type="button"
-              className={`${RAIL_BUTTON} ${isRightPanelPinned ? RAIL_BUTTON_ACTIVE : ''}`}
-              onClick={toggleRightPanelPinned}
-              title={isRightPanelPinned ? '已固定右侧面板（点击取消固定）' : '固定右侧面板（不随节点/画布点击自动折叠）'}
-              aria-label={isRightPanelPinned ? '取消固定右侧面板' : '固定右侧面板'}
-              data-tm-right-panel-pin={isRightPanelPinned ? 'true' : 'false'}
+              className={`${RAIL_BUTTON} ${isRightPanelLocked ? RAIL_BUTTON_ACTIVE : ''}`}
+              onClick={handleToggleRightPanelLock}
+              title={isRightPanelLocked ? '已锁定右侧栏与当前文档（点击解锁）' : '锁定右侧栏并固定当前文档（与画布并列，不自动折叠）'}
+              aria-label={isRightPanelLocked ? '解锁右侧栏' : '锁定右侧栏'}
+              data-tm-right-panel-lock={isRightPanelLocked ? 'true' : 'false'}
             >
-              {isRightPanelPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              className={`${RAIL_BUTTON} ${isLocked ? RAIL_BUTTON_ACTIVE : ''}`}
-              onClick={() => toggleLock(kbPath, isLocked ? null : selectedNodeIdRaw ? {
-                nodeId: selectedNodeIdRaw,
-                roomPath: graphSession.roomPath || graphSession.kbPath,
-                label: selectedNodeLabel,
-                childCount: selectedNodeChildCount,
-              } : null)}
-              disabled={!isLocked && !selectedNodeIdRaw}
-              title={isLocked ? `已锁定节点${lockedNodeLabel ? `：${lockedNodeLabel}` : ''}（点击解锁）` : '锁定当前节点（固定显示该节点内容，不受选中变化影响）'}
-              aria-label={isLocked ? '解锁节点' : '锁定当前节点'}
-            >
-              {isLocked ? (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
-              )}
+              {isRightPanelLocked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
             </button>
             <div className="w-5 h-px bg-[var(--color-border-light)] my-0.5" />
             <button
@@ -573,6 +628,8 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
         )}
         {documentType === 'detail' && (
           <aside
+            ref={detailSidebarRef}
+            data-tm-detail-sidebar=""
             className={`w-[180px] shrink-0 flex flex-col bg-[var(--color-surface)] ${
               effectiveFloating 
                 ? 'absolute left-[12px] top-[42px] bottom-[16px] z-30 shadow-[var(--shadow-popover)] border border-[var(--color-border-strong)] rounded-lg overflow-hidden'
@@ -602,6 +659,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
             深一截，而 1px 分隔线贴在右边缘，左侧那 5px 就成了一条「细缝」。只留这条线即可。 */}
         {documentType === 'detail' && showSidebarContent && !effectiveFloating && (
           <div
+            data-tm-detail-sidebar-resize=""
             className={`w-[6px] h-full cursor-col-resize shrink-0 bg-[var(--color-surface)] relative select-none transition-colors duration-75 before:content-[""] before:absolute before:top-0 before:bottom-0 before:right-0 before:w-px before:bg-[var(--color-border-light)] before:transition-all before:duration-75 hover:before:bg-[var(--color-primary)] ${isSidebarResizing ? 'before:!bg-[var(--color-primary)]' : ''}`}
             onMouseDown={handleSidebarResizeMouseDown}
             title="拖拽调整侧栏宽度"
@@ -686,7 +744,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                     aria-hidden={tocExpanded}
                     tabIndex={tocExpanded ? -1 : 0}
                     title="悬停展开目录 · 上下拖动可调整位置"
-                    className={`absolute top-0 right-0 flex flex-col items-center justify-center gap-2 text-[var(--color-text-muted)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                    className={`absolute top-0 right-0 flex flex-col items-center justify-center gap-2 text-[color:var(--color-text-muted)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                     style={{
                       width: TOC_RAIL_WIDTH,
                       height: tocRailHeight,
@@ -719,7 +777,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                   >
                     <div
                       data-toc-drag-handle
-                      className={`shrink-0 flex items-center gap-1.5 w-full pl-2 pr-2 py-1.5 text-[length:var(--font-size-sm)] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] border-b border-[var(--color-border-light)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                      className={`shrink-0 flex items-center gap-1.5 w-full pl-2 pr-2 py-1.5 text-[length:var(--font-size-sm)] font-semibold uppercase tracking-wide text-[color:var(--color-text-muted)] border-b border-[var(--color-border-light)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                       style={{
                         height: TOC_HEADER_HEIGHT,
                         boxSizing: 'border-box',
@@ -734,8 +792,8 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                         title={tocPinned ? '取消固定（恢复自动隐藏）' : '固定目录（一直显示）'}
                         className={`shrink-0 flex items-center justify-center w-5 h-5 rounded-md cursor-pointer transition-colors duration-100 ${
                           tocPinned
-                            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                            : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)]'
+                            ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]'
+                            : 'text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)]'
                         }`}
                       >
                         {tocPinned ? <PinOff size={12} aria-hidden="true" /> : <Pin size={12} aria-hidden="true" />}
@@ -758,8 +816,8 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                             aria-current={isActive ? 'true' : undefined}
                             className={`${TOC_ROW_CLASS} w-full cursor-pointer ${
                               isActive
-                                ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
-                                : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-selected-bg)] hover:text-[var(--color-accent)]'
+                                ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] font-semibold'
+                                : 'text-[color:var(--color-text-secondary)] hover:bg-[var(--color-selected-bg)] hover:text-[color:var(--color-accent)]'
                             }`}
                             style={{
                               paddingLeft: `${10 + (item.level - tocBaseLevel) * 12}px`,

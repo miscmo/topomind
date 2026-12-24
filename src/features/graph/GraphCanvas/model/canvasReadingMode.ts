@@ -17,6 +17,13 @@ export const READING_MODE_KEY_CODE = 'Space'
 export const READING_MODE_ATTR = 'data-tm-canvas-reading'
 
 let active = false
+const listeners = new Set<(active: boolean) => void>()
+
+/** 订阅阅读模式开关：供组 header 等在模式切换时立即清理 hover 状态。 */
+export function addCanvasReadingModeListener(listener: (active: boolean) => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
 
 /** 当前是否有画布正处于阅读模式（模块级只读快照）。 */
 export function isCanvasReadingModeActive(): boolean {
@@ -25,10 +32,13 @@ export function isCanvasReadingModeActive(): boolean {
 
 /** 由按键层在状态翻转时调用。幂等：同值重复写不产生任何副作用。 */
 export function setCanvasReadingModeActive(next: boolean): void {
+  if (active === next) return
   active = next
+  for (const listener of listeners) listener(next)
 }
 
 /** 仅供门禁 / 单测复位。 */
 export function resetCanvasReadingModeForTest(): void {
   active = false
+  listeners.clear()
 }

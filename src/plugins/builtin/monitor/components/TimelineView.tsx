@@ -21,7 +21,7 @@ const TM_UI = {
   card: 'tm-timeline-card border border-[var(--color-border-subtle)] rounded-md bg-[var(--color-surface)] mb-2 overflow-hidden',
   head: 'tm-timeline-head flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-[var(--color-hover-bg)] w-full text-left border-none bg-transparent',
   row: 'tm-timeline-row flex items-center gap-2 px-3 py-1 cursor-pointer border-none bg-transparent w-full text-left hover:bg-[var(--color-hover-bg)]',
-  jump: 'tm-timeline-jump px-2 py-1 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]',
+  jump: 'tm-timeline-jump px-2 py-1 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer text-[color:var(--color-text-muted)] hover:text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]',
   badge: 'tm-timeline-badge px-1.5 rounded font-semibold',
 }
 
@@ -49,11 +49,11 @@ function IndependentList({ groups, onSelectEntry }: {
   return (
     <div className={TM_UI.card}>
       <div className="tm-timeline-independent-head flex items-center gap-2 px-3 py-2 bg-[var(--color-bg-muted)]" style={{ fontSize: 'var(--font-size-sm)' }}>
-        <ListTree className="h-3.5 w-3.5 text-[var(--color-text-muted)]" />
-        <span className="font-semibold text-[var(--color-text-secondary)]">独立事件</span>
-        <span className="text-[var(--color-text-muted)]">{total} 条 · 周期任务 / 主进程 / 聚合审计，无关联链路</span>
+        <ListTree className="h-3.5 w-3.5 text-[color:var(--color-text-muted)]" />
+        <span className="font-semibold text-[color:var(--color-text-secondary)]">独立事件</span>
+        <span className="text-[color:var(--color-text-muted)]">{total} 条 · 周期任务 / 主进程 / 聚合审计，无关联链路</span>
         {total > rows.length && (
-          <span className="ml-auto text-[var(--color-text-muted)]">仅显示前 {rows.length} 条</span>
+          <span className="ml-auto text-[color:var(--color-text-muted)]">仅显示前 {rows.length} 条</span>
         )}
       </div>
       <div className="border-t border-[var(--color-border-subtle)]">
@@ -64,9 +64,9 @@ function IndependentList({ groups, onSelectEntry }: {
             style={{ fontSize: 'var(--font-size-sm)' }}
             onClick={() => onSelectEntry(entry)}
           >
-            <span className="font-mono text-[var(--color-text-muted)] shrink-0">{clock(entry)}</span>
-            <span className="shrink-0 text-[var(--color-text-secondary)]" style={{ width: 48 }}>{categoryLabel(entry.category)}</span>
-            <span className="truncate flex-1 text-[var(--color-text-primary)]">{entry.label || entry.message || entry.action}</span>
+            <span className="font-mono text-[color:var(--color-text-muted)] shrink-0">{clock(entry)}</span>
+            <span className="shrink-0 text-[color:var(--color-text-secondary)]" style={{ width: 48 }}>{categoryLabel(entry.category)}</span>
+            <span className="truncate flex-1 text-[color:var(--color-text-primary)]">{entry.label || entry.message || entry.action}</span>
           </button>
         ))}
       </div>
@@ -103,9 +103,9 @@ function TraceCard({
     <div className={TM_UI.card}>
       <button className={TM_UI.head} onClick={onToggle} style={{ fontSize: 'var(--font-size-md)' }}>
         {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
-        <span className="font-mono text-[var(--color-text-muted)] shrink-0">{clock(root ?? {})}</span>
-        <span className="font-semibold text-[var(--color-text-primary)] truncate flex-1">{title}</span>
-        {group.hasError && <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)] shrink-0" />}
+        <span className="font-mono text-[color:var(--color-text-muted)] shrink-0">{clock(root ?? {})}</span>
+        <span className="font-semibold text-[color:var(--color-text-primary)] truncate flex-1">{title}</span>
+        {group.hasError && <AlertTriangle className="h-3.5 w-3.5 text-[color:var(--color-danger)] shrink-0" />}
         {group.outcome && (
           <span
             className={TM_UI.badge}
@@ -118,7 +118,7 @@ function TraceCard({
             {group.outcome === 'failure' ? '失败' : group.outcome}
           </span>
         )}
-        <span className="text-[var(--color-text-muted)] tabular-nums shrink-0">
+        <span className="text-[color:var(--color-text-muted)] tabular-nums shrink-0">
           {group.entries.length} 条 · {group.durationMs}ms{memorySteps > 0 ? ` · ${memorySteps} 内存步骤` : ''}
         </span>
       </button>
@@ -132,7 +132,7 @@ function TraceCard({
             {categoryLabel(id)} {count}
           </span>
         ))}
-        <span className="ml-auto font-mono text-[var(--color-text-muted)] truncate" style={{ fontSize: 'var(--font-size-xs)' }} title={group.traceId}>
+        <span className="ml-auto font-mono text-[color:var(--color-text-muted)] truncate" style={{ fontSize: 'var(--font-size-xs)' }} title={group.traceId}>
           {group.traceId}
         </span>
         <button
@@ -161,27 +161,27 @@ function TraceCard({
               }}
               onClick={() => onSelectEntry(entry)}
             >
-              <span className="font-mono text-[var(--color-text-muted)] shrink-0">{clock(entry)}</span>
+              <span className="font-mono text-[color:var(--color-text-muted)] shrink-0">{clock(entry)}</span>
               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: LEVEL_COLORS[entry.level ?? 'INFO'] }} />
-              <span className="shrink-0 text-[var(--color-text-secondary)]" style={{ width: 48 }}>
+              <span className="shrink-0 text-[color:var(--color-text-secondary)]" style={{ width: 48 }}>
                 {stageOf(entry, index, group.entries.length)}
               </span>
-              <span className="truncate flex-1 text-[var(--color-text-primary)]">{entry.label || entry.message || entry.action}</span>
+              <span className="truncate flex-1 text-[color:var(--color-text-primary)]">{entry.label || entry.message || entry.action}</span>
               {detailed && entry.target && (
-                <span className="font-mono text-[var(--color-text-muted)] shrink-0" style={{ fontSize: 'var(--font-size-xs)' }}>
+                <span className="font-mono text-[color:var(--color-text-muted)] shrink-0" style={{ fontSize: 'var(--font-size-xs)' }}>
                   {entry.target.type}:{entry.target.id ?? '—'}
                 </span>
               )}
               {typeof entry.durationMs === 'number' && (
-                <span className="tabular-nums text-[var(--color-text-muted)] shrink-0">{entry.durationMs}ms</span>
+                <span className="tabular-nums text-[color:var(--color-text-muted)] shrink-0">{entry.durationMs}ms</span>
               )}
               {entry.result && (
-                <span className="text-[var(--color-text-muted)] shrink-0">{entry.result}</span>
+                <span className="text-[color:var(--color-text-muted)] shrink-0">{entry.result}</span>
               )}
             </button>
           ))}
           {memorySteps > 0 && (
-            <div className="tm-timeline-steps flex items-center gap-2 px-3 py-1.5 text-[var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
+            <div className="tm-timeline-steps flex items-center gap-2 px-3 py-1.5 text-[color:var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
               <ListTree className="h-3 w-3 shrink-0" />
               <span>
                 过程步骤 {memorySteps} 条留在内存（P7 事实唯一性）：
@@ -199,13 +199,13 @@ function TraceCard({
                   className={TM_UI.row}
                   style={{ fontSize: 'var(--font-size-xs)', paddingLeft: 26, cursor: 'default' }}
                 >
-                  <span className="font-mono text-[var(--color-text-muted)] shrink-0">
+                  <span className="font-mono text-[color:var(--color-text-muted)] shrink-0">
                     {formatClock(step.at) || '--:--:--.---'}
                   </span>
-                  <span className="shrink-0 text-[var(--color-text-secondary)]">{step.outcome ?? '步骤'}</span>
-                  <span className="truncate flex-1 font-mono text-[var(--color-text-primary)]">{step.name}</span>
+                  <span className="shrink-0 text-[color:var(--color-text-secondary)]">{step.outcome ?? '步骤'}</span>
+                  <span className="truncate flex-1 font-mono text-[color:var(--color-text-primary)]">{step.name}</span>
                   {typeof step.durationMs === 'number' && (
-                    <span className="tabular-nums text-[var(--color-text-muted)] shrink-0">{step.durationMs}ms</span>
+                    <span className="tabular-nums text-[color:var(--color-text-muted)] shrink-0">{step.durationMs}ms</span>
                   )}
                 </div>
               ))}
@@ -265,11 +265,11 @@ export function TimelineView() {
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--color-bg-app)]">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] shrink-0" style={{ fontSize: 'var(--font-size-sm)' }}>
-        <ListTree className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-        <span className="font-semibold text-[var(--color-text-primary)]">事件流</span>
-        <span className="text-[var(--color-text-muted)]">按 session 分组 · 共 {sessions.length} 会话 / {chainCount} 操作链 / {independentCount} 独立事件</span>
+        <ListTree className="h-3.5 w-3.5 text-[color:var(--color-accent)]" />
+        <span className="font-semibold text-[color:var(--color-text-primary)]">事件流</span>
+        <span className="text-[color:var(--color-text-muted)]">按 session 分组 · 共 {sessions.length} 会话 / {chainCount} 操作链 / {independentCount} 独立事件</span>
         {replayEntry && (
-          <span className="ml-auto text-[var(--color-accent)] truncate" title={replayEntry.label}>
+          <span className="ml-auto text-[color:var(--color-accent)] truncate" title={replayEntry.label}>
             回放：{replayEntry.label || replayEntry.message}
           </span>
         )}
@@ -283,8 +283,8 @@ export function TimelineView() {
             const independents = session.traces.filter((group) => !group.isChain)
             return (
               <section key={session.sessionId} className="mb-4">
-                <div className="flex items-center gap-2 mb-2 px-1 text-[var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
-                  <span className="font-mono font-semibold text-[var(--color-text-secondary)]">{session.sessionId}</span>
+                <div className="flex items-center gap-2 mb-2 px-1 text-[color:var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
+                  <span className="font-mono font-semibold text-[color:var(--color-text-secondary)]">{session.sessionId}</span>
                   <span>{session.entryCount} 条 · {chains.length} 次操作 · {independents.length} 条独立事件</span>
                   <span>{clock({ timestamp: new Date(session.startedAt).toISOString() })} → {clock({ timestamp: new Date(session.endedAt).toISOString() })}</span>
                 </div>
@@ -311,9 +311,9 @@ export function TimelineView() {
       </div>
       {selectedEntry && (
         <div className="border-t border-[var(--color-border-subtle)] px-4 py-2 bg-[var(--color-surface)] shrink-0" style={{ fontSize: 'var(--font-size-sm)' }}>
-          <span className="text-[var(--color-text-muted)]">已选：</span>
-          <span className="text-[var(--color-text-primary)]">{selectedEntry.label || selectedEntry.message}</span>
-          <span className="ml-2 font-mono text-[var(--color-text-muted)]">{selectedEntry.traceId ?? '无 trace'}</span>
+          <span className="text-[color:var(--color-text-muted)]">已选：</span>
+          <span className="text-[color:var(--color-text-primary)]">{selectedEntry.label || selectedEntry.message}</span>
+          <span className="ml-2 font-mono text-[color:var(--color-text-muted)]">{selectedEntry.traceId ?? '无 trace'}</span>
           <button
             className={`${TM_UI.jump} ml-2`}
             style={{ fontSize: 'var(--font-size-xs)' }}

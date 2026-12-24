@@ -45,9 +45,9 @@ export interface SketchCanvasTheme {
 /** 无 DOM 环境（门禁脚本 / Node）的浅色兜底，与 tokens.css 浅色值对齐。 */
 export const DEFAULT_SKETCH_CANVAS_THEME: SketchCanvasTheme = {
   background: SKETCH_THEME_BACKGROUND_SENTINEL,
-  gridLine: '#d0d7de',
-  ink: '#24292f',
-  accent: '#0969da',
+  gridLine: '#d4d4d4',
+  ink: '#111111',
+  accent: '#c8102e',
 }
 
 /**

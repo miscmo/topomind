@@ -2,10 +2,10 @@ import { useEffect } from 'react'
 import { useToastStore, type ToastItem } from './toastStore'
 
 const LEVEL_STYLES: Record<ToastItem['level'], { bar: string; label: string }> = {
-  info: { bar: 'bg-[var(--color-accent)]', label: 'text-[var(--color-text-secondary)]' },
+  info: { bar: 'bg-[var(--color-accent)]', label: 'text-[color:var(--color-text-secondary)]' },
   // 不写 fallback：tokens.css 必然存在，写死一份 hex 只会形成与真源不一致的第二份定义。
-  warn: { bar: 'bg-[var(--color-warning)]', label: 'text-[var(--color-warning)]' },
-  error: { bar: 'bg-[var(--color-danger)]', label: 'text-[var(--color-danger)]' },
+  warn: { bar: 'bg-[var(--color-warning)]', label: 'text-[color:var(--color-warning)]' },
+  error: { bar: 'bg-[var(--color-danger)]', label: 'text-[color:var(--color-danger)]' },
 }
 
 const LEVEL_LABEL: Record<ToastItem['level'], string> = {
@@ -35,7 +35,7 @@ function ToastCard({ item }: { item: ToastItem }) {
           {LEVEL_LABEL[item.level]}：{item.title}
         </div>
         {item.message && (
-          <div className="mt-1 whitespace-pre-line break-words text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-secondary)]">
+          <div className="mt-1 whitespace-pre-line break-words text-[length:var(--font-size-base)] leading-snug text-[color:var(--color-text-secondary)]">
             {item.message}
           </div>
         )}
@@ -46,7 +46,7 @@ function ToastCard({ item }: { item: ToastItem }) {
               item.action?.onClick()
               dismiss(item.id)
             }}
-            className="mt-2 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-base)] font-medium text-[var(--color-accent)] transition-colors hover:bg-[var(--color-accent-soft)]"
+            className="mt-2 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-[length:var(--font-size-base)] font-medium text-[color:var(--color-accent)] transition-colors hover:bg-[var(--color-accent-soft)]"
           >
             {item.action.label}
           </button>
@@ -55,7 +55,7 @@ function ToastCard({ item }: { item: ToastItem }) {
       <button
         type="button"
         onClick={() => dismiss(item.id)}
-        className="shrink-0 text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text)]"
+        className="shrink-0 text-[color:var(--color-text-muted)] transition-colors hover:text-[color:var(--color-text)]"
         aria-label="关闭"
       >
         ✕

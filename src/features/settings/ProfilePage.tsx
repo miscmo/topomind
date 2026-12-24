@@ -9,9 +9,10 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useTabStore } from '@/stores/tabs/tabStore'
 import { executeCommand } from '@/application/commands'
 import { HOST_VIEW_IDS } from '@/features/layout/public'
+import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 
 const SECTION = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
-const BTN = 'h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)]'
+const BTN = tmUI(TM_UI.buttonLg, 'shrink-0')
 
 export default memo(function ProfilePage() {
   const storage = useStorage()
@@ -30,39 +31,39 @@ export default memo(function ProfilePage() {
     <div className="h-full overflow-y-auto bg-[var(--color-bg-app)] px-8 py-10">
       <div className="mx-auto w-full max-w-[720px]">
         <div className={`${SECTION} flex items-center gap-4`}>
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[20px] font-medium text-[var(--color-accent)]">本</div>
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-[var(--color-accent-soft)] bg-[var(--color-surface)] text-[length:var(--font-size-avatar)] font-medium text-[color:var(--color-accent)]">本</div>
           <div className="min-w-0">
-            <h1 className="text-[length:var(--font-size-2xl)] font-semibold text-[var(--color-text-primary)]">本地工作区</h1>
-            <p className="mt-0.5 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">当前以本地模式使用，数据不上传、不依赖账号</p>
+            <h1 className="text-[length:var(--font-size-2xl)] font-semibold text-[color:var(--color-text-primary)]">本地工作区</h1>
+            <p className="mt-0.5 text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">当前以本地模式使用，数据不上传、不依赖账号</p>
           </div>
         </div>
 
         <div className={`${SECTION} mt-4`}>
-          <h2 className="mb-4 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]">
-            <FolderOpen className="h-4 w-4 text-[var(--color-accent)]" />数据概览
+          <h2 className="mb-4 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[color:var(--color-text-primary)]">
+            <FolderOpen className="h-4 w-4 text-[color:var(--color-text-muted)]" />数据概览
           </h2>
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-lg bg-[var(--color-bg-muted)] p-4">
-              <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">知识库</div>
-              <div className="mt-1 text-[22px] font-medium tabular-nums text-[var(--color-text-primary)]">
+              <div className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">知识库</div>
+              <div className="mt-1 text-[length:var(--font-size-heading)] font-medium tabular-nums text-[color:var(--color-text-primary)]">
                 {kbCount === null ? '—' : kbCount}
               </div>
             </div>
             <div className="rounded-lg bg-[var(--color-bg-muted)] p-4">
-              <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">存储位置</div>
-              <div className="mt-1 truncate text-[length:var(--font-size-md)] text-[var(--color-text-primary)]" title={currentWorkDir ?? ''}>
+              <div className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">存储位置</div>
+              <div className="mt-1 truncate text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)]" title={currentWorkDir ?? ''}>
                 {currentWorkDir ? '本地磁盘' : '未选择'}
               </div>
             </div>
           </div>
-          <p className="mt-3 truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]" title={currentWorkDir ?? ''}>
+          <p className="mt-3 truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]" title={currentWorkDir ?? ''}>
             {currentWorkDir ?? '尚未选择工作目录'}
           </p>
         </div>
 
         <div className={`${SECTION} mt-4`}>
-          <h2 className="mb-4 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]">
-            <ShieldCheck className="h-4 w-4 text-[var(--color-accent)]" />账号与同步
+          <h2 className="mb-4 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[color:var(--color-text-primary)]">
+            <ShieldCheck className="h-4 w-4 text-[color:var(--color-text-muted)]" />账号与同步
           </h2>
           <div className="flex flex-wrap gap-2">
             <button
@@ -70,10 +71,10 @@ export default memo(function ProfilePage() {
               onClick={() => useTabStore.getState().openSecondaryViewTab({ viewId: HOST_VIEW_IDS.settings, label: '设置' })}
               className={BTN}
             >
-              <Settings className="mr-1.5 inline h-3.5 w-3.5" />打开设置
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />打开设置
             </button>
             <button type="button" onClick={() => useTabStore.getState().activateTab('home')} className={BTN}>
-              <Book className="mr-1.5 inline h-3.5 w-3.5" />返回首页
+              <Book className="h-3.5 w-3.5" aria-hidden="true" />返回首页
             </button>
             <button
               type="button"

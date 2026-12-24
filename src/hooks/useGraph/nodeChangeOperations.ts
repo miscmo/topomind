@@ -394,10 +394,31 @@ export function buildNodeChangeOperations(deps: NodeChangeOperationsDeps) {
     }
   }
 
+  /**
+   * 卸载 / 房间切换 / 窗口失焦导致手势被中断时，必须收掉 rAF 采样循环与未完成的
+   * 历史事务，否则旧 session 不释放会让后续同类手势永远被 `beginGesture` 短路。
+   */
+  const cancelActiveGestures = () => {
+    for (const kind of ['drag', 'resize'] as const) {
+      const session = gestureSessions[kind]
+      if (!session) continue
+      delete gestureSessions[kind]
+      session.stopFrames()
+    }
+    dragStartOwners = null
+    setGroupDropTargets([])
+    if (dragHistoryBaseline !== null || resizeHistoryBaseline !== null) {
+      dragHistoryBaseline = null
+      resizeHistoryBaseline = null
+      graphStoreApi.temporal.getState().resume()
+    }
+  }
+
   return {
     applyNodePositionChanges,
     applyNodeRemoveChanges,
     applyNodeDimensionChanges,
     applyNodeSelectionChanges,
+    cancelActiveGestures,
   }
 }

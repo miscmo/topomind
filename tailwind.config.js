@@ -43,10 +43,22 @@ module.exports = {
           foreground: "var(--color-text-primary)",
         },
       },
+      fontFamily: {
+        sans: "var(--font-family)",
+        mono: "var(--font-family-mono)",
+      },
+      // Keep Tailwind's default type utilities on the same semantic scale as the
+      // rest of the app. Line heights mirror Tailwind's defaults to avoid layout drift.
+      fontSize: {
+        xs: ["var(--font-size-base)", { lineHeight: "1rem" }],
+        sm: ["var(--font-size-lg)", { lineHeight: "1.25rem" }],
+        base: ["var(--font-size-xl)", { lineHeight: "1.5rem" }],
+        lg: ["var(--font-size-2xl)", { lineHeight: "1.75rem" }],
+        xl: ["var(--font-size-avatar)", { lineHeight: "1.75rem" }],
+        "2xl": ["var(--font-size-3xl)", { lineHeight: "2rem" }],
+      },
       // Radii resolve through tokens so they can be tuned in one place.
-      // Values intentionally match Tailwind's defaults (4/7/12/16/24px) so this
-      // mapping introduces ZERO visual change — note `xl` stays 12px, which is
-      // what the app has always rendered for `rounded-xl`.
+      // Minimal / Swiss scale: crisp 2/3/4/6/8/12px.
       borderRadius: {
         DEFAULT: "var(--radius-sm)",
         sm: "var(--radius-sm)",

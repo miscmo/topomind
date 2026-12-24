@@ -1,26 +1,38 @@
 /**
- * 左侧 Dock 浮层外壳（AI Agent 页 / 画布设置页共用）。
+
+ * 左侧 Dock 外壳（AI Agent 页 / 画布设置页共用）。
  *
- * 布局契约（勿回灌 flex 两栏）：与右栏一样 absolute 贴在 #app-layout 左侧、固定 z-30，
- * 画布 #graph-panel 仍是 absolute inset-0 isolate，宽度与 React Flow viewport 恒定。
- * 【2026-12-10】左栏只是**盖在画布上方的浮窗**：展开 / 收缩 / 拖宽都不改变画布层任何
- * 元素的坐标与尺寸（画布层 CSS 禁止再读 `--tm-node-tree-offset` / 左边界 B）；
- * 画布 React 代码同样不订阅本面板状态。
+ * 布局契约：与右栏一样 absolute 贴在 #app-layout 左侧、固定 z-30。
+ * 默认展开是**盖在画布上方的浮窗**：展开 / 收缩 / 拖宽都不改变画布层任何
+ * 元素的坐标与尺寸（画布层 CSS 不直接读左边界 B）；
+ * 锁定（leftDockLocked）后改为与画布并列的常驻栏：主画布按 geometry.canvasInsetLeft
+ * 让开位置，右栏仍保持水平互斥。
+ *
+ * 【2026-12-24 去继承型 CSS 变量】拖拽期间直接写面板非继承 width，以及需要同步
+ * 跟手的画布左内缩 / 最大化右栏 / AI 浮层 left；不再往 #app-layout 写继承型
+ * 自定义属性，避免整棵工作区（含右栏长文档编辑器）每帧重算样式。mouseup 才提交 store。
  *
  * 【2026-12-08】「节点结构」功能已整体下线：树数据源、按房间的展开态持久化、
  * 节点搜索、子房间懒加载与同级拖动排序全部删除。本文件只剩多页面共用外壳、
  * 可拖宽度、折叠语义与 GUI 稳定选择器；AI Agent 与画布设置两页行为不变。
  *
- * 【命名说明】文件名 / `nodeTreePanelStore` / `data-tm-node-tree-panel` /
- * `--tm-node-tree-offset` 是历史沿用下来的「左栏」真源：导航栏、右栏、
- * workspaceGeometry 与一批 GUI 回归都依赖它们。它们不再代表节点树功能，
+ * 【命名说明】文件名 / `nodeTreePanelStore` / `data-tm-node-tree-panel` 是历史沿用下来的
+ * 「左栏」真源：workspaceGeometry 与一批 GUI 回归都依赖它们。它们不再代表节点树功能，
  * 重命名只会制造第二份状态并波及其它页面，故按项目既有约定保留。
  */
-import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { TM_UI } from '@/shared/ui/controlStyles'
 import { useResizePanel } from '@/hooks/useResizePanel'
-import { applyGeometryPatch, resolveWorkspaceContainer } from '@/features/layout/public'
-import type { WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
+import { resolveWorkspaceContainer } from '@/features/layout/public'
+import { computeGeometry, type WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
 import AgentPlaceholder from './AgentPlaceholder'
 import CanvasSettingsPanel from './CanvasSettingsPanel'
 import {
@@ -37,70 +49,149 @@ interface LeftDockPanelProps {
 
 export default memo(function NodeTreePanel({ tabId, isActive, geometry }: LeftDockPanelProps) {
   const collapsed = useNodeTreePanelStore((state) => state.collapsed)
+  const locked = useNodeTreePanelStore((state) => state.leftDockLocked)
   const leftDockOpacity = useNodeTreePanelStore((state) => state.leftDockOpacity)
-
-  // 背板透明度只写一根全局 CSS 变量，由 controls.css 的 color-mix 消费；
-  // 不把 opacity 施加到整个面板，否则文字 / 控件也会跟着变淡。
-  useEffect(() => {
-    document.documentElement.style.setProperty('--tm-left-dock-alpha', `${leftDockOpacity}%`)
-  }, [leftDockOpacity])
-
-  // 只有激活标签页写这个变量；非激活页连清理都不做，避免多标签互相覆盖。
-  // 值统一取 B（导航栏 + 左栏）；#app-layout 上由 useWorkspaceGeometry 写的同名
-  // 变量优先级更高，这里是兼容兜底。
-  useEffect(() => {
-    if (!isActive) return
-    const root = document.documentElement
-    root.style.setProperty('--tm-node-tree-offset', `${geometry.boundary}px`)
-    return () => { root.style.removeProperty('--tm-node-tree-offset') }
-  }, [isActive, geometry.boundary])
 
   // 折叠态直接不渲染：左栏没有任何第二套显隐入口，开合只由 NavRail 竖 tab 负责。
   if (!isActive || collapsed) return null
-  return <LeftDockBody tabId={tabId} geometry={geometry} />
+  return <LeftDockBody tabId={tabId} geometry={geometry} locked={locked} opacity={leftDockOpacity} />
 })
 
-function LeftDockBody({ tabId, geometry }: { tabId: string; geometry: WorkspaceGeometry }) {
+function LeftDockBody({
+  tabId, geometry, locked, opacity,
+}: {
+  tabId: string
+  geometry: WorkspaceGeometry
+  locked: boolean
+  opacity: number
+}) {
   const activePanelId = useNodeTreePanelStore((state) => state.activePanelId)
   const setLeftDockWidth = useNodeTreePanelStore((state) => state.setLeftDockWidth)
   const resetLeftDockWidth = useNodeTreePanelStore((state) => state.resetLeftDockWidth)
   const panelWidth = geometry.leftWidth
   const [resizeHint, setResizeHint] = useState<string | null>(null)
+  const resizeHintRef = useRef<string | null>(null)
+  const [dragBounds, setDragBounds] = useState<{ min: number; max: number } | null>(null)
   const dockRef = useRef<HTMLDivElement>(null)
+  const previewPanelRef = useRef<HTMLElement | null>(null)
+  const previewLayoutRef = useRef<HTMLElement | null>(null)
+  const previewActiveRef = useRef(false)
 
-  // 【左栏拖宽】两页共用一个宽度偏好；拖拽期间只重算并写 #app-layout 上的
-  // CSS 变量，右栏会同步收缩到新的 B 之外，全程零 React 重渲染。
+  const updateResizeHint = useCallback((next: string | null) => {
+    if (resizeHintRef.current === next) return
+    resizeHintRef.current = next
+    setResizeHint(next)
+  }, [])
+
+  const resizeMin = dragBounds?.min ?? geometry.leftMin
+  const resizeMax = dragBounds?.max ?? geometry.leftMax
+
+  /**
+   * 拖拽期实时改宽：只写左栏非继承 width 以及少数确实需要跟手的消费者 left，
+   * 不碰 #app-layout 上的继承型 CSS 变量（会让右栏长文档编辑器整树重算样式）。
+   * 不写 store，mouseup 后由 React 按新 geometry 接管。
+   */
+  const applyLeftPreviewWidth = useCallback((width: number) => {
+    const panel = dockRef.current
+    if (!panel) return
+    previewActiveRef.current = true
+    previewPanelRef.current = panel
+    panel.style.width = `${width}px`
+    const layout = resolveWorkspaceContainer(panel)
+    if (!layout) return
+    previewLayoutRef.current = layout
+    if (locked) {
+      const graphPanel = layout.querySelector<HTMLElement>('[data-tm-graph-panel]')
+      if (graphPanel) graphPanel.style.left = `${width}px`
+    }
+    const maximizedRightPanel = layout.querySelector<HTMLElement>('[data-tm-right-panel-maximized="true"]')
+    if (maximizedRightPanel) maximizedRightPanel.style.left = `${width}px`
+    for (const follower of layout.querySelectorAll<HTMLElement>('[data-tm-left-boundary-follow]')) {
+      follower.style.left = `${width}px`
+    }
+  }, [locked])
+
+  const restoreLeftPreviewWidth = useCallback(() => {
+    const panel = dockRef.current ?? previewPanelRef.current
+    if (panel) panel.style.width = `${geometry.leftWidth}px`
+    const layout = previewLayoutRef.current ?? resolveWorkspaceContainer(panel)
+    if (!layout) return
+    const graphPanel = layout.querySelector<HTMLElement>('[data-tm-graph-panel]')
+    if (graphPanel) graphPanel.style.left = `${geometry.canvasInsetLeft}px`
+    const maximizedRightPanel = layout.querySelector<HTMLElement>('[data-tm-right-panel-maximized="true"]')
+    if (maximizedRightPanel) maximizedRightPanel.style.left = `${geometry.boundary}px`
+    for (const follower of layout.querySelectorAll<HTMLElement>('[data-tm-left-boundary-follow]')) {
+      follower.style.left = `${geometry.boundary}px`
+    }
+  }, [geometry.leftWidth, geometry.canvasInsetLeft, geometry.boundary])
+  const restorePreviewRef = useRef(restoreLeftPreviewWidth)
+  useEffect(() => {
+    restorePreviewRef.current = restoreLeftPreviewWidth
+  }, [restoreLeftPreviewWidth])
+
+  // 拖拽中途组件被卸载（切库 / 折叠）时，把临时直写的消费者样式还原。
+  useEffect(() => () => {
+    if (previewActiveRef.current) restorePreviewRef.current()
+  }, [])
+
+  // 【左栏拖宽】两页共用一个宽度偏好；拖拽期间不写 store、不推进 React 渲染。
   const { isResizing: isDockResizing, handleMouseDown: handleDockResizeMouseDown } = useResizePanel({
     initialWidth: panelWidth,
     direction: 'left',
-    minWidth: geometry.leftMin,
-    maxWidth: geometry.leftMax,
-    onWidthChange: (width) => {
-      applyGeometryPatch(resolveWorkspaceContainer(dockRef.current), { leftDesiredWidth: width })
-    },
+    minWidth: resizeMin,
+    maxWidth: resizeMax,
+    onWidthChange: applyLeftPreviewWidth,
     onResizeChange: ({ rawWidth }) => {
       // 到界不是「拖不动」：手柄变粗并说明卡在什么规则上。
-      if (rawWidth >= geometry.leftMax) setResizeHint('已到左栏可拖最大宽度')
-      else if (rawWidth <= geometry.leftMin) setResizeHint('已到左栏最小宽度')
-      else setResizeHint(null)
+      if (rawWidth >= resizeMax) updateResizeHint('已到左栏可拖最大宽度')
+      else if (rawWidth <= resizeMin) updateResizeHint('已到左栏最小宽度')
+      else updateResizeHint(null)
     },
     onResizeEnd: ({ width }) => {
-      setResizeHint(null)
+      updateResizeHint(null)
+      setDragBounds(null)
+      previewActiveRef.current = false
+      if (!Number.isFinite(width) || width <= 0) {
+        restoreLeftPreviewWidth()
+        return
+      }
       setLeftDockWidth(width)
     },
   })
 
   const handleDockResizeStart = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
-    setResizeHint(null)
-    handleDockResizeMouseDown(event)
-  }, [handleDockResizeMouseDown])
+    // 与右栏手柄一致：从 mousedown 时的实测宽度 / 容器宽度重算边界，避免后台标签页
+    // 或布局中间帧的塌陷快照把宽度钳进死区。
+    const panel = dockRef.current
+    const livePanelWidth = panel ? Math.round(panel.getBoundingClientRect().width) : 0
+    const container = resolveWorkspaceContainer(panel)
+    const viewportWidth = container ? Math.round(container.getBoundingClientRect().width) : 0
+    const startWidth = livePanelWidth > 0 ? livePanelWidth : geometry.leftWidth
+    const live = viewportWidth > 0
+      ? computeGeometry({
+          viewportWidth,
+          leftOpen: true,
+          leftDesiredWidth: startWidth,
+          rightDesiredWidth: 0,
+          rightCollapsed: true,
+          maximized: false,
+          leftLocked: locked,
+          rightLocked: false,
+        })
+      : null
+    const min = live?.leftMin ?? geometry.leftMin
+    const max = live?.leftMax ?? geometry.leftMax
+    setDragBounds({ min, max })
+    updateResizeHint(null)
+    handleDockResizeMouseDown(event, { startWidth, minWidth: min, maxWidth: max })
+  }, [geometry.leftWidth, geometry.leftMin, geometry.leftMax, handleDockResizeMouseDown, locked, updateResizeHint])
 
   const handleDockResizeDoubleClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault()
     event.stopPropagation()
-    setResizeHint(null)
+    updateResizeHint(null)
     resetLeftDockWidth()
-  }, [resetLeftDockWidth])
+  }, [resetLeftDockWidth, updateResizeHint])
 
   return (
     <div
@@ -109,9 +200,17 @@ function LeftDockBody({ tabId, geometry }: { tabId: string; geometry: WorkspaceG
       data-tm-node-tree-collapsed="false"
       data-tm-node-tree-width={NODE_TREE_PANEL_WIDTH}
       data-tm-left-dock-width={panelWidth}
+      data-tm-left-dock-locked={locked ? 'true' : 'false'}
+      data-tm-left-dock-mode={locked ? 'docked' : 'floating'}
       data-tm-left-dock-panel={activePanelId}
       data-tm-left-dock-active-panel={activePanelId}
-      style={{ width: 'var(--tm-left-dock-width, 280px)' }}
+      data-tm-left-dock-resizing={isDockResizing ? 'true' : 'false'}
+      style={{
+        width: panelWidth,
+        // 透明度只作用在左栏背板自身，变量挂在面板根节点而不是 documentElement，
+        // 避免滑块每次变化都让整棵应用重算样式。
+        '--tm-left-dock-alpha': `${opacity}%`,
+      } as CSSProperties}
       className="absolute inset-y-0 left-0 z-30 flex flex-col border-r border-[var(--color-border-light)] bg-[var(--color-surface)] shadow-[var(--shadow-popover)]"
     >
       {activePanelId === 'agent'

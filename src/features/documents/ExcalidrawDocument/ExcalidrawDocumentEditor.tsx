@@ -77,7 +77,7 @@ export const ExcalidrawDocumentEditor = memo(function ExcalidrawDocumentEditor({
   if (!normalized) {
     return (
       <div
-        className="flex h-full w-full items-center justify-center text-[var(--color-text-muted)]"
+        className="flex h-full w-full items-center justify-center text-[color:var(--color-text-muted)]"
         data-tm-excalidraw-document-unsupported="true"
       >
         <span>流程图文档数据版本不受支持，已保留原始数据</span>
@@ -91,7 +91,7 @@ export const ExcalidrawDocumentEditor = memo(function ExcalidrawDocumentEditor({
       data-tm-excalidraw-document-editor={documentId ?? ''}
     >
       <Suspense fallback={
-        <div className="flex h-full w-full items-center justify-center text-[var(--color-text-muted)]">
+        <div className="flex h-full w-full items-center justify-center text-[color:var(--color-text-muted)]">
           正在加载编辑器…
         </div>
       }>

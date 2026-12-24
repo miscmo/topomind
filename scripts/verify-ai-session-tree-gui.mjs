@@ -266,7 +266,9 @@ async function main() {
         win: rect(win), dock: rect(dock), layout: rect(layout), right: rect(right),
         winZ: Number(getComputedStyle(win).zIndex) || 0,
         rightZ: right ? Number(getComputedStyle(right).zIndex) || 0 : 0,
-        boundary: parseFloat(getComputedStyle(layout).getPropertyValue('--tm-workspace-left-boundary')),
+        boundary: dock && layout
+          ? Math.round(dock.getBoundingClientRect().right - layout.getBoundingClientRect().left)
+          : 0,
         keepRightPanel: win.hasAttribute('data-tm-keep-right-panel'),
       }
     })

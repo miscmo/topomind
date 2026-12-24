@@ -18,8 +18,9 @@ import nodePath from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { SCHEMA_V3_STATEMENTS } from './schema-v3.js'
 import { migrateV2ToV3 } from './migrations/v2-to-v3.js'
+import { migrateV3ToV4 } from './migrations/v3-to-v4.js'
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 /** 本程序仍可直接打开并迁移的最低 schema 版本；inspectDatabase 用它放行待迁移旧库。 */
 export const MIN_SCHEMA_VERSION = 1
 
@@ -315,14 +316,15 @@ function backupBeforeMigration(database, backupDir, fromVersion) {
 
 /**
  * 建表 + 版本迁移。可在空库、已建库上重复调用（幂等）。
- *  - 空库：直接按 v3 DDL 建全量表并写 schema_version = 3；
- *  - 旧库（1 / 2）：先备份，再补齐结构并调用 v2→v3 迁移引擎（单事务、失败整体回滚）；
- *  - 新库（> 3）：直接抛错，拒绝被旧版本误开破坏数据。
+ *  - 空库：直接按最新 DDL 建全量表并写 schema_version = 4；
+ *  - 旧库（1 / 2）：先备份，再补齐结构并调用 v2→v3、v3→v4 迁移引擎（单事务、失败整体回滚）；
+ *  - 旧库（3）：先备份，再重排 documents 元数据列并补 doc_links.ref_count；
+ *  - 新库（> 4）：直接抛错，拒绝被旧版本误开破坏数据。
  */
 export function createSchema(database, options = {}) {
   for (const statement of COMMON_STATEMENTS) database.exec(statement)
-  const version = Number(database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value ?? 0)
-  if (version === 0) {
+  const originalVersion = Number(database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value ?? 0)
+  if (originalVersion === 0) {
     database.exec('BEGIN IMMEDIATE')
     try {
       for (const statement of SCHEMA_V3_STATEMENTS) database.exec(statement)
@@ -337,17 +339,17 @@ export function createSchema(database, options = {}) {
       throw error
     }
   }
-  if (version === SCHEMA_VERSION) {
+  if (originalVersion === SCHEMA_VERSION) {
     // 自愈：即使版本号已是最新，也补齐缺失的 AI 运行时表与 FTS 映射（幂等）。
     healAiRuntimeTables(database)
     healDocFtsMap(database)
-    return version
+    return originalVersion
   }
-  if (version > SCHEMA_VERSION) {
-    throw new Error(`不支持的 SQLite schema 版本: ${version}（本程序支持 ${SCHEMA_VERSION}）`)
+  if (originalVersion > SCHEMA_VERSION) {
+    throw new Error(`不支持的 SQLite schema 版本: ${originalVersion}（本程序支持 ${SCHEMA_VERSION}）`)
   }
   // v1 旧库：先把结构补齐到 v2（不动已有行），迁移引擎才能读到全套旧表。
-  if (version === 1) {
+  if (originalVersion === 1) {
     database.exec('BEGIN IMMEDIATE')
     try {
       for (const statement of V2_COMPAT_STATEMENTS) database.exec(statement)
@@ -359,10 +361,15 @@ export function createSchema(database, options = {}) {
       throw error
     }
   }
-  backupBeforeMigration(database, options.backupDir, version)
-  // migrateV2ToV3 独占连接、自管 BEGIN/COMMIT 与 foreign_keys 开关，内部失败整体回滚。
-  migrateV2ToV3(database)
-  // 迁移后补建 v3 版 AI 运行时表与 FTS 映射（幂等；迁移引擎已在待审提案表里重建 room_id 列）。
+  backupBeforeMigration(database, options.backupDir, originalVersion)
+  if (originalVersion <= 2) {
+    // migrateV2ToV3 独占连接、自管 BEGIN/COMMIT 与 foreign_keys 开关，内部失败整体回滚。
+    // 它按最新 DDL 建表（documents 元数据列已前置、doc_links 已带 ref_count），
+    // 随后的 v3→v4 迁移只负责把 schema_version 推进到 4。
+    migrateV2ToV3(database)
+  }
+  migrateV3ToV4(database)
+  // 迁移后补建 AI 运行时表与 FTS 映射（幂等；迁移引擎已在待审提案表里重建 room_id 列）。
   healAiRuntimeTables(database)
   healDocFtsMap(database)
   assertV3Tables(database)
@@ -370,7 +377,7 @@ export function createSchema(database, options = {}) {
 }
 
 /** 可进全文索引的纯文本键（每次复用同一集合，避免每个对象分支新建 Set）。 */
-const PLAIN_TEXT_KEYS = new Set(['text', 'content', 'title', 'label', 'name', 'plainText', 'summary'])
+export const PLAIN_TEXT_KEYS = new Set(['text', 'content', 'title', 'label', 'name', 'plainText', 'summary'])
 
 const sha256Hex = (text) => createHash('sha256').update(String(text ?? '')).digest('hex')
 
@@ -384,8 +391,10 @@ function ftsFingerprint(docId, nodeId, title, body) {
  * （不再用 `WHERE doc_id = ?` 全表扫描 UNINDEXED 列），并同步 doc_fts_map 的 rowid 与指纹。
  * @returns {boolean} 是否重写了 FTS 行
  */
-export function syncDocumentFts(database, doc, parsedContent) {
-  const body = parsedContent === undefined ? extractPlainText(doc.content_json) : collectPlainText(parsedContent)
+export function syncDocumentFts(database, doc, parsedContent, precomputedBody) {
+  const body = precomputedBody !== undefined
+    ? precomputedBody
+    : (parsedContent === undefined ? extractPlainText(doc.content_json) : collectPlainText(parsedContent))
   const nodeId = doc.node_id ?? ''
   const title = doc.title ?? ''
   const fingerprint = ftsFingerprint(doc.id, nodeId, title, body)
@@ -407,8 +416,8 @@ export function syncDocumentFts(database, doc, parsedContent) {
 }
 
 /** FTS 由正文可随时重建：写入文档时同步维护，不落任何索引文件。 */
-export function reindexDocument(database, doc, parsedContent) {
-  return syncDocumentFts(database, doc, parsedContent)
+export function reindexDocument(database, doc, parsedContent, precomputedBody) {
+  return syncDocumentFts(database, doc, parsedContent, precomputedBody)
 }
 
 /** 删除文档的 FTS 行与映射：优先按 rowid；映射缺失时退回按 doc_id（兼容未回填的旧库）。 */

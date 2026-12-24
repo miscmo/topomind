@@ -14,6 +14,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ContainerPreviewProps } from './containerRenderers'
 import {
+  EXCALIDRAW_DEFAULT_BACKGROUND,
   excalidrawSceneVersion,
   normalizeExcalidrawDocumentContent,
   type ExcalidrawDocumentContent,
@@ -56,7 +57,7 @@ function PreviewPlaceholder({
       style={backgroundColor ? { backgroundColor } : undefined}
     >
       {/* 占位文案加半透明底衬：用户把画布背景设成深色时，提示文字仍要看得清。 */}
-      <span className="rounded bg-[color:color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-2 py-1 text-[length:var(--font-size-sm)] leading-4 text-[var(--color-text-muted)]">
+      <span className="rounded bg-[color:color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-2 py-1 text-[length:var(--font-size-sm)] leading-4 text-[color:var(--color-text-muted)]">
         {text}
       </span>
     </div>
@@ -82,7 +83,7 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
   const failed = failedKey === cacheKey
   const hasElements = (normalized?.scene.elements.length ?? 0) > 0
   const normalizedBackground = normalized?.scene.appState.viewBackgroundColor
-  const backgroundColor = normalizedBackground ?? '#ffffff'
+  const backgroundColor = normalizedBackground ?? EXCALIDRAW_DEFAULT_BACKGROUND
 
   /** 把内容区实测尺寸回写到 SVG 属性，并留一个可供 GUI 断言的诊断标记。 */
   const syncSvgSize = useCallback(() => {
@@ -133,7 +134,7 @@ export const ContainerSvgPreview = memo(function ContainerSvgPreview({
         appState: {
           ...normalized.scene.appState,
           exportBackground: true,
-          viewBackgroundColor: normalized.scene.appState.viewBackgroundColor ?? '#ffffff',
+          viewBackgroundColor: normalized.scene.appState.viewBackgroundColor ?? EXCALIDRAW_DEFAULT_BACKGROUND,
           zoom: { value: normalized.scene.appState.zoom ?? 1 },
         } as Parameters<typeof exportToSvg>[0]['appState'],
         files: {},

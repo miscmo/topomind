@@ -216,7 +216,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
       ref={rootRef}
       data-tm-titlebar-unfocused={!windowState.isFocused ? 'true' : 'false'}
       data-tm-active-view={activeTabType ?? 'system'}
-      className="flex items-center shrink-0 h-[var(--titlebar-height)] bg-[var(--titlebar-bg)] text-[var(--titlebar-text)] select-none [-webkit-app-region:drag] relative z-[3000] transition-colors"
+      className="flex items-center shrink-0 h-[var(--titlebar-height)] bg-[var(--titlebar-bg)] text-[var(--titlebar-text)] select-none [-webkit-app-region:drag] relative z-[var(--z-titlebar)] transition-colors"
       onDoubleClick={(e) => {
         // Prevent double click on specific children from maximizing
         if (e.target instanceof Element && e.target.closest(`button, [role="tab"], .truncate`)) {
@@ -254,7 +254,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
             data-tm-titlebar-home=""
             data-tm-nav-item="home"
             data-tm-nav-active={activeTabType === 'home' ? 'true' : 'false'}
-            className={tmUI(TM_UI.iconButton, 'h-6 w-6', activeTabType === 'home' && 'text-[var(--color-accent)]')}
+            className={tmUI(TM_UI.iconButton, 'h-6 w-6', activeTabType === 'home' && 'text-[color:var(--color-accent)]')}
             onClick={() => useTabStore.getState().openHomeTab()}
             style={{ WebkitAppRegion: 'no-drag' }}
           >
@@ -262,7 +262,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
           </button>
         )}
         {mode === 'workspace' && (
-          <nav className="flex items-stretch h-[24px] min-w-0 relative z-[3002]" aria-label="应用菜单" style={{ WebkitAppRegion: 'no-drag' }}>
+          <nav className="flex items-stretch h-[24px] min-w-0 relative z-[var(--z-titlebar-nav)]" aria-label="应用菜单" style={{ WebkitAppRegion: 'no-drag' }}>
             <button
               type="button"
               aria-haspopup="menu"
@@ -336,7 +336,7 @@ export default memo(function CustomTitleBar({ mode }: CustomTitleBarProps) {
               </svg>
             )}
           </button>
-          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[length:var(--font-size-md)] leading-none cursor-default hover:!bg-[var(--color-danger)] hover:!text-[var(--color-text-inverse)] transition-colors" onClick={() => runCommand('window.close')} aria-label="关闭窗口" style={{ WebkitAppRegion: 'no-drag' }}>
+          <button type="button" className="w-[46px] h-full inline-flex items-center justify-center bg-transparent text-[var(--titlebar-muted)] text-[length:var(--font-size-md)] leading-none cursor-default hover:!bg-[var(--color-danger)] hover:!text-[color:var(--color-text-inverse)] transition-colors" onClick={() => runCommand('window.close')} aria-label="关闭窗口" style={{ WebkitAppRegion: 'no-drag' }}>
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M1 1L9 9M9 1L1 9" stroke="currentColor" strokeWidth="1"/>
             </svg>

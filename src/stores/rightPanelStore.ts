@@ -38,8 +38,12 @@ export type StylePanelTab = 'edges' | 'relations'
 export interface RightPanelUiState {
   rightPanelCollapsed: boolean
   rightPanelMaximized: boolean
-  /** 固定展开：开启后所有折叠入口（节点/画布自动、标题栏、拖拽、双击）都不生效。 */
-  rightPanelPinned: boolean
+  /**
+   * 锁定展开（原 pin + 并列入驻）：开启后右栏与画布并列展示、挤占画布右侧空间，
+   * 同时阻挡所有折叠入口（节点/画布自动、标题栏、拖拽、双击、Ctrl+Tab）。
+   * 默认 false：展开时是覆盖画布的浮窗，点空白画布自动折叠。
+   */
+  rightPanelLocked: boolean
   rightPanelWidth: number
   rightPanelTab: RightPanelTab
   stylePanelTab: StylePanelTab
@@ -56,8 +60,8 @@ interface RightPanelStore extends RightPanelUiState {
   collapseRightPanel: () => void
   expandRightPanel: () => void
   toggleRightPanelMaximized: () => void
-  toggleRightPanelPinned: () => void
-  /** 点击节点/画布后的自动显隐；pin 开启时整段逻辑短路。 */
+  toggleRightPanelLocked: () => void
+  /** 点击节点/画布后的自动显隐；锁定开启时整段逻辑短路。 */
   applyRightPanelAutoVisibility: (hasDocument: boolean) => void
   setRightPanelWidth: (width: number) => void
   setRightPanelTab: (tab: RightPanelTab) => void
@@ -68,12 +72,12 @@ interface RightPanelStore extends RightPanelUiState {
 /**
  * 默认折叠：进入一个没访问过的知识库时，右栏不该自己冒出空白页面。
  * 展开统一由文档图标 / 新建文档 / Ctrl+Tab / rightPanel.reveal 等显式路径触发；
- * 显式展开后的空状态是刻意保留的（里面有 pin / 解锁入口），不额外做「无选中即隐藏」。
+ * 显式展开后默认是浮窗（空白画布点击自动折叠）；锁定后与画布并列并常驻展开。
  */
 export const RIGHT_PANEL_INITIAL_STATE: RightPanelUiState = {
   rightPanelCollapsed: true,
   rightPanelMaximized: false,
-  rightPanelPinned: false,
+  rightPanelLocked: false,
   rightPanelWidth: 600,
   rightPanelTab: 'detail',
   stylePanelTab: 'edges',
@@ -83,7 +87,7 @@ function pickUi(state: RightPanelUiState): RightPanelUiState {
   return {
     rightPanelCollapsed: state.rightPanelCollapsed,
     rightPanelMaximized: state.rightPanelMaximized,
-    rightPanelPinned: state.rightPanelPinned,
+    rightPanelLocked: state.rightPanelLocked,
     rightPanelWidth: state.rightPanelWidth,
     rightPanelTab: state.rightPanelTab,
     stylePanelTab: state.stylePanelTab,
@@ -131,21 +135,21 @@ export const useRightPanelStore = create<RightPanelStore>((set, get) => ({
   },
 
   collapseRightPanel: () => {
-    // pin 的语义是「始终展开」：标题栏 / 拖拽 / 双击 / 自动折叠统一在这里挡住。
-    if (get().rightPanelPinned) return
+    // 锁定的语义是「并列入驻 + 始终展开」：标题栏 / 拖拽 / 双击 / 自动折叠统一在这里挡住。
+    if (get().rightPanelLocked) return
     set((state) => withUi(state, { rightPanelCollapsed: true }))
   },
   expandRightPanel: () => set((state) => withUi(state, { rightPanelCollapsed: false })),
   toggleRightPanelMaximized: () => set((state) => withUi(state, {
     rightPanelMaximized: !state.rightPanelMaximized,
   })),
-  // 固定即展开：按钮只在面板可见时可达，这里仍显式展开，避免样式面板等路径留下半折叠态。
-  toggleRightPanelPinned: () => set((state) => withUi(state, {
-    rightPanelPinned: !state.rightPanelPinned,
-    rightPanelCollapsed: state.rightPanelPinned ? state.rightPanelCollapsed : false,
+  // 锁定即展开：按钮只在面板可见时可达，这里仍显式展开，避免样式面板等路径留下半折叠态。
+  toggleRightPanelLocked: () => set((state) => withUi(state, {
+    rightPanelLocked: !state.rightPanelLocked,
+    rightPanelCollapsed: state.rightPanelLocked ? state.rightPanelCollapsed : false,
   })),
   applyRightPanelAutoVisibility: (hasDocument) => {
-    if (get().rightPanelPinned) return
+    if (get().rightPanelLocked) return
     // 表格选区 / 键盘导航会连续派发同一结论；先短路，避免每帧都写一次分桶、
     // 让常驻挂载的右栏跟着做无意义的订阅通知（与表格交互性能契约一致）。
     const collapsed = !hasDocument

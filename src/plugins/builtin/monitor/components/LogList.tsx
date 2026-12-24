@@ -5,6 +5,7 @@ import { toDateStr } from '@/shared/observability/logFormatting'
 import { LOG_LIMITS } from '@/shared/observability/logContract'
 
 import { useMonitorStore } from '@/plugins/public/monitorStore'
+import { TM_UI } from '@/shared/ui/controlStyles'
 import { LEVEL_ORDER } from '../constants'
 import { LogRow } from './LogRow'
 import { EmptyState } from '@/shared/ui/EmptyState'
@@ -63,7 +64,7 @@ export function LogList() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--color-bg-app)]">
-      <div className="flex items-center px-3 py-1.5 bg-[var(--color-bg-muted)] border-b border-[var(--color-border-subtle)] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-secondary)] tracking-[0.3px] shrink-0 select-none sticky top-0 z-10">
+      <div className="flex items-center px-3 py-1.5 bg-[var(--color-bg-muted)] border-b border-[var(--color-border-subtle)] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-secondary)] tracking-[0.3px] shrink-0 select-none sticky top-0 z-10">
         <span className="w-[90px] min-w-[90px] shrink-0">时间</span>
         <span className="w-[52px] min-w-[52px] shrink-0 text-[length:var(--font-size-xs)] font-bold tracking-[0.3px]">等级</span>
         <span className="w-[64px] min-w-[64px] shrink-0">类别</span>
@@ -86,7 +87,7 @@ export function LogList() {
               title="没有匹配的日志记录"
               action={
                 <button
-                  className="px-3 py-1.5 rounded-md border border-[var(--color-border-strong)] text-[length:var(--font-size-base)] text-[var(--color-text-secondary)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]"
+                  className={TM_UI.buttonLg}
                   onClick={() => {
                     useMonitorStore.setState({ keyword: '', selectedLevels: [], selectedCategories: [], selectedDate: null });
                   }}
@@ -109,11 +110,11 @@ export function LogList() {
                 keyword={keyword}
               />
             ))}
-            <div className="flex items-center justify-center gap-2 py-2 text-[var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-sm)' }}>
+            <div className="flex items-center justify-center gap-2 py-2 text-[color:var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-sm)' }}>
               <span>已显示 {visible.length} / {sorted.length} 条</span>
               {visible.length < sorted.length && (
                 <button
-                  className="px-2 py-0.5 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]"
+                  className={TM_UI.button}
                   onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
                 >
                   加载更多

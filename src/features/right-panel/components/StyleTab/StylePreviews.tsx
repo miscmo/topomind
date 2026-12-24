@@ -37,7 +37,7 @@ export function EdgeStylePreview({ style }: { style: DefaultEdgeStyle }) {
   const arrowPath = 'M 0 0 L 12 6 L 0 12'
   return (
     <div className="bg-[var(--color-surface)] border border-[var(--color-border-light)] rounded-xl p-3 shadow-[var(--shadow-sm)]">
-      <div className="text-[length:var(--font-size-base)] font-semibold text-[var(--color-text-secondary)] mb-2">连线预览</div>
+      <div className="text-[length:var(--font-size-base)] font-semibold text-[color:var(--color-text-secondary)] mb-2">连线预览</div>
       <div className="h-[116px] rounded-lg bg-[var(--color-bg-muted)] border border-[var(--color-border-subtle)] flex items-center justify-center">
         <svg width="180" height="116" viewBox="0 0 180 116" aria-hidden="true">
           <defs>

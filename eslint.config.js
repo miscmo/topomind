@@ -21,6 +21,9 @@ export default tseslint.config(
       'electron/agent-runtime.generated.js',
       'node_modules',
       '.workbuddy',
+      // gitignore 的技能脚本目录由外部工具同步，不属于产品代码，也不应进入 lint 基线。
+      '.agents',
+      '.agents/**',
       'scripts',
       'build-*',
       'release',

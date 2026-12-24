@@ -174,7 +174,8 @@ assert.match(canvasSrc, /snapGrid=\{snapGrid\}/, '拖拽吸附使用稳定引用
 assert.match(canvasSrc, /const snapGrid = useMemo/, '吸附数组按格子尺寸缓存，避免每帧回写 xyflow store')
 assert.doesNotMatch(canvasSrc, /snapGrid=\{\[/, '吸附数组不得是渲染期字面量（会让 StoreUpdater 每帧广播全图）')
 assert.match(canvasSrc, /\[grid\.width, grid\.height\]/, '拖拽吸附读房间格子')
-assert.match(canvasSrc, /variant=\{'lines' as BackgroundVariant\}/, '背景必须是格线而不是点阵')
+const backgroundSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasGridBackground.tsx')
+assert.match(canvasSrc, /<CanvasGridBackground\b/, '画布必须使用无 React 每帧重渲染的格线背景组件')
 assert.match(canvasSrc, /gap=\{backgroundGap\}/, '格线间距使用稳定引用')
 assert.match(canvasSrc, /const backgroundGap = useMemo/, '格线间距按格子尺寸缓存')
 assert.match(canvasSrc, /const backgroundOffset = useMemo/, '格线偏移按格子尺寸缓存，中心线落在格点')
@@ -182,6 +183,11 @@ assert.match(canvasSrc, /\[grid\.width \/ 2, grid\.height \/ 2\]/, '格线间距
 assert.match(canvasSrc, /roomGrids\[roomPath\]/, '画布格线从按房间索引的运行时镜像取值')
 assert.match(canvasSrc, /lineWidth=\{CANVAS_GRID_LINE_WIDTH\}/, '格线宽度取自唯一真源')
 assert.match(canvasSrc, /color="var\(--color-canvas-grid\)"/, '格线颜色引用设计 token，不写死色值')
+assert.match(backgroundSrc, /className="react-flow__background"/, '背景组件必须保留 React Flow 背景类名契约')
+assert.match(backgroundSrc, /react-flow__background-pattern lines/, '背景必须是格线而不是点阵')
+assert.match(backgroundSrc, /store\.subscribe\(/, '格线 pattern 必须直接订阅 xyflow store 直写 DOM，不走 React 每帧渲染')
+assert.match(backgroundSrc, /patternTransform/, '格线 patternTransform 公式必须保留')
+assert.doesNotMatch(canvasSrc, /<Background\b/, '画布不得再用每帧 React 重渲染的 xyflow Background')
 // 【2026-12-12】自由画布下线：瞬时缩放比例（自由模式滚轮缩放的反馈）整体移除，
 // 固定左上角的常驻比例尺由 FixedCanvasZoomControl 提供。
 assert.doesNotMatch(canvasSrc, /CanvasZoomIndicator/, '自由画布的瞬时缩放读数不得再接线')
@@ -266,9 +272,9 @@ assert.match(builderSrc, /snapCanvasGridPosition\(rawPosition, grid\)/, '默认�
 const tokensSrc = await readSrc('src/styles/tokens.css')
 const gridColors = [...tokensSrc.matchAll(/--color-canvas-grid:\s*(#[0-9a-fA-F]{6})/g)].map((m) => m[1])
 // 旧值 #c8cdd6 / #263447 / #d0d7de 仍是别的 token，不能全局禁；这里只锁格线自己这两行。
-// 浅色主题随 GitHub 风格配色收敛到 #e8ecf1（:root 即浅色基准，深色覆盖块单独一份）。
-assert.deepEqual(gridColors, ['#e8ecf1', '#1b2431'],
-  '浅色基准与深色覆盖块的格线色都已淡化，顺序与 tokens.css 一致')
+// Minimal / Swiss 主题格线收敛到中性灰 #e5e5e5 / #2a2a2a（:root 即浅色基准，深色覆盖块单独一份）。
+assert.deepEqual(gridColors, ['#e5e5e5', '#2a2a2a'],
+  '浅色基准与深色覆盖块的格线色已收敛为中性灰，顺序与 tokens.css 一致')
 
 const controlsSrc = await readSrc('src/styles/controls.css')
 const contractSrc = await readSrc('src/shared/ui/controlStyles.ts')
