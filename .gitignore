@@ -27,3 +27,4 @@ stats.html
 /.graph-store-test-*
 /.verify-build-tmp
 /.agents
+/.codex
