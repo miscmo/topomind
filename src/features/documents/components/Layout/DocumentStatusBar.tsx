@@ -23,17 +23,17 @@ export const DocumentStatusBar = memo(function DocumentStatusBar({
   saveError
 }: DocumentStatusBarProps) {
   const statusView = saveStatus === 'saving'
-    ? { dot: 'bg-[var(--color-primary)] animate-pulse', text: '保存中...', textClass: 'text-[var(--color-primary)]' }
+    ? { dot: 'bg-[var(--color-primary)] animate-pulse', text: '保存中...', textClass: 'text-[color:var(--color-primary)]' }
     : saveStatus === 'error'
-      ? { dot: 'bg-[var(--color-danger)]', text: `保存失败${saveError ? `：${saveError}` : ''}`, textClass: 'text-[var(--color-danger)]' }
+      ? { dot: 'bg-[var(--color-danger)]', text: `保存失败${saveError ? `：${saveError}` : ''}`, textClass: 'text-[color:var(--color-danger)]' }
       : saveStatus === 'dirty'
-        ? { dot: 'bg-[var(--color-warning)]', text: '未保存', textClass: 'text-[var(--color-warning)]' }
+        ? { dot: 'bg-[var(--color-warning)]', text: '未保存', textClass: 'text-[color:var(--color-warning)]' }
         : lastSavedAt
           ? { dot: 'bg-[var(--color-success)] opacity-70', text: `已保存于 ${new Date(lastSavedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`, textClass: '' }
           : { dot: 'bg-[var(--color-border-strong)]', text: '就绪', textClass: '' }
 
   return (
-    <div data-tm-document-status-bar="" className="flex items-center justify-between h-8 px-4 border-t border-[var(--color-border-light)] bg-gradient-to-r from-[var(--color-surface)] to-[color-mix(in_srgb,var(--color-surface)_90%,transparent)] text-[length:var(--font-size-base)] text-[var(--color-text-muted)] select-none shrink-0 z-10 relative shadow-[0_-1px_2px_rgba(15,23,42,0.02)]">
+    <div data-tm-document-status-bar="" className="flex items-center justify-between h-8 px-4 border-t border-[var(--color-border-light)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)] select-none shrink-0 z-10 relative shadow-[var(--shadow-panel)]">
       {/* 左侧区域：保存状态 */}
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-1.5 transition-all duration-200">
@@ -49,7 +49,7 @@ export const DocumentStatusBar = memo(function DocumentStatusBar({
             {blockLastModified != null && (
               <div className="flex items-center gap-1.5" title="当前选中块的最后修改时间">
                 <span className="scale-90">最后修改时间：</span>
-                <span className="font-medium text-[var(--color-text-secondary)] tabular-nums">
+                <span className="font-medium text-[color:var(--color-text-secondary)] tabular-nums">
                   {formatBlockLastModified(blockLastModified)}
                 </span>
               </div>
@@ -60,17 +60,17 @@ export const DocumentStatusBar = memo(function DocumentStatusBar({
             {stats && (
               <>
                 <div className="flex items-center gap-1.5" title="文档块数量">
-                  <span className="font-medium text-[var(--color-text-secondary)]">{stats.blocks}</span>
+                  <span className="font-medium text-[color:var(--color-text-secondary)]">{stats.blocks}</span>
                   <span className="scale-90">块</span>
                 </div>
                 <div className="w-px h-3 bg-[var(--color-border)] opacity-60" />
                 <div className="flex items-center gap-1.5" title="单词数 (中文按字，英文按词)">
-                  <span className="font-medium text-[var(--color-text-secondary)]">{stats.words}</span>
+                  <span className="font-medium text-[color:var(--color-text-secondary)]">{stats.words}</span>
                   <span className="scale-90">词</span>
                 </div>
                 <div className="w-px h-3 bg-[var(--color-border)] opacity-60" />
                 <div className="flex items-center gap-1.5" title="字符数 (不含空格)">
-                  <span className="font-medium text-[var(--color-text-secondary)]">{stats.characters}</span>
+                  <span className="font-medium text-[color:var(--color-text-secondary)]">{stats.characters}</span>
                   <span className="scale-90">字符</span>
                 </div>
               </>

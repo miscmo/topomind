@@ -9,10 +9,10 @@ import type { ThemeMode } from '@/stores/themeStore'
 
 /** 极端情况下（样式尚未注入）按主题明暗兜底，色值与 tokens.css 逐字一致。 */
 const DARK_SKETCH_CANVAS_FALLBACK: SketchCanvasTheme = {
-  background: '#151b24',
-  gridLine: '#2a3545',
-  ink: '#e7edf6',
-  accent: '#4d9eff',
+  background: '#181818',
+  gridLine: '#343434',
+  ink: '#f2f2f2',
+  accent: '#fa758b',
 }
 
 function readToken(styles: CSSStyleDeclaration, name: string, fallback: string): string {

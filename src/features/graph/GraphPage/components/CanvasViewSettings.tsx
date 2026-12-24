@@ -97,7 +97,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
           </div>
         </div>
         {rulerError && (
-          <div data-tm-canvas-ruler-error="" className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
+          <div data-tm-canvas-ruler-error="" className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[color:var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
             行列标头设置保存失败：{rulerError}
           </div>
         )}
@@ -119,7 +119,7 @@ export default memo(function CanvasViewSettings({ tabId }: { tabId: string }) {
       </div>
 
       {profileSaveError && (
-        <div className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
+        <div className="rounded-md bg-[var(--color-danger-soft)] px-2 py-1.5 text-[color:var(--color-danger)]" style={{ fontSize: 'var(--font-size-xs)' }}>
           图型保存失败：{profileSaveError}
         </div>
       )}

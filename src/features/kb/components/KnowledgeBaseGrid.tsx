@@ -75,8 +75,8 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
           onDragOver={(e) => handleDragOver(e, kb.name)}
           onDrop={(e) => handleDrop(e, kb.name)}
           onDragEnd={handleDragEnd}
-          className={`group relative flex cursor-pointer flex-col rounded-lg border border-border/60 bg-card transition-all duration-200 hover:-translate-y-1 hover:border-border hover:shadow-md overflow-hidden [transform:translateZ(0)]             ${draggedItem === kb.name ? 'opacity-50' : ''}
-            ${dragOverItem === kb.name ? 'border-primary ring-2 ring-primary/20' : ''}
+          className={`group relative flex cursor-pointer flex-col rounded-lg border border-[var(--color-border)] bg-card transition-colors duration-160 hover:border-[var(--color-border-strong)] overflow-hidden ${draggedItem === kb.name ? 'opacity-50' : ''}
+            ${dragOverItem === kb.name ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]' : ''}
           `}
           onClick={() => {
             logAction('kb.open', 'HomePage', { kbInfo: toKBLogInfo(kb) })
@@ -101,7 +101,7 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
             onReorder(nextOrder)
           }}
         >
-          <div className="relative aspect-[1/1] w-full overflow-hidden rounded-t-lg bg-muted">
+          <div className="relative aspect-[1/1] w-full overflow-hidden rounded-t-lg bg-[var(--color-bg-muted)]">
               {kb.coverUrl ? (
                 <div key={epoch} className="relative h-full w-full">
                   <img
@@ -110,22 +110,22 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
                     decoding="async"
                     loading="lazy"
                     onError={(event) => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.querySelector('[data-cover-fallback]')?.classList.remove('hidden') }}
-                    className="h-full w-full object-cover transition-transform duration-300 transform-gpu will-change-transform [backface-visibility:hidden] group-hover:scale-105"
+                    className="h-full w-full object-cover"
                     style={{ objectPosition: `50% ${kb.coverOffset ?? 50}%` }}
                   />
-                  <div data-cover-fallback className="absolute inset-0 hidden items-center justify-center bg-gradient-to-br from-muted to-muted/50 text-muted-foreground/40">
+                  <div data-cover-fallback className="absolute inset-0 hidden items-center justify-center bg-[var(--color-bg-muted)] text-[color-mix(in_srgb,var(--color-text-muted)_40%,transparent)]">
                     <Book className="h-7 w-7" strokeWidth={1.5} />
                   </div>
                 </div>
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-muted to-muted/50 text-muted-foreground/40">
+                <div className="flex h-full w-full items-center justify-center bg-[var(--color-bg-muted)] text-[color-mix(in_srgb,var(--color-text-muted)_40%,transparent)]">
                   <Book className="h-7 w-7" strokeWidth={1.5} />
                 </div>
               )}
             <button
               type="button"
               aria-label={`打开 ${kb.name} 的知识库设置`}
-              className="absolute right-2 top-2 rounded-md bg-background/80 p-1.5 text-muted-foreground opacity-0 backdrop-blur transition-all hover:bg-accent hover:text-accent-foreground group-hover:opacity-100 focus:opacity-100"
+              className="absolute right-2 top-2 rounded-md bg-[color-mix(in_srgb,var(--color-bg-app)_80%,transparent)] p-1.5 text-[color:var(--color-text-muted)] opacity-0 transition-opacity hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] group-hover:opacity-100 focus:opacity-100"
               onClick={(e) => {
                 e.stopPropagation()
                 onOpenSettings(kb)
@@ -134,7 +134,7 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
             >
               <Settings className="h-4 w-4" />
             </button>
-            <div className="absolute left-2 top-2 cursor-grab rounded-md p-1 text-[var(--color-on-media)] opacity-0 transition-opacity active:cursor-grabbing group-hover:opacity-100 drop-shadow-md">
+            <div className="absolute left-2 top-2 cursor-grab rounded-md p-1 text-[color:var(--color-on-media)] opacity-0 transition-opacity active:cursor-grabbing group-hover:opacity-100 drop-shadow-md">
                <GripVertical className="h-4 w-4" />
             </div>
           </div>
@@ -143,7 +143,7 @@ export function KnowledgeBaseGrid(props: KnowledgeBaseGridProps) {
             <h3 className="truncate text-[length:var(--font-size-md)] font-medium text-card-foreground" title={kb.name}>
               {kb.name}
             </h3>
-            <div className="mt-1 flex items-center gap-1 text-[length:var(--font-size-sm)] text-muted-foreground/80">
+            <div className="mt-1 flex items-center gap-1 text-[length:var(--font-size-sm)] text-[color-mix(in_srgb,var(--color-text-muted)_80%,transparent)]">
               <FileText className="h-3 w-3" />
               <span>{kb.nodeCount !== null ? `${kb.nodeCount} 个节点` : '··· 个节点'}</span>
             </div>

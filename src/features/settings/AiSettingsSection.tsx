@@ -385,8 +385,8 @@ export default function AiSettingsSection() {
 
   return (
     <div className={SECTION} data-tm-settings-ai="">
-      <h2 className="mb-1 flex items-center gap-2 font-medium text-[var(--color-text-primary)]">
-        <Sparkles className="h-4 w-4 text-[var(--color-accent)]" />AI 助手
+      <h2 className="mb-1 flex items-center gap-2 font-medium text-[color:var(--color-text-primary)]">
+        <Sparkles className="h-4 w-4 text-[color:var(--color-accent)]" />AI 助手
       </h2>
       <p className="tm-hint mb-4 leading-relaxed">
         写操作在对话面板预览并确认后才会写入；API Key 经系统安全存储加密后保存在本地，不会出现在日志中。
@@ -760,6 +760,7 @@ export default function AiSettingsSection() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input
+            aria-label="长期记忆内容"
             className={tmUI(TM_UI.input, 'min-w-0 flex-1')}
             value={memoryDraft}
             maxLength={MAX_MEMORY_TEXT}

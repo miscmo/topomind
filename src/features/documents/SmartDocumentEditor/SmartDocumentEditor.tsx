@@ -1309,6 +1309,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
                   <div className="tm-code-toolbar__menu">
                     <div className="tm-code-toolbar__search-shell">
                       <input
+                        aria-label="搜索代码语言"
                         value={languageQuery}
                         onChange={(event) => setLanguageQuery(event.target.value)}
                         placeholder="搜索语言"
@@ -1336,6 +1337,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
                   type="button"
                   className={`tm-code-toolbar__button ${wrapByBlockId[hoveredCodeBlock.blockId] ? 'is-active' : ''}`}
                   onClick={handleToggleWrap}
+                  aria-label="自动换行"
                   title="自动换行"
                 >
                   <WrapText size={14} />
@@ -1344,6 +1346,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
                   type="button"
                   className="tm-code-toolbar__button"
                   onClick={() => void handleCopyCodeBlock()}
+                  aria-label="复制代码"
                   title="复制代码"
                 >
                   {copiedCodeBlockId === hoveredCodeBlock.blockId ? <Check size={14} /> : <Copy size={14} />}
@@ -1357,8 +1360,10 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       
       {/* 回到顶部按钮 */}
       <button
+        type="button"
+        aria-label="回到顶部"
         onClick={scrollToTop}
-        className={`absolute bottom-8 right-8 w-10 h-10 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-popover)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] transition-all duration-300 z-50 flex items-center justify-center ${
+        className={`absolute bottom-8 right-8 w-10 h-10 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-popover)] text-[color:var(--color-text-secondary)] hover:text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] transition-all duration-300 z-50 flex items-center justify-center ${
           showBackToTop ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 translate-y-4 pointer-events-none'
         }`}
         title="回到顶部"
@@ -1412,13 +1417,13 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       {linkMenu && typeof document !== 'undefined' ? createPortal(
         <div
           ref={linkMenuRef}
-          className="tm-link-menu tm-fade-enter fixed z-[1400] min-w-[260px] max-w-[320px] rounded-lg border border-[var(--color-border)] bg-[var(--titlebar-menu-bg)] shadow-[var(--shadow-popover)] backdrop-blur-xl p-2 flex flex-col gap-2"
+          className="tm-link-menu tm-fade-enter fixed z-[var(--z-editor-float)] min-w-[260px] max-w-[320px] rounded-lg border border-[var(--color-border)] bg-[var(--titlebar-menu-bg)] shadow-[var(--shadow-popover)] p-2 flex flex-col gap-2"
           style={{ top: linkMenu.top, left: linkMenu.left }}
           role="menu"
           aria-label="链接操作"
         >
           <div
-            className="text-[length:var(--font-size-base)] leading-[1.4] text-[var(--color-text-secondary)] break-all max-h-[3em] overflow-hidden"
+            className="text-[length:var(--font-size-base)] leading-[1.4] text-[color:var(--color-text-secondary)] break-all max-h-[3em] overflow-hidden"
             title={linkMenu.href}
           >
             {linkMenu.href}
@@ -1426,7 +1431,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
           <div className="flex gap-2">
             <button
               type="button"
-              className="flex-1 h-8 rounded-md bg-[var(--color-primary)] text-[var(--color-text-inverse)] text-[length:var(--font-size-base)] font-medium cursor-pointer border-none transition-colors hover:opacity-90"
+              className="flex-1 h-8 rounded-md bg-[var(--color-primary)] text-[color:var(--color-text-inverse)] text-[length:var(--font-size-base)] font-medium cursor-pointer border-none transition-colors hover:opacity-90"
               onClick={() => {
                 openExternalLink(linkMenu.href)
                 setLinkMenu(null)
@@ -1436,7 +1441,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
             </button>
             <button
               type="button"
-              className="flex-1 h-8 rounded-md border border-[var(--color-border)] bg-transparent text-[var(--color-text-primary)] text-[length:var(--font-size-base)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)]"
+              className="flex-1 h-8 rounded-md border border-[var(--color-border)] bg-transparent text-[color:var(--color-text-primary)] text-[length:var(--font-size-base)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)]"
               onClick={() => {
                 void navigator.clipboard.writeText(linkMenu.href)
                 setLinkMenu(null)
@@ -1450,7 +1455,7 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
       ) : null}
       {attachmentPathMenu && typeof document !== 'undefined' ? createPortal(
         <div
-          className="tm-attachment-tooltip tm-fade-enter pointer-events-none fixed z-[1400] flex max-w-[460px] items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5 shadow-[var(--shadow-lg)]"
+          className="tm-attachment-tooltip tm-fade-enter pointer-events-none fixed z-[var(--z-editor-float)] flex max-w-[460px] items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5 shadow-[var(--shadow-lg)]"
           style={{
             top: attachmentPathMenu.top,
             left: attachmentPathMenu.left,
@@ -1458,8 +1463,8 @@ export const SmartDocumentEditor = memo(function SmartDocumentEditor(props: Smar
           }}
           role="tooltip"
         >
-          <Paperclip className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />
-          <span className="min-w-0 whitespace-normal break-all text-[11.5px] font-medium leading-[1.4] text-[var(--color-text-primary)]">
+          <Paperclip className="h-3 w-3 shrink-0 text-[color:var(--color-text-muted)]" />
+          <span className="min-w-0 whitespace-normal break-all text-[length:var(--font-size-sm)] font-medium leading-[1.4] text-[color:var(--color-text-primary)]">
             {attachmentPathMenu.url}
           </span>
         </div>,

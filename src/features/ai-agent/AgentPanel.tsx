@@ -398,7 +398,7 @@ export default function AgentPanel() {
           data-tm-ai-error=""
           data-tm-ai-error-class={error.failureClass ?? ''}
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--color-danger)]" />
           <span className="tm-hint flex-1 break-words" data-tm-ai-error-message="">
             {error.failureClass ? `${failureClassLabel(error.failureClass)}：` : ''}
             {humanizeDisplayText(error.message, displayLabelOf)}
@@ -420,7 +420,7 @@ export default function AgentPanel() {
           data-tm-ai-recovery-pending={recovery.pendingApprovals}
           data-tm-ai-recovery-resumable={recovery.resumable ? '1' : '0'}
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--color-warning)]" />
           <span className="tm-hint min-w-0 flex-1 break-words" data-tm-ai-recovery-text="">
             {humanizeDisplayText(recovery.message ?? `上次运行未完成（${failureClassLabel(recovery.failureClass)}）`, displayLabelOf)}
             {` · 已完成 ${recovery.completedSteps} 步`}
@@ -447,7 +447,7 @@ export default function AgentPanel() {
           className="flex shrink-0 items-start gap-2 border-t border-[var(--color-warning)] bg-[var(--color-warning-soft)] px-3 py-2"
           data-tm-ai-truncation=""
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--color-warning)]" />
           <span className="tm-hint min-w-0 flex-1 break-words">{truncationHint}</span>
           <button
             type="button"

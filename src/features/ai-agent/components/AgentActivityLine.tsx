@@ -67,15 +67,15 @@ export default function AgentActivityLine({ onTimeout }: AgentActivityLineProps)
       aria-live="polite"
     >
       <Icon
-        className={`h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] ${activity.phase === 'waiting_model' ? 'animate-spin' : ''}`}
+        className={`h-3.5 w-3.5 shrink-0 text-[color:var(--color-text-muted)] ${activity.phase === 'waiting_model' ? 'animate-spin' : ''}`}
       />
-      <span className="text-xs text-[var(--color-text-secondary)]">{label}</span>
-      <span className="ml-auto flex items-center gap-1 text-xs tabular-nums text-[var(--color-text-muted)]">
+      <span className="text-xs text-[color:var(--color-text-secondary)]">{label}</span>
+      <span className="ml-auto flex items-center gap-1 text-xs tabular-nums text-[color:var(--color-text-muted)]">
         <Clock className="h-3 w-3" />
         {elapsedSeconds}s
       </span>
       {isSlow && (
-        <span className="text-xs text-[var(--color-text-muted)]">
+        <span className="text-xs text-[color:var(--color-text-muted)]">
           · 已 {idleSeconds}s 无新响应
         </span>
       )}

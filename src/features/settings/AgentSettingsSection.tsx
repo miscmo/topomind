@@ -394,8 +394,8 @@ export default function AgentSettingsSection() {
 
   return (
     <div className={SECTION} data-tm-settings-ai-agents="">
-      <h2 className="mb-4 flex items-center gap-2 font-medium text-[var(--color-text-primary)]">
-        <Bot className="h-4 w-4 text-[var(--color-accent)]" />AI 智能体
+      <h2 className="mb-4 flex items-center gap-2 font-medium text-[color:var(--color-text-primary)]">
+        <Bot className="h-4 w-4 text-[color:var(--color-accent)]" />AI 智能体
       </h2>
 
       {migration && (migration.added.length > 0 || migration.renamed.length > 0 || migration.dropped.length > 0 || migration.promptPatched.length > 0) && (

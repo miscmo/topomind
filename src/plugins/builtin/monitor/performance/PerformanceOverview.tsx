@@ -15,9 +15,9 @@ const CARD = 'min-w-0 rounded-xl border border-[var(--color-border-subtle)] bg-[
 function HeroCard({ title, value, hint, accent }: { title: string; value: string; hint: string; accent: string }) {
   return (
     <div className={CARD}>
-      <div className="text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)]">{title}</div>
-      <div className="mt-2 text-[26px] font-bold leading-none" style={{ color: accent }}>{value}</div>
-      <div className="mt-2 truncate text-[length:var(--font-size-base)] text-[var(--color-text-secondary)]" title={hint}>{hint}</div>
+      <div className="text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)]">{title}</div>
+      <div className="mt-2 text-[length:var(--font-size-display)] font-bold leading-none" style={{ color: accent }}>{value}</div>
+      <div className="mt-2 truncate text-[length:var(--font-size-base)] text-[color:var(--color-text-secondary)]" title={hint}>{hint}</div>
     </div>
   )
 }
@@ -78,7 +78,7 @@ export function PerformanceOverview({
               <span className="truncate text-[length:var(--font-size-base)] font-medium" style={{ color: PERFORMANCE_CATEGORIES[item.category].color }}>
                 {item.label}
               </span>
-              <span className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{item.count} 条</span>
+              <span className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">{item.count} 条</span>
             </div>
             <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--color-bg-muted)]">
               <div
@@ -89,7 +89,7 @@ export function PerformanceOverview({
                 }}
               />
             </div>
-            <div className="mt-1.5 text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)]">
+            <div className="mt-1.5 text-[length:var(--font-size-sm)] text-[color:var(--color-text-secondary)]">
               P95 {formatDuration(item.p95Ms)} · 失败 {item.failCount} · 慢 {item.slowCount}
             </div>
           </div>
@@ -98,7 +98,7 @@ export function PerformanceOverview({
 
       {sensitive.length > 0 && (
         <div className={`${CARD} mt-3 py-2.5`}>
-          <div className="text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)]">
+          <div className="text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)]">
             规模敏感动作 Top3 · 相邻规模桶 P95 涨幅 ≥50%
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -107,9 +107,9 @@ export function PerformanceOverview({
                 key={item.operation}
                 className="flex items-center gap-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-2.5 py-1 text-[length:var(--font-size-base)]"
               >
-                <span className="font-medium text-[var(--color-text-primary)]">{item.label}</span>
-                <span className="text-[var(--color-text-secondary)]">P95 {formatDuration(item.p95Ms)}</span>
-                <span className="text-[var(--color-text-muted)]">{item.count} 条 · 每节点 {item.avgPerUnitMs.toFixed(1)} ms</span>
+                <span className="font-medium text-[color:var(--color-text-primary)]">{item.label}</span>
+                <span className="text-[color:var(--color-text-secondary)]">P95 {formatDuration(item.p95Ms)}</span>
+                <span className="text-[color:var(--color-text-muted)]">{item.count} 条 · 每节点 {item.avgPerUnitMs.toFixed(1)} ms</span>
               </div>
             ))}
           </div>

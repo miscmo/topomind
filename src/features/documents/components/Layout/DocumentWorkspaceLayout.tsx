@@ -46,8 +46,8 @@ const TOC_MORPH_MS = 300
 // 标准缓动而非前载的 easeOutQuint：前 1/4 时间只张开约 1/3，才看得出「竖条在长成面板」。
 const TOC_MORPH_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
 // 左侧分区导航：图标按钮，与面板内列表共用同一套细边框 / 圆角 / hover 语言。
-const RAIL_BUTTON = 'flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-text-muted)] bg-transparent cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed'
-const RAIL_BUTTON_ACTIVE = '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]'
+const RAIL_BUTTON = 'flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[color:var(--color-text-muted)] bg-transparent cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed'
+const RAIL_BUTTON_ACTIVE = '!bg-[var(--color-accent-soft)] !text-[color:var(--color-accent)]'
 
 export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
   isDirty,
@@ -744,7 +744,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                     aria-hidden={tocExpanded}
                     tabIndex={tocExpanded ? -1 : 0}
                     title="悬停展开目录 · 上下拖动可调整位置"
-                    className={`absolute top-0 right-0 flex flex-col items-center justify-center gap-2 text-[var(--color-text-muted)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                    className={`absolute top-0 right-0 flex flex-col items-center justify-center gap-2 text-[color:var(--color-text-muted)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                     style={{
                       width: TOC_RAIL_WIDTH,
                       height: tocRailHeight,
@@ -777,7 +777,7 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                   >
                     <div
                       data-toc-drag-handle
-                      className={`shrink-0 flex items-center gap-1.5 w-full pl-2 pr-2 py-1.5 text-[length:var(--font-size-sm)] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] border-b border-[var(--color-border-light)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                      className={`shrink-0 flex items-center gap-1.5 w-full pl-2 pr-2 py-1.5 text-[length:var(--font-size-sm)] font-semibold uppercase tracking-wide text-[color:var(--color-text-muted)] border-b border-[var(--color-border-light)] ${tocDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                       style={{
                         height: TOC_HEADER_HEIGHT,
                         boxSizing: 'border-box',
@@ -792,8 +792,8 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                         title={tocPinned ? '取消固定（恢复自动隐藏）' : '固定目录（一直显示）'}
                         className={`shrink-0 flex items-center justify-center w-5 h-5 rounded-md cursor-pointer transition-colors duration-100 ${
                           tocPinned
-                            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                            : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)]'
+                            ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]'
+                            : 'text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)]'
                         }`}
                       >
                         {tocPinned ? <PinOff size={12} aria-hidden="true" /> : <Pin size={12} aria-hidden="true" />}
@@ -816,8 +816,8 @@ export const DocumentWorkspaceLayout = memo(function DocumentWorkspaceLayout({
                             aria-current={isActive ? 'true' : undefined}
                             className={`${TOC_ROW_CLASS} w-full cursor-pointer ${
                               isActive
-                                ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
-                                : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-selected-bg)] hover:text-[var(--color-accent)]'
+                                ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] font-semibold'
+                                : 'text-[color:var(--color-text-secondary)] hover:bg-[var(--color-selected-bg)] hover:text-[color:var(--color-accent)]'
                             }`}
                             style={{
                               paddingLeft: `${10 + (item.level - tocBaseLevel) * 12}px`,

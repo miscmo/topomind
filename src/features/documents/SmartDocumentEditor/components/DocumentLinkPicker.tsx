@@ -137,7 +137,7 @@ export const DocumentLinkPicker = memo(function DocumentLinkPicker({
   return createPortal(
     <div
       ref={rootRef}
-      className="tm-doc-link-picker tm-popover-enter fixed z-[var(--z-editor-popover)] flex w-[320px] flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--titlebar-menu-bg)] shadow-[var(--shadow-popover)] backdrop-blur-xl"
+      className="tm-doc-link-picker tm-popover-enter fixed z-[var(--z-editor-popover)] flex w-[320px] flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--titlebar-menu-bg)] shadow-[var(--shadow-popover)]"
       style={{ top: position.top, left: position.left }}
       role="dialog"
       aria-label="引用文档"
@@ -148,23 +148,24 @@ export const DocumentLinkPicker = memo(function DocumentLinkPicker({
       onMouseDown={(event) => event.preventDefault()}
     >
       <div className="flex items-center gap-2 border-b border-[var(--color-border-subtle)] px-3 py-2">
-        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
+        <Search className="h-3.5 w-3.5 shrink-0 text-[color:var(--color-text-muted)]" />
         <input
           ref={inputRef}
+          aria-label="搜索文档"
           value={search.query}
           onChange={(event) => search.setQuery(event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="搜索标题、所属节点或节点内路径…"
-          className="min-w-0 flex-1 border-none bg-transparent text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
+          className="min-w-0 flex-1 border-none bg-transparent text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] outline-none placeholder:text-[color:var(--color-text-muted)]"
         />
-        <span className="shrink-0 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]" title="按层加载的次数">{tree.loadCount} 层</span>
+        <span className="shrink-0 text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]" title="按层加载的次数">{tree.loadCount} 层</span>
       </div>
       <div className="max-h-[248px] overflow-y-auto">
         {search.isSearching ? (
           search.loading ? (
-            <div className="py-6 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">搜索中…</div>
+            <div className="py-6 text-center text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">搜索中…</div>
           ) : search.error ? (
-            <div className="py-6 text-center text-[length:var(--font-size-base)] text-[var(--color-danger)]">搜索失败：{search.error}</div>
+            <div className="py-6 text-center text-[length:var(--font-size-base)] text-[color:var(--color-danger)]">搜索失败：{search.error}</div>
           ) : visibleResults.length === 0 ? (
             <EmptyState size="sm" icon={<SearchX className="h-4 w-4" />} title="没有匹配的文档" />
           ) : (
@@ -203,7 +204,7 @@ export const DocumentLinkPicker = memo(function DocumentLinkPicker({
           />
         )}
       </div>
-      <div className="border-t border-[var(--color-border-subtle)] px-3 py-1.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
+      <div className="border-t border-[var(--color-border-subtle)] px-3 py-1.5 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">
         ↑↓ 选择 · → 展开 · Enter 插入 · Esc 取消
       </div>
     </div>,

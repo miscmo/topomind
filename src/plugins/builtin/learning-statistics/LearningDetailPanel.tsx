@@ -86,7 +86,7 @@ export const LearningDetailPanel = memo(function LearningDetailPanel({
   return (
     <section className={`${PANEL_CLASS} p-5`} data-tm-learning-day-detail="">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold">{formatFullDateLabel(selectedDate)}</h2>
+        <h2 className="text-[length:var(--font-size-body-lg)] font-semibold">{formatFullDateLabel(selectedDate)}</h2>
         <button
           type="button"
           onClick={onBackToSummary}

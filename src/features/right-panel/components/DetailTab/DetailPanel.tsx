@@ -602,8 +602,8 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
         <div className="absolute left-1 top-11 z-10 flex flex-col gap-1">
           <button
             type="button"
-            className={`flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-text-muted)] bg-transparent transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] ${
-              isRightPanelLocked ? '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]' : ''
+            className={`flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[color:var(--color-text-muted)] bg-transparent transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] ${
+              isRightPanelLocked ? '!bg-[var(--color-accent-soft)] !text-[color:var(--color-accent)]' : ''
             }`}
             onClick={handleToggleRightPanelLock}
             title={isRightPanelLocked ? '已锁定右侧栏（与画布并列，点击解锁）' : '锁定右侧栏（与画布并列展示，不自动折叠）'}
@@ -616,7 +616,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
           {lockedTarget && (
             <button
               type="button"
-              className="flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-accent)] bg-[var(--color-accent-soft)] transition-colors hover:bg-[var(--color-hover-bg)]"
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[color:var(--color-accent)] bg-[var(--color-accent-soft)] transition-colors hover:bg-[var(--color-hover-bg)]"
               onClick={() => unlock(kbPath)}
               title={`已锁定节点${nodeLabel ? `：${nodeLabel}` : ''}（点击解锁）`}
               aria-label="解锁节点"
@@ -626,7 +626,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
             </button>
           )}
         </div>
-        <div className="p-4 text-xs text-[var(--color-text-muted)] text-center mt-[40%]">
+        <div className="p-4 text-xs text-[color:var(--color-text-muted)] text-center mt-[40%]">
           {lockedTarget ? `已锁定节点${nodeLabel ? `：${nodeLabel}` : ''}，点击左上角解锁` : '选择一个节点查看详情'}
         </div>
       </div>
@@ -654,7 +654,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
                   <div className="flex flex-col gap-[3px] min-w-0 flex-1 group">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className="text-base font-bold text-[var(--color-primary)] leading-tight whitespace-nowrap overflow-hidden text-ellipsis"
+                        className="text-base font-bold text-[color:var(--color-primary)] leading-tight whitespace-nowrap overflow-hidden text-ellipsis"
                         title={currentDocumentDisplayPath || undefined}
                       >
                         {activeDocumentDisplayName}
@@ -662,7 +662,8 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
                       {activeTopoDocumentId && (
                         <button
                           type="button"
-                          className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-[var(--color-hover-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-primary)] cursor-pointer border-none bg-transparent flex items-center justify-center shrink-0"
+                          className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-[var(--color-hover-bg)] text-[color:var(--color-text-muted)] hover:text-[color:var(--color-primary)] cursor-pointer border-none bg-transparent flex items-center justify-center shrink-0"
+                          aria-label="在文件管理器中打开所在文件夹"
                           title={`在文件管理器中打开：${currentDocumentDisplayPath}`}
                           onClick={() => { void handleOpenCurrentDocumentFolder(activeTopoDocumentId) }}
                         >
@@ -673,10 +674,10 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
                         <button
                           type="button"
                           data-tm-backlinks-header=""
-                          className={`shrink-0 p-1 rounded hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-primary)] cursor-pointer border-none bg-transparent flex items-center justify-center transition-opacity ${
+                          className={`shrink-0 p-1 rounded hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-primary)] cursor-pointer border-none bg-transparent flex items-center justify-center transition-opacity ${
                             detailSidebarTab === 'backlinks' && !detailSidebarCollapsed
-                              ? 'opacity-100 text-[var(--color-primary)]'
-                              : 'opacity-0 group-hover:opacity-100 text-[var(--color-text-muted)]'
+                              ? 'opacity-100 text-[color:var(--color-primary)]'
+                              : 'opacity-0 group-hover:opacity-100 text-[color:var(--color-text-muted)]'
                           }`}
                           title="引用关系：查看谁引用了本页，以及本页引用了谁"
                           aria-label="引用关系"
@@ -689,13 +690,13 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
                         </button>
                       )}
                       {childCount > 0 && (
-                        <span className="py-0.5 px-[7px] rounded-lg bg-[var(--color-hover-bg)] text-[length:var(--font-size-xs)] text-[var(--color-text-muted)] shrink-0" title="含有子概念">
+                        <span className="py-0.5 px-[7px] rounded-lg bg-[var(--color-hover-bg)] text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)] shrink-0" title="含有子概念">
                           {childCount} 子
                         </span>
                       )}
                     </div>
                     {detailView === 'linked' ? (
-                      <div className="flex items-center gap-1 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] min-w-0 truncate" title={`来源：${activeLinked?.sourceLabel || '未知位置'} / ${activeDocumentDisplayName}`}>
+                      <div className="flex items-center gap-1 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)] min-w-0 truncate" title={`来源：${activeLinked?.sourceLabel || '未知位置'} / ${activeDocumentDisplayName}`}>
                         <MapPin className="w-3 h-3 shrink-0" />
                         <span className="truncate">来源：{activeLinked?.sourceLabel || '未知位置'} / {activeDocumentDisplayName}</span>
                       </div>
@@ -730,7 +731,7 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
                 )}
               </div>
               {documentLinkNotice && (
-                <div className="mt-0.5 py-1.5 px-2.5 border border-[var(--color-warning-border)] rounded-lg bg-[var(--color-warning-soft)] text-[var(--color-warning)] text-xs leading-snug" role="status">
+                <div className="mt-0.5 py-1.5 px-2.5 border border-[var(--color-warning-border)] rounded-lg bg-[var(--color-warning-soft)] text-[color:var(--color-warning)] text-xs leading-snug" role="status">
                   {documentLinkNotice}
                 </div>
               )}

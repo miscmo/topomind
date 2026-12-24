@@ -70,7 +70,7 @@ export const ConfirmModal = memo(function ConfirmModal() {
         aria-labelledby="confirm-title"
       >
         <div className="text-base font-semibold text-foreground" id="confirm-title">{title}</div>
-        {message && <div className="rounded-md border border-border-subtle bg-muted px-3.5 py-3 text-sm leading-relaxed text-secondary-foreground">{message}</div>}
+        {message && <div className="rounded-md border border-[var(--color-border-subtle)] bg-muted px-3.5 py-3 text-sm leading-relaxed text-secondary-foreground">{message}</div>}
         <div className="mt-2 flex justify-end gap-2">
           {extraButtonText && onExtraAction && (
             <Button variant="secondary" onClick={() => { onExtraAction(); cancel(); }}>

@@ -4,6 +4,7 @@ import { useMonitorStore, type LogEntry } from '@/plugins/public/monitorStore'
 import { listCategoryFilters } from '@/shared/observability/eventCatalog'
 
 import { LEVELS, LEVEL_COLORS } from '../constants'
+import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import { useMonitorHost } from '../hostContext'
 import { downloadDiagnosticBundle } from '../utils/bundleExport'
 
@@ -103,9 +104,10 @@ export function FilterBar() {
       <div className="flex items-center gap-2.5 flex-wrap flex-1">
         {/* 关键词搜索 */}
         <div className="relative flex items-center">
-          <Search className="absolute left-2 h-3.5 w-3.5 text-[var(--color-text-muted)] pointer-events-none" />
+          <Search className="absolute left-2 h-3.5 w-3.5 text-[color:var(--color-text-muted)] pointer-events-none" />
           <input
-              className="h-7 pl-[26px] pr-[28px] border border-[var(--color-border)] rounded-md text-[length:var(--font-size-base)] outline-none w-[220px] bg-[var(--color-bg-muted)] transition-all duration-75 focus:border-[var(--color-accent)] focus:bg-[var(--color-surface)] focus:shadow-[var(--shadow-focus-ring)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+              aria-label="搜索日志关键词"
+              className="h-7 pl-[26px] pr-[28px] border border-[var(--color-border)] rounded-md text-[length:var(--font-size-base)] outline-none w-[220px] bg-[var(--color-bg-muted)] transition-all duration-75 focus:border-[var(--color-accent)] focus:bg-[var(--color-surface)] focus:shadow-[var(--shadow-focus-ring)] text-[color:var(--color-text-primary)] placeholder:text-[color:var(--color-text-muted)]"
               type="text"
               placeholder="搜索关键词..."
             value={keyword}
@@ -117,7 +119,7 @@ export function FilterBar() {
             }}
           />
           {keyword && (
-              <button className="absolute right-[3px] w-5 h-5 flex items-center justify-center border-none bg-transparent cursor-pointer text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] rounded-sm hover:bg-[var(--color-hover-bg)]" onClick={() => {
+              <button type="button" aria-label="清空关键词" className={tmUI(TM_UI.iconButton, "absolute right-1 top-1/2 -translate-y-1/2")} onClick={() => {
               log.info('monitor keyword cleared', { previousKeywordLength: keyword.length })
               setKeyword('')
             }}>
@@ -128,7 +130,7 @@ export function FilterBar() {
 
         {/* 日期选择 */}
         <select
-          className="h-7 px-2 border border-[var(--color-border)] rounded-md text-[length:var(--font-size-base)] outline-none bg-[var(--color-bg-muted)] cursor-pointer text-[var(--color-text-primary)] focus:border-[var(--color-accent)]"
+          className="h-7 px-2 border border-[var(--color-border)] rounded-md text-[length:var(--font-size-base)] outline-none bg-[var(--color-bg-muted)] cursor-pointer text-[color:var(--color-text-primary)] focus:border-[var(--color-accent)]"
           value={selectedDate || ''}
           onChange={(e) => {
             log.info('monitor date selected', {
@@ -138,9 +140,9 @@ export function FilterBar() {
             setSelectedDate(e.target.value || null)
           }}
         >
-          <option value="" className="text-[var(--color-text-primary)] bg-[var(--color-surface)]">全部日期</option>
+          <option value="" className="text-[color:var(--color-text-primary)] bg-[var(--color-surface)]">全部日期</option>
           {availableDates.map((d) => (
-            <option key={d} value={d} className="text-[var(--color-text-primary)] bg-[var(--color-surface)]">
+            <option key={d} value={d} className="text-[color:var(--color-text-primary)] bg-[var(--color-surface)]">
               {d}
             </option>
           ))}
@@ -150,7 +152,7 @@ export function FilterBar() {
         <label className="flex items-center gap-1" title="按日志类别筛选（用户 / 内部 / 性能 / 异常）">
           类别
           <select
-            className="h-7 px-2 border border-[var(--color-border)] rounded-md outline-none bg-[var(--color-bg-muted)] cursor-pointer text-[var(--color-text-primary)] focus:border-[var(--color-accent)]"
+            className="h-7 px-2 border border-[var(--color-border)] rounded-md outline-none bg-[var(--color-bg-muted)] cursor-pointer text-[color:var(--color-text-primary)] focus:border-[var(--color-accent)]"
             value={selectedCategories[0] || ''}
             onChange={(e) => {
               const next = e.target.value ? [e.target.value] : []
@@ -158,9 +160,9 @@ export function FilterBar() {
               setSelectedCategories(next)
             }}
           >
-            <option value="" className="text-[var(--color-text-primary)] bg-[var(--color-surface)]">全部类别</option>
+            <option value="" className="text-[color:var(--color-text-primary)] bg-[var(--color-surface)]">全部类别</option>
             {CATEGORY_FILTERS.map((filter) => (
-              <option key={filter.id} value={filter.id} className="text-[var(--color-text-primary)] bg-[var(--color-surface)]">
+              <option key={filter.id} value={filter.id} className="text-[color:var(--color-text-primary)] bg-[var(--color-surface)]">
                 {filter.label}（{filter.eventCount}）
               </option>
             ))}
@@ -172,7 +174,7 @@ export function FilterBar() {
             {LEVELS.map((l) => (
               <button
                 key={l}
-                className={`h-6 px-2 rounded font-semibold cursor-pointer border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] transition-all duration-120 tracking-[0.3px] text-[length:var(--font-size-xs)] hover:bg-[var(--color-hover-bg)] ${
+                className={`h-6 px-2 rounded font-semibold cursor-pointer border border-[var(--color-border)] bg-[var(--color-surface)] text-[color:var(--color-text-muted)] transition-all duration-120 tracking-[0.3px] text-[length:var(--font-size-xs)] hover:bg-[var(--color-hover-bg)] ${
                   selectedLevels.length === 0 || selectedLevels.includes(l)
                     ? 'bg-[color-mix(in_srgb,var(--level-color)_12%,transparent)] border-[var(--level-color)] text-[var(--level-color)]'
                     : ''
@@ -191,16 +193,16 @@ export function FilterBar() {
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]" onClick={() => void handleExport()} disabled={!logs.exportJsonl} title="导出当日 JSONL（可能包含文件路径）">
+        <button type="button" aria-label="导出当日 JSONL" className={tmUI(TM_UI.iconButtonMd, "shrink-0")} onClick={() => void handleExport()} disabled={!logs.exportJsonl} title="导出当日 JSONL（可能包含文件路径）">
           <Download className="h-3.5 w-3.5" />
         </button>
-        <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]" onClick={() => void handleExportBundle()} disabled={!logs.exportBundle} title="导出诊断包（四类日志 + 错误指纹 + 环境 + dump 引用，已二次脱敏）">
+        <button type="button" aria-label="导出诊断包" className={tmUI(TM_UI.iconButtonMd, "shrink-0")} onClick={() => void handleExportBundle()} disabled={!logs.exportBundle} title="导出诊断包（四类日志 + 错误指纹 + 环境 + dump 引用，已二次脱敏）">
           <Package className="h-3.5 w-3.5" />
         </button>
-        <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]" onClick={handleRefresh} title="刷新（按当前筛选下推主进程查询）">
+        <button type="button" aria-label="刷新日志" className={tmUI(TM_UI.iconButtonMd, "shrink-0")} onClick={handleRefresh} title="刷新（按当前筛选下推主进程查询）">
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
-        <button className="w-7 h-7 flex items-center justify-center border border-[var(--color-border)] rounded-md bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer text-[length:var(--font-size-md)] transition-all duration-120 hover:bg-[var(--color-hover-bg)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)] hover:!bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger)]" onClick={handleClear} title="重置过滤">
+        <button type="button" aria-label="重置过滤" className={tmUI(TM_UI.iconButtonMd, "shrink-0 hover:!bg-[var(--color-danger-soft)] hover:!text-[color:var(--color-danger)]")} onClick={handleClear} title="重置过滤">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>

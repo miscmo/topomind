@@ -303,12 +303,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         isConnectableStart={handleConnectable}
         isConnectableEnd={handleConnectable}
         className={cn(
-          "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[0_2px_4px_var(--color-accent-soft)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75",
+          "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[var(--shadow-sm)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75",
           // crosshair 只在手柄真正可见 / 可连接时挂，隐藏时不再留下十字光标。
           showConnectHandle ? "opacity-100 cursor-crosshair" : "opacity-0 pointer-events-none",
           isConnectSource
-            ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
-            : "bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent)]"
+            ? "bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
+            : "bg-[var(--color-surface)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[color:var(--color-accent)]"
         )}
       >
         {/* Handle 元素本身必须保留：React Flow 靠它测量端点位置来画连线，
@@ -414,7 +414,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
           data-tm-resize-label=""
           data-tm-resize-columns={resizeCells.columns}
           data-tm-resize-rows={resizeCells.rows}
-          className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded px-2 py-0.5 text-xs text-[var(--color-text-muted)] shadow-sm pointer-events-none whitespace-nowrap z-50"
+          className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded px-2 py-0.5 text-xs text-[color:var(--color-text-muted)] shadow-sm pointer-events-none whitespace-nowrap z-50"
         >
           {resizeLabel}
         </div>

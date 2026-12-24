@@ -233,30 +233,31 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
         aria-labelledby="node-move-to-room-title"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border-subtle)]">
-          <div id="node-move-to-room-title" className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">{subjectLabel ? '移动组到房间' : '移动节点到房间'}</div>
-          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-muted)] text-[var(--color-text-muted)]" aria-label="关闭">
+          <div id="node-move-to-room-title" className="text-[length:var(--font-size-lg)] font-semibold text-[color:var(--color-text-primary)]">{subjectLabel ? '移动组到房间' : '移动节点到房间'}</div>
+          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-muted)] text-[color:var(--color-text-muted)]" aria-label="关闭">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-4 pt-3 pb-2 text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-muted)]">
-          移动：<span className="text-[var(--color-text-primary)]">{titlePreview || '选中的节点'}</span>
+        <div className="px-4 pt-3 pb-2 text-[length:var(--font-size-base)] leading-snug text-[color:var(--color-text-muted)]">
+          移动：<span className="text-[color:var(--color-text-primary)]">{titlePreview || '选中的节点'}</span>
           {nodeIds.length > 1 && !subjectLabel && <span className="ml-1">（共 {nodeIds.length} 个）</span>}
         </div>
 
         {/* 搜索节点：全库节点清单本地过滤，直接定位目标房间 */}
         <div className="flex items-center gap-2 mx-3 mb-2 px-2.5 py-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-muted)]">
-          <Search className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
+          <Search className="w-4 h-4 text-[color:var(--color-text-muted)] shrink-0" />
           <input
             ref={searchInputRef}
+            aria-label="搜索节点"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
             placeholder="搜索节点，直接定位目标房间…"
-            className="flex-1 min-w-0 bg-transparent border-none outline-none text-[length:var(--font-size-md)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+            className="flex-1 min-w-0 bg-transparent border-none outline-none text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)] placeholder:text-[color:var(--color-text-muted)]"
           />
           {query && (
-            <button type="button" onClick={() => setQuery('')} className="p-0.5 rounded hover:bg-[var(--color-hover-bg)] text-[var(--color-text-muted)]" aria-label="清空搜索">
+            <button type="button" onClick={() => setQuery('')} className="flex min-h-6 min-w-6 items-center justify-center rounded p-1 hover:bg-[var(--color-hover-bg)] text-[color:var(--color-text-muted)]" aria-label="清空搜索">
               <X className="w-3.5 h-3.5" />
             </button>
           )}
@@ -268,9 +269,9 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
             type="button"
             disabled={!upPath}
             onClick={() => upPath && onConfirm(upPath)}
-            className="flex items-center gap-2 w-full px-3 py-2 rounded-md text-[length:var(--font-size-md)] bg-[var(--color-bg-muted)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 w-full px-3 py-2 rounded-md text-[length:var(--font-size-md)] bg-[var(--color-bg-muted)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)] disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <ArrowUpFromLine className="w-4 h-4 text-[var(--color-text-muted)]" />
+            <ArrowUpFromLine className="w-4 h-4 text-[color:var(--color-text-muted)]" />
             移动到上一层房间{upPath ? `（${upPath.split('/').pop()}）` : '（已在顶层）'}
           </button>
         </div>
@@ -281,15 +282,15 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
             const prefix = breadcrumb.slice(0, i + 1).join('/')
             return (
               <span key={i} className="flex items-center gap-1">
-                {i > 0 && <span className="text-[var(--color-text-muted)]">/</span>}
-                <button type="button" onClick={() => setNavPath(prefix)} className="px-1 py-0.5 rounded hover:bg-[var(--color-bg-muted)] text-[var(--color-accent)]">
+                {i > 0 && <span className="text-[color:var(--color-text-muted)]">/</span>}
+                <button type="button" onClick={() => setNavPath(prefix)} className="px-1 py-0.5 rounded hover:bg-[var(--color-bg-muted)] text-[color:var(--color-accent)]">
                   {seg}
                 </button>
               </span>
             )
           })}
           {navUpPath && (
-            <button type="button" onClick={() => setNavPath(navUpPath)} className="ml-auto flex items-center gap-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
+            <button type="button" onClick={() => setNavPath(navUpPath)} className="ml-auto flex items-center gap-1 text-[color:var(--color-text-muted)] hover:text-[color:var(--color-text-primary)]">
               <ArrowUp className="w-3.5 h-3.5" /> 上翻
             </button>
           )}
@@ -312,8 +313,8 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
                   onMouseEnter={() => setSelectedIndex(i)}
                 >
                   {r.isRoot
-                    ? <FolderTree className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
-                    : <CornerDownRight className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />}
+                    ? <FolderTree className="w-4 h-4 text-[color:var(--color-text-muted)] shrink-0" />
+                    : <CornerDownRight className="w-4 h-4 text-[color:var(--color-text-muted)] shrink-0" />}
                   <button
                     type="button"
                     disabled={r.disabled}
@@ -321,16 +322,16 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
                     className="min-w-0 flex-1 text-left disabled:cursor-not-allowed"
                     title={r.path}
                   >
-                    <span className="block truncate text-[length:var(--font-size-md)] text-[var(--color-text-primary)]">{r.name}</span>
-                    {r.breadcrumb && <span className="block truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{r.breadcrumb}</span>}
+                    <span className="block truncate text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)]">{r.name}</span>
+                    {r.breadcrumb && <span className="block truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">{r.breadcrumb}</span>}
                   </button>
                   {r.disabled ? (
-                    <span className="shrink-0 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{r.reason}</span>
+                    <span className="shrink-0 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">{r.reason}</span>
                   ) : (
                     <button
                       type="button"
                       onClick={() => onConfirm(r.path)}
-                      className="shrink-0 text-[length:var(--font-size-base)] px-2 py-1 rounded bg-[var(--color-accent-soft)] text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-text-inverse)]"
+                      className="shrink-0 text-[length:var(--font-size-base)] px-2 py-1 rounded bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[color:var(--color-text-inverse)]"
                     >
                       移动到此
                     </button>
@@ -343,23 +344,23 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
           ) : (
             rooms.map((r) => (
               <div key={r.path} className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--color-bg-muted)]">
-                <CornerDownRight className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
+                <CornerDownRight className="w-4 h-4 text-[color:var(--color-text-muted)] shrink-0" />
                 <button
                   type="button"
                   onClick={() => !r.disabled && setNavPath(r.path)}
                   disabled={r.disabled}
-                  className="truncate flex-1 text-left text-[length:var(--font-size-md)] text-[var(--color-text-primary)] disabled:text-[var(--color-text-muted)] disabled:cursor-not-allowed"
+                  className="truncate flex-1 text-left text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)] disabled:text-[color:var(--color-text-muted)] disabled:cursor-not-allowed"
                 >
                   {r.name}
-                  {r.childCount > 0 && <span className="ml-1.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{r.childCount} 子</span>}
+                  {r.childCount > 0 && <span className="ml-1.5 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">{r.childCount} 子</span>}
                 </button>
                 {r.disabled ? (
-                  <span className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{r.reason}</span>
+                  <span className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">{r.reason}</span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => onConfirm(r.path)}
-                    className="text-[length:var(--font-size-base)] px-2 py-1 rounded bg-[var(--color-accent-soft)] text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-text-inverse)]"
+                    className="text-[length:var(--font-size-base)] px-2 py-1 rounded bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[color:var(--color-text-inverse)]"
                   >
                     移动到此
                   </button>
@@ -372,13 +373,13 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
         {/* 底部：连线预览 + 确认 */}
         <div className="px-4 py-3 border-t border-[var(--color-border-subtle)]">
           {sourceInfo && (
-            <div className="text-[length:var(--font-size-base)] text-[var(--color-text-muted)] mb-2">
+            <div className="text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)] mb-2">
               保留 {sourceInfo.kept} 条内部连线（相对布局不变），丢弃 {sourceInfo.dropped} 条边界连线；节点放入目标房间空白区域。
               {subjectLabel ? '组定义（边框样式 / 标题栏显隐 / 子组层级）随成员一并迁移。' : ''}
             </div>
           )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]">
+            <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] text-[color:var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]">
               取消
             </button>
             <button
@@ -388,7 +389,7 @@ export const NodeMoveToRoomDialog = memo(function NodeMoveToRoomDialog({
                 if (searching) { if (activeResult) onConfirm(activeResult.path) }
                 else onConfirm(navPath)
               }}
-              className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] font-medium bg-[var(--color-accent)] text-[var(--color-text-inverse)] disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] font-medium bg-[var(--color-accent)] text-[color:var(--color-text-inverse)] disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {searching ? `移动到「${activeResult?.name ?? '搜索结果'}」` : `移动到「${navPath.split('/').pop()}」`}
             </button>

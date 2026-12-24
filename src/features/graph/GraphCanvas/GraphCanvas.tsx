@@ -288,8 +288,8 @@ export default memo(function GraphCanvas({
           `}</style>
       )}
       {isEdgeFormatPainterActive && !canvasReadOnly && (
-        <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[100] bg-[var(--color-surface)] text-[var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
-          <div className="bg-[var(--color-accent)] text-[var(--color-text-inverse)] p-1 rounded-full flex items-center justify-center">
+        <div className="tm-fade-enter absolute top-6 left-1/2 -translate-x-1/2 z-[var(--z-canvas-overlay)] bg-[var(--color-surface)] text-[color:var(--color-text)] border border-[var(--color-border-strong)] px-4 py-2.5 rounded-full shadow-[var(--shadow-popover)] flex items-center gap-2.5 pointer-events-none transition-all">
+          <div className="bg-[var(--color-accent)] text-[color:var(--color-text-inverse)] p-1 rounded-full flex items-center justify-center">
             <PaintRoller className="w-3.5 h-3.5" />
           </div>
           <span className="text-[length:var(--font-size-md)] font-medium tracking-wide">

@@ -2,7 +2,7 @@ import { formatDuration, formatSuccessRate } from '@/shared/observability/perfor
 import type { MetricStatistics } from '@/shared/observability/performanceStatistics'
 import type { PerformanceMetricId } from '@/shared/observability/performanceContract'
 
-const HEAD = 'px-3 py-2 text-left text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] whitespace-nowrap'
+const HEAD = 'px-3 py-2 text-left text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] whitespace-nowrap'
 const CELL = 'px-3 py-2 text-[length:var(--font-size-base)] whitespace-nowrap'
 
 export function MetricStatisticsTable({
@@ -22,10 +22,10 @@ export function MetricStatisticsTable({
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] px-4 py-3">
         <div>
-          <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">指标统计</div>
-          <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">按 P95 降序，点击一行可切换下方趋势图</div>
+          <div className="text-[length:var(--font-size-lg)] font-semibold text-[color:var(--color-text-primary)]">指标统计</div>
+          <div className="mt-1 text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">按 P95 降序，点击一行可切换下方趋势图</div>
         </div>
-        <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">已接入未采样 {idleCount} 项</div>
+        <div className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">已接入未采样 {idleCount} 项</div>
       </div>
 
       <div className="overflow-x-auto">
@@ -46,7 +46,7 @@ export function MetricStatisticsTable({
           <tbody>
             {withSamples.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
+                <td colSpan={9} className="px-4 py-8 text-center text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">
                   当前筛选条件下没有样本
                 </td>
               </tr>
@@ -63,7 +63,7 @@ export function MetricStatisticsTable({
                   <td className={CELL}>
                     <div className="flex items-center gap-2">
                       <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: item.color }} />
-                      <span className="font-medium text-[var(--color-text-primary)]">{item.label}</span>
+                      <span className="font-medium text-[color:var(--color-text-primary)]">{item.label}</span>
                       {overThreshold && (
                         <span className="rounded-full px-1.5 py-0.5 text-[length:var(--font-size-xs)]" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-warning)' }}>
                           P95 超阈值
@@ -71,16 +71,16 @@ export function MetricStatisticsTable({
                       )}
                     </div>
                   </td>
-                  <td className={`${CELL} text-[var(--color-text-secondary)]`}>{item.categoryLabel}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-primary)]`}>{item.count}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{formatDuration(item.p50Ms)}</td>
-                  <td className={`${CELL} text-right font-semibold text-[var(--color-text-primary)]`}>{formatDuration(item.p95Ms)}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{formatDuration(item.p99Ms)}</td>
+                  <td className={`${CELL} text-[color:var(--color-text-secondary)]`}>{item.categoryLabel}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-primary)]`}>{item.count}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{formatDuration(item.p50Ms)}</td>
+                  <td className={`${CELL} text-right font-semibold text-[color:var(--color-text-primary)]`}>{formatDuration(item.p95Ms)}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{formatDuration(item.p99Ms)}</td>
                   <td className={`${CELL} text-right`} style={{ color: item.failCount > 0 ? 'var(--color-danger)' : 'var(--color-text-secondary)' }}>
                     {formatSuccessRate(item.successRate)}
                   </td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{item.slowCount} / {item.failCount}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-muted)]`}>{formatDuration(item.thresholdMs)}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{item.slowCount} / {item.failCount}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-muted)]`}>{formatDuration(item.thresholdMs)}</td>
                 </tr>
               )
             })}

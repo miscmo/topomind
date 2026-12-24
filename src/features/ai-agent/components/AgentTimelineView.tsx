@@ -52,11 +52,11 @@ function DetailBlock({ label, content }: { label: string; content: string }) {
   if (!content) return null
   return (
     <div className="mt-2">
-      <div className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{label}</div>
+      <div className="text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]">{label}</div>
       <pre
         className={tmUI(
           TM_UI.scroll,
-          'mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--color-border-light)] bg-[var(--color-bg-muted)] px-2 py-1 text-[length:var(--font-size-xs)] leading-relaxed text-[var(--color-text-secondary)]',
+          'mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--color-border-light)] bg-[var(--color-bg-muted)] px-2 py-1 text-[length:var(--font-size-xs)] leading-relaxed text-[color:var(--color-text-secondary)]',
         )}
       >
         {content}
@@ -85,18 +85,18 @@ function ToolEntry({ entry, labelOf }: { entry: TimelineToolEntry; labelOf?: Dis
       data-tm-ai-timeline-tool={entry.toolId}
       data-tm-ai-timeline-status={entry.status}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
-        <ChevronRight className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-[color:var(--color-text-secondary)]">
+        <ChevronRight className="h-3 w-3 shrink-0 text-[color:var(--color-text-muted)]" />
         <Icon
           className={tmUI(
             'h-3.5 w-3.5 shrink-0',
-            failed ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]',
+            failed ? 'text-[color:var(--color-danger)]' : 'text-[color:var(--color-text-muted)]',
             running && 'animate-spin',
           )}
         />
         <span className={`${TM_UI.badge} shrink-0`}>{entry.toolId}</span>
         <span className="truncate">{OUTCOME_LABEL[entry.outcome]}</span>
-        {duration && <span className="ml-auto shrink-0 tabular-nums text-[var(--color-text-muted)]">{duration}</span>}
+        {duration && <span className="ml-auto shrink-0 tabular-nums text-[color:var(--color-text-muted)]">{duration}</span>}
       </summary>
       <DetailBlock label="入参" content={humanizeDisplayText(entry.args, labelOf)} />
       <DetailBlock label="返回结果" content={humanizeDisplayText(entry.result, labelOf)} />
@@ -111,7 +111,7 @@ function NoteEntry({ entry }: { entry: TimelineNoteEntry }) {
       : entry.tone === 'delegation' ? Bot : Info
   return (
     <div
-      className="flex items-start gap-1.5 rounded border border-dashed border-[var(--color-border-light)] px-2 py-1 text-xs text-[var(--color-text-muted)]"
+      className="flex items-start gap-1.5 rounded border border-dashed border-[var(--color-border-light)] px-2 py-1 text-xs text-[color:var(--color-text-muted)]"
       data-tm-ai-timeline-note={entry.tone}
     >
       <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -126,13 +126,13 @@ function ThinkingEntry({ text, done }: { text: string; done: boolean }) {
       className="rounded border border-dashed border-[var(--color-border-light)] px-2 py-1.5"
       data-tm-ai-timeline-thinking={done ? 'done' : 'running'}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-[color:var(--color-text-muted)]">
         <ChevronRight className="h-3 w-3 shrink-0" />
         <Brain className={tmUI('h-3.5 w-3.5 shrink-0', !done && 'animate-pulse')} />
         <span>{done ? '深度思考' : '深度思考中…'}</span>
         <span className="ml-auto shrink-0 tabular-nums">{text.length} 字</span>
       </summary>
-      <div className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--color-text-muted)]">
+      <div className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-[color:var(--color-text-muted)]">
         {text || '（模型未返回可展示的思考内容）'}
       </div>
     </details>
@@ -158,7 +158,7 @@ export default function AgentTimelineView({
           <div key={entry.id} className="flex flex-col gap-2" data-tm-ai-timeline-entry={entry.kind}>
             {divider && (
               <div
-                className="flex items-center gap-2 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]"
+                className="flex items-center gap-2 text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]"
                 data-tm-ai-timeline-round={entry.round}
               >
                 <span className="h-px flex-1 bg-[var(--color-border-light)]" />

@@ -266,9 +266,9 @@ assert.match(builderSrc, /snapCanvasGridPosition\(rawPosition, grid\)/, '默认�
 const tokensSrc = await readSrc('src/styles/tokens.css')
 const gridColors = [...tokensSrc.matchAll(/--color-canvas-grid:\s*(#[0-9a-fA-F]{6})/g)].map((m) => m[1])
 // 旧值 #c8cdd6 / #263447 / #d0d7de 仍是别的 token，不能全局禁；这里只锁格线自己这两行。
-// 浅色主题随 GitHub 风格配色收敛到 #e8ecf1（:root 即浅色基准，深色覆盖块单独一份）。
-assert.deepEqual(gridColors, ['#e8ecf1', '#1b2431'],
-  '浅色基准与深色覆盖块的格线色都已淡化，顺序与 tokens.css 一致')
+// Minimal / Swiss 主题格线收敛到中性灰 #e5e5e5 / #2a2a2a（:root 即浅色基准，深色覆盖块单独一份）。
+assert.deepEqual(gridColors, ['#e5e5e5', '#2a2a2a'],
+  '浅色基准与深色覆盖块的格线色已收敛为中性灰，顺序与 tokens.css 一致')
 
 const controlsSrc = await readSrc('src/styles/controls.css')
 const contractSrc = await readSrc('src/shared/ui/controlStyles.ts')

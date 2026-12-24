@@ -34,7 +34,7 @@ export default memo(function RightPanelShell({ tabId, rightPanelTab, width, isAc
   }
 
   return (
-    <div className="h-full bg-[var(--titlebar-menu-bg)] shrink-0 overflow-clip border-l border-[var(--color-border)] shadow-[-4px_0_24px_rgba(0,0,0,0.06)] flex flex-col transform-gpu" style={{ width }}>
+    <div className="h-full bg-[var(--titlebar-menu-bg)] shrink-0 overflow-clip border-l border-[var(--color-border)] shadow-[var(--shadow-panel-left)] flex flex-col transform-gpu" style={{ width }}>
       <div className={rightPanelTab === 'detail' ? 'relative flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'} aria-hidden={rightPanelTab !== 'detail'}>
         {/* 预览层是绝对覆盖：DetailPanel 保持挂载，关闭后草稿 / 滚动位置原样恢复。 */}
         <DetailPanel tabId={tabId} isActive={isActive && rightPanelTab === 'detail'} />

@@ -37,6 +37,8 @@
     "verify:room:summary": "node scripts/verify-room-summary-index.mjs",
     "verify:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-ai-agent-contracts.mts",
     "verify:design": "node scripts/verify-design-system.mjs",
+    "verify:contrast": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-contrast.mjs",
+    "verify:theme:gui": "node scripts/verify-theme-gui.mjs",
     "verify:db:core": "node scripts/verify-db-core.mjs",
     "verify:db:v3": "node scripts/verify-db-v3-migration.mjs",
     "verify:db:contracts": "node scripts/verify-db-contracts.mjs",

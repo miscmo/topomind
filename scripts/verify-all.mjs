@@ -27,6 +27,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 const STEPS = [
   'verify:design',
+  'verify:contrast',
   'verify:ai:markdown',
   'verify:markdown:table:paste',
   'verify:ai:models',

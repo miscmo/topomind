@@ -92,7 +92,7 @@ function CompactRelationPopup({
       role="menu"
       aria-label={ariaLabel}
       tabIndex={-1}
-      className="nodrag nopan tm-popover-enter fixed z-[60] w-[214px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-popover)] outline-none"
+      className="nodrag nopan tm-popover-enter fixed z-[var(--z-edge-relation-picker)] w-[214px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-popover)] outline-none"
       style={{ left: position.left, top: position.top, pointerEvents: 'all' }}
       onMouseDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
@@ -107,7 +107,7 @@ function CompactRelationPopup({
 
 function MenuCaption({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-[length:var(--font-size-xs)] leading-none text-[var(--color-text-muted)]">
+    <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-[length:var(--font-size-sm)] leading-none text-[color:var(--color-text-muted)]">
       {children}
     </div>
   )
@@ -225,16 +225,16 @@ export function EdgeRelationPicker({
             onClick={() => choose(option.id)}
             className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[length:var(--font-size-base)] transition-colors ${
               option.blocked
-                ? 'cursor-not-allowed text-[var(--color-text-muted)] opacity-55'
+                ? 'cursor-not-allowed text-[color:var(--color-text-muted)] opacity-55'
                 : focused === index
-                  ? 'bg-[var(--color-selected-bg)] text-[var(--color-accent)]'
-                  : 'text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
+                  ? 'bg-[var(--color-selected-bg)] text-[color:var(--color-accent)]'
+                  : 'text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
             }`}
           >
             <Icon size={14} className="shrink-0 opacity-80" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{nameOf(option.id)}</span>
             {option.recommended && (
-              <span className="rounded bg-[var(--color-accent-soft)] px-1 py-0.5 text-[9px] font-medium text-[var(--color-accent)]">
+              <span className="rounded bg-[var(--color-accent-soft)] px-1 py-0.5 text-[length:var(--font-size-micro)] font-medium text-[color:var(--color-accent)]">
                 推荐
               </span>
             )}
@@ -246,7 +246,7 @@ export function EdgeRelationPicker({
       })}
       {pending.subordinateBlockedReason && (
         <div
-          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-text-muted)]"
+          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[length:var(--font-size-sm)] leading-[1.5] text-[color:var(--color-text-muted)]"
           data-tm-edge-relation-blocked-reason=""
         >
           {pending.subordinateBlockedReason}
@@ -353,14 +353,14 @@ export function EdgeRelationQuickEditor() {
               commit(draft)
             }
           }}
-          className="h-7 min-w-0 flex-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
+          className="h-7 min-w-0 flex-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
         />
         <button
           type="button"
           data-tm-edge-relation-label-save=""
           title="保存（Enter）"
           onClick={() => commit(draft)}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-accent)] hover:bg-[var(--color-hover-bg)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[color:var(--color-accent)] hover:bg-[var(--color-hover-bg)]"
         >
           <Check size={14} aria-hidden="true" />
         </button>
@@ -370,7 +370,7 @@ export function EdgeRelationQuickEditor() {
           type="button"
           data-tm-edge-relation-label-reset=""
           onClick={() => commit('')}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]"
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[length:var(--font-size-sm)] text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]"
         >
           <RotateCcw size={12} aria-hidden="true" />
           <span>恢复默认名（{definitions.find((item) => item.id === currentRelation)?.name ?? semantic.label}）</span>
@@ -387,8 +387,8 @@ export function EdgeRelationQuickEditor() {
           onClick={() => switchRelation(item.id as EdgeRelation)}
           className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[length:var(--font-size-base)] transition-colors ${
             item.id === currentRelation
-              ? 'bg-[var(--color-selected-bg)] text-[var(--color-accent)]'
-              : 'text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
+              ? 'bg-[var(--color-selected-bg)] text-[color:var(--color-accent)]'
+              : 'text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]'
           }`}
         >
           <span
@@ -401,7 +401,7 @@ export function EdgeRelationQuickEditor() {
       ))}
       {error && (
         <div
-          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-danger)]"
+          className="mt-1 border-t border-[var(--color-border-light)] px-2 pt-1.5 text-[length:var(--font-size-sm)] leading-[1.5] text-[color:var(--color-danger)]"
           data-tm-edge-relation-editor-error=""
         >
           {error}

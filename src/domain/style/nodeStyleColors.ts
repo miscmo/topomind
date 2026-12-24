@@ -25,8 +25,7 @@ export const NODE_STYLE_THEME_COLOR = 'theme'
 
 /**
  * 各颜色字段「跟随主题」时用的语义变量。
- * 亮色下取值为：#57606a（原 #475569）/ #f6f8fa（原 #f8fafc）/ #e1e6ec（原 #e2e8f0），
- * 与改造前「清爽」默认外观观感一致；深色下自动换成深色 token。
+ * 亮色下取值对齐 Minimal / Swiss 中性色：#4a4a4a / #f2f2f2 / #e5e5e5；深色下自动换成深色 token。
  */
 export const NODE_STYLE_THEME_VARS: Record<NodeStyleColorKey, string> = {
   headerColor: 'var(--color-text-secondary)',
@@ -36,9 +35,9 @@ export const NODE_STYLE_THEME_VARS: Record<NodeStyleColorKey, string> = {
 
 /** 亮色主题下上面三个变量的取值：仅作「跟随主题」切到自定义色时取色器的起始值。 */
 export const NODE_STYLE_THEME_SAMPLES: Record<NodeStyleColorKey, string> = {
-  headerColor: '#57606a',
-  headerBackgroundColor: '#f6f8fa',
-  borderColor: '#e1e6ec',
+  headerColor: '#4a4a4a',
+  headerBackgroundColor: '#f2f2f2',
+  borderColor: '#e5e5e5',
 }
 
 export interface NodeStyleColorUpgrade {

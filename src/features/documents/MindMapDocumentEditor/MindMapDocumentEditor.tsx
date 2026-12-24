@@ -265,15 +265,16 @@ export const MindMapDocumentEditor = memo(function MindMapDocumentEditor({ value
 
   return (
     <div
-      className="h-full min-h-0 flex flex-col bg-gradient-to-b from-[var(--color-surface)] to-[var(--color-bg)] outline-none"
+      className="h-full min-h-0 flex flex-col bg-[var(--color-surface)] outline-none"
       data-shortcut-scope="mindmap"
       tabIndex={-1}
     >
       <div className="flex items-center gap-3 px-5 py-3 border-b border-[var(--color-border-light)] bg-[color-mix(in_srgb,var(--color-surface)_94%,transparent)]">
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold text-[var(--color-text-muted)] mb-1">思维导图</div>
+          <div className="text-xs font-semibold text-[color:var(--color-text-muted)] mb-1">思维导图</div>
           <input
-            className="w-full border-none outline-none bg-transparent text-[22px] font-bold text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+            aria-label="思维导图标题"
+            className="w-full border-none outline-none bg-transparent text-[length:var(--font-size-heading)] font-bold text-[color:var(--color-text-primary)] placeholder:text-[color:var(--color-text-muted)]"
             value={value.title}
             onChange={(event) => handleTitleChange(event.target.value)}
             placeholder="未命名思维导图"
@@ -283,7 +284,7 @@ export const MindMapDocumentEditor = memo(function MindMapDocumentEditor({ value
         {!readOnly && isReady && (
           <div className="flex gap-2">
             <select
-              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[var(--color-text-secondary)] outline-none"
+              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[color:var(--color-text-secondary)] outline-none"
               value={documentLayout}
               onChange={(event) => mindMapRef.current?.setLayout(event.target.value)}
               aria-label="思维导图布局"
@@ -296,7 +297,7 @@ export const MindMapDocumentEditor = memo(function MindMapDocumentEditor({ value
               <option value={MIND_MAP_LAYOUTS[5]}>鱼骨图</option>
             </select>
             <select
-              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[var(--color-text-secondary)] outline-none"
+              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[color:var(--color-text-secondary)] outline-none"
               value={documentTheme}
               onChange={(event) => mindMapRef.current?.setTheme(event.target.value)}
               aria-label="思维导图主题"
@@ -313,7 +314,7 @@ export const MindMapDocumentEditor = memo(function MindMapDocumentEditor({ value
             </select>
             <button
               type="button"
-              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] disabled:opacity-40"
+              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[color:var(--color-text-secondary)] hover:text-[color:var(--color-primary)] disabled:opacity-40"
               onClick={() => mindMapRef.current?.execCommand('BACK')}
               aria-label="撤销思维导图操作"
             >
@@ -321,7 +322,7 @@ export const MindMapDocumentEditor = memo(function MindMapDocumentEditor({ value
             </button>
             <button
               type="button"
-              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] disabled:opacity-40"
+              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[color:var(--color-text-secondary)] hover:text-[color:var(--color-primary)] disabled:opacity-40"
               onClick={() => mindMapRef.current?.execCommand('FORWARD')}
               aria-label="重做思维导图操作"
             >
@@ -329,7 +330,7 @@ export const MindMapDocumentEditor = memo(function MindMapDocumentEditor({ value
             </button>
             <button
               type="button"
-              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] disabled:opacity-40"
+              className="h-9 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-sm font-semibold text-[color:var(--color-text-secondary)] hover:text-[color:var(--color-primary)] disabled:opacity-40"
               onClick={() => {
                 const map = mindMapRef.current as unknown as { view?: { fit?: () => void }; fit?: () => void } | null
                 if (map?.view?.fit) map.view.fit()

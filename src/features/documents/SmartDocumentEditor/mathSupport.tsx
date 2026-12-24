@@ -158,6 +158,7 @@ function InlineMathRenderer(props: InlineMathRenderProps) {
       {isEditing && props.editor.isEditable ? (
         <input
           ref={inputRef}
+          aria-label="编辑行内公式"
           className="tm-inline-math-input"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}

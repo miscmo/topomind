@@ -6041,8 +6041,8 @@ import {
     '【P0】不得回灌「全屏遮罩 + 屏幕居中」的模态形态')
   assert.equal(picker33.includes('bg-[color-mix(in_srgb,var(--color-text-primary)_28%'), false,
     '【P0】不得回灌遮罩背景')
-  assert.ok(picker33.includes('fixed z-[60]') && !picker33.includes('z-[99998]'),
-    '【连线关系】轻量菜单层级必须低于弹窗，不得回灌居中模态的 99998')
+  assert.ok(picker33.includes('fixed z-[var(--z-edge-relation-picker)]') && !picker33.includes('z-[99998]'),
+    '【连线关系】轻量菜单层级必须走语义 token（低于弹窗），不得回灌居中模态的 99998')
   assert.ok(picker33.includes('orderEdgeRelationOptions')
     && picker33.includes('data-tm-edge-relation-choice={option.id}')
     && picker33.includes('data-tm-edge-relation-mandatory'),
@@ -6167,9 +6167,9 @@ import {
   assert.ok(quick34.includes('onFloatingOpenChange?: (open: boolean) => void')
     && quick34.includes('onFloatingOpenChange?.(stylePanelOpen || relationMenuOpen)'),
   '【连线菜单】关系菜单 / 样式面板任一展开都要通知提层级')
-  assert.ok(quick34.includes('data-tm-edge-relation-menu') && quick34.includes('z-[11]')
-    && popover34.includes('z-[11]'),
-  '【连线菜单】两个下拉面板仍是工具栏内部 absolute 面板，不许改成绕过层级的 portal')
+  assert.ok(quick34.includes('data-tm-edge-relation-menu') && quick34.includes('z-[var(--z-edge-toolbar)]')
+    && popover34.includes('z-[var(--z-edge-toolbar)]'),
+  '【连线菜单】两个下拉面板仍是工具栏内部 absolute 面板，层级走语义 token，不许改成绕过层级的 portal')
   assert.ok(toolbar34.includes('opacity: faded ? 0 : 1')
     && toolbar34.includes("pointerEvents: faded ? 'none' : 'all'"),
   '【P0】拖动锚点时工具栏淡出让位的机制不得丢')
@@ -9545,8 +9545,8 @@ import {
   assert.equal(parseThemeConfig('', cfgFallback68).accentColor, cfgFallback68)
   assert.equal(parseThemeConfig('#ABC', cfgFallback68).accentColor, '#aabbcc',
     '【主题配置】v0 裸 hex 必须能升级到 v1')
-  assert.equal(parseThemeConfig('#0969DA80', cfgFallback68).accentColor, DEFAULT_ACCENT_COLOR,
-    '【主题配置】v0 带 alpha 的 hex 必须丢弃 alpha')
+  assert.equal(parseThemeConfig('#0969DA80', cfgFallback68).accentColor, '#0969da',
+    '【主题配置】v0 带 alpha 的 hex 必须丢弃 alpha，保留色值本身')
   assert.equal(parseThemeConfig('#743fc0', cfgFallback68).version, THEME_CONFIG_VERSION)
   const cfgV168 = serializeThemeConfig({ version: 1, accentColor: '#743fc0' })
   assert.equal(parseThemeConfig(cfgV168, cfgFallback68).accentColor, '#743fc0',
@@ -9808,7 +9808,7 @@ import {
     && dial69.includes('color-mix(in srgb, currentColor 14%, transparent)')
     && dial69.includes("style={{ stroke: 'currentColor' }}")
     && dial69.includes("fill: 'currentColor'")
-    && rail69.includes('text-[var(--color-text-secondary)]')
+    && rail69.includes('text-[color:var(--color-text-secondary)]')
     && !dial69.includes('var(--color-primary)') && !dial69.includes('var(--color-accent-soft)')
     && !dial69.includes('var(--tm-brand-') && !dial69.includes('#'),
     '【表盘状态色】学习中用主题色、未学习与其它导航图标同灰；整盘由 currentColor 派生，不得留常亮 accent 或硬编码色值')
@@ -11777,10 +11777,13 @@ assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCar
     && headerSrc.includes('opacity-0 pointer-events-none'),
   '【统一 header】共享 header 必须同时导出本体 / 前后装饰 / 表情能力，并支持「浮出且不可命中」的隐藏态')
   // 浮出态绝不能带外阴影：新 shadow 工具类会被设计系统门禁判为新增视觉值。
-  // 允许的只有搬迁过来的标题编辑 focus ring（inset）与 input 的 shadow-none。
+  // 允许的只有搬迁过来的标题编辑 focus ring（inset）与 input 的 shadow-none；
+  // 语义化的 inset token（--shadow-inset-border*）同样只做内描边，不属于外阴影。
   const headerShadowTokens = headerSrc.match(/shadow-[^\s'"]*/g) ?? []
   const illegalHeaderShadows = headerShadowTokens
-    .filter((token) => token !== 'shadow-none' && !token.startsWith('shadow-[inset'))
+    .filter((token) => token !== 'shadow-none'
+      && !token.startsWith('shadow-[inset')
+      && !token.startsWith('shadow-[var(--shadow-inset-border'))
   assert.ok(illegalHeaderShadows.length === 0,
     '【统一 header】浮出 header 用 border-b 表达层级，不得引入新的外阴影视觉值：'
     + illegalHeaderShadows.join(', '))

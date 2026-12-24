@@ -67,7 +67,7 @@ export function ContentLayoutControls({
   return (
     <div className="ml-auto flex shrink-0 items-center gap-3">
       <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--color-border-light)]" />
-      <span className="flex shrink-0 items-center gap-1.5 font-medium text-[var(--color-text-primary)]">
+      <span className="flex shrink-0 items-center gap-1.5 font-medium text-[color:var(--color-text-primary)]">
         <MoveHorizontal size={14} strokeWidth={2} aria-hidden="true" />
         版面
       </span>

@@ -7,6 +7,9 @@ import { NODE_STYLE_THEME_COLOR } from './nodeStyleColors.ts'
  */
 export const EDGE_COLOR_PRESETS = ['#7f8c8d', '#3498db', '#2ecc71', '#f39c12', '#e74c3c', '#9b59b6'] as const
 
+/** 颜色选择器 / 色块在空值时的兜底色（仅作为数据常量，组件不内联 hex）。 */
+export const COLOR_INPUT_FALLBACK = '#ffffff'
+
 export const EDITOR_FONT_FAMILIES = {
   documentSans: '"Inter", "SF Pro Display", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif',
   sans: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif',

@@ -19,7 +19,7 @@ import { CATEGORY_COLORS, LEVEL_COLORS } from '../constants'
  */
 const TM_UI = {
   traceRow: 'tm-span-trace flex items-center gap-2 px-3 py-1.5 w-full text-left border-none bg-transparent cursor-pointer hover:bg-[var(--color-hover-bg)]',
-  jump: 'tm-span-jump px-2 py-1 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]',
+  jump: 'tm-span-jump px-2 py-1 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer text-[color:var(--color-text-muted)] hover:text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]',
 }
 
 function clock(entry: { timestamp?: string }): string {
@@ -60,9 +60,9 @@ export function SpanView() {
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--color-bg-app)]">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] shrink-0" style={{ fontSize: 'var(--font-size-sm)' }}>
-        <Network className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-        <span className="font-semibold text-[var(--color-text-primary)]">内部链路</span>
-        <span className="text-[var(--color-text-muted)]">span 瀑布 · parentId 缩进 · 耗时条</span>
+        <Network className="h-3.5 w-3.5 text-[color:var(--color-accent)]" />
+        <span className="font-semibold text-[color:var(--color-text-primary)]">内部链路</span>
+        <span className="text-[color:var(--color-text-muted)]">span 瀑布 · parentId 缩进 · 耗时条</span>
         {selectedTraceId && (
           <button className={`${TM_UI.jump} ml-auto flex items-center gap-1`} style={{ fontSize: 'var(--font-size-xs)' }} onClick={() => setSelectedTraceId(null)}>
             <ArrowLeft className="h-3 w-3" /> 全部链路
@@ -83,11 +83,11 @@ export function SpanView() {
                   style={{ fontSize: 'var(--font-size-sm)' }}
                   onClick={() => setSelectedTraceId(trace.traceId)}
                 >
-                  <span className="font-mono text-[var(--color-text-muted)] shrink-0">{clock(trace.root ?? {})}</span>
-                  <span className="flex-1 truncate text-[var(--color-text-primary)]">{trace.root?.label || trace.root?.message || trace.traceId}</span>
-                  {trace.hasError && <span className="text-[var(--color-danger)]">异常</span>}
-                  <span className="text-[var(--color-text-muted)] tabular-nums">{trace.entries.length} span · {trace.durationMs}ms</span>
-                  <span className="font-mono text-[var(--color-text-muted)] shrink-0">{trace.traceId.slice(-8)}</span>
+                  <span className="font-mono text-[color:var(--color-text-muted)] shrink-0">{clock(trace.root ?? {})}</span>
+                  <span className="flex-1 truncate text-[color:var(--color-text-primary)]">{trace.root?.label || trace.root?.message || trace.traceId}</span>
+                  {trace.hasError && <span className="text-[color:var(--color-danger)]">异常</span>}
+                  <span className="text-[color:var(--color-text-muted)] tabular-nums">{trace.entries.length} span · {trace.durationMs}ms</span>
+                  <span className="font-mono text-[color:var(--color-text-muted)] shrink-0">{trace.traceId.slice(-8)}</span>
                 </button>
               ))}
             </div>
@@ -97,10 +97,10 @@ export function SpanView() {
         <div className="flex-1 overflow-y-auto p-3">
           <div className="border border-[var(--color-border-subtle)] rounded-md bg-[var(--color-surface)] p-3 mb-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold text-[var(--color-text-primary)]" style={{ fontSize: 'var(--font-size-md)' }}>
+              <span className="font-semibold text-[color:var(--color-text-primary)]" style={{ fontSize: 'var(--font-size-md)' }}>
                 {rootUser?.label || rootUser?.message || '该链路没有 user 事件'}
               </span>
-              <span className="font-mono text-[var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>{selectedTraceId}</span>
+              <span className="font-mono text-[color:var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>{selectedTraceId}</span>
               <button
                 className={`${TM_UI.jump} ml-auto`}
                 style={{ fontSize: 'var(--font-size-xs)' }}
@@ -109,7 +109,7 @@ export function SpanView() {
                 在事件流中回放
               </button>
             </div>
-            <div className="mt-1 text-[var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
+            <div className="mt-1 text-[color:var(--color-text-muted)]" style={{ fontSize: 'var(--font-size-xs)' }}>
               {traceEntries.length} 个 span · 最大耗时 {maxDuration}ms · 点击行可在原始日志查看详情
             </div>
           </div>
@@ -128,21 +128,21 @@ export function SpanView() {
                     style={{ fontSize: 'var(--font-size-sm)', paddingLeft: 10 + node.depth * 18 }}
                     onClick={() => { setSelectedEntry(entry); useMonitorStore.setState({ activeTab: 'log' }) }}
                   >
-                    <span className="text-[var(--color-text-muted)] shrink-0">{node.depth > 0 ? '└' : '●'}</span>
+                    <span className="text-[color:var(--color-text-muted)] shrink-0">{node.depth > 0 ? '└' : '●'}</span>
                     <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: LEVEL_COLORS[entry.level ?? 'INFO'] }} />
-                    <span className="shrink-0 text-[var(--color-text-secondary)]" style={{ width: 52, color: CATEGORY_COLORS[entry.category ?? ''] ?? undefined }}>
+                    <span className="shrink-0 text-[color:var(--color-text-secondary)]" style={{ width: 52, color: CATEGORY_COLORS[entry.category ?? ''] ?? undefined }}>
                       {categoryLabel(entry.category)}
                     </span>
-                    <span className="truncate flex-1 text-[var(--color-text-primary)]">{entry.label || entry.message || entry.action}</span>
+                    <span className="truncate flex-1 text-[color:var(--color-text-primary)]">{entry.label || entry.message || entry.action}</span>
                     {detailed && (
-                      <span className="font-mono text-[var(--color-text-muted)] shrink-0" style={{ fontSize: 'var(--font-size-xs)' }}>
+                      <span className="font-mono text-[color:var(--color-text-muted)] shrink-0" style={{ fontSize: 'var(--font-size-xs)' }}>
                         {entry.spanId?.slice(-8) ?? '—'} {entry.parentId ? `← ${entry.parentId.slice(-8)}` : ''}
                       </span>
                     )}
                     <span className="shrink-0" style={{ width: 90 }}>
                       <span className="block h-1.5 rounded-full bg-[var(--color-accent)]" style={{ width: `${pct}%` }} />
                     </span>
-                    <span className="tabular-nums text-[var(--color-text-muted)] shrink-0" style={{ width: 56, textAlign: 'right' }}>
+                    <span className="tabular-nums text-[color:var(--color-text-muted)] shrink-0" style={{ width: 56, textAlign: 'right' }}>
                       {node.durationMs || 0}ms
                     </span>
                   </button>

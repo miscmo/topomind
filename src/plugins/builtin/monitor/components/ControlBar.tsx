@@ -17,10 +17,10 @@ import { useMonitorHost } from '../hostContext'
  */
 const TM_UI = {
   bar: 'tm-controlbar flex items-center gap-2 px-4 py-1.5 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] flex-wrap shrink-0',
-  label: 'tm-control-label flex items-center gap-1 text-[var(--color-text-muted)] whitespace-nowrap',
-  select: 'tm-control-select h-6 px-1.5 border border-[var(--color-border)] rounded outline-none bg-[var(--color-surface)] cursor-pointer text-[var(--color-text-primary)] focus:border-[var(--color-accent)]',
-  toggle: 'tm-control-toggle flex items-center gap-1 cursor-pointer text-[var(--color-text-muted)] select-none [&>input]:accent-[var(--color-primary)] whitespace-nowrap',
-  button: 'tm-control-button h-6 px-2 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)] disabled:opacity-50',
+  label: 'tm-control-label flex items-center gap-1 text-[color:var(--color-text-muted)] whitespace-nowrap',
+  select: 'tm-control-select h-6 px-1.5 border border-[var(--color-border)] rounded outline-none bg-[var(--color-surface)] cursor-pointer text-[color:var(--color-text-primary)] focus:border-[var(--color-accent)]',
+  toggle: 'tm-control-toggle flex items-center gap-1 cursor-pointer text-[color:var(--color-text-muted)] select-none [&>input]:accent-[var(--color-primary)] whitespace-nowrap',
+  button: 'tm-control-button h-6 px-2 border border-[var(--color-border)] rounded bg-[var(--color-surface)] cursor-pointer text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)] disabled:opacity-50',
 }
 
 type LevelValue = (typeof LEVELS)[number]
@@ -75,7 +75,7 @@ export function ControlBar() {
 
   return (
     <div className={TM_UI.bar} style={{ fontSize: 'var(--font-size-sm)' }}>
-      <span className="font-semibold text-[var(--color-text-secondary)] tracking-[0.3px]">可观测性</span>
+      <span className="font-semibold text-[color:var(--color-text-secondary)] tracking-[0.3px]">可观测性</span>
 
       {logs.setLevel && (
         <label className={TM_UI.label} title="日志等级阈值：主进程唯一真源，切换后所有窗口同步；DEBUG 只进内存不落盘">
@@ -167,7 +167,7 @@ export function ControlBar() {
           <button className={TM_UI.button} title="下一步" disabled={!replaying} onClick={() => moveReplay(1)}>
             <StepForward className="h-3 w-3" />
           </button>
-          {replaying && <span className="text-[var(--color-text-muted)] tabular-nums">{replayCursor + 1}/{steps.length}</span>}
+          {replaying && <span className="text-[color:var(--color-text-muted)] tabular-nums">{replayCursor + 1}/{steps.length}</span>}
         </div>
       )}
 
@@ -182,7 +182,7 @@ export function ControlBar() {
         </button>
       )}
 
-      <span className="ml-auto text-[var(--color-text-muted)] tabular-nums" title="缓冲条目数 / 当前筛选可回放步骤数">
+      <span className="ml-auto text-[color:var(--color-text-muted)] tabular-nums" title="缓冲条目数 / 当前筛选可回放步骤数">
         {entries.length} 条 · {steps.length} 步
       </span>
     </div>

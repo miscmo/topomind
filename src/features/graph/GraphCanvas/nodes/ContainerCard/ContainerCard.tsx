@@ -57,7 +57,7 @@ const NODE_CONTROL_FRAME_INSET_PX = 6
 
 function ContainerMessage({ text }: { text: string }) {
   return (
-    <div className="flex h-full w-full items-center justify-center px-3 text-center text-[length:var(--font-size-sm)] leading-4 text-[var(--color-text-muted)]">
+    <div className="flex h-full w-full items-center justify-center px-3 text-center text-[length:var(--font-size-sm)] leading-4 text-[color:var(--color-text-muted)]">
       {text}
     </div>
   )
@@ -325,7 +325,7 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
           <NodeHeaderTrailing {...decorationProps} />
           <span
             data-tm-container-type-chip={containerRef?.type ?? ''}
-            className="shrink-0 select-none rounded px-[3px] leading-none text-[var(--color-text-muted)] bg-[var(--color-hover-subtle)]"
+            className="shrink-0 select-none rounded px-[3px] leading-none text-[color:var(--color-text-muted)] bg-[var(--color-hover-subtle)]"
             style={{ fontSize: '0.82em' }}
           >{getContainerTypeLabel(containerRef?.type)}</span>
         </>

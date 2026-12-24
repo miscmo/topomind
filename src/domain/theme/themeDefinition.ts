@@ -34,7 +34,7 @@ export interface ThemeDefinition {
 
 export const THEME_DEFINITIONS: readonly ThemeDefinition[] = [
   { id: LIGHT_THEME, label: '浅色', base: 'light', windowBackground: '#ffffff' },
-  { id: DARK_THEME, label: '深色', base: 'dark', windowBackground: '#0f141b' },
+  { id: DARK_THEME, label: '深色', base: 'dark', windowBackground: '#111111' },
 ]
 
 export function isThemeId(value: unknown): value is ThemeId {

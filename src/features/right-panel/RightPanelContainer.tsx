@@ -335,19 +335,19 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
         title={locked ? '已锁定右侧栏，先解锁再折叠' : '折叠右侧面板'}
         disabled={locked}
         onClick={collapse}
-        className="absolute left-1 top-2 z-40 flex h-7 w-7 items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="absolute left-1 top-2 z-40 flex h-7 w-7 items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[color:var(--color-text-muted)] shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
       >
         <PanelRightClose className="h-4 w-4" aria-hidden="true" />
       </button>
       {!maximized && edgeHint && isResizing && (
-        <div className={`pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 font-medium text-[var(--color-text-secondary)] shadow-[var(--shadow-md)] tm-popover-enter ${TM_UI.hint}`}>
+        <div className={`pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 font-medium text-[color:var(--color-text-secondary)] shadow-[var(--shadow-md)] tm-popover-enter ${TM_UI.hint}`}>
           {edgeHint}
         </div>
       )}
       {!maximized && willAutoCollapse && isResizing && (
         <>
-          <div className="pointer-events-none absolute right-0 top-0 bottom-0 z-[22] w-[3px] bg-[var(--color-danger)] shadow-[-10px_0_20px_rgba(239,68,68,0.15)] transition-all" />
-          <div className="pointer-events-none absolute right-3 top-3 z-[23] rounded-full border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-1.5 text-[length:var(--font-size-base)] font-medium text-[var(--color-danger)] shadow-[var(--shadow-md)] backdrop-blur-md tm-popover-enter">
+          <div className="pointer-events-none absolute right-0 top-0 bottom-0 z-[var(--z-panel-edge)] w-[3px] bg-[var(--color-danger)] shadow-[var(--shadow-danger-edge)] transition-all" />
+          <div className="pointer-events-none absolute right-3 top-3 z-[var(--z-panel-badge)] rounded-full border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-1.5 text-[length:var(--font-size-base)] font-medium text-[color:var(--color-danger)] shadow-[var(--shadow-md)] tm-popover-enter">
             松开即可折叠
           </div>
         </>
@@ -355,7 +355,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
       {!maximized && (
         <div
           data-tm-right-panel-resize=""
-          className="group absolute left-0 top-0 bottom-0 z-[20] w-2 -translate-x-1/2 cursor-col-resize bg-transparent select-none transition-colors"
+          className="group absolute left-0 top-0 bottom-0 z-[var(--z-panel)] w-2 -translate-x-1/2 cursor-col-resize bg-transparent select-none transition-colors"
           onMouseDown={handleResizeStart}
           onDoubleClick={handleResizeDoubleClick}
           title="拖拽调整宽度，拖到当前宽度一半或双击可折叠"
