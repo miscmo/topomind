@@ -32,11 +32,6 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import { suppressFollowUpClick } from '../../../../shared/input/suppressFollowUpClick.ts'
 import { isCanvasReadingModeActive } from './canvasReadingMode'
-import {
-  beginCanvasPaintLiteHold,
-  endCanvasPaintLiteHold,
-  resetCanvasPaintLite,
-} from './canvasPaintLite'
 
 /** 空白命中：这些层都在 pane 内，且没有自己的指针语义。 */
 const PAN_BLANK_SELECTOR = [
@@ -125,12 +120,36 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       document.removeEventListener('selectstart', preventSelectStart, true)
     }
 
+    // 拖拽位移按 rAF 合并：高回报率鼠标 / 触控板的多次 pointermove 只落一次
+    // scrollLeft/Top 写入；浏览器随后派发一次 scroll 事件驱动 viewport 同步。
+    let pendingScroll: { left: number; top: number } | null = null
+    let scrollRaf = 0
+    const applyPendingScroll = () => {
+      scrollRaf = 0
+      const next = pendingScroll
+      pendingScroll = null
+      if (!next) return
+      if (Math.abs(host.scrollLeft - next.left) > 0.5) host.scrollLeft = next.left
+      if (Math.abs(host.scrollTop - next.top) > 0.5) host.scrollTop = next.top
+    }
+    const flushPendingScroll = () => {
+      if (scrollRaf) {
+        cancelAnimationFrame(scrollRaf)
+        scrollRaf = 0
+      }
+      applyPendingScroll()
+    }
+    const scheduleScroll = (left: number, top: number) => {
+      pendingScroll = { left, top }
+      if (scrollRaf) return
+      scrollRaf = requestAnimationFrame(applyPendingScroll)
+    }
+
     const finishSession = (target: RefObject<PanSession | null>, dragging: boolean, inertClick: boolean) => {
       const session = target.current
       target.current = null
+      flushPendingScroll()
       host.removeAttribute('data-tm-canvas-pan-dragging')
-      // 【2026-12-22 P0】拖拽期的绘制降级在松手后延时恢复（见 canvasPaintLite）。
-      if (session?.dragging) endCanvasPaintLiteHold(host)
       disableSelectGuard()
       if (dragging || inertClick || session?.inertClick) suppressFollowUpClick()
     }
@@ -144,14 +163,10 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
         session.dragging = true
         host.setAttribute('data-tm-canvas-pan-dragging', 'true')
         enableSelectGuard()
-        beginCanvasPaintLiteHold(host)
       }
       // 抓住画布拖：指针右移 ⇒ 内容右移 ⇒ viewport.x 增大 ⇒ scrollLeft 减小。
       // 不钳制、不累加：浏览器与 syncFromScroll 的 clampScrollOffset 才是上界真源。
-      const left = session.startLeft - dx
-      const top = session.startTop - dy
-      if (Math.abs(host.scrollLeft - left) > 0.5) host.scrollLeft = left
-      if (Math.abs(host.scrollTop - top) > 0.5) host.scrollTop = top
+      scheduleScroll(session.startLeft - dx, session.startTop - dy)
     }
 
     const cancelActiveSessions = () => {
@@ -327,8 +342,10 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       host.removeEventListener('auxclick', preventMiddleDefault)
       finishSession(sessionRef, false, false)
       finishSession(readingSessionRef, false, false)
+      if (scrollRaf) cancelAnimationFrame(scrollRaf)
+      scrollRaf = 0
+      pendingScroll = null
       disableSelectGuard()
-      resetCanvasPaintLite(host)
     }
   }, [hostRef])
 }

@@ -48,9 +48,26 @@ interface ScopeState {
 const scopes = new Map<object, ScopeState>()
 let evictedTotal = 0
 
+/**
+ * React Flow 的 `useStoreApi()` 每次调用都会 useMemo 出一个新的
+ * `{ getState, setState, subscribe }` 包装对象（同一个底层 store 的 getState
+ * 引用是稳定的）。卡片各自拿自己的包装对象当 scope 会让每张卡退化成独立预算域：
+ * 上限失效，且每帧 transform 触发 N 份 subscribe → N 个 rAF 回调。
+ * 这里按稳定的 `getState` 函数引用归一到同一个 scope。
+ */
+const canonicalScopeByGetState = new WeakMap<object, object>()
+function canonicalScope(scope: object): object {
+  const getState = (scope as { getState?: unknown }).getState
+  if (typeof getState !== 'function') return scope
+  const existing = canonicalScopeByGetState.get(getState as object)
+  if (existing) return existing
+  canonicalScopeByGetState.set(getState as object, scope)
+  return scope
+}
+
 /** 当前保留完整骨架的卡片数；不传 scope 时返回所有 scope 的合计。 */
 export function activeFarViewDetailCount(scope?: object): number {
-  if (scope) return scopes.get(scope)?.leases.size ?? 0
+  if (scope) return scopes.get(canonicalScope(scope))?.leases.size ?? 0
   let total = 0
   for (const state of scopes.values()) total += state.leases.size
   return total
@@ -182,6 +199,7 @@ function attachTicker(scope: object, state: ScopeState): void {
 }
 
 function ensureScope(scope: object): ScopeState {
+  scope = canonicalScope(scope)
   let state = scopes.get(scope)
   if (!state) {
     state = { leases: new Map(), demoted: new Map(), unsubscribe: null, cancelScheduled: null }
@@ -265,6 +283,7 @@ export function acquireFarViewDetailLease(
   demote: () => void,
   options: FarViewDetailLeaseOptions = {},
 ): () => void {
+  scope = canonicalScope(scope)
   const state = ensureScope(scope)
   const normalized = normalizePriority(priority)
   const width = Math.max(0, Number(options.width) || 0)
@@ -308,6 +327,7 @@ export function acquireFarViewDetailLease(
 
 /** 只更新淘汰优先级（节点拖拽 / 视口移动后调用），不重挂卡片。 */
 export function updateFarViewDetailPriority(scope: object, nodeId: string, priority: number): void {
+  scope = canonicalScope(scope)
   const state = scopes.get(scope)
   if (!state) return
   const lease = state.leases.get(nodeId) ?? state.demoted.get(nodeId)

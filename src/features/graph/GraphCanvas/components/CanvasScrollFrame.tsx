@@ -74,10 +74,8 @@ import { publishCanvasScrollbar, resetCanvasScrollbar } from '../model/canvasScr
 import { useFixedCanvasPanGesture } from '../model/useFixedCanvasPanGesture'
 import { useCanvasReadingMode } from '../model/useCanvasReadingMode'
 import { isCanvasReadingModeActive } from '../model/canvasReadingMode'
-import { resetCanvasPaintLite, touchCanvasPaintLite } from '../model/canvasPaintLite'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
-import CanvasProjectionLayer from './CanvasProjectionLayer'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
 import RoomBreadcrumb from './RoomBreadcrumb'
 
@@ -184,6 +182,8 @@ export default function CanvasScrollFrame({
   const boundsRef = useRef<ScrollContentBounds>(bounds)
   /** 初始化完成前只撑尺寸、不写滚动位置：见下方双 rAF 初始化的注释。 */
   const initializedRef = useRef(false)
+  /** scroll → transform 自己写入 store 时，跳过 store.subscribe 的重复收敛/发布。 */
+  const syncingFromScrollRef = useRef(false)
   /** 守卫回写合并到下一帧：不在 d3-zoom 的 zoom 回调里同步再写 transform，避免重入。 */
   const legalViewportRafRef = useRef(0)
   const pendingLegalViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null)
@@ -303,8 +303,6 @@ export default function CanvasScrollFrame({
     if (!host) return
     const current = reactFlow.getViewport()
     const size = readHostSize(host)
-    // 原生滚动 / 滚轮 / 滚动条拖动都经过这里：手势期绘制降级由滚动同步刷新（停止 150ms 后恢复）。
-    touchCanvasPaintLite(host)
     const max = maxScrollOffset(boundsRef.current, current.zoom, size, rulerRef.current)
     // 浏览器通常会自己钳，这里防御并把越界值写回 DOM：上界随 zoom / 标头让位量变化。
     const offset = clampScrollOffset({ left: host.scrollLeft, top: host.scrollTop }, max)
@@ -324,7 +322,12 @@ export default function CanvasScrollFrame({
       if (panZoom) {
         panZoom.syncViewport(next)
         const transform: [number, number, number] = [next.x, next.y, next.zoom]
-        store.setState({ transform })
+        syncingFromScrollRef.current = true
+        try {
+          store.setState({ transform })
+        } finally {
+          syncingFromScrollRef.current = false
+        }
       } else {
         void reactFlow.setViewport(next, { duration: 0 })
       }
@@ -362,7 +365,9 @@ export default function CanvasScrollFrame({
   useEffect(() => {
     syncFromTransform(store.getState().transform)
     return store.subscribe((state, previous) => {
-      if (state.transform !== previous.transform) syncFromTransform(state.transform)
+      if (state.transform === previous.transform) return
+      if (syncingFromScrollRef.current) return
+      syncFromTransform(state.transform)
     })
   }, [store, syncFromTransform])
 
@@ -397,8 +402,6 @@ export default function CanvasScrollFrame({
   useEffect(() => () => {
     resetCanvasRuler()
     resetCanvasScrollbar()
-    const host = scrollHostRef.current
-    if (host) resetCanvasPaintLite(host)
   }, [])
   // 守卫回写的 rAF 不能越过卸载：那时外壳已不存在，写回去会污染新房间的视口。
   useEffect(() => () => {
@@ -544,8 +547,6 @@ export default function CanvasScrollFrame({
       const toZoom = clampRawZoomForMode('normal', fromZoom * Math.pow(2, -delta * 0.002))
       if (Math.abs(toZoom - fromZoom) < 0.0005) return
       const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
-      // 滚轮缩放同样属于相机手势：置位降级 / 投影态（滚动位置不变时也要生效）。
-      touchCanvasPaintLite(host)
       applyLegalViewport(next.viewport)
     }
 
@@ -621,7 +622,6 @@ export default function CanvasScrollFrame({
               缩放控件也放进这一层，左下角自然落在行号条右侧。 */}
           <div className={TM_UI.canvasRulerContent} data-tm-canvas-ruler-content="">
             {children}
-            <CanvasProjectionLayer hostRef={scrollHostRef} grid={grid} tabId={tabId} />
             <FixedCanvasZoomControl />
           </div>
           {rulersVisible && <CanvasRulerHeaders grid={grid} />}

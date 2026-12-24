@@ -26,8 +26,6 @@ interface CanvasLayerContainers {
   viewport: HTMLElement | null
   /** 边层宿主（`.react-flow__edges`）：批量绘制层唯一 `<svg>` 的挂载点，保持节点下方 z-order。 */
   edges: HTMLElement | null
-  /** 手势投影画布宿主（`.react-flow__renderer`）：z-index 3 处于节点层(2)与面板(5)之间。 */
-  renderer: HTMLElement | null
 }
 
 const CanvasLayerPortalsContext = createContext<CanvasLayerContainers | null>(null)
@@ -36,7 +34,6 @@ interface ResolvedCanvasLayers {
   edgeLabel: HTMLElement | null
   viewport: HTMLElement | null
   edges: HTMLElement | null
-  renderer: HTMLElement | null
 }
 
 const resolvedLayersByDomNode = new WeakMap<Element, ResolvedCanvasLayers>()
@@ -49,11 +46,10 @@ function resolveCanvasLayers(domNode: Element | null | undefined): ResolvedCanva
     edgeLabel: domNode.querySelector<HTMLElement>('.react-flow__edgelabel-renderer'),
     viewport: domNode.querySelector<HTMLElement>('.react-flow__viewport-portal'),
     edges: domNode.querySelector<HTMLElement>('.react-flow__edges'),
-    renderer: domNode.querySelector<HTMLElement>('.react-flow__renderer'),
   }
-  // 四个宿主都由 FlowRenderer 与画布同一次 DOM 提交产生；真遇到尚未挂载的情况
+  // 三个宿主都由 FlowRenderer 与画布同一次 DOM 提交产生；真遇到尚未挂载的情况
   // 不缓存缺项，避免永远停在 null。
-  if (resolved.edgeLabel && resolved.viewport && resolved.edges && resolved.renderer) {
+  if (resolved.edgeLabel && resolved.viewport && resolved.edges) {
     resolvedLayersByDomNode.set(domNode, resolved)
   }
   return resolved
@@ -69,7 +65,6 @@ export function CanvasLayerPortalProvider({ children }: { children: ReactNode })
       edgeLabel: resolved.edgeLabel,
       viewport: resolved.viewport,
       edges: resolved.edges,
-      renderer: resolved.renderer,
     }
   }, [domNode])
   return (
@@ -77,12 +72,6 @@ export function CanvasLayerPortalProvider({ children }: { children: ReactNode })
       {children}
     </CanvasLayerPortalsContext.Provider>
   )
-}
-
-/** 手势投影层宿主：渲染到 renderer 内才能位于节点/边之上、Panel 之下。 */
-export function useCanvasRendererHost(): HTMLElement | null {
-  const containers = useContext(CanvasLayerPortalsContext)
-  return containers?.renderer ?? null
 }
 
 /** 连线浮层（关系名 / 锚点手柄 / 弯曲手柄 / 快捷工具栏）的 portal，替代 EdgeLabelRenderer。 */

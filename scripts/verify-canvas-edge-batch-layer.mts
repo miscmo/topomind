@@ -51,11 +51,17 @@ assert.ok(!layerSrc.includes('ViewportPortal'), '批量层不得改挂 .react-fl
 // ---- 2) 可见性裁剪与订阅契约 ----
 assert.ok(layerSrc.includes("import { shallow } from 'zustand/shallow'"), '必须从 zustand/shallow 引浅比较')
 assert.ok(layerSrc.includes('useStore(selector, shallow)'), '必须用单订阅 + 浅比较（可见集合不变不重渲染）')
-assert.ok(layerSrc.includes('selectVisibleEdges(state, edges)'), 'selector 必须走纯函数 selectVisibleEdges')
+assert.ok(layerSrc.includes('collectEdgeCandidates(state, edges, EDGE_VISIBILITY_OVERSCAN_RATIO)'),
+  'selector 必须走纯候选收集函数并带 overscan 查询框')
+assert.ok(layerSrc.includes('candidateIntersects(candidate, viewRect)'),
+  '缓存命中时只对候选集做当前视口判定')
+assert.ok(layerSrc.includes('const cacheRef = useRef<EdgeVisibilityCache | null>(null)')
+  && layerSrc.includes('cache.nodeLookup === state.nodeLookup'),
+  '可见边候选必须按 edges / nodeLookup 引用缓存，避免平移每帧 O(E) 扫描')
 assert.ok(layerSrc.includes('const selector = useCallback(') && layerSrc.includes('[edges]'),
   'selector 必须按 edges 引用缓存，避免每次渲染换函数导致每帧重跑')
 assert.ok(layerSrc.includes('EMPTY_VISIBLE_EDGES'), '空可见集合必须是稳定空数组（浅比较相等不重渲染）')
-assert.ok(layerSrc.includes('if (!state.width || !state.height) return EMPTY_VISIBLE_EDGES'),
+assert.ok(layerSrc.includes('if (!state.width || !state.height) return null'),
   '视口未测量时不得把全部边挂上去')
 assert.ok(layerSrc.includes('state.nodeLookup.get(edge.source)') && layerSrc.includes('state.nodeLookup.get(edge.target)'),
   '可见性裁剪必须查两端节点盒（与 xyflow isEdgeVisible 同口径）')

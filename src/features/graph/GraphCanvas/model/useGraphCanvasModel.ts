@@ -93,7 +93,7 @@ export function useGraphCanvasModel({
   const reactFlow = useReactFlow()
   const xyflowStore = useStoreApi()
   const graph = useGraphContext()
-  const { lodZoom, lodTier, updateZoomLevel, handleMove, handleMoveEnd } = useCanvasViewportGesture({
+  const { updateZoomLevel, handleMove, handleMoveEnd } = useCanvasViewportGesture({
     graphStoreApi,
     graph,
     roomPath,
@@ -526,8 +526,6 @@ export function useGraphCanvasModel({
       edges,
       storedViewport,
       renderViewport,
-      lodZoom,
-      lodTier,
       zoomMode,
       roomPath,
       selectedNodeId,

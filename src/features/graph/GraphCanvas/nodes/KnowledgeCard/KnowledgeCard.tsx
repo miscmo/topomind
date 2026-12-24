@@ -112,7 +112,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     isConnectSource,
     contentInteractionsEnabled,
     isMultiSelected,
-    zoomDegradedDuringZoom,
     canvasDetailTier,
     nodeStyle,
     nodeWidth,
@@ -124,8 +123,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     titleLayout,
   } = state
 
-  // L0 完整(2) / L1 低细节(1) / L2 远景(0)；缩放手势期间强制 0。
-  const detailLevel = zoomDegradedDuringZoom ? 0 : detailLevelForCanvasTier(canvasDetailTier)
+  // L0 完整(2) / L1 低细节(1) / L2 远景(0)。
+  const detailLevel = detailLevelForCanvasTier(canvasDetailTier)
   const isMinimalDetail = detailLevel === 0
   const isLowDetail = detailLevel < 2
 

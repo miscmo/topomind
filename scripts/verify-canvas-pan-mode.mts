@@ -373,8 +373,11 @@ assert.ok(frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef)'),
 assert.ok(panGestureCode.includes("id: 'canvas-fixed-pan'") && panGestureCode.includes('priority: 50')
   && panGestureCode.includes('host.contains(event.target as Node)'),
   '起手必须订阅输入总线（gesture 档 priority 50：晚于组手势 100、早于格选区 40），并自己补回「只管滚动宿主内部」的边界')
-assert.ok(panGestureCode.includes('host.scrollLeft = left') && panGestureCode.includes('host.scrollTop = top'),
+assert.ok(panGestureCode.includes('host.scrollLeft = next.left') && panGestureCode.includes('host.scrollTop = next.top'),
   '拖拽只写 scrollLeft/scrollTop：镜头仍由滚动条真源驱动')
+assert.ok(panGestureCode.includes('requestAnimationFrame(applyPendingScroll)')
+  && panGestureCode.includes('scheduleScroll(session.startLeft - dx, session.startTop - dy)'),
+  '拖拽位移必须按 rAF 合并后写 scrollLeft/Top，避免高回报率指针事件反复写滚动')
 assert.ok(!panGestureCode.includes('setViewport') && !panGestureCode.includes('panBy')
   && !panGestureCode.includes('transform') && !panGestureCode.includes('panOnDrag'),
   '手势层绝不写 transform：d3-zoom 绕过滚动条会让无限网格向负世界漂移')

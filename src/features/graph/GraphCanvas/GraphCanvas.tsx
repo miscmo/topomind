@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useMemo, type CSSProperties } from 'react'
-import { Background, Panel, ReactFlow, type BackgroundVariant, type Edge, type Node, type NodeTypes } from '@xyflow/react'
+import { Panel, ReactFlow, type Edge, type Node, type NodeTypes } from '@xyflow/react'
 import { PaintRoller } from 'lucide-react'
 import KnowledgeCard from './nodes/KnowledgeCard'
 import ContainerCard from './nodes/ContainerCard'
@@ -13,6 +13,7 @@ import { EdgeRelationPicker, EdgeRelationQuickEditor } from './components/EdgeRe
 import CanvasReadOnlyBanner from './components/CanvasReadOnlyBanner'
 import CanvasZoomBridge from './components/CanvasZoomBridge'
 import CanvasScrollFrame from './components/CanvasScrollFrame'
+import CanvasGridBackground from './components/CanvasGridBackground'
 import { CanvasLayerPortalProvider } from './components/CanvasLayerPortals'
 import CellRegionShiftPreview from './components/CellRegionShiftPreview'
 import CanvasGroupFrames from './components/CanvasGroupFrames'
@@ -132,9 +133,23 @@ export default memo(function GraphCanvas({
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
   // 行列标头按房间记忆（_config.json 的 roomCanvasRulers），缺省开启。
   const rulersVisible = useGraphUiStore((s) => resolveCanvasRulerVisible(s.roomCanvasRulers, roomPath || tabId))
-  // 远景 detail 预算档位（0 完整 / 1 低细节 / 2 远景）：只在跨滞回阈值时变化，
-  // 这里只把它写到画布宿主供 GUI 回归读取 / CSS 作用域使用。
-  const canvasDetailTier = useGraphUiStore((s) => s.canvasDetailTier)
+  // 远景档位写宿主属性供 GUI 回归读取 / CSS 作用域使用；直写 DOM，避免跨档时
+  // 重渲染整个 GraphCanvas（含 ReactFlow 子树与 StoreUpdater 比较）。
+  useEffect(() => {
+    const host = containerRef.current
+    if (!host) return
+    const applyTier = (tier: string) => {
+      if (host.getAttribute('data-tm-canvas-detail-tier') !== tier) {
+        host.setAttribute('data-tm-canvas-detail-tier', tier)
+      }
+    }
+    applyTier(String(useGraphUiStore.getState().canvasDetailTier))
+    return useGraphUiStore.subscribe((state, previous) => {
+      if (state.canvasDetailTier !== previous.canvasDetailTier) {
+        applyTier(String(state.canvasDetailTier))
+      }
+    })
+  }, [])
   // 内容边界：左上角恒为世界原点 (0,0)，右 / 下按节点最大边界 + 留白动态扩展；
   // 节点坐标全局已钳制为非负，老房间负坐标在加载时带备份整体平移归位。
   // 【拖拽热帧】会话期间 nodes 每帧新建但只换 K 个节点引用：按引用差异只对
@@ -270,7 +285,6 @@ export default memo(function GraphCanvas({
       data-tm-canvas-compact={compactZoom ? 'true' : 'false'}
       data-tm-canvas-zoom-mode={zoomMode}
       data-tm-canvas-pan-mode="fixed"
-      data-tm-canvas-detail-tier={canvasDetailTier}
       data-tm-canvas-ruler-visible={rulersVisible ? 'true' : 'false'}
       onMouseDown={actions.handleCanvasMouseDown}
       onPointerDownCapture={rangeGesture.handlePointerDownCapture}
@@ -432,12 +446,11 @@ export default memo(function GraphCanvas({
           bounds={contentBounds}
         />
         {showGrid && (
-          <Background
+          <CanvasGridBackground
             id={tabId}
-            variant={'lines' as BackgroundVariant}
             gap={backgroundGap}
             // 节点边框与格线「完美重合」的前提：格线中心必须落在格点上。
-            // xyflow 的 lines pattern 把线画在 tile 中心 (scaledGap/2)，而 offset=0 时
+            // lines pattern 把线画在 tile 中心 (scaledGap/2)，而 offset=0 时
             // scaledOffset 会走 `offset*zoom || 1 + scaledGap/2` 的兜底，把线推到
             // pattern.x - 1（屏幕像素），格线因此恒比格点（=节点边界）偏 1px。
             // 传 gap/2 让 scaledOffset = scaledGap/2，线正好回到 tile 起点 = 格点；
