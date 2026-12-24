@@ -269,7 +269,7 @@ function FloatingEdge({
               data-tm-edge-relation-label={relationDefinition.id}
               data-tm-edge-relation-mandatory={semantic.mandatoryLabel ? 'true' : undefined}
               data-tm-edge-relation-custom={edgeData?.relationLabel ? 'true' : undefined}
-              className="nodrag nopan absolute rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-[3px] text-[length:var(--font-size-xs)] leading-none text-[var(--color-text-secondary)] shadow-[var(--shadow-sm)]"
+              className="nodrag nopan absolute rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-[3px] text-[length:var(--font-size-sm)] leading-none text-[color:var(--color-text-secondary)] shadow-[var(--shadow-sm)]"
               style={{
                 transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
                 pointerEvents: 'none',

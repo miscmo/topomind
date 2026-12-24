@@ -5713,14 +5713,17 @@ import {
 
   assert.ok(pageSrc29.includes('id="app-layout" className="relative w-full h-full"'),
     '【右栏浮层】app-layout 不得再是 flex 两栏，否则右栏会参与布局挤压画布')
-  assert.ok(pageSrc29.includes('id="graph-panel" className="absolute inset-0 isolate overflow-clip'),
-    '【右栏浮层】画布必须绝对铺满并 isolate 自成一层，宽度才不受右栏影响')
+  assert.ok(pageSrc29.includes('id="graph-panel"')
+    && pageSrc29.includes('absolute inset-0 isolate overflow-clip')
+    && pageSrc29.includes('left: geometry.canvasInsetLeft')
+    && pageSrc29.includes('right: geometry.canvasInsetRight'),
+    '【右栏浮窗/锁定】画布默认绝对铺满并 isolate，两侧内缩都走 React 数值属性，避免继承型 CSS 变量拖拽重算')
   assert.ok(!pageSrc29.includes('className="flex-1 h-full relative overflow-clip'),
     '【右栏浮层】不得回灌 flex-1 画布（那会让展开右栏改变 React Flow 容器尺寸）')
   assert.ok(panelSrc29.includes("${collapsed ? 'hidden' : 'flex'}"),
     '【右栏浮层】折叠仍只隐藏同一组件树，保留文档保存 session / dirty close guard')
   assert.ok(panelSrc29.includes('absolute inset-y-0 right-0 z-30')
-    && panelSrc29.includes('var(--tm-workspace-left-boundary')
+    && panelSrc29.includes('left: geometry.boundary')
     && !panelSrc29.includes('absolute inset-0 z-30'),
     '【右栏浮层】常态贴右、最大化从左侧边界 B 起铺满，两者都 absolute 且不占布局宽度')
   assert.ok(!panelSrc29.includes('z-[100]'),
@@ -6038,8 +6041,8 @@ import {
     '【P0】不得回灌「全屏遮罩 + 屏幕居中」的模态形态')
   assert.equal(picker33.includes('bg-[color-mix(in_srgb,var(--color-text-primary)_28%'), false,
     '【P0】不得回灌遮罩背景')
-  assert.ok(picker33.includes('fixed z-[60]') && !picker33.includes('z-[99998]'),
-    '【连线关系】轻量菜单层级必须低于弹窗，不得回灌居中模态的 99998')
+  assert.ok(picker33.includes('fixed z-[var(--z-edge-relation-picker)]') && !picker33.includes('z-[99998]'),
+    '【连线关系】轻量菜单层级必须走语义 token（低于弹窗），不得回灌居中模态的 99998')
   assert.ok(picker33.includes('orderEdgeRelationOptions')
     && picker33.includes('data-tm-edge-relation-choice={option.id}')
     && picker33.includes('data-tm-edge-relation-mandatory'),
@@ -6164,9 +6167,9 @@ import {
   assert.ok(quick34.includes('onFloatingOpenChange?: (open: boolean) => void')
     && quick34.includes('onFloatingOpenChange?.(stylePanelOpen || relationMenuOpen)'),
   '【连线菜单】关系菜单 / 样式面板任一展开都要通知提层级')
-  assert.ok(quick34.includes('data-tm-edge-relation-menu') && quick34.includes('z-[11]')
-    && popover34.includes('z-[11]'),
-  '【连线菜单】两个下拉面板仍是工具栏内部 absolute 面板，不许改成绕过层级的 portal')
+  assert.ok(quick34.includes('data-tm-edge-relation-menu') && quick34.includes('z-[var(--z-edge-toolbar)]')
+    && popover34.includes('z-[var(--z-edge-toolbar)]'),
+  '【连线菜单】两个下拉面板仍是工具栏内部 absolute 面板，层级走语义 token，不许改成绕过层级的 portal')
   assert.ok(toolbar34.includes('opacity: faded ? 0 : 1')
     && toolbar34.includes("pointerEvents: faded ? 'none' : 'all'"),
   '【P0】拖动锚点时工具栏淡出让位的机制不得丢')
@@ -6656,6 +6659,7 @@ import {
     perfLog: '../src/core/performance-log.ts',
     context: '../src/hooks/useGraph/canvasPerformanceContext.ts',
     graphOps: '../src/hooks/useGraph/graphOperations.ts',
+    graphSaveProjection: '../src/hooks/useGraph/graphSaveProjection.ts',
     storage: '../src/core/storage/service.ts',
     nodeCrud: '../src/hooks/useGraph/nodeCrudOperations.ts',
     edgeOps: '../src/hooks/useGraph/edgeOperations.ts',
@@ -6704,7 +6708,8 @@ import {
   '【P0】规模上下文必须零遍历，禁止为了埋点扫描节点')
   for (const [key, needle] of [
     ['graphOps', 'PERFORMANCE_METRICS.graphMetaBuild'],
-    ['graphOps', 'buildMetaFromNodesEdges('],
+    ['graphOps', 'createGraphSaveProjection('],
+    ['graphSaveProjection', 'buildMetaFromNodesEdges('],
     ['storage', 'PERFORMANCE_METRICS.graphMetaFlush'],
     ['storage', 'backend.writeLayout('],
     ['nodeCrud', 'CANVAS_OPERATIONS.create'],
@@ -7375,14 +7380,14 @@ import {
   // collapseLeftDock；两者共用同一个 collapsed + writeCollapsed，不引入第二套状态。
   assert.ok(has45('store', 'setActivePanel: (id) => set((state) => {')
     && has45('store', 'collapseLeftDock: () => {')
-    && (sources45.store.match(/writeCollapsed\(/g) ?? []).length === 3,
-  '【P0】collapsed 只允许 setActivePanel / collapseLeftDock 两处写入，不得再有并列开关')
+    && (sources45.store.match(/writeCollapsed\(/g) ?? []).length === 4,
+  '【P0】collapsed 只允许 setActivePanel / collapseLeftDock / 锁定展开三处写入，不得再有并列开关')
   assert.ok(has45('gui', '[data-tm-left-dock-active="true"]'),
     '【P0】GUI 夹具也只能走同一个 tab 开关')
 
   // 3) 【2026-12-10 浮层契约】画布层不得被面板挤压：左栏 / 右栏只是盖在画布上方的浮窗。
-  assert.ok(has45('panel', "'--tm-node-tree-offset'") && has45('panel', 'NODE_TREE_PANEL_WIDTH'),
-    '【P0】历史左栏变量名与宽度常量保持不变（跨页面 / 回归共享）')
+  assert.ok(has45('panel', 'resolveWorkspaceContainer') && has45('panel', 'NODE_TREE_PANEL_WIDTH'),
+    '【P0】历史左栏宽度常量保持不变；拖宽直写非继承 width、不再写根节点继承变量')
   assert.ok(!has45('css', '#app-layout .react-flow__panel.top.left')
     && !has45('css', 'margin-left: calc(12px + var(--tm-node-tree-offset, 0px)) !important'),
     '【P0】画布层 UI 不得因左栏开合而位移：面板只是浮层，画布原地不动')
@@ -7618,14 +7623,15 @@ import {
     '【P1】replaceGraph 必须保留派生状态构建')
   assert.ok(!replaceBody48.includes('nodesMap: buildNodesMap(nodes)'),
     '【P1】replaceGraph 不得重复构建 nodesMap（会丢弃前一次 O(N) 结果）')
-  assert.equal((src48.roomLoader.match(/graphMetaToRoomGraph\(/g) ?? []).length, 1,
-    '【P1】roomLoader 只允许转换一次 GraphMeta→RoomGraph')
-  assert.ok(src48.roomLoader.includes('buildNodes(dirPath, meta, summaries, kbPath, roomGraph)')
-    && src48.roomLoader.includes('buildEdges(meta, dirPath, roomGraph)'),
-  '【P1】buildNodes / buildEdges 必须复用同一次转换结果')
+  assert.equal((src48.roomLoader.match(/graphMetaToRoomGraph\(/g) ?? []).length, 0,
+    '【P1】已归一化读盘链路 roomLoader 不再构造中间 RoomGraph')
+  assert.ok(src48.roomLoader.includes('buildNodes(dirPath, meta, summaries, kbPath)')
+    && src48.roomLoader.includes('buildEdges(meta, dirPath)'),
+  '【P1】buildNodes / buildEdges 必须消费同一份归一化 meta')
   assert.ok(src48.graphBuilder.includes('roomGraphOverride?: RoomGraph')
+    && src48.graphBuilder.includes('isGraphMetaNormalized(meta)')
     && src48.graphBuilder.includes('roomGraphOverride ?? graphMetaToRoomGraph'),
-  '【P1】两个构建函数必须支持复用且保留不传时的旧行为')
+  '【P1】两个构建函数必须支持归一化快路径且保留不传时的旧行为')
 
   // 3) esbuild 真跑：内存文件系统验证语义等价 + IO 次数随父目录而非节点数增长。
   const { build: build48 } = await import('esbuild')
@@ -7746,12 +7752,12 @@ import {
     entries49.map(async ([key, relative]) => [key, readGalaxyText(new URL(relative, import.meta.url))] as const),
   )) as Record<keyof typeof files49, string>
 
-  assert.ok(src49.store.includes('rightPanelPinned: boolean')
-    && src49.store.includes('toggleRightPanelPinned: () => void')
+  assert.ok(src49.store.includes('rightPanelLocked: boolean')
+    && src49.store.includes('toggleRightPanelLocked: () => void')
     && src49.store.includes('applyRightPanelAutoVisibility: (hasDocument: boolean) => void'),
-  '【右栏】store 必须同时暴露 pin 状态、切换动作与统一自动显隐动作')
-  assert.ok(src49.store.includes('if (get().rightPanelPinned) return'),
-    '【右栏】pin 必须在 store 层短路所有折叠入口，不能散落在各调用方')
+  '【右栏】store 必须同时暴露锁定状态、切换动作与统一自动显隐动作')
+  assert.ok(src49.store.includes('if (get().rightPanelLocked) return'),
+    '【右栏】锁定必须在 store 层短路所有折叠入口，不能散落在各调用方')
   const clickBody49 = src49.events.slice(
     src49.events.indexOf('const onNodeClick'),
     src49.events.indexOf('const onEdgeClick'),
@@ -7760,18 +7766,24 @@ import {
     && !clickBody49.includes('applyRightPanelAutoVisibility'),
   '【右栏】单击节点只做选中，不再触发面板显隐（展开改由文档图标按钮触发）')
   assert.ok(src49.store.includes('applyRightPanelAutoVisibility: (hasDocument: boolean) => void')
-    && src49.canvas.includes('if (event) useRightPanelStore.getState().applyRightPanelAutoVisibility(false)'),
-  '【右栏】统一自动显隐通道与点空白折叠保持不变')
-  assert.ok(src49.canvas.includes('if (event) useRightPanelStore.getState().applyRightPanelAutoVisibility(false)'),
+    && src49.canvas.includes('if (event) {')
+    && src49.canvas.includes('useRightPanelStore.getState().applyRightPanelAutoVisibility(false)')
+    && src49.canvas.includes('useNodeTreePanelStore.getState().collapseLeftDock()'),
+  '【右栏】统一自动显隐通道与点空白折叠保持不变，左右栏空白点击都自动折叠')
+  assert.ok(src49.canvas.includes('if (event) {')
+    && src49.canvas.includes('useRightPanelStore.getState().applyRightPanelAutoVisibility(false)'),
     '【右栏】只有带事件的真实画布点击才自动折叠，程序化 onPaneClick 必须排除')
-  assert.ok(src49.layout.includes('data-tm-right-panel-pin=')
-    && src49.layout.includes('onClick={toggleRightPanelPinned}'),
-  '【右栏】全屏按钮下必须有可定位的 pin 按钮')
-  assert.ok(src49.container.includes('data-tm-right-panel-pinned='),
-    '【右栏】容器必须暴露 pin 状态供端到端回归读取')
-  assert.ok(src49.detail.includes('data-tm-right-panel-pin=')
-    && src49.detail.includes('onClick={toggleRightPanelPinned}'),
-  '【右栏】空状态也必须保留 pin 入口，否则画布点击清空选中后无法解除固定')
+  assert.ok(src49.layout.includes('data-tm-right-panel-lock=')
+    && src49.layout.includes('onClick={handleToggleRightPanelLock}')
+    && !src49.layout.includes('data-tm-right-panel-pin')
+    && !src49.layout.includes('toggleRightPanelPinned'),
+  '【右栏】竖 rail 的锁定按钮控制面板并列入驻并固定当前文档，固定按钮必须移除')
+  assert.ok(src49.container.includes('data-tm-right-panel-locked=')
+    && src49.container.includes('data-tm-right-panel-mode='),
+    '【右栏】容器必须暴露锁定状态与模式供端到端回归读取')
+  assert.ok(src49.detail.includes('data-tm-right-panel-lock=')
+    && src49.detail.includes('onClick={handleToggleRightPanelLock}'),
+  '【右栏】空状态也必须保留锁定入口，否则画布点击清空选中后无法解除锁定')
   assert.ok(src49.card.includes('rightPanel.applyRightPanelAutoVisibility(true)')
     && src49.card.includes("rightPanel.setRightPanelTab('detail')")
     && src49.card.includes('requestLinkedView'),
@@ -7795,7 +7807,7 @@ import {
     && src49.store.includes('rightPanelCollapsed: true'),
   '【右栏】未访问过的知识库默认折叠，且非活跃标签页不写当前分桶')
   assert.ok(!src49.container.includes('hasDetailTarget'),
-    '【右栏】不得用「无选中节点一律隐藏」兜底：空状态里的 pin / 解锁入口与显式展开必须可达')
+    '【右栏】不得用「无选中节点一律隐藏」兜底：空状态里的锁定 / 解锁入口与显式展开必须可达')
 
   const { build: build49 } = await import('esbuild')
   const { fileURLToPath: toPath49 } = await import('node:url')
@@ -7809,7 +7821,7 @@ import {
     useRightPanelStore: {
       getState: () => {
         rightPanelCollapsed: boolean
-        rightPanelPinned: boolean
+        rightPanelLocked: boolean
         rightPanelWidth: number
         rightPanelTab: string
         activeKbPath: string
@@ -7820,7 +7832,7 @@ import {
         setRightPanelTab: (tab: 'detail' | 'style') => void
         resetRightPanel: () => void
         applyRightPanelAutoVisibility: (hasDocument: boolean) => void
-        toggleRightPanelPinned: () => void
+        toggleRightPanelLocked: () => void
         collapseRightPanel: () => void
         expandRightPanel: () => void
       }
@@ -7830,7 +7842,7 @@ import {
   panel49.getState().resetRightPanel()
   assert.equal(panel49.getState().rightPanelCollapsed, true,
     '【右栏】默认折叠：没有选中文档时不该自己冒出空白面板')
-  assert.equal(panel49.getState().rightPanelPinned, false)
+  assert.equal(panel49.getState().rightPanelLocked, false)
 
   panel49.getState().applyRightPanelAutoVisibility(false)
   assert.equal(panel49.getState().rightPanelCollapsed, true,
@@ -7839,21 +7851,21 @@ import {
   assert.equal(panel49.getState().rightPanelCollapsed, false,
     '【右栏】有文档节点点击必须展开')
 
-  panel49.getState().toggleRightPanelPinned()
-  assert.equal(panel49.getState().rightPanelPinned, true)
-  assert.equal(panel49.getState().rightPanelCollapsed, false, '【右栏】pin 时面板必须保持展开')
+  panel49.getState().toggleRightPanelLocked()
+  assert.equal(panel49.getState().rightPanelLocked, true)
+  assert.equal(panel49.getState().rightPanelCollapsed, false, '【右栏】锁定时面板必须保持展开')
   panel49.getState().applyRightPanelAutoVisibility(false)
   panel49.getState().collapseRightPanel()
   assert.equal(panel49.getState().rightPanelCollapsed, false,
-    '【右栏】pin 必须同时挡住自动折叠与手动折叠')
+    '【右栏】锁定必须同时挡住自动折叠与手动折叠')
 
-  panel49.getState().toggleRightPanelPinned()
-  assert.equal(panel49.getState().rightPanelPinned, false)
+  panel49.getState().toggleRightPanelLocked()
+  assert.equal(panel49.getState().rightPanelLocked, false)
   assert.equal(panel49.getState().rightPanelCollapsed, false,
-    '【右栏】取消 pin 不应把面板意外折叠')
+    '【右栏】取消锁定不应把面板意外折叠')
   panel49.getState().applyRightPanelAutoVisibility(false)
   assert.equal(panel49.getState().rightPanelCollapsed, true,
-    '【右栏】取消 pin 后自动折叠必须恢复')
+    '【右栏】取消锁定后自动折叠必须恢复')
 
   // 【2026-11-23 切库串扰回归】A 展开 → B 默认折叠 → B 折叠不影响 A → 改名不丢状态。
   const state49 = panel49.getState()
@@ -7890,7 +7902,7 @@ import {
   state49.applyRightPanelAutoVisibility(true)
   state49.resetRightPanel()
   assert.equal(panel49.getState().rightPanelCollapsed, true)
-  assert.equal(panel49.getState().rightPanelPinned, false)
+  assert.equal(panel49.getState().rightPanelLocked, false)
   assert.equal(Object.keys(panel49.getState().statesByKb).length, 0,
     '【右栏】重置会话必须清空所有知识库的分桶')
 }
@@ -8038,13 +8050,19 @@ import {
     && panel52.includes('aria-label="解锁节点"'),
   '【跨房间锁定】空状态也必须保留解锁入口，避免无法自救')
 
-  const lockCall52 = layout52.slice(layout52.indexOf('onClick={() => toggleLock('), layout52.indexOf('disabled={!isLocked'))
-  assert.ok(lockCall52.includes('nodeId: selectedNodeIdRaw')
+  const lockCall52 = layout52.slice(
+    layout52.indexOf('const handleToggleRightPanelLock'),
+    layout52.indexOf('const { isResizing: isSidebarResizing'),
+  )
+  assert.ok(layout52.includes('const isRightPanelLocked = useRightPanelStore')
+    && layout52.includes('onClick={handleToggleRightPanelLock}')
+    && layout52.includes('data-tm-right-panel-lock=')
+    && lockCall52.includes('nodeId: selectedNodeIdRaw')
     && lockCall52.includes('roomPath: graphSession.roomPath || graphSession.kbPath')
     && lockCall52.includes('label: selectedNodeLabel')
     && lockCall52.includes('childCount: selectedNodeChildCount')
-    && lockCall52.includes('isLocked ? null :'),
-  '【跨房间锁定】锁定动作必须写入房间路径与节点展示信息，解锁仍走同一入口')
+    && lockCall52.includes('unlock(kbPath)'),
+  '【跨房间锁定】右栏锁定按钮必须同时并列入驻并锁定当前文档节点，解锁时一并解除')
 }
 
 // --- 第 53 组：首块 H1 顶部留白不被光标定位滚动吃掉 ---
@@ -8322,8 +8340,10 @@ import {
   assert.ok(!page58.includes('layoutStore') && !canvas58.includes('layoutStore'),
     '【导航层】画布 / GraphCanvas 不得订阅导航状态，否则展开收起会重算画布')
   assert.ok(page58.includes('id="app-layout" className="relative w-full h-full"')
-    && page58.includes('id="graph-panel" className="absolute inset-0 isolate overflow-clip'),
-  '【导航层】既有画布浮层契约必须原样保留')
+    && page58.includes('id="graph-panel"')
+    && page58.includes('absolute inset-0 isolate overflow-clip')
+    && page58.includes('left: geometry.canvasInsetLeft') && page58.includes('right: geometry.canvasInsetRight'),
+  '【导航层】既有画布浮层契约必须原样保留（锁定侧栏通过数值内缩属性让位）')
   assert.ok(tokens58.includes('--nav-rail-width: 48px') && tokens58.includes('--z-nav-rail: 40'),
     '【导航层】宽度与层级必须走 tokens.css 设计变量')
   assert.ok(css58.includes("html[data-tm-nav-rail-docked='true'] [data-tm-app-view]"),
@@ -9525,8 +9545,8 @@ import {
   assert.equal(parseThemeConfig('', cfgFallback68).accentColor, cfgFallback68)
   assert.equal(parseThemeConfig('#ABC', cfgFallback68).accentColor, '#aabbcc',
     '【主题配置】v0 裸 hex 必须能升级到 v1')
-  assert.equal(parseThemeConfig('#0969DA80', cfgFallback68).accentColor, DEFAULT_ACCENT_COLOR,
-    '【主题配置】v0 带 alpha 的 hex 必须丢弃 alpha')
+  assert.equal(parseThemeConfig('#0969DA80', cfgFallback68).accentColor, '#0969da',
+    '【主题配置】v0 带 alpha 的 hex 必须丢弃 alpha，保留色值本身')
   assert.equal(parseThemeConfig('#743fc0', cfgFallback68).version, THEME_CONFIG_VERSION)
   const cfgV168 = serializeThemeConfig({ version: 1, accentColor: '#743fc0' })
   assert.equal(parseThemeConfig(cfgV168, cfgFallback68).accentColor, '#743fc0',
@@ -9788,7 +9808,7 @@ import {
     && dial69.includes('color-mix(in srgb, currentColor 14%, transparent)')
     && dial69.includes("style={{ stroke: 'currentColor' }}")
     && dial69.includes("fill: 'currentColor'")
-    && rail69.includes('text-[var(--color-text-secondary)]')
+    && rail69.includes('text-[color:var(--color-text-secondary)]')
     && !dial69.includes('var(--color-primary)') && !dial69.includes('var(--color-accent-soft)')
     && !dial69.includes('var(--tm-brand-') && !dial69.includes('#'),
     '【表盘状态色】学习中用主题色、未学习与其它导航图标同灰；整盘由 currentColor 派生，不得留常亮 accent 或硬编码色值')
@@ -10079,8 +10099,11 @@ import {
   '【Left Dock】页面态必须由单一 store 管理且不持久化，节点结构页已下线')
   assert.ok(store72.includes('export const NODE_TREE_PANEL_WIDTH = 280')
     && store72.includes('collapseLeftDock: () => {')
-    && (store72.match(/writeCollapsed\(/g) ?? []).length === 3,
-  '【Left Dock】280px 宽度契约保留，collapsed 只允许 setActivePanel / collapseLeftDock 两处写入')
+    && store72.includes('leftDockLocked: boolean')
+    && store72.includes('toggleLeftDockLocked: () => void')
+    && store72.includes('if (get().collapsed || get().leftDockLocked) return')
+    && (store72.match(/writeCollapsed\(/g) ?? []).length === 4,
+  '【Left Dock】280px 宽度契约保留，锁定状态与折叠短路必须由 store 统一管理')
   assert.ok(store72.includes('leftDockWidth') && store72.includes('resetLeftDockWidth')
     && !store72.includes('CANVAS_SETTINGS_PANEL_WIDTH') && !store72.includes('leftDockPanelWidth'),
   '【Left Dock】两页共用一个可拖宽度偏好')
@@ -10109,12 +10132,12 @@ import {
     && !panel72.includes('data-tm-node-tree-expand-all')
     && !panel72.includes('data-tm-node-tree-search')
     && panel72.includes('data-tm-node-tree-width={NODE_TREE_PANEL_WIDTH}')
-    && panel72.includes("'--tm-node-tree-offset'")
     && panel72.includes('data-tm-left-dock-panel={activePanelId}')
     && panel72.includes('<AgentPlaceholder />')
     && panel72.includes('<CanvasSettingsPanel tabId={tabId} />')
     && !panel72.includes('KnowledgeBaseListPanel')
-    && panel72.includes("style={{ width: 'var(--tm-left-dock-width, 280px)' }}")
+    && panel72.includes('width: panelWidth')
+    && panel72.includes("'--tm-left-dock-alpha'")
     && panel72.includes('data-tm-left-dock-resize=""')
     && panel72.includes('useResizePanel')
     && panel72.includes('data-tm-left-dock-width={panelWidth}'),
@@ -10162,6 +10185,18 @@ import {
   assert.equal(dockStore72.getState().activePanelId, 'agent')
   assert.equal(dockStore72.getState().collapsed, false,
     '【Left Dock】折叠态点其它页必须一步换页并展开')
+  dockStore72.getState().toggleLeftDockLocked()
+  assert.equal(dockStore72.getState().leftDockLocked, true)
+  assert.equal(dockStore72.getState().collapsed, false,
+    '【Left Dock】锁定即展开（包含原固定逻辑）')
+  dockStore72.getState().collapseLeftDock()
+  dockStore72.getState().setActivePanel('agent')
+  assert.equal(dockStore72.getState().collapsed, false,
+    '【Left Dock】锁定后自动/手动折叠入口都必须被挡住')
+  dockStore72.getState().toggleLeftDockLocked()
+  dockStore72.getState().collapseLeftDock()
+  assert.equal(dockStore72.getState().collapsed, true,
+    '【Left Dock】解锁后回到浮窗，折叠恢复')
 }
 
 // --- 第 73 组：节点右键「打开节点文档」（无文档节点也能进右栏）---
@@ -10285,6 +10320,25 @@ import {
   assert.equal(leftClosed75.rightLeft, 0, '【边栏互斥】左栏折叠时最大化铺满整个工作区')
   assert.equal(leftClosed75.rightWidth, 1280, '【边栏互斥】此时最大化才是真正铺满工作区')
 
+  // 【2026-12-23 锁定/浮窗统一】未锁定浮窗不内缩画布；锁定边栏才让画布让位。
+  assert.equal(normal75.canvasInsetLeft, 0, '【锁定布局】默认左栏浮窗不挤压画布')
+  assert.equal(normal75.canvasInsetRight, 0, '【锁定布局】默认右栏浮窗不挤压画布')
+  const leftLocked75 = geometry75.computeGeometry({ ...base75, leftLocked: true })
+  assert.equal(leftLocked75.canvasInsetLeft, 280, '【锁定布局】左栏锁定后画布左侧让出左栏宽度')
+  assert.equal(leftLocked75.canvasInsetRight, 0, '【锁定布局】右栏未锁定仍为浮窗')
+  const rightLocked75 = geometry75.computeGeometry({ ...base75, rightLocked: true })
+  assert.equal(rightLocked75.canvasInsetLeft, 0, '【锁定布局】左栏未锁定仍为浮窗')
+  assert.equal(rightLocked75.canvasInsetRight, 600, '【锁定布局】右栏锁定后画布右侧让出右栏宽度')
+  const bothLocked75 = geometry75.computeGeometry({ ...base75, leftLocked: true, rightLocked: true })
+  assert.equal(bothLocked75.canvasInsetLeft, 280, '【锁定布局】双栏锁定分别让位')
+  assert.equal(bothLocked75.canvasInsetRight, 600, '【锁定布局】双栏锁定分别让位')
+  assert.equal(bothLocked75.canvasVisible, 400, '【锁定布局】双栏锁定后中间剩余宽度交给画布')
+  assert.equal(
+    geometry75.computeGeometry({ ...base75, leftOpen: false, leftLocked: true }).canvasInsetLeft,
+    0,
+    '【锁定布局】左栏折叠后不再占用画布内缩',
+  )
+
   const wideLeft75 = geometry75.computeGeometry({ ...base75, leftDesiredWidth: 700 })
   assert.equal(wideLeft75.leftWidth, 560, '【边栏互斥】左栏拖宽受统一上限约束')
   assert.ok(wideLeft75.rightLeft >= wideLeft75.boundary, '【边栏互斥】左栏变宽后右栏仍不重叠')
@@ -10321,18 +10375,42 @@ import {
     read75('../src/stores/nodeTreePanelStore.ts'),
   ])
   assert.ok(!container75.includes('getRightPanelBounds') && !container75.includes('window.innerWidth')
-    && container75.includes('applyGeometryPatch') && container75.includes('--tm-workspace-left-boundary'),
+    && container75.includes('resolveWorkspaceContainer') && container75.includes('geometry.boundary'),
   '【边栏互斥】右栏不得再按 window.innerWidth 比例算边界，最大化必须落在 B')
-  assert.ok(container75.includes('var(--tm-right-panel-width') && container75.includes('var(--tm-workspace-left-boundary'),
-    '【边栏互斥】常态宽度与最大化左边缘都由几何 CSS 变量驱动')
+  assert.ok(container75.includes('geometry.rightWidth') && container75.includes('left: geometry.boundary')
+    && !container75.includes('var(--tm-workspace-left-boundary')
+    && !container75.includes('var(--tm-right-panel-width'),
+    '【边栏互斥】常态宽度与最大化左缘都直接走 React 数值属性，右栏宽度不再走继承型 CSS 变量')
+  assert.ok(container75.includes('applyPreviewWidth') && container75.includes('panel.style.width =')
+    && container75.includes('data-tm-right-panel-resizing')
+    && container75.includes('freezeHeavyEditorWidthIn')
+    && container75.includes('restoreEditorWidthFreeze')
+    && container75.includes('restoreHeavyEditorLayout'),
+  '【右栏拖宽】拖拽期写非继承 width + 直写锁定画布内缩；超长文档冻结正文宽度并松手恢复')
+  const freezeHelper75 = await read75('../src/features/documents/model/editorDragWidthFreeze.ts')
+  assert.ok(freezeHelper75.includes('LONG_DOCUMENT_DRAG_FREEZE_DOM_THRESHOLD')
+    && freezeHelper75.includes("scroll.style.overflowX = 'hidden'")
+    && freezeHelper75.includes('content.style.width =')
+    && freezeHelper75.includes('restoreEditorWidthFreeze'),
+  '【拖宽冻结】超长文档拖拽期按 DOM 阈值冻结 .smart-document-content 宽度，松手恢复')
   assert.ok(page75.includes('useWorkspaceGeometry') && page75.includes('ref={layoutRef}'),
-    '【边栏互斥】几何由活跃知识库标签页的 #app-layout 实测并写入局部 CSS 变量')
-  assert.ok(hook75.includes('ResizeObserver') && hook75.includes('writeGeometryVars')
-    && hook75.includes('applyGeometryPatch'),
-  '【边栏互斥】拖拽期间只改 CSS 变量，mouseup 才提交偏好')
-  assert.ok(panel75.includes('--tm-left-dock-width') && panel75.includes('useResizePanel')
+    '【边栏互斥】几何由活跃知识库标签页的 #app-layout 实测并产出 geometry 快照')
+  assert.ok(hook75.includes('ResizeObserver') && hook75.includes('LAST_VALID_WIDTH')
+    && hook75.includes('rightPanelLocked') && hook75.includes('leftDockLocked')
+    && hook75.includes('resolveWorkspaceContainer')
+    && !hook75.includes('setProperty(')
+    && !hook75.includes('applyGeometryPatch')
+    && !hook75.includes('writeGeometryVars'),
+  '【边栏互斥】几何桥接层不再写任何继承型 CSS 变量；拖拽由各面板直写非继承样式、mouseup 提交偏好')
+  assert.ok(panel75.includes('width: panelWidth') && panel75.includes('useResizePanel')
+    && panel75.includes('applyLeftPreviewWidth') && panel75.includes('data-tm-left-dock-resizing')
+    && panel75.includes("'--tm-left-dock-alpha'")
+    && !panel75.includes("document.documentElement.style.setProperty")
     && !panel75.includes('leftDockPanelWidth(') && !panel75.includes('rightPanel'),
-  '【边栏互斥】左栏支持拖动且三页共用一个宽度，仍不耦合右栏状态')
+  '【边栏互斥】左栏宽度 / 透明度都走组件自身非继承样式；左栏支持拖动且不耦合右栏状态')
+  assert.ok(panel75.includes('restoreLeftPreviewWidth') && panel75.includes('data-tm-left-boundary-follow')
+    && panel75.includes('[data-tm-graph-panel]') && panel75.includes('[data-tm-right-panel-maximized="true"]'),
+  '【左栏拖宽】拖拽期只直写左栏宽度及需要跟手的画布 / 最大化右栏 / 边界浮层，不写根节点变量')
   assert.ok(store75.includes('leftDockWidth') && store75.includes('setLeftDockWidth')
     && !store75.includes('CANVAS_SETTINGS_PANEL_WIDTH'),
   '【边栏互斥】左栏宽度偏好只有一份，按页 360px 派生已退役')
@@ -10359,14 +10437,40 @@ import {
     && hook75.includes('const measured = Math.round(container.getBoundingClientRect().width)'),
   '【右栏拖宽】ResizeObserver 不得发布 0 宽，拖拽 patch 必须用实测宽度刷新 SNAPSHOT')
   assert.ok(hook75.includes('setViewportWidth(resolvedWidth)')
-    && hook75.includes('writeGeometryVars(container, { ...input, viewportWidth: resolvedWidth })'),
-  '【右栏拖宽】兜底实测宽度必须同步回 state，返回的 geometry 与 CSS 变量 / SNAPSHOT 同源')
+    && hook75.includes('resolvedWidth !== input.viewportWidth')
+    && !hook75.includes('writeGeometryVars('),
+  '【右栏拖宽】兜底实测宽度必须同步回 state，返回 geometry 由 React 数值属性直接消费')
   assert.ok(container75.includes('computeGeometry({') && container75.includes('startWidth')
     && container75.includes('minWidth: min, maxWidth: max'),
   '【右栏拖宽】拖拽起点与区间必须按 mousedown 时的实测宽度重算，不用渲染快照')
   const resizeHook75 = await read75('../src/hooks/useResizePanel.ts')
   assert.ok(resizeHook75.includes('ResizeStartOptions') && resizeHook75.includes('boundsRef.current'),
     '【右栏拖宽】useResizePanel 必须支持起点 / 区间覆盖，避免异常 min/max 造成死区')
+  assert.ok(resizeHook75.includes('requestAnimationFrame') && resizeHook75.includes('pendingMoveRef')
+    && resizeHook75.includes('cancelAnimationFrame'),
+    '【右栏拖宽】拖拽位移必须合帧到 rAF，松手前 flush 最新宽度，高回报率鼠标不得一帧多次更新')
+  assert.ok(resizeHook75.includes('data-tm-panel-resize-shield')
+    && !resizeHook75.includes('document.body.style.cursor =')
+    && !resizeHook75.includes('document.body.style.userSelect ='),
+  '【右栏拖宽】拖拽光标 / 禁选必须走单节点遮罩，不得修改 body 继承样式触发整树样式重算')
+  const canvasModel75 = await read75('../src/features/graph/GraphCanvas/model/useGraphCanvasModel.ts')
+  const panGesture75 = await read75('../src/features/graph/GraphCanvas/model/useFixedCanvasPanGesture.ts')
+  assert.ok(!canvasModel75.includes("document.body.style.userSelect =")
+    && canvasModel75.includes("addEventListener('selectstart', preventSelection, true)"),
+  '【画布禁选】画布指针会话必须用 selectstart 截断，不得修改 body 继承 user-select 触发整树样式重算')
+  assert.ok(!panGesture75.includes("host.style.userSelect = 'none'")
+    && !panGesture75.includes("host.style.userSelect = ''")
+    && panGesture75.includes('enableSelectGuard') && panGesture75.includes('disableSelectGuard'),
+  '【画布平移】固定画布拖拽禁选不得写宿主继承 user-select，必须走 selectstart 守卫')
+  const docLayout75 = await read75('../src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx')
+  assert.ok(docLayout75.includes('applySidebarPreviewWidth') && docLayout75.includes('finishSidebarResize')
+    && docLayout75.includes('freezeHeavyEditorWidthIn') && docLayout75.includes('restoreEditorWidthFreeze')
+    && docLayout75.includes('ref={detailSidebarRef}')
+    && docLayout75.includes('onWidthChange: applySidebarPreviewWidth')
+    && docLayout75.includes('onResizeEnd: finishSidebarResize'),
+  '【文档侧栏】拖宽期间不得每帧 setState / 写 localStorage；直接改 DOM 宽度并仅在松手提交，超长文档冻结正文重排')
+  assert.ok(docLayout75.includes("localStorage.setItem('topomind_detail_sidebar_width', String(width))"),
+    '【文档侧栏】宽度偏好仍需在拖拽结束时持久化')
 }
 
 // 工作目录自愈：logs 被 .gitignore 排除，跨系统迁移 / git clone 后必然缺失。
@@ -11673,10 +11777,13 @@ assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCar
     && headerSrc.includes('opacity-0 pointer-events-none'),
   '【统一 header】共享 header 必须同时导出本体 / 前后装饰 / 表情能力，并支持「浮出且不可命中」的隐藏态')
   // 浮出态绝不能带外阴影：新 shadow 工具类会被设计系统门禁判为新增视觉值。
-  // 允许的只有搬迁过来的标题编辑 focus ring（inset）与 input 的 shadow-none。
+  // 允许的只有搬迁过来的标题编辑 focus ring（inset）与 input 的 shadow-none；
+  // 语义化的 inset token（--shadow-inset-border*）同样只做内描边，不属于外阴影。
   const headerShadowTokens = headerSrc.match(/shadow-[^\s'"]*/g) ?? []
   const illegalHeaderShadows = headerShadowTokens
-    .filter((token) => token !== 'shadow-none' && !token.startsWith('shadow-[inset'))
+    .filter((token) => token !== 'shadow-none'
+      && !token.startsWith('shadow-[inset')
+      && !token.startsWith('shadow-[var(--shadow-inset-border'))
   assert.ok(illegalHeaderShadows.length === 0,
     '【统一 header】浮出 header 用 border-b 表达层级，不得引入新的外阴影视觉值：'
     + illegalHeaderShadows.join(', '))
@@ -11723,9 +11830,9 @@ assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCar
   '【P1-2】readGraphMeta 读侧必须只投影需要列')
   assert.ok(!utilP12Src.includes('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL'),
     '【P1-2】readGraphMeta 节点查询不得再 SELECT * 全量物化')
-  assert.ok(repoP12Src.includes('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL')
+  assert.ok(repoP12Src.includes('GROUP BY n.room_id') && repoP12Src.includes('json_each(?)')
     && !repoP12Src.includes('SELECT * FROM nodes WHERE room_id = ? AND deleted_at IS NULL'),
-  '【P1-2】readRoomNodeSummaries 只统计数量，不得 SELECT * 拉整房间节点行')
+  '【P1-2】readRoomNodeSummaries 必须批量聚合（GROUP BY + json_each），不得 SELECT * 拉整房间节点行')
 
   const { DatabaseSync } = await import('node:sqlite')
   const { createLogicalCardPathResolver, logicalCardPathOfId } = await import('../electron/db/room-ids.js')
@@ -11878,6 +11985,209 @@ assert.ok(htmlCardContextMenuSource.includes('查看卡片源码…') && htmlCar
     closeAllDatabases()
     rmSync(root, { recursive: true, force: true })
   }
+}
+
+// ===== 编辑器热点路径：附件候选预判 + 逐键不再全树补块 id =====
+{
+  const { blocksMayReferenceAttachments } = await import('../src/features/documents/SmartDocumentEditor/attachmentPath.ts')
+  const { withSmartDocumentUpdatedAt } = await import('../src/features/documents/SmartDocumentEditor/smartDocumentTypes.ts')
+  assert.equal(blocksMayReferenceAttachments([
+    { id: 'p1', type: 'paragraph', props: {}, content: [] },
+    { id: 'c1', type: 'codeBlock', props: { language: 'ts' }, content: [] },
+  ]), false, '纯文本/代码块文档不得触发附件预加载 IPC')
+  assert.equal(blocksMayReferenceAttachments([
+    { id: 'p1', type: 'paragraph', props: {}, children: [
+      { id: 'img', type: 'image', props: { url: 'https://example.com/a.png' } },
+    ] },
+  ]), false, '远程图片块不需要本地附件预加载')
+  assert.equal(blocksMayReferenceAttachments([
+    { id: 'img', type: 'image', props: { attachmentRef: '_attach/a.png' } },
+  ]), true, '显式 attachmentRef 必须触发预加载')
+  assert.equal(blocksMayReferenceAttachments([
+    { id: 'img', type: 'image', props: { url: 'local-file://x/a.png' } },
+  ]), true, '可推导的本地 URL 必须触发预加载')
+  assert.equal(blocksMayReferenceAttachments([
+    { id: 'file', type: 'file', props: { name: 'a.pdf' } },
+  ]), true, '仅带 name 的旧档媒体块必须保守触发预加载')
+
+  const legacyBlocks = [{ id: 'b1', type: 'paragraph', content: [] }]
+  const nextValue = withSmartDocumentUpdatedAt({
+    schema: 'topomind.smart-document', version: 1, title: 't', blocks: legacyBlocks, metadata: {},
+  })
+  assert.equal(nextValue.blocks, legacyBlocks, '逐键 withSmartDocumentUpdatedAt 不得遍历克隆全部块')
+}
+
+// ===== 房间加载归一化快路径：DB 读转换与归一化逐字段等价 + 对齐/构建快路径 =====
+{
+  const { build: buildRoomLoadBundle } = await import('esbuild')
+  const { fileURLToPath: roomLoadToPath } = await import('node:url')
+  const roomLoadBundle = await buildRoomLoadBundle({
+    stdin: {
+      contents: `
+export { convertDBToGraph } from './src/core/storage/db.ts'
+export { normalizeGraphMeta, isGraphMetaNormalized } from './src/domain/graph/normalizeGraphMeta.ts'
+export { graphMetaToRoomGraph } from './src/domain/graph/graphMapper.ts'
+export { buildNodes, buildEdges } from './src/hooks/useGraph/graphBuilder.ts'
+export { loadRoomGraph } from './src/hooks/useGraph/roomLoader.ts'
+`,
+      resolveDir: roomLoadToPath(new URL('..', import.meta.url)),
+      loader: 'ts',
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+    logLevel: 'silent',
+  })
+  const mod = await import(
+    `data:text/javascript;base64,${Buffer.from(roomLoadBundle.outputFiles[0].text).toString('base64')}`
+  ) as Record<string, any>
+
+  const raw = {
+    children: {
+      '  /a/b/ ': {
+        name: '  Name  ', kind: 'shape', x: 10, y: 20, width: 100, height: 50,
+        style: { borderWidth: 2, bogus: 1 }, emojis: ['x', 2],
+        linkedDocuments: [{ docId: 'd1', cardRef: ' a ', title: ' T ' }],
+        treeOrder: 2, widthMode: 'manual',
+        container: { type: ' x ', documentId: ' d ' }, templateId: 'tpl',
+      },
+      c: {
+        name: '', kind: 'bogus', x: 'bad', y: 3,
+        style: { headerFontSize: 'x' }, linkedDocuments: [],
+      },
+    },
+    edges: [
+      {
+        id: ' e1 ', source: ' a ', target: 'c', relation: 'old-zl', relationLabel: ' L ',
+        weight: 'weird', lineMode: 'bad', lineStyle: 'bad', lineWidth: 999, arrowSize: -5,
+        arrowShape: 'x', arrowPosition: 'x', curveControl: { u: 2, v: -1 },
+        sourceAnchor: { u: 2, v: 0.5 }, highlighted: 'yes', faded: 1,
+      },
+      { id: 'e1', source: 'a', target: 'c', relation: 'related' },
+      { id: '', source: 'a', target: 'c', relation: 'related' },
+      { id: 'e2', source: '', target: 'c', relation: 'related' },
+    ],
+    zoom: 'bad', pan: { x: 1, y: 2, extra: 3 },
+    grid: { width: 1000, height: 1, cellWidth: 9 },
+    groups: {
+      g1: { id: 'g1', name: ' G ', frame: { col: 0, row: 0, columns: 2, rows: 2 }, extra: 'x' },
+      bad: { name: 'x' },
+    },
+  }
+  // 旧 convertDBToGraph 输出再经 normalizeGraphMeta 的读侧口径，作为逐字段等价基线。
+  const legacyNodes: Record<string, any> = {}
+  for (const [key, child] of Object.entries(raw.children as Record<string, any>)) {
+    const ref = String(key).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/')
+    legacyNodes[ref] = {
+      id: ref,
+      card: { ref, name: child.name, updatedAt: undefined },
+      kind: ['knowledge', 'shape', 'container'].includes(child.kind) ? child.kind : undefined,
+      container: child.container,
+      height: Number.isFinite(child.height) ? child.height : 52,
+      width: Number.isFinite(child.width) ? child.width : 120,
+      widthMode: child.widthMode === 'manual' ? 'manual' : (child.widthMode === 'auto' ? 'auto' : undefined),
+      heightMode: child.heightMode === 'manual' ? 'manual' : (child.heightMode === 'auto' ? 'auto' : undefined),
+      position: Number.isFinite(child.x) && Number.isFinite(child.y) ? { x: child.x, y: child.y } : undefined,
+      style: child.style,
+      templateId: typeof child.templateId === 'string' && child.templateId ? child.templateId : undefined,
+      emojis: Array.isArray(child.emojis) ? child.emojis.filter((x: unknown) => typeof x === 'string') : undefined,
+      linkedDocuments: child.linkedDocuments,
+      treeOrder: child.treeOrder,
+      primaryDocumentId: typeof child.primaryDocumentId === 'string' ? child.primaryDocumentId : undefined,
+      groupId: typeof child.groupId === 'string' && child.groupId ? child.groupId : undefined,
+    }
+  }
+  const legacyConverted = {
+    nodes: legacyNodes,
+    edges: (raw.edges as any[]).map((e) => ({
+      id: e.id,
+      source: { ref: String(e.source ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/'), name: '', updatedAt: undefined },
+      target: { ref: String(e.target ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/'), name: '', updatedAt: undefined },
+      relation: e.relation, relationLabel: e.relationLabel, weight: e.weight ?? 'minor',
+      lineMode: e.lineMode, lineStyle: e.lineStyle, color: e.color, lineWidth: e.lineWidth,
+      arrow: e.arrow, arrowSize: e.arrowSize, arrowShape: e.arrowShape, arrowPosition: e.arrowPosition,
+      curveControl: e.curveControl, sourceAnchor: e.sourceAnchor, targetAnchor: e.targetAnchor,
+      highlighted: e.highlighted, faded: e.faded,
+    })),
+    viewport: { zoom: 1, pan: raw.pan },
+    grid: { width: 200, height: 8 },
+    groups: raw.groups,
+  }
+  const reference = mod.normalizeGraphMeta(legacyConverted)
+  const direct = mod.convertDBToGraph(raw, 'room')
+  assert.deepEqual(JSON.parse(JSON.stringify(direct)), JSON.parse(JSON.stringify(reference)),
+    'convertDBToGraph 一次转换必须与旧 convert→normalize 逐字段一致（含脏值/去重/排序）')
+  assert.equal(mod.isGraphMetaNormalized(direct), true, 'DB 读转换产物必须标记为已归一化')
+  assert.equal(mod.normalizeGraphMeta(direct), direct, '已标记 meta 再归一化必须 O(1) 复用')
+
+  const alignedMeta = {
+    nodes: {
+      n1: {
+        id: 'n1', card: { ref: 'n1', name: '节点 1', updatedAt: undefined },
+        height: 96, width: 180, widthMode: undefined, heightMode: undefined,
+        position: { x: 120, y: 96 }, color: undefined, style: undefined,
+        kind: 'knowledge', container: undefined, templateId: undefined, emojis: undefined,
+        linkedDocuments: undefined, treeOrder: undefined, primaryDocumentId: undefined, groupId: undefined,
+      },
+      n2: {
+        id: 'n2', card: { ref: 'n2', name: '节点 2', updatedAt: undefined },
+        height: 96, width: 180, widthMode: undefined, heightMode: undefined,
+        position: { x: 300, y: 192 }, color: undefined, style: undefined,
+        kind: 'knowledge', container: undefined, templateId: undefined, emojis: undefined,
+        linkedDocuments: undefined, treeOrder: undefined, primaryDocumentId: undefined, groupId: undefined,
+      },
+    },
+    edges: [{
+      id: 'e1', source: { ref: 'n1', name: 'n1', updatedAt: undefined },
+      target: { ref: 'n2', name: 'n2', updatedAt: undefined },
+      relation: 'related', relationLabel: undefined, weight: 'minor',
+      lineMode: 'straight', lineStyle: 'solid', color: '#7f8c8d', arrow: true,
+      lineWidth: 1.2, arrowSize: 12, arrowShape: 'hollow', arrowPosition: 'end',
+      curveControl: null, sourceAnchor: undefined, targetAnchor: undefined,
+      highlighted: undefined, faded: undefined,
+    }],
+    viewport: { zoom: 1, pan: { x: 0, y: 0 } },
+    grid: { width: 30, height: 24 },
+    groups: {},
+  }
+  const markedAligned = mod.normalizeGraphMeta(alignedMeta)
+  const summaries = { 'room/n1': { finalPosition: undefined, position: { x: 120, y: 96 }, childCount: 2, hasDetail: true }, 'room/n2': { childCount: 0, hasDetail: false } }
+  const roomGraph = mod.graphMetaToRoomGraph('room', markedAligned)
+  const oldNodes = mod.buildNodes('room', markedAligned, summaries, 'kb', roomGraph)
+  const oldEdges = mod.buildEdges(markedAligned, 'room', roomGraph)
+  const fastNodes = mod.buildNodes('room', markedAligned, summaries, 'kb')
+  const fastEdges = mod.buildEdges(markedAligned, 'room')
+  assert.deepEqual(JSON.parse(JSON.stringify(fastNodes)), JSON.parse(JSON.stringify(oldNodes)),
+    '归一化 buildNodes 快路径必须与 RoomGraph 旧路径逐字段一致')
+  assert.deepEqual(JSON.parse(JSON.stringify(fastEdges)), JSON.parse(JSON.stringify(oldEdges)),
+    '归一化 buildEdges 快路径必须与 RoomGraph 旧路径逐字段一致')
+
+  const storage = {
+    readLayout: async () => markedAligned,
+    readRoomNodeSummaries: async () => summaries,
+  }
+  const loadedAligned = await mod.loadRoomGraph(storage, 'room', 'kb')
+  assert.equal(loadedAligned.gridAligned, false, '已整格房间不得触发惰性对齐')
+  assert.equal(loadedAligned.meta, markedAligned, '已整格房间必须复用原归一化 meta，不做全量克隆')
+  assert.deepEqual(JSON.parse(JSON.stringify(loadedAligned.nodes)), JSON.parse(JSON.stringify(fastNodes)),
+    'loadRoomGraph 全程快路径输出必须与直接构建一致')
+  // 非整格节点才进入对齐克隆，且对齐产物继续保持 normalized marker（下游构建仍走快路径）。
+  const unalignedMeta = {
+    ...markedAligned,
+    nodes: {
+      ...markedAligned.nodes,
+      n1: { ...markedAligned.nodes.n1, position: { x: 113, y: 95 }, width: 175, height: 91 },
+    },
+  }
+  const unaligned = await mod.loadRoomGraph({
+    readLayout: async () => unalignedMeta,
+    readRoomNodeSummaries: async () => summaries,
+  }, 'room', 'kb')
+  assert.equal(unaligned.gridAligned, true, '非整格节点必须触发惰性对齐')
+  assert.equal(unaligned.nodes.find((n: any) => n.id === 'n1').position.x, 120)
+  assert.equal(unaligned.nodes.find((n: any) => n.id === 'n1').width, 180)
+  assert.equal(unaligned.nodes.find((n: any) => n.id === 'n1').height, 96)
 }
 
 console.log('Critical regression checks verified')

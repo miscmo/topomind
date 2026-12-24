@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatDate } from '@/shared/observability/logFormatting'
 import { useMonitorStore } from '@/plugins/public/monitorStore'
 import { LEVEL_COLORS } from '../constants'
+import { TM_UI } from '@/shared/ui/controlStyles'
 import { useMonitorHost } from '../hostContext'
 
 export function DetailPanel() {
@@ -23,7 +24,7 @@ export function DetailPanel() {
   if (!selectedEntry) {
     return (
       <div className="border-t border-[var(--color-border-subtle)] bg-[var(--color-surface)] max-h-[280px] overflow-y-auto shrink-0 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-[var(--color-border-strong)] hover:[&::-webkit-scrollbar-thumb]:bg-[var(--color-text-muted)] [&::-webkit-scrollbar-thumb]:rounded-sm">
-        <div className="p-6 text-[var(--color-text-muted)] text-[length:var(--font-size-base)] text-center">选中一条日志查看详情</div>
+        <div className="p-6 text-[color:var(--color-text-muted)] text-[length:var(--font-size-base)] text-center">选中一条日志查看详情</div>
       </div>
     )
   }
@@ -60,14 +61,14 @@ export function DetailPanel() {
         >
           {selectedEntry.level || 'INFO'}
         </span>
-        <span className="flex-1 text-[length:var(--font-size-base)] font-semibold text-[var(--color-text-primary)] overflow-hidden text-ellipsis whitespace-nowrap">
+        <span className="flex-1 text-[length:var(--font-size-base)] font-semibold text-[color:var(--color-text-primary)] overflow-hidden text-ellipsis whitespace-nowrap">
           {selectedEntry.action || selectedEntry.module || '日志条目'}
         </span>
         <div className="flex gap-1 shrink-0">
-          <button className="h-6 px-2 border border-[var(--color-border)] rounded bg-[var(--color-surface)] text-[length:var(--font-size-sm)] cursor-pointer text-[var(--color-text-secondary)] transition-all duration-120 hover:bg-[var(--color-hover-bg)]" onClick={handleCopy}>
+          <button type="button" className={TM_UI.button} onClick={handleCopy}>
             {copied ? '已复制!' : '复制'}
           </button>
-          <button className="h-6 px-2 border border-[var(--color-border)] rounded bg-[var(--color-surface)] text-[length:var(--font-size-sm)] cursor-pointer text-[var(--color-text-secondary)] transition-all duration-120 hover:bg-[var(--color-hover-bg)]" onClick={() => {
+          <button type="button" aria-label="关闭日志详情" title="关闭日志详情" className={TM_UI.iconButton} onClick={() => {
             log.info('close monitor detail entry', { closedEntryId: selectedEntry.id })
             setSelectedEntry(null)
           }}>
@@ -77,39 +78,39 @@ export function DetailPanel() {
       </div>
       <div className="p-3 px-4 flex flex-col gap-1.5">
         <div className="flex items-start gap-3">
-          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">时间</span>
-          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-primary)] break-all">{formatDate(selectedEntry.timestamp || '')}</span>
+          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">时间</span>
+          <span className="text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] break-all">{formatDate(selectedEntry.timestamp || '')}</span>
         </div>
         <div className="flex items-start gap-3">
-          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">ID</span>
-          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-primary)] break-all" style={{ fontFamily: 'monospace', fontSize: 11 }}>
+          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">ID</span>
+          <span className="text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] break-all" style={{ fontFamily: 'monospace', fontSize: 11 }}>
             {selectedEntry.id || '—'}
           </span>
         </div>
         <div className="flex items-start gap-3">
-          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">模块</span>
-          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-primary)] break-all">{selectedEntry.module || '—'}</span>
+          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">模块</span>
+          <span className="text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] break-all">{selectedEntry.module || '—'}</span>
         </div>
         <div className="flex items-start gap-3">
-          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">动作</span>
-          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-primary)] break-all">{selectedEntry.action || '—'}</span>
+          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">动作</span>
+          <span className="text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] break-all">{selectedEntry.action || '—'}</span>
         </div>
         <div className="flex items-start gap-3">
-          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">消息</span>
-          <span className="text-[length:var(--font-size-base)] text-[var(--color-text-primary)] break-all">{selectedEntry.message || '—'}</span>
+          <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">消息</span>
+          <span className="text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] break-all">{selectedEntry.message || '—'}</span>
         </div>
         {errorText && (
           <div className="flex items-start gap-3 mt-1" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">异常</span>
-            <pre className="mt-1 p-2 bg-[var(--color-danger-soft)] rounded-md font-mono text-[length:var(--font-size-sm)] text-[var(--color-danger)] leading-[1.6] overflow-x-auto whitespace-pre w-full border border-[var(--color-danger-soft)]">
+            <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">异常</span>
+            <pre className="mt-1 p-2 bg-[var(--color-danger-soft)] rounded-md font-mono text-[length:var(--font-size-sm)] text-[color:var(--color-danger)] leading-[1.6] overflow-x-auto whitespace-pre w-full border border-[var(--color-danger-soft)]">
               {errorText}
             </pre>
           </div>
         )}
         {selectedEntry.params && (
           <div className="flex items-start gap-3" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">参数</span>
-            <pre className="mt-1 p-2 bg-[var(--color-bg-muted)] rounded-md font-mono text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] leading-[1.6] overflow-x-auto whitespace-pre w-full border border-[var(--color-border-subtle)]">
+            <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">参数</span>
+            <pre className="mt-1 p-2 bg-[var(--color-bg-muted)] rounded-md font-mono text-[length:var(--font-size-sm)] text-[color:var(--color-text-secondary)] leading-[1.6] overflow-x-auto whitespace-pre w-full border border-[var(--color-border-subtle)]">
               {typeof selectedEntry.params === 'string'
                 ? selectedEntry.params
                 : JSON.stringify(selectedEntry.params, null, 2)}
@@ -118,7 +119,7 @@ export function DetailPanel() {
         )}
         {/* v3 关联键：一次操作靠 session/trace/span/seq 串起来，缺失字段读时兼容后仍可显示 */}
         <div className="flex items-start gap-3" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-          <span className="w-[50px] min-w-[50px] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0" style={{ fontSize: 'var(--font-size-sm)' }}>关联</span>
+          <span className="w-[50px] min-w-[50px] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0" style={{ fontSize: 'var(--font-size-sm)' }}>关联</span>
 
           <pre className="mt-1 p-2 bg-[var(--color-bg-muted)] rounded-md font-mono leading-[1.6] overflow-x-auto whitespace-pre-wrap w-full border border-[var(--color-border-subtle)]" style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
             {[
@@ -147,8 +148,8 @@ export function DetailPanel() {
         </div>
         {selectedEntry.meta && (
           <div className="flex items-start gap-3" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">元数据</span>
-            <pre className="mt-1 p-2 bg-[var(--color-bg-muted)] rounded-md font-mono text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] leading-[1.6] overflow-x-auto whitespace-pre w-full border border-[var(--color-border-subtle)]">
+            <span className="w-[50px] min-w-[50px] text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] uppercase tracking-[0.5px] pt-[1px] shrink-0">元数据</span>
+            <pre className="mt-1 p-2 bg-[var(--color-bg-muted)] rounded-md font-mono text-[length:var(--font-size-sm)] text-[color:var(--color-text-secondary)] leading-[1.6] overflow-x-auto whitespace-pre w-full border border-[var(--color-border-subtle)]">
               {JSON.stringify(selectedEntry.meta, null, 2)}
             </pre>
           </div>

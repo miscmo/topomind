@@ -632,7 +632,11 @@ async function _writeBatch(category, batch) {
   let ok = true;
   for (const [target, group] of groups) {
     try {
-      const before = await _appendWithRetry(target, group.text);
+      // error 分片与致命 ERROR 的同步写共用同一个文件：非致命 error 批次必须同步原子
+      // 落盘（不 await），否则异步 appendFile 在途时插入的同步行会打乱 under 索引偏移。
+      const before = category === 'error'
+        ? _appendWithRetrySync(target, group.text)
+        : await _appendWithRetry(target, group.text);
       _appendIndexRecords(target, before, group.items);
     } catch (err) {
       ok = false;
@@ -670,6 +674,18 @@ async function _appendWithRetry(target, lines) {
     // 一次重试：日期目录可能被外部清理，重建后再写；再次失败交给写队列降级。
     await fsp.mkdir(path.dirname(target), { recursive: true });
     await fsp.appendFile(target, lines, 'utf8');
+  }
+  return before;
+}
+
+/** error 分片专用同步追加：与 _writeErrorSync 同在主线程原子执行，杜绝偏移交错。 */
+function _appendWithRetrySync(target, lines) {
+  const before = _fileSize(target);
+  try {
+    fs.appendFileSync(target, lines, 'utf8');
+  } catch {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.appendFileSync(target, lines, 'utf8');
   }
   return before;
 }
@@ -1406,10 +1422,8 @@ function _writeErrorSync(entry) {
   try {
     const date = _dateStr(entry.timestamp);
     const target = _pickShard(date, 'error');
-    fs.mkdirSync(path.dirname(target), { recursive: true });
     const line = _serializeEntry(entry);
-    const before = _fileSize(target);
-    fs.appendFileSync(target, line, 'utf8');
+    const before = _appendWithRetrySync(target, line);
     _appendIndexRecords(target, before, [{ entry, line }]);
     const state = _shardState.get('error');
     if (state) state.bytes += Buffer.byteLength(line, 'utf8');

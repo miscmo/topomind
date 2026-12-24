@@ -104,7 +104,7 @@ export default function EdgeBendHandle({
       }}
     >
       {/* 菱形区别于两端的圆形锚点手柄，避免混淆 */}
-      <div className="h-3 w-3 rotate-45 cursor-move rounded-[3px] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] transition-transform duration-100 hover:scale-125 active:cursor-grabbing" />
+      <div className="h-3 w-3 rotate-45 cursor-move rounded-sm border-2 border-[var(--color-accent)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] transition-transform duration-100 hover:scale-125 active:cursor-grabbing" />
     </div>
   )
 }

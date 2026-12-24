@@ -9,7 +9,7 @@ import { Handle, NodeResizer, Position, useStoreApi, type NodeProps } from '@xyf
 import type { KnowledgeNode } from '../../../../../types'
 import { cn } from '@/lib/utils'
 import { useKnowledgeCardModel } from './model/useKnowledgeCardModel'
-import { acquireFarViewDetailLease } from './model/farViewDetailBudget'
+import { acquireFarViewDetailLease, updateFarViewDetailPriority } from './model/farViewDetailBudget'
 import { buildCenteredNodeStroke, getKnowledgeCardStyles } from './utils/styles'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { NodeDocumentPreview } from './NodeDocumentPreview'
@@ -112,7 +112,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     isConnectSource,
     contentInteractionsEnabled,
     isMultiSelected,
-    zoomDegradedDuringZoom,
     canvasDetailTier,
     nodeStyle,
     nodeWidth,
@@ -124,8 +123,8 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     titleLayout,
   } = state
 
-  // L0 完整(2) / L1 低细节(1) / L2 远景(0)；缩放手势期间强制 0。
-  const detailLevel = zoomDegradedDuringZoom ? 0 : detailLevelForCanvasTier(canvasDetailTier)
+  // L0 完整(2) / L1 低细节(1) / L2 远景(0)。
+  const detailLevel = detailLevelForCanvasTier(canvasDetailTier)
   const isMinimalDetail = detailLevel === 0
   const isLowDetail = detailLevel < 2
 
@@ -163,7 +162,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
 
   // 【2026-12-22 P3 远景细节挂载硬预算】L2 远景下每张卡即使已最小化仍要挂标题 / 描边 /
   // Handle 元素；卡片数超出硬上限时按「距视口中心距离」保留最近的一批，其余降为纯底色壳
-  // （只留锚点壳 + 视觉壳底色）。选中 / 连线目标节点跳过预算：恒完整渲染且不占名额。
+  // （保留锚点壳 / 视觉壳 / Handle）。选中 / 连线目标节点跳过预算：恒完整渲染且不占名额。
   // flowStore 实例按标签页隔离，作为预算 scope；租约在卡片卸载时自动释放。
   const flowStore = useStoreApi()
   const budgetKey = isMinimalDetail && !visuallySelected && !isConnectTarget && !isConnectSource
@@ -173,21 +172,38 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   if (budgetDemotedKey !== null && budgetDemotedKey !== budgetKey) setBudgetDemotedKey(null)
   const budgetSkeleton = budgetKey !== null && budgetDemotedKey === budgetKey
   const demoteCard = useCallback(() => { setBudgetDemotedKey(budgetKey) }, [budgetKey])
-  useEffect(() => {
-    if (budgetKey === null) return
+  const restoreCard = useCallback(() => { setBudgetDemotedKey(null) }, [])
+  const computeBudgetPriority = useCallback((fallbackWidth: number, fallbackHeight: number) => {
+    if (budgetKey === null) return 0
     const state = flowStore.getState()
     const internals = state.nodeLookup.get(budgetKey)?.internals
     const position = internals?.positionAbsolute
     const zoom = state.transform[2] || 1
     const centerX = (state.width / 2 - state.transform[0]) / zoom
     const centerY = (state.height / 2 - state.transform[1]) / zoom
-    const measuredWidth = internals?.userNode.measured?.width ?? width ?? 0
-    const measuredHeight = internals?.userNode.measured?.height ?? height ?? 0
-    const priority = position
+    const measuredWidth = internals?.userNode.measured?.width ?? fallbackWidth ?? 0
+    const measuredHeight = internals?.userNode.measured?.height ?? fallbackHeight ?? 0
+    return position
       ? Math.hypot(position.x + measuredWidth / 2 - centerX, position.y + measuredHeight / 2 - centerY)
       : 0
-    return acquireFarViewDetailLease(flowStore, budgetKey, priority, demoteCard)
-  }, [budgetKey, demoteCard, flowStore, height, width])
+  }, [budgetKey, flowStore])
+  useEffect(() => {
+    if (budgetKey === null) return
+    const state = flowStore.getState()
+    const internals = state.nodeLookup.get(budgetKey)?.internals
+    const measuredWidth = internals?.userNode.measured?.width ?? 0
+    const measuredHeight = internals?.userNode.measured?.height ?? 0
+    return acquireFarViewDetailLease(flowStore, budgetKey, computeBudgetPriority(measuredWidth, measuredHeight), demoteCard, {
+      restore: restoreCard,
+      width: measuredWidth,
+      height: measuredHeight,
+    })
+  }, [budgetKey, computeBudgetPriority, demoteCard, flowStore, restoreCard])
+  // 尺寸变化只更新优先级（可能触发被淘汰卡片与最远活跃卡片的互换），不重挂租约。
+  useEffect(() => {
+    if (budgetKey === null) return
+    updateFarViewDetailPriority(flowStore, budgetKey, computeBudgetPriority(width ?? 0, height ?? 0))
+  }, [budgetKey, computeBudgetPriority, flowStore, height, width])
 
   // ===== 节点正文：只读预览 =====
   // 只读是硬边界：这里不创建编辑器实例、不写盘、不注册任何模块级单例 handler。
@@ -270,6 +286,42 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   // 开关关闭 / 画布只读 / 未选中同理；这里只管可见控件，不改可连接性。
   const showConnectHandle = handleConnectable && showSelectionControls
 
+  // Handle 元素必须恒保留（包括远景预算降级骨架分支）：React Flow 靠 .source/.target
+  // 的 DOM 测量端点来画已有连线，骨架壳省略它会让被淘汰节点的边消失或错位。
+  const nodeHandleElements = (
+    <>
+      <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        // 三个开关一起下发：isConnectable 决定 connectable / connectionindicator class，
+        // isConnectableStart 决定 onPointerDown 是否启动拉线，isConnectableEnd 决定
+        // 能否作为终点。只传 isConnectable 会漏掉后两者；指望 ReactFlow 的
+        // nodesConnectable 更不行 —— 自定义节点里显式渲染的 Handle 收不到它。
+        isConnectable={handleConnectable}
+        isConnectableStart={handleConnectable}
+        isConnectableEnd={handleConnectable}
+        className={cn(
+          "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[var(--shadow-sm)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75",
+          // crosshair 只在手柄真正可见 / 可连接时挂，隐藏时不再留下十字光标。
+          showConnectHandle ? "opacity-100 cursor-crosshair" : "opacity-0 pointer-events-none",
+          isConnectSource
+            ? "bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
+            : "bg-[var(--color-surface)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[color:var(--color-accent)]"
+        )}
+      >
+        {/* Handle 元素本身必须保留：React Flow 靠它测量端点位置来画连线，
+            去掉会让边画不出来；但内部的加号图标在极低缩放下纯属浪费。 */}
+        {!isMinimalDetail && (
+        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 5v14" />
+          <path d="M5 12h14" />
+        </svg>
+        )}
+      </Handle>
+    </>
+  )
+
   // 标题栏三段装饰与对齐规则已抽进共享 header（nodes/shared/nodeHeader.tsx）：
   // 容器节点挂的是同一份 DOM 与同一套交互，这里只提供数据与回调。
   // 元素与顺序恒定：链环+表情 → 标题 → 文档图标+徽章。
@@ -312,12 +364,13 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         className="relative w-full h-full overflow-visible box-border"
         style={cardStyle}
       >
-        {/* 预算外的最低成本壳：无标题 / 描边 / Handle / 交互控件，只保留视觉壳底色。 */}
+        {/* 预算外的最低成本壳：无标题 / 描边 / 交互控件，只保留视觉壳底色与连线测量 Handle。 */}
         <div
           data-tm-glyph-layer="true"
           className="relative flex items-stretch justify-stretch overflow-visible w-full h-full box-border bg-[var(--color-surface)]"
           style={glyphLayerStyle}
         />
+        {nodeHandleElements}
       </div>
     )
   }
@@ -360,41 +413,13 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
           data-tm-resize-label=""
           data-tm-resize-columns={resizeCells.columns}
           data-tm-resize-rows={resizeCells.rows}
-          className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded px-2 py-0.5 text-xs text-[var(--color-text-muted)] shadow-sm pointer-events-none whitespace-nowrap z-50"
+          className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded px-2 py-0.5 text-xs text-[color:var(--color-text-muted)] shadow-sm pointer-events-none whitespace-nowrap z-50"
         >
           {resizeLabel}
         </div>
       )}
 
-      <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
-      <Handle
-        type="source"
-        position={Position.Right}
-        // 三个开关一起下发：isConnectable 决定 connectable / connectionindicator class，
-        // isConnectableStart 决定 onPointerDown 是否启动拉线，isConnectableEnd 决定
-        // 能否作为终点。只传 isConnectable 会漏掉后两者；指望 ReactFlow 的
-        // nodesConnectable 更不行 —— 自定义节点里显式渲染的 Handle 收不到它。
-        isConnectable={handleConnectable}
-        isConnectableStart={handleConnectable}
-        isConnectableEnd={handleConnectable}
-        className={cn(
-          "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[0_2px_4px_var(--color-accent-soft)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75",
-          // crosshair 只在手柄真正可见 / 可连接时挂，隐藏时不再留下十字光标。
-          showConnectHandle ? "opacity-100 cursor-crosshair" : "opacity-0 pointer-events-none",
-          isConnectSource
-            ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
-            : "bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent)]"
-        )}
-      >
-        {/* Handle 元素本身必须保留：React Flow 靠它测量端点位置来画连线，
-            去掉会让边画不出来；但内部的加号图标在极低缩放下纯属浪费。 */}
-        {!isMinimalDetail && (
-        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 5v14" />
-          <path d="M5 12h14" />
-        </svg>
-        )}
-      </Handle>
+      {nodeHandleElements}
 
       {/* 视觉壳与锚点壳严格 1:1，不做任何 transform；它只提供不透明底色与内容，
           描边在它最后一个子节点上（见 strokeLayerStyle），中心线因此恒落在盒边界

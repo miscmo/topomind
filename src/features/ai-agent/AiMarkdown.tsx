@@ -98,7 +98,7 @@ function renderInline(text: string, keyPrefix: string, ctx?: InlineContext): Rea
       const link = LINK_RE.exec(token)
       if (link && SAFE_URL_RE.test(link[2])) {
         nodes.push(
-          <a key={key} href={link[2]} target="_blank" rel="noreferrer noopener" className="text-[var(--color-accent)] underline">
+          <a key={key} href={link[2]} target="_blank" rel="noreferrer noopener" className="text-[color:var(--color-accent)] underline">
             {link[1]}
           </a>,
         )

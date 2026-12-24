@@ -141,7 +141,7 @@ function reportActiveFrames(scope: object, documentId: string): void {
 function HtmlCardPlaceholder({ text }: { text: string }) {
   return (
     <div className="flex h-full w-full items-center justify-center px-3 text-center">
-      <span className="rounded bg-[color:color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-2 py-1 text-[length:var(--font-size-sm)] leading-4 text-[var(--color-text-muted)]">
+      <span className="rounded bg-[color:color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-2 py-1 text-[length:var(--font-size-sm)] leading-4 text-[color:var(--color-text-muted)]">
         {text}
       </span>
     </div>
@@ -184,10 +184,10 @@ function HtmlCardDegraded({ summary, reason }: { summary: string; reason: string
       className="flex h-full w-full flex-col gap-1 overflow-hidden px-3 py-2"
       data-tm-htmlcard-degraded={reason}
     >
-      <span className="text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-muted)]">
+      <span className="text-[length:var(--font-size-xs)] leading-4 text-[color:var(--color-text-muted)]">
         卡片运行异常，已降级为摘要（原始代码已保留）
       </span>
-      <span className="line-clamp-6 text-[length:var(--font-size-sm)] leading-5 text-[var(--color-text)]">
+      <span className="line-clamp-6 text-[length:var(--font-size-sm)] leading-5 text-[color:var(--color-text)]">
         {summary || '（该卡片没有摘要）'}
       </span>
     </div>

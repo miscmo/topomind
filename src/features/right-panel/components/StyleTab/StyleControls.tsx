@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import type { EditorPaperBackground } from '../../../../types/uiStoreTypes'
-import { EDGE_COLOR_PRESETS as COLOR_PRESETS } from '../../../../domain/style/styleDefaults'
+import { COLOR_INPUT_FALLBACK, EDGE_COLOR_PRESETS as COLOR_PRESETS } from '../../../../domain/style/styleDefaults'
 import { PAPER_BACKGROUND_OPTIONS } from '../../../../domain/style/editorStyleOptions'
 export { PAPER_BACKGROUND_OPTIONS }
 
@@ -58,15 +58,15 @@ export function CollapsibleBlock({
     <div className="border-b border-[var(--color-border-subtle)] last-of-type:border-none">
       <button
         type="button"
-        className="w-full text-left text-[length:var(--font-size-md)] font-semibold text-[var(--color-text-primary)] m-0 flex items-center justify-between cursor-pointer select-none px-4 py-3 bg-transparent transition-colors duration-75 hover:bg-[var(--color-hover-bg)]"
+        className="w-full text-left text-[length:var(--font-size-md)] font-semibold text-[color:var(--color-text-primary)] m-0 flex items-center justify-between cursor-pointer select-none px-4 py-3 bg-transparent transition-colors duration-75 hover:bg-[var(--color-hover-bg)]"
         onClick={() => onToggle(expandedKey)}
         aria-expanded={isExpanded}
       >
         <span>{title}</span>
-        <span aria-hidden="true" className={`text-[length:var(--font-size-xs)] leading-none text-[var(--color-text-muted)] transition-all duration-75 inline-flex items-center justify-center self-center w-6 h-6 rounded-md hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-secondary)] ${!isExpanded ? '-rotate-90' : ''}`}>▼</span>
+        <span aria-hidden="true" className={`text-[length:var(--font-size-xs)] leading-none text-[color:var(--color-text-muted)] transition-all duration-75 inline-flex items-center justify-center self-center w-6 h-6 rounded-md hover:bg-[var(--color-bg-muted)] hover:text-[color:var(--color-text-secondary)] ${!isExpanded ? '-rotate-90' : ''}`}>▼</span>
       </button>
       <div className={`px-4 pb-4 min-h-0 ${!isExpanded ? 'hidden' : ''}`}>
-        {hint && <div className="text-[length:var(--font-size-base)] text-[var(--color-text-muted)] m-0 mb-4 leading-[1.4] bg-[var(--color-bg)] py-2 px-3 rounded-md border-l-[3px] border-[var(--color-accent)]">{hint}</div>}
+        {hint && <div className="text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)] m-0 mb-4 leading-[1.4] bg-[var(--color-bg)] py-2 px-3 rounded-md border-l-[3px] border-[var(--color-accent)]">{hint}</div>}
         {children}
       </div>
     </div>
@@ -106,20 +106,21 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
   return (
     <div className="flex flex-col gap-[6px] w-full">
       <div className="flex items-center gap-2 bg-[var(--color-surface)] border border-[var(--color-border-strong)] rounded-md p-[2px] h-8 box-border w-full">
-        <div className="w-[26px] h-[26px] rounded border border-[var(--color-border)] overflow-hidden relative" style={{ backgroundColor: value || '#ffffff' }}>
+        <div className="w-[26px] h-[26px] rounded border border-[var(--color-border)] overflow-hidden relative" style={{ backgroundColor: value || COLOR_INPUT_FALLBACK }}>
           <input
             aria-label="选择颜色"
             className="absolute -top-2.5 -left-2.5 w-[50px] h-[50px] p-0 border-none cursor-pointer opacity-0"
             type="color"
-            value={value || '#ffffff'}
+            value={value || COLOR_INPUT_FALLBACK}
             onChange={(e) => handleChange(e.target.value)}
             onBlur={handleBlur}
           />
         </div>
         <input
-          className="font-mono text-[length:var(--font-size-sm)] text-[var(--color-text-secondary)] flex-1 uppercase bg-transparent border-none outline-none min-w-0"
+          aria-label="颜色 HEX 值"
+          className="font-mono text-[length:var(--font-size-sm)] text-[color:var(--color-text-secondary)] flex-1 uppercase bg-transparent border-none outline-none min-w-0"
           value={textValue}
-          placeholder="#FFFFFF"
+          placeholder="#RRGGBB"
           onChange={(e) => setTextValue(e.target.value)}
           onBlur={commitTextValue}
           onKeyDown={(e) => {
@@ -135,9 +136,10 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
             <button
               type="button"
               key={c}
-              className="w-4 h-4 rounded border border-[var(--color-border)] cursor-pointer p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
+              className="relative w-4 h-4 rounded border border-[var(--color-border)] cursor-pointer p-0 transition-colors duration-100 hover:border-[var(--color-border-strong)] after:absolute after:-inset-1 after:content-['']"
               style={{ backgroundColor: c }}
               onClick={() => handleChange(c)}
+              aria-label={`选择颜色 ${c}`}
               title={c}
             />
           ))}
@@ -150,9 +152,10 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
                 <button
                   type="button"
                   key={c}
-                  className="w-4 h-4 rounded border border-[var(--color-border)] cursor-pointer p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
+                  className="relative w-4 h-4 rounded border border-[var(--color-border)] cursor-pointer p-0 transition-colors duration-100 hover:border-[var(--color-border-strong)] after:absolute after:-inset-1 after:content-['']"
                   style={{ backgroundColor: c }}
                   onClick={() => handleChange(c)}
+                  aria-label={`最近使用颜色 ${c}`}
                   title={`最近使用: ${c}`}
                 />
               ))}
@@ -189,12 +192,12 @@ export function NumberField({
 
   return (
     <div className={`flex flex-col gap-[6px] mb-0 ${className}`}>
-      <label htmlFor={fieldId} className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">
-        {label} {unit && <span className="text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{unit}</span>}
+      <label htmlFor={fieldId} className="text-[length:var(--font-size-base)] font-medium text-[color:var(--color-text-secondary)]">
+        {label} {unit && <span className="text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]">{unit}</span>}
       </label>
       <input
         id={fieldId}
-        className="w-full h-8 border border-[var(--color-border-strong)] rounded-md px-2.5 bg-[var(--color-surface)] text-[var(--color-text-primary)] text-[length:var(--font-size-base)] transition-all duration-75 box-border focus:outline-none focus:border-[var(--color-accent)] focus:shadow-[var(--shadow-focus-ring)]"
+        className="w-full h-8 border border-[var(--color-border-strong)] rounded-md px-2.5 bg-[var(--color-surface)] text-[color:var(--color-text-primary)] text-[length:var(--font-size-base)] transition-all duration-75 box-border focus:outline-none focus:border-[var(--color-accent)] focus:shadow-[var(--shadow-focus-ring)]"
         type="number"
         min={min}
         max={max}
@@ -222,7 +225,7 @@ export function ToggleGroup({
         <button
           type="button"
           key={i}
-          className={`flex-1 flex items-center justify-center gap-[6px] h-8 border rounded-md text-[length:var(--font-size-base)] font-medium cursor-pointer transition-all duration-75 ${value === opt.value ? 'bg-[var(--color-selected-bg)] border-[var(--color-accent)] text-[var(--color-accent)]' : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]'}`}
+          className={`flex-1 flex items-center justify-center gap-[6px] h-8 border rounded-md text-[length:var(--font-size-base)] font-medium cursor-pointer transition-all duration-75 ${value === opt.value ? 'bg-[var(--color-selected-bg)] border-[var(--color-accent)] text-[color:var(--color-accent)]' : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]'}`}
           onClick={() => onChange(opt.value)}
         >
           {opt.label}
@@ -244,7 +247,7 @@ export function ToggleButton({
   return (
     <button
       type="button"
-      className={`flex-1 flex items-center justify-center gap-[6px] h-8 border rounded-md text-[length:var(--font-size-base)] font-medium cursor-pointer transition-all duration-75 ${active ? 'bg-[var(--color-selected-bg)] border-[var(--color-accent)] text-[var(--color-accent)]' : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]'}`}
+      className={`flex-1 flex items-center justify-center gap-[6px] h-8 border rounded-md text-[length:var(--font-size-base)] font-medium cursor-pointer transition-all duration-75 ${active ? 'bg-[var(--color-selected-bg)] border-[var(--color-accent)] text-[color:var(--color-accent)]' : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]'}`}
       onClick={onClick}
       aria-pressed={active}
     >
@@ -262,10 +265,10 @@ export function PresetButtonGrid<T extends { label: string }>({
 }) {
   return (
     <div className="col-span-full flex flex-col gap-[6px]">
-      <label className="text-[length:var(--font-size-base)] font-medium text-[var(--color-text-secondary)]">风格预设</label>
+      <label className="text-[length:var(--font-size-base)] font-medium text-[color:var(--color-text-secondary)]">风格预设</label>
       <div className="grid grid-cols-3 gap-2">
         {presets.map((preset) => (
-          <button key={preset.label} type="button" className="h-8 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]" onClick={() => onApply(preset)}>{preset.label}</button>
+          <button key={preset.label} type="button" className="h-8 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[length:var(--font-size-base)] text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]" onClick={() => onApply(preset)}>{preset.label}</button>
         ))}
       </div>
     </div>
@@ -292,7 +295,7 @@ export function PaperBackgroundGrid({
             aria-pressed={active}
           >
             <span className={`block h-9 w-full tm-paper-thumb tm-paper-thumb--${opt.value}`} />
-            <span className={`text-[length:var(--font-size-sm)] text-center ${active ? 'text-[var(--color-accent)] font-medium' : 'text-[var(--color-text-secondary)]'}`}>{opt.label}</span>
+            <span className={`text-[length:var(--font-size-sm)] text-center ${active ? 'text-[color:var(--color-accent)] font-medium' : 'text-[color:var(--color-text-secondary)]'}`}>{opt.label}</span>
           </button>
         )
       })}

@@ -59,7 +59,7 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center text-center text-[var(--color-text-muted)]',
+        'flex flex-col items-center justify-center text-center text-[color:var(--color-text-muted)]',
         s.root,
         bordered &&
           'rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-bg-muted)]',
@@ -69,7 +69,7 @@ export function EmptyState({
       {icon ? (
         <div
           className={cn(
-            'flex items-center justify-center rounded-full bg-[var(--color-bg-muted)] text-[var(--color-text-muted)]',
+            'flex items-center justify-center rounded-full bg-[var(--color-bg-muted)] text-[color:var(--color-text-muted)]',
             s.badge,
           )}
           aria-hidden="true"
@@ -77,9 +77,9 @@ export function EmptyState({
           {icon}
         </div>
       ) : null}
-      <div className={cn(s.title, 'text-[var(--color-text-secondary)]')}>{title}</div>
+      <div className={cn(s.title, 'text-[color:var(--color-text-secondary)]')}>{title}</div>
       {description ? (
-        <div className={cn(s.description, 'max-w-[420px] leading-relaxed text-[var(--color-text-muted)]')}>
+        <div className={cn(s.description, 'max-w-[420px] leading-relaxed text-[color:var(--color-text-muted)]')}>
           {description}
         </div>
       ) : null}

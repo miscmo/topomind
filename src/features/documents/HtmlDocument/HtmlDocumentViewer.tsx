@@ -49,9 +49,9 @@ export function HtmlDocumentViewer({ cardPath, documentId, title }: HtmlDocument
 
   const placeholder = (message: string, detail: string) => (
     <div className="h-full min-h-0 w-full flex flex-col items-center justify-center gap-2 p-6 text-center">
-      <FileWarning className="h-6 w-6 text-[var(--color-text-muted)]" />
-      <div className="text-[length:var(--font-size-md)] font-semibold text-[var(--color-text-primary)]">{message}</div>
-      <div className="max-w-[420px] text-[length:var(--font-size-base)] leading-5 text-[var(--color-text-muted)]">{detail}</div>
+      <FileWarning className="h-6 w-6 text-[color:var(--color-text-muted)]" />
+      <div className="text-[length:var(--font-size-md)] font-semibold text-[color:var(--color-text-primary)]">{message}</div>
+      <div className="max-w-[420px] text-[length:var(--font-size-base)] leading-5 text-[color:var(--color-text-muted)]">{detail}</div>
     </div>
   )
 

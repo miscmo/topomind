@@ -159,7 +159,7 @@ export default memo(function App() {
                       zIndex: activeTab?.type === 'home' ? 5 : -1,
                     }}
                   >
-                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[length:var(--font-size-md)]">加载首页中...</div>}>
+                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[color:var(--color-text-muted)] text-[length:var(--font-size-md)]">加载首页中...</div>}>
                       <ErrorBoundary label="首页">
                         <HomePage />
                       </ErrorBoundary>
@@ -181,7 +181,7 @@ export default memo(function App() {
                     }}
                   >
                     {activeSecondaryViewId && (
-                      <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[length:var(--font-size-md)]">加载页面中...</div>}>
+                      <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[color:var(--color-text-muted)] text-[length:var(--font-size-md)]">加载页面中...</div>}>
                         <ErrorBoundary label="二级视图页面" resetKeys={[activeSecondaryViewId]}>
                           {activeSecondaryViewId === HOST_VIEW_IDS.settings ? (
                             <SettingsPage />
@@ -215,7 +215,7 @@ export default memo(function App() {
                         zIndex: activeTabId === tab.id ? 5 : -1,
                       }}
                     >
-                      <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[length:var(--font-size-md)]">加载知识库中...</div>}>
+                      <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[color:var(--color-text-muted)] text-[length:var(--font-size-md)]">加载知识库中...</div>}>
                         {/* 按标签页隔离：所有标签页是常驻挂载的，单个标签页崩溃不应带走整个应用 */}
                         <ErrorBoundary label={`知识库标签页「${tab.label || tab.kbPath || tab.id}」`} resetKeys={[tab.id, activeTabId === tab.id]}>
                           <ReactFlowProvider>

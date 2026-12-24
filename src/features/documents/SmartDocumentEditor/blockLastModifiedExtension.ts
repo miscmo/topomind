@@ -240,32 +240,35 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
     // 组合输入进行中：推迟到组合结束后再写，避免打断中文输入。
     // compositionend 在切窗口 / 切标签 / 焦点被抢时可能不派发，若这里无条件
     // scheduleFlush，flush 会每秒重试且时间戳永不落盘；超时后照常写入。
-    if (isComposing) {
-      const startedAt = composingStartedAt ?? Date.now()
-      composingStartedAt = startedAt
-      if (Date.now() - startedAt < MAX_POSTPONE_MS) {
-        postpone()
+    // sync（卸载前同步落盘）必须跳过所有推迟分支：编辑器即将销毁，没有下次调度窗口。
+    if (!sync) {
+      if (isComposing) {
+        const startedAt = composingStartedAt ?? Date.now()
+        composingStartedAt = startedAt
+        if (Date.now() - startedAt < MAX_POSTPONE_MS) {
+          postpone()
+          return
+        }
+        isComposing = false
+      }
+      composingStartedAt = null
+      // 正在编辑公式：写入会让行内/块级公式的节点视图重建，输入框连同草稿一起
+      // 消失（焦点也会掉回正文，后续输入会写进错误的位置）。推迟到编辑结束后。
+      if (isMathEditing()) {
+        const startedAt = postponeStartedAt ?? Date.now()
+        postponeStartedAt = startedAt
+        // 编辑会话异常没有结束时（极端情况）不能一直不写，超过上限就照常写入
+        if (Date.now() - startedAt < MAX_POSTPONE_MS) {
+          postpone()
+          return
+        }
+      }
+      postponeStartedAt = null
+      // 变为只读时丢弃待写入项，避免反复重试
+      if (!editor.isEditable) {
+        pendingBlockIds.clear()
         return
       }
-      isComposing = false
-    }
-    composingStartedAt = null
-    // 正在编辑公式：写入会让行内/块级公式的节点视图重建，输入框连同草稿一起
-    // 消失（焦点也会掉回正文，后续输入会写进错误的位置）。推迟到编辑结束后。
-    if (isMathEditing()) {
-      const startedAt = postponeStartedAt ?? Date.now()
-      postponeStartedAt = startedAt
-      // 编辑会话异常没有结束时（极端情况）不能一直不写，超过上限就照常写入
-      if (Date.now() - startedAt < MAX_POSTPONE_MS) {
-        postpone()
-        return
-      }
-    }
-    postponeStartedAt = null
-    // 变为只读时丢弃待写入项，避免反复重试
-    if (!editor.isEditable) {
-      pendingBlockIds.clear()
-      return
     }
 
     pendingBlockIds.clear()
@@ -339,6 +342,14 @@ export const blockLastModifiedExtension = createExtension(({ editor }) => {
           }
           if (!transactions.some((tr) => tr.docChanged)) {
             return null
+          }
+
+          // 用户又有新编辑：暂停分帧写入，把剩余块退回 pending，等再次空闲后统一写，
+          // 避免 setNodeMarkup 重建块 DOM 打断连续输入或 markdown 输入规则。
+          if (queuedBlockIds) {
+            clearChunkTimer()
+            for (const id of queuedBlockIds) pendingBlockIds.add(id)
+            queuedBlockIds = null
           }
 
           const targets = new Map<number, PropsNodeTarget>()

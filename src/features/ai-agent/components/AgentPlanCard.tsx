@@ -40,7 +40,7 @@ export default function AgentPlanCard({ steps, labelOf }: AgentPlanCardProps) {
         </span>
         <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-bg-muted)]">
           <span
-            className="block h-full rounded-full bg-[var(--color-accent)] transition-[width]"
+            className="block h-full rounded-full bg-[var(--color-accent)] transition-[width] motion-reduce:transition-none"
             style={{ width: `${progress.percent}%` }}
           />
         </span>

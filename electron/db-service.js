@@ -1,7 +1,7 @@
 /**
  * SQLite 唯一真源：主进程能力门面。
  *
- * 69 个 db:* IPC handler 全部落到这里。业务层不再有「文件系统目录树」概念：
+ * 70 个 db:* IPC handler 全部落到这里。业务层不再有「文件系统目录树」概念：
  *  - 知识库 / 图 / 文档 / 引用 / 配置 / 回收站 → SQLite（electron/db/）；
  *  - 附件二进制 → COS（blob_key 由冻结的 assetScope + path-v1 生成）；
  *  - 与知识库无关的 AI 会话 / pi JSONL / 日志 / 凭证 / windowState → 暂留目录。

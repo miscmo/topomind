@@ -170,7 +170,7 @@ function prepareBlockSvg(svg: SVGSVGElement): SVGSVGElement {
 function BlockPlaceholder({ text }: { text: string }) {
   return (
     <div className="flex h-full w-full items-center justify-center px-3 text-center">
-      <span className="tm-excalidraw-block-text text-[var(--color-text-muted)]">{text}</span>
+      <span className="tm-excalidraw-block-text text-[color:var(--color-text-muted)]">{text}</span>
     </div>
   )
 }
@@ -289,15 +289,15 @@ function ExcalidrawBlockFullscreenHost({
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 tm-excalidraw-block-text">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-semibold text-[var(--color-text-primary)]">{documentTitle || EXCALIDRAW_BLOCK_TITLE}</span>
-          <span className="shrink-0 text-[var(--color-text-muted)]">
+          <span className="truncate font-semibold text-[color:var(--color-text-primary)]">{documentTitle || EXCALIDRAW_BLOCK_TITLE}</span>
+          <span className="shrink-0 text-[color:var(--color-text-muted)]">
             {externalMode ? '独立流程图文档 · 退出后写入文档 · 按 Esc 返回' : '全屏编辑 · 退出后写入文档 · 按 Esc 返回'}
           </span>
         </div>
         <button
           type="button"
           data-tm-excalidraw-block-close="true"
-          className="shrink-0 rounded border border-[var(--color-border)] px-2.5 py-1 tm-excalidraw-block-close text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
+          className="shrink-0 rounded border border-[var(--color-border)] px-2.5 py-1 tm-excalidraw-block-close text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
           onClick={onClose}
         >
           退出编辑
@@ -305,7 +305,7 @@ function ExcalidrawBlockFullscreenHost({
       </div>
       <div className="relative min-h-0 flex-1">
         <Suspense fallback={
-          <div className="flex h-full w-full items-center justify-center tm-excalidraw-block-loading text-[var(--color-text-muted)]">
+          <div className="flex h-full w-full items-center justify-center tm-excalidraw-block-loading text-[color:var(--color-text-muted)]">
             正在加载编辑器…
           </div>
         }>

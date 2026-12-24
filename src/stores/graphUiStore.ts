@@ -50,12 +50,6 @@ interface GraphUiStore {
    */
   nodeTemplatePainterId: string | null
   /**
-   * 是否正在缩放（不含平移）。缩放期间大量节点进出视口（实测 2~3 秒可达 1600+ 次
-   * mount/unmount），让每个节点都只按最低细节渲染，能把这笔挂载成本压到最小。
-   * 只在"开始缩放/结束缩放"各翻转一次，不是每帧变化。
-   */
-  isViewportZooming: boolean
-  /**
    * 画布细节预算档位（0 完整 / 1 低细节 / 2 远景），由镜头 zoom 跨档时写入，
    * 只在跨越滞回阈值时变化一次，不是每帧变化。L0 与历史逐像素一致；
    * 详情规则见 domain/graph/canvasDetailBudget.ts。
@@ -95,7 +89,6 @@ interface GraphUiStore {
   setConnectingTargetId: (nodeId: string | null) => void
   setEdgeFormatPainterStyle: (style: EdgeStylePatch | null) => void
   setNodeTemplatePainterId: (id: string | null) => void
-  setViewportZooming: (isViewportZooming: boolean) => void
   setCanvasDetailTier: (tier: CanvasDetailTier) => void
   setDefaultEdgeStyle: (style: Partial<DefaultEdgeStyle>) => void
   replaceDefaultEdgeStyle: (style: DefaultEdgeStyle) => void
@@ -120,14 +113,13 @@ interface GraphUiStore {
   resetGraphUi: () => void
 }
 
-export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'isViewportZooming' | 'canvasDetailTier' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'groupStyleTemplate' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
+export const GRAPH_UI_INITIAL_STATE: Pick<GraphUiStore, 'showGrid' | 'selectedEdgeId' | 'connectingSourceId' | 'connectingTargetId' | 'edgeFormatPainterStyle' | 'nodeTemplatePainterId' | 'canvasDetailTier' | 'defaultEdgeStyle' | 'defaultNodeStyle' | 'defaultNodeSize' | 'defaultEditorStyle' | 'nodeStyleTemplates' | 'groupStyleTemplate' | 'roomGrids' | 'edgeRelations' | 'showEdgeRelationLabels' | 'nodeConnectHandlesEnabled' | 'roomProfiles' | 'roomZoomModes' | 'roomCanvasRulers' | 'roomNewNodeSizes' | 'pasteImportNodeSize' | 'activeZoomMode'> = {
   showGrid: true,
   selectedEdgeId: null,
   connectingSourceId: null,
   connectingTargetId: null,
   edgeFormatPainterStyle: null,
   nodeTemplatePainterId: null,
-  isViewportZooming: false,
   canvasDetailTier: 0,
   ...STYLE_CONFIG_DEFAULTS,
   nodeStyleTemplates: cloneDefaultTemplateLibrary(),
@@ -156,7 +148,6 @@ export const useGraphUiStore = create<GraphUiStore>((set) => ({
   setConnectingTargetId: (connectingTargetId) => set({ connectingTargetId }),
   setEdgeFormatPainterStyle: (edgeFormatPainterStyle) => set({ edgeFormatPainterStyle }),
   setNodeTemplatePainterId: (nodeTemplatePainterId) => set({ nodeTemplatePainterId }),
-  setViewportZooming: (isViewportZooming) => set({ isViewportZooming }),
   setCanvasDetailTier: (canvasDetailTier) => set({
     canvasDetailTier: normalizeCanvasDetailTier(canvasDetailTier),
   }),

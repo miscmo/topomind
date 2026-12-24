@@ -65,7 +65,7 @@ function WidthSlider({ value, onCommit }: { value: number; onCommit: (next: numb
         style={{ accentColor: 'var(--color-accent)' }}
         className="h-4 min-w-0 flex-1 cursor-pointer"
       />
-      <span className="w-8 shrink-0 text-right text-[length:var(--font-size-sm)] tabular-nums text-[var(--color-text-muted)]">
+      <span className="w-8 shrink-0 text-right text-[length:var(--font-size-sm)] tabular-nums text-[color:var(--color-text-muted)]">
         {draft.toFixed(1)}
       </span>
     </div>
@@ -91,11 +91,11 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
   return (
     <div
       data-quick-edge-style-popover=""
-      className="nodrag nopan tm-fade-enter absolute left-1/2 top-full z-[11] mt-2 flex w-[216px] -translate-x-1/2 flex-col gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3 shadow-[var(--shadow-popover)]"
+      className="nodrag nopan tm-fade-enter absolute left-1/2 top-full z-[var(--z-edge-toolbar)] mt-2 flex w-[216px] -translate-x-1/2 flex-col gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3 shadow-[var(--shadow-popover)]"
       style={{ pointerEvents: 'all' }}
     >
       <div className="flex flex-col gap-1">
-        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线型</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[color:var(--color-text-secondary)]">线型</span>
         <SegmentedControl
           size="sm"
           ariaLabel="线型"
@@ -110,7 +110,7 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线条</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[color:var(--color-text-secondary)]">线条</span>
         <SegmentedControl
           size="sm"
           ariaLabel="线条"
@@ -124,12 +124,12 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">线条粗细 (px)</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[color:var(--color-text-secondary)]">线条粗细 (px)</span>
         <WidthSlider value={edgeStyle.lineWidth} onCommit={(lineWidth) => onChange({ lineWidth })} />
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-[length:var(--font-size-sm)] font-medium text-[var(--color-text-secondary)]">连线颜色</span>
+        <span className="text-[length:var(--font-size-sm)] font-medium text-[color:var(--color-text-secondary)]">连线颜色</span>
         <div className="flex items-center gap-1.5">
           {EDGE_COLOR_PRESETS.map((preset) => {
             const active = currentColor === preset.toLowerCase()
@@ -140,7 +140,7 @@ export default function QuickEdgeStylePopover({ edgeStyle, onChange }: QuickEdge
                 title={preset}
                 aria-label={`颜色 ${preset}`}
                 aria-pressed={active}
-                className="h-4 w-4 shrink-0 cursor-pointer rounded border border-[var(--color-border)] p-0 transition-all duration-100 hover:scale-[1.15] hover:shadow-[var(--shadow-sm)]"
+                className="h-4 w-4 shrink-0 cursor-pointer rounded border border-[var(--color-border)] p-0 transition-colors duration-100 hover:border-[var(--color-border-strong)]"
                 style={{
                   backgroundColor: preset,
                   outline: active ? '2px solid var(--color-accent)' : undefined,

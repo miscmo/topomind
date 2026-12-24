@@ -10,6 +10,9 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { migrateV2ToV3 } from '../electron/db/migrations/v2-to-v3.js'
 import { SCHEMA_V3_STATEMENTS } from '../electron/db/schema-v3.js'
+import { createSchema, SCHEMA_VERSION } from '../electron/db/schema.js'
+import { openDatabase, closeAllDatabases } from '../electron/db/connection.js'
+import { createRepository } from '../electron/db/repository.js'
 
 const V2_DDL = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -315,8 +318,121 @@ function expectSchemaSelfCheck() {
   }
 }
 
+/** v3 物理布局 → v4：documents 元数据列前置 + doc_links.ref_count 物化列。 */
+function expectV3LayoutMigration() {
+  const dir = makeDir()
+  const file = path.join(dir, 'topomind.db')
+  let db = null
+  try {
+    db = new DatabaseSync(file)
+    db.exec('PRAGMA foreign_keys = ON')
+    createSchema(db, {})
+    db.prepare("INSERT INTO kbs(id, name, sort_order, created_at) VALUES ('kb_1', 'KB', 0, 1)").run()
+    db.prepare("INSERT INTO rooms(id, kb_id, created_at, updated_at) VALUES ('room_1', 'kb_1', 1, 1)").run()
+    const insertDoc = db.prepare(`INSERT INTO documents(
+      id, node_id, legacy_scope, type, title, parent_id, sort_order, version,
+      created_at, updated_at, deleted_at, content_json
+    ) VALUES (?, ?, ?, 'smart', ?, NULL, ?, 1, 1, 1, NULL, ?)`)
+    insertDoc.run('doc_target', null, 'KB', 'Target', 0, '{}')
+    insertDoc.run('doc_src', null, 'KB', 'Source', 1, JSON.stringify({
+      blocks: [
+        { type: 'docLink', props: { docId: 'doc_target' } },
+        { type: 'docLink', props: { docId: 'doc_target' } },
+      ],
+    }))
+    db.prepare("INSERT INTO doc_links(src_doc_id, dst_doc_id, kind, ref_count) VALUES ('doc_src', 'doc_target', 'inline', 2)").run()
+
+    // 回退成真实旧 v3 的物理布局：documents 正文列在元数据前、doc_links 无 ref_count。
+    db.exec('PRAGMA foreign_keys = OFF')
+    db.exec('BEGIN IMMEDIATE')
+    db.exec(`CREATE TABLE documents_old (
+      id TEXT PRIMARY KEY,
+      node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      parent_id TEXT REFERENCES documents_old(id) ON DELETE SET NULL,
+      sort_order REAL NOT NULL DEFAULT 0,
+      icon TEXT, color TEXT, font_size REAL, font_weight TEXT, font_style TEXT,
+      version INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      content_json TEXT, content_bytes BLOB, mime TEXT, source_name TEXT,
+      original_parent_id TEXT, original_document_id TEXT,
+      deleted_at INTEGER, legacy_scope TEXT
+    )`)
+    db.exec(`INSERT INTO documents_old(
+      id, node_id, type, title, parent_id, sort_order, icon, color, font_size, font_weight, font_style,
+      version, created_at, updated_at, content_json, content_bytes, mime, source_name,
+      original_parent_id, original_document_id, deleted_at, legacy_scope
+    ) SELECT
+      id, node_id, type, title, parent_id, sort_order, icon, color, font_size, font_weight, font_style,
+      version, created_at, updated_at, content_json, content_bytes, mime, source_name,
+      original_parent_id, original_document_id, deleted_at, legacy_scope
+    FROM documents`)
+    db.exec('DROP TABLE documents')
+    db.exec('ALTER TABLE documents_old RENAME TO documents')
+    db.exec('CREATE INDEX idx_docs_node ON documents(node_id)')
+    db.exec('CREATE INDEX idx_docs_parent ON documents(node_id, parent_id)')
+    db.exec('CREATE INDEX idx_docs_legacy_scope ON documents(legacy_scope)')
+    db.exec('CREATE INDEX idx_docs_orphan ON documents(id) WHERE node_id IS NULL')
+
+    db.exec(`CREATE TABLE doc_links_old (
+      src_doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      dst_doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'inline',
+      PRIMARY KEY (src_doc_id, dst_doc_id, kind)
+    )`)
+    db.exec('INSERT INTO doc_links_old(src_doc_id, dst_doc_id, kind) SELECT src_doc_id, dst_doc_id, kind FROM doc_links')
+    db.exec('DROP TABLE doc_links')
+    db.exec('ALTER TABLE doc_links_old RENAME TO doc_links')
+    db.exec('CREATE INDEX idx_links_dst ON doc_links(dst_doc_id)')
+    db.prepare("UPDATE meta SET value = '3' WHERE key = 'schema_version'").run()
+    db.exec('COMMIT')
+    db.exec('PRAGMA foreign_keys = ON')
+    db.close()
+    db = null
+
+    // 走真实 openDatabase → createSchema 路径：备份 + 重排 + 补列 + 版本推进到 4。
+    const info = openDatabase(dir)
+    assert.equal(Number(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value), SCHEMA_VERSION)
+    assert.equal(SCHEMA_VERSION, 4)
+    const docColumns = info.db.prepare("PRAGMA table_info('documents')").all().map((row) => row.name)
+    assert.ok(docColumns.indexOf('legacy_scope') < docColumns.indexOf('content_json'), 'legacy_scope 必须在正文前')
+    assert.ok(docColumns.indexOf('deleted_at') < docColumns.indexOf('content_json'), 'deleted_at 必须在正文前')
+    const linkColumns = info.db.prepare("PRAGMA table_info('doc_links')").all().map((row) => row.name)
+    assert.ok(linkColumns.includes('ref_count'), '旧库必须补上 doc_links.ref_count')
+    assert.equal(info.db.prepare("SELECT ref_count FROM doc_links WHERE src_doc_id = 'doc_src'").get().ref_count, null, '旧链接先保持 NULL，首次查询回填')
+    assert.deepEqual(info.db.prepare('PRAGMA foreign_key_check').all(), [])
+    const backups = fs.readdirSync(path.join(dir, 'backups'))
+    assert.equal(backups.length, 1)
+    assert.match(backups[0], /-v3-topomind\.db$/)
+    closeAllDatabases()
+
+    // 首次反链查询走 NULL 回填：引用次数仍必须与正文解析结果一致（2 次），并写回物化列。
+    const core = createRepository({ getStorage: () => null })
+    const backlinks = core.listDocumentBacklinks(dir, 'doc_target')
+    assert.equal(backlinks.length, 1)
+    assert.equal(backlinks[0].references, 2)
+    assert.equal(backlinks[0].title, 'Source')
+    const relations = core.listDocumentRelations(dir, 'doc_src')
+    assert.equal(relations.outgoing.length, 1)
+    assert.equal(relations.outgoing[0].references, 2)
+    assert.equal(core.db(dir).prepare("SELECT ref_count FROM doc_links WHERE src_doc_id = 'doc_src'").get().ref_count, 2, '查询后必须回填 ref_count')
+    closeAllDatabases()
+
+    const again = openDatabase(dir)
+    assert.equal(Number(again.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value), 4)
+    assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1, '重开不得重复备份/迁移')
+    console.log('  ✓ v3→v4 布局迁移：元数据列前置、ref_count 补列与惰性回填、备份与幂等全部通过')
+  } finally {
+    try { closeAllDatabases() } catch { /* 忽略 */ }
+    try { db?.close() } catch { /* 忽略 */ }
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 console.log('=== DB v3 迁移引擎门禁 ===')
 expectSchemaSelfCheck()
 expectMigrationSuccess()
 expectRollbackOnError()
+expectV3LayoutMigration()
 console.log('ALL_DB_V3_MIGRATION_CHECKS_PASSED')

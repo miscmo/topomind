@@ -288,8 +288,10 @@ export function serializeSmartDocumentContent(value: SmartDocumentContent | null
 export function withSmartDocumentUpdatedAt(value: SmartDocumentContent): SmartDocumentContent {
   return {
     ...value,
-    // 落盘前最后一道闸：已有 id 一律保留，缺 id 的历史块补确定性 id。
-    blocks: ensureStableBlockIds(value.blocks),
+    // 不在每次键入这里遍历全部块补 id：BlockNote 新建块自带 UUID，旧档 / AI / Markdown
+    // 导入路径已分别经 normalizeSmartDocumentContent / ensureStableBlockIds 补齐；保存边界
+    // 再做一次最终补 id 兜底（useDetailDocumentSession.handleSave）。大文档逐键 O(blocks)
+    // 克隆（5000 块约 1.5ms/次）是输入热路径的主要浪费。
     metadata: {
       ...value.metadata,
       editor: 'blocknote',

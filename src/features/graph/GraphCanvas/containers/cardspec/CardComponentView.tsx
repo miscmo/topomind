@@ -31,7 +31,7 @@ const TONE_COLORS: Record<string, string> = {
 
 function Placeholder({ text }: { text: string }) {
   return (
-    <div className="flex min-h-6 items-center justify-center rounded border border-dashed border-[var(--color-border)] px-2 py-1 text-center text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-muted)]">
+    <div className="flex min-h-6 items-center justify-center rounded border border-dashed border-[var(--color-border)] px-2 py-1 text-center text-[length:var(--font-size-xs)] leading-4 text-[color:var(--color-text-muted)]">
       {text}
     </div>
   )
@@ -80,7 +80,7 @@ function MediaAudio({ src, label, cardPath, visible }: {
   if (state === 'missing' || !url) return <Placeholder text={`资源缺失：${src}`} />
   return (
     <div className="flex flex-col gap-1">
-      {label && <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]">{label}</div>}
+      {label && <div className="truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)]">{label}</div>}
       <audio controls preload="metadata" src={url} className="nodrag nowheel h-8 w-full" />
     </div>
   )
@@ -99,7 +99,7 @@ function MediaVideo({ src, label, poster, cardPath, visible }: {
   if (state === 'missing' || !url) return <Placeholder text={`资源缺失：${src}`} />
   return (
     <div className="flex flex-col gap-1">
-      {label && <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]">{label}</div>}
+      {label && <div className="truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)]">{label}</div>}
       <video
         controls
         preload="metadata"
@@ -140,7 +140,7 @@ export const CardComponentView = memo(function CardComponentView({
       const level = num(props.level, 1)
       const sizeClass = level === 1 ? 'text-[length:var(--font-size-lg)]' : level === 2 ? 'text-[length:var(--font-size-md)]' : 'text-[length:var(--font-size-base)]'
       return (
-        <div className={`${sizeClass} break-words font-semibold leading-5 text-[var(--color-text-primary)]`}>
+        <div className={`${sizeClass} break-words font-semibold leading-5 text-[color:var(--color-text-primary)]`}>
           {text || '（空标题）'}
         </div>
       )
@@ -149,7 +149,7 @@ export const CardComponentView = memo(function CardComponentView({
       const { text } = resolveText(component, cardTitle)
       const isCaption = props.variant === 'caption'
       return (
-        <div className={`whitespace-pre-wrap break-words leading-4 ${isCaption ? 'text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]' : 'text-[length:var(--font-size-sm)] text-[var(--color-text-primary)]'}`}>
+        <div className={`whitespace-pre-wrap break-words leading-4 ${isCaption ? 'text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]' : 'text-[length:var(--font-size-sm)] text-[color:var(--color-text-primary)]'}`}>
           {text || '（空文本）'}
         </div>
       )
@@ -195,7 +195,7 @@ export const CardComponentView = memo(function CardComponentView({
       if (columns.length === 0) return <Placeholder text="（空表格）" />
       return (
         <div className="nodrag nowheel max-h-40 overflow-auto rounded border border-[var(--color-border)]">
-          <table className="w-full border-collapse text-[length:var(--font-size-xs)] leading-4 text-[var(--color-text-primary)]">
+          <table className="w-full border-collapse text-[length:var(--font-size-xs)] leading-4 text-[color:var(--color-text-primary)]">
             <thead>
               <tr>
                 {columns.map((column, i) => (
@@ -226,8 +226,8 @@ export const CardComponentView = memo(function CardComponentView({
       return (
         <div className="flex flex-col gap-1">
           <div className="flex items-baseline justify-between text-[length:var(--font-size-xs)] leading-4">
-            <span className="truncate text-[var(--color-text-primary)]">{str(props.label)}</span>
-            <span className="shrink-0 text-[var(--color-text-muted)]">{Math.round(value)}%</span>
+            <span className="truncate text-[color:var(--color-text-primary)]">{str(props.label)}</span>
+            <span className="shrink-0 text-[color:var(--color-text-muted)]">{Math.round(value)}%</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-hover-bg)]">
             <div className="h-full rounded-full" style={{ width: `${value}%`, backgroundColor: tone }} />

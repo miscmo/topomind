@@ -162,10 +162,10 @@ export const DocumentMetaPicker: React.FC<DocumentMetaPickerProps> = ({ picker, 
         )}
       >
         <div className="flex items-center justify-between px-3 h-9 border-b border-[var(--color-border-subtle)] shrink-0">
-          <span className="text-sm font-medium text-[var(--color-text-primary)]">修改字体颜色</span>
+          <span className="text-sm font-medium text-[color:var(--color-text-primary)]">修改字体颜色</span>
           <button
             type="button"
-            className="flex items-center justify-center w-6 h-6 rounded-md border-none bg-transparent cursor-pointer text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]"
+            className="flex items-center justify-center w-6 h-6 rounded-md border-none bg-transparent cursor-pointer text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]"
             onClick={onClose}
             aria-label="关闭"
           >
@@ -180,7 +180,7 @@ export const DocumentMetaPicker: React.FC<DocumentMetaPickerProps> = ({ picker, 
                 key={color}
                 type="button"
                 title={color}
-                className={`w-8 h-8 rounded-lg border-none cursor-pointer transition-transform hover:scale-110 ${
+                className={`w-8 h-8 rounded-lg border-none cursor-pointer transition-opacity hover:opacity-85 ${
                   picker.currentColor?.toLowerCase() === color ? 'ring-2 ring-offset-1 ring-[var(--color-primary)]' : ''
                 }`}
                 style={{ backgroundColor: color }}
@@ -191,6 +191,7 @@ export const DocumentMetaPicker: React.FC<DocumentMetaPickerProps> = ({ picker, 
           <div className="flex items-center gap-2">
             <input
               type="text"
+              aria-label="自定义颜色 HEX 值"
               value={hexInput}
               onChange={(e) => setHexInput(e.target.value)}
               onKeyDown={(e) => {
@@ -198,12 +199,12 @@ export const DocumentMetaPicker: React.FC<DocumentMetaPickerProps> = ({ picker, 
                   onApply('color', picker.targetId, hexInput.trim())
                 }
               }}
-              placeholder="#e74c3c"
-              className="flex-1 h-8 px-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[var(--color-text-primary)] outline-none focus:border-[var(--color-primary)]"
+              placeholder="#RRGGBB"
+              className="flex-1 h-8 px-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[color:var(--color-text-primary)] outline-none focus:border-[var(--color-primary)]"
             />
             <button
               type="button"
-              className="h-8 px-3 rounded-md border-none bg-[var(--color-primary)] text-[var(--color-text-inverse)] text-sm font-medium cursor-pointer disabled:opacity-40"
+              className="h-8 px-3 rounded-md border-none bg-[var(--color-primary)] text-[color:var(--color-text-inverse)] text-sm font-medium cursor-pointer disabled:opacity-40"
               disabled={!isValidHexColor(hexInput.trim())}
               onClick={() => onApply('color', picker.targetId, hexInput.trim())}
             >
@@ -212,7 +213,7 @@ export const DocumentMetaPicker: React.FC<DocumentMetaPickerProps> = ({ picker, 
           </div>
           <button
             type="button"
-            className="flex items-center gap-1.5 h-8 px-2 rounded-md border-none bg-transparent cursor-pointer text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]"
+            className="flex items-center gap-1.5 h-8 px-2 rounded-md border-none bg-transparent cursor-pointer text-left text-sm text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]"
             onClick={() => onApply('color', picker.targetId, null)}
           >
             恢复默认颜色

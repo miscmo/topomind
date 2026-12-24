@@ -2423,6 +2423,7 @@ const dockShellSource = stripComments(await readText('../src/features/graph/Grap
 const canvasSettingsSource = stripComments(await readText('../src/features/graph/GraphPage/components/CanvasSettingsPanel.tsx'))
 const dockStoreSource = stripComments(await readText('../src/stores/nodeTreePanelStore.ts'))
 const collapseButtonSource = stripComments(await readText('../src/features/layout/LeftDockCollapseButton.tsx'))
+const lockButtonSource = stripComments(await readText('../src/features/layout/LeftDockLockButton.tsx'))
 const workspaceLayoutSource = stripComments(await readText('../src/features/documents/components/Layout/DocumentWorkspaceLayout.tsx'))
 const rightPanelContainerSource = stripComments(await readText('../src/features/right-panel/RightPanelContainer.tsx'))
 
@@ -2439,24 +2440,31 @@ check('P4-L 左栏：冗余标题行已删，节点结构页下线后两页各�
   assert.ok(panelSource.includes('<LeftDockCollapseButton />'))
   assert.ok(canvasSettingsSource.includes('trailing={<LeftDockCollapseButton />}'))
   assert.ok(dockStoreSource.includes('collapseLeftDock'))
+  assert.ok(dockStoreSource.includes('leftDockLocked') && dockStoreSource.includes('toggleLeftDockLocked'))
   assert.ok(collapseButtonSource.includes('data-tm-left-dock-collapse'))
+  assert.ok(lockButtonSource.includes('data-tm-left-dock-lock')
+    && lockButtonSource.includes('toggleLeftDockLocked'))
 })
 
-check('P4-L 右栏：折叠按钮常驻容器层，文档 rail 保持 全屏 → 固定', () => {
+check('P4-L 右栏：折叠按钮常驻容器层，文档 rail 保持 全屏 → 锁定', () => {
   // 折叠入口上提到 RightPanelContainer：空状态 / 样式分区 / 引用预览 / 无文档节点
   // 展开时都只有这一枚按钮；文档布局的 rail 不再条件渲染第二枚。
   assert.ok(rightPanelContainerSource.includes('data-tm-right-panel-collapse')
     && rightPanelContainerSource.includes('onClick={collapse}')
     && rightPanelContainerSource.includes('aria-label="折叠右侧面板"')
-    && rightPanelContainerSource.includes('disabled={pinned}'),
-  '容器层必须有唯一、常驻且 pin 时禁用的折叠按钮')
+    && rightPanelContainerSource.includes('disabled={locked}')
+    && rightPanelContainerSource.includes('data-tm-right-panel-locked='),
+  '容器层必须有唯一、常驻且锁定时禁用的折叠按钮')
   assert.ok(!workspaceLayoutSource.includes('data-tm-right-panel-collapse')
-    && !workspaceLayoutSource.includes('PanelRightClose'),
-  '文档 rail 不得再自带折叠按钮（否则空状态会消失、展开态会出现两枚）')
+    && !workspaceLayoutSource.includes('PanelRightClose')
+    && !workspaceLayoutSource.includes('data-tm-right-panel-pin')
+    && !workspaceLayoutSource.includes('toggleRightPanelPinned'),
+  '文档 rail 不得再自带折叠按钮，固定按钮已由锁定按钮取代')
   const maximizeIdx = workspaceLayoutSource.indexOf('onClick={toggleMaximized}')
-  const pinIdx = workspaceLayoutSource.indexOf('onClick={toggleRightPanelPinned}')
-  assert.ok(maximizeIdx > 0 && maximizeIdx < pinIdx,
-    '竖 rail 顺序必须是：全屏 → 固定')
+  const lockIdx = workspaceLayoutSource.indexOf('onClick={handleToggleRightPanelLock}')
+  assert.ok(maximizeIdx > 0 && maximizeIdx < lockIdx
+    && workspaceLayoutSource.includes('data-tm-right-panel-lock='),
+  '竖 rail 顺序必须是：全屏 → 锁定（锁定同时包含原固定与节点文档锁定逻辑）')
   assert.ok(workspaceLayoutSource.includes('pt-10 pb-2'),
     'rail 顶部必须让出容器层常驻折叠按钮的位置')
 })

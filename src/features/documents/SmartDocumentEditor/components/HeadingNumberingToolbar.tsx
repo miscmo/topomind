@@ -20,12 +20,12 @@ export function HeadingNumberingToolbar({
   onChange,
   disabled = false,
 }: HeadingNumberingToolbarProps) {
-  const selectClassName = 'h-6 min-w-0 max-w-[190px] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed'
+  const selectClassName = 'h-6 min-w-0 max-w-[190px] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed'
   const settingsDisabled = disabled || !config.enabled
 
   return (
     <>
-      <span className="flex shrink-0 items-center gap-1.5 font-medium text-[var(--color-text-primary)]">
+      <span className="flex shrink-0 items-center gap-1.5 font-medium text-[color:var(--color-text-primary)]">
         <ListOrdered size={14} strokeWidth={2} aria-hidden="true" />
         标题编号
       </span>

@@ -19,15 +19,15 @@ import { invokeIpc } from '@/core/ipc.ts'
 import type { StorageConfigView as StorageConfig } from '@/shared/ipc/contract.ts'
 
 const SECTION = 'mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5'
-const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[var(--color-text-primary)]'
+const SECTION_TITLE = 'mb-1 flex items-center gap-2 text-[length:var(--font-size-lg)] font-medium text-[color:var(--color-text-primary)]'
 const ROW = 'flex items-center justify-between gap-4 border-b border-[var(--color-border-light)] py-3 last:border-b-0'
-const LABEL = 'text-[length:var(--font-size-md)] text-[var(--color-text-primary)]'
-const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]'
-const BTN = 'h-8 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)] disabled:cursor-not-allowed disabled:opacity-50'
+const LABEL = 'text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)]'
+const DESC = 'mt-0.5 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]'
+const BTN = 'h-8 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)] cursor-pointer hover:bg-[var(--color-hover-bg)] disabled:cursor-not-allowed disabled:opacity-50'
 const SEG_BTN = (active: boolean) =>
   `h-8 rounded-md border px-3 text-[length:var(--font-size-base)] cursor-pointer transition-colors ${active
-    ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-    : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]'}`
+    ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]'
+    : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)]'}`
 const FIELD = 'flex flex-col gap-1.5 py-2'
 const INPUT = 'w-full'
 // 与 electron/services/storage/storage-config.js 的 REQUIRED_STORAGE_DRIVER 一致。
@@ -197,7 +197,7 @@ export default function StorageSettingsSection() {
 
   return (
     <div className={SECTION} data-tm-storage-settings="">
-      <h2 className={SECTION_TITLE}><Cloud className="h-4 w-4 text-[var(--color-accent)]" />附件存储</h2>
+      <h2 className={SECTION_TITLE}><Cloud className="h-4 w-4 text-[color:var(--color-accent)]" />附件存储</h2>
 
       <div className={ROW}>
         <div>
@@ -211,7 +211,7 @@ export default function StorageSettingsSection() {
         </div>
         <div className="flex shrink-0 gap-1.5">
           <span aria-pressed={true} data-tm-storage-driver="cos"
-            className="inline-flex h-8 items-center rounded-md border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3 text-[length:var(--font-size-base)] text-[var(--color-accent)]">
+            className="inline-flex h-8 items-center rounded-md border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3 text-[length:var(--font-size-base)] text-[color:var(--color-accent)]">
             腾讯云 COS（必需）
           </span>
         </div>
@@ -299,7 +299,7 @@ export default function StorageSettingsSection() {
               onChange={(event) => patch('cacheEnabled', event.target.checked)} className="h-4 w-4 cursor-pointer" />
           </div>
           {!canEnableCos && (
-            <div className="mt-2 text-[length:var(--font-size-sm)] text-[var(--color-danger, var(--color-accent))]">
+            <div className="mt-2 text-[length:var(--font-size-sm)] text-[color:var(--color-danger, var(--color-accent))]">
               必须先填写 SecretId 与 SecretKey，才能启用 COS 存储。
             </div>
           )}
@@ -317,7 +317,7 @@ export default function StorageSettingsSection() {
         <button type="button" disabled={busy !== '' || !hasKey} onClick={() => void clear()} className={BTN}>清除密钥</button>
       </div>
       {message && (
-        <div className={`mt-3 text-[length:var(--font-size-sm)] ${isError ? 'text-[var(--color-danger, var(--color-accent))]' : 'text-[var(--color-text-muted)]'}`}
+        <div className={`mt-3 text-[length:var(--font-size-sm)] ${isError ? 'text-[color:var(--color-danger, var(--color-accent))]' : 'text-[color:var(--color-text-muted)]'}`}
           data-tm-storage-message={isError ? 'error' : 'ok'}>{message}</div>
       )}
     </div>

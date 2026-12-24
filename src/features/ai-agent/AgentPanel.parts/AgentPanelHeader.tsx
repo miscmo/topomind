@@ -7,7 +7,7 @@
 import type { RefObject } from 'react'
 import { History, Plus, Settings2 } from 'lucide-react'
 import type { AiSessionSummary } from '@/core/ai-types'
-import { LeftDockCollapseButton } from '@/features/layout/public'
+import { LeftDockCollapseButton, LeftDockLockButton } from '@/features/layout/public'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
 import AgentSessionTabs from '../components/AgentSessionTabs'
 import SessionHistory from '../components/SessionHistory'
@@ -83,7 +83,8 @@ export default function AgentPanelHeader({
         >
           <Settings2 className="h-4 w-4" />
         </button>
-        {/* 删掉外壳冗余标题行后，本行就是左栏的新标题栏：折叠入口固定在最右边。 */}
+        {/* 删掉外壳冗余标题行后，本行就是左栏的新标题栏：锁定在左、折叠固定在最右边。 */}
+        <LeftDockLockButton />
         <LeftDockCollapseButton />
       </div>
 

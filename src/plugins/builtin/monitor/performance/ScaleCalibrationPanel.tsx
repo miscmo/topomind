@@ -11,7 +11,7 @@ import {
   type ScaleCalibrationRow,
 } from '@/shared/observability/performanceStatistics'
 
-const HEAD = 'px-3 py-2 text-left text-[length:var(--font-size-sm)] font-semibold text-[var(--color-text-muted)] whitespace-nowrap sticky top-0 bg-[var(--color-bg-muted)]'
+const HEAD = 'px-3 py-2 text-left text-[length:var(--font-size-sm)] font-semibold text-[color:var(--color-text-muted)] whitespace-nowrap sticky top-0 bg-[var(--color-bg-muted)]'
 const CELL = 'px-3 py-2 text-[length:var(--font-size-base)]'
 
 const VERDICT_COLOR: Record<CalibrationVerdict, string> = {
@@ -38,12 +38,12 @@ export function ScaleCalibrationPanel({ rows, summary }: ScaleCalibrationPanelPr
     <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] px-4 py-3">
         <div>
-          <div className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">规模阈值标定</div>
-          <div className="mt-1 text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
+          <div className="text-[length:var(--font-size-lg)] font-semibold text-[color:var(--color-text-primary)]">规模阈值标定</div>
+          <div className="mt-1 text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">
             按「动作 × 节点规模桶」对比生效阈值与真实 P95：过紧会全标红，过松会漏掉慢操作
           </div>
         </div>
-        <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
+        <div className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">
           {summary.totalRows} 个分组 · 覆盖 {summary.sampleCount} 条样本（不受筛选影响）
         </div>
       </div>
@@ -58,8 +58,8 @@ export function ScaleCalibrationPanel({ rows, summary }: ScaleCalibrationPanelPr
               style={{ background: `color-mix(in srgb, ${color} 10%, var(--color-surface))` }}
             >
               <div className="text-[length:var(--font-size-sm)]" style={{ color }}>{CALIBRATION_VERDICT_LABELS[verdict]}</div>
-              <div className="mt-1 text-[length:var(--font-size-2xl)] font-semibold text-[var(--color-text-primary)]">{count}</div>
-              <div className="text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">个动作 × 规模桶</div>
+              <div className="mt-1 text-[length:var(--font-size-2xl)] font-semibold text-[color:var(--color-text-primary)]">{count}</div>
+              <div className="text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">个动作 × 规模桶</div>
             </div>
           )
         })}
@@ -99,7 +99,7 @@ export function ScaleCalibrationPanel({ rows, summary }: ScaleCalibrationPanelPr
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={11} className="px-4 py-6 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
+                <td colSpan={11} className="px-4 py-6 text-center text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">
                   暂无带 operation 与节点规模的样本，无法评估阈值标定
                 </td>
               </tr>
@@ -107,17 +107,17 @@ export function ScaleCalibrationPanel({ rows, summary }: ScaleCalibrationPanelPr
               const color = VERDICT_COLOR[row.verdict]
               return (
                 <tr key={`${row.operation}|${row.bucket}`} className="border-t border-[var(--color-border-subtle)]">
-                  <td className={`${CELL} font-medium text-[var(--color-text-primary)]`}>{row.label}</td>
-                  <td className={`${CELL} text-[var(--color-text-secondary)]`}>{row.bucketLabel}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>
+                  <td className={`${CELL} font-medium text-[color:var(--color-text-primary)]`}>{row.label}</td>
+                  <td className={`${CELL} text-[color:var(--color-text-secondary)]`}>{row.bucketLabel}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>
                     {row.count} / {row.successCount}
                   </td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{formatDuration(row.p50Ms)}</td>
-                  <td className={`${CELL} text-right font-semibold text-[var(--color-text-primary)]`}>{formatDuration(row.p95Ms)}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{formatDuration(row.baseThresholdMs)}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{formatDuration(row.effectiveThresholdMs)}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>×{row.appliedFactor}</td>
-                  <td className={`${CELL} text-right text-[var(--color-text-secondary)]`}>{row.slowRate.toFixed(0)}%</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{formatDuration(row.p50Ms)}</td>
+                  <td className={`${CELL} text-right font-semibold text-[color:var(--color-text-primary)]`}>{formatDuration(row.p95Ms)}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{formatDuration(row.baseThresholdMs)}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{formatDuration(row.effectiveThresholdMs)}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>×{row.appliedFactor}</td>
+                  <td className={`${CELL} text-right text-[color:var(--color-text-secondary)]`}>{row.slowRate.toFixed(0)}%</td>
                   <td className={CELL}>
                     <span
                       className="rounded-full px-2 py-0.5 text-[length:var(--font-size-xs)]"
@@ -139,7 +139,7 @@ export function ScaleCalibrationPanel({ rows, summary }: ScaleCalibrationPanelPr
         </table>
       </div>
 
-      <div className="border-t border-[var(--color-border-subtle)] px-4 py-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
+      <div className="border-t border-[var(--color-border-subtle)] px-4 py-2 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">
         建议倍数只作调参参考，不会自动改契约；失败样本不进 P95 与慢率分母。也可导出样本后运行 npm run perf:calibrate -- --input &lt;文件&gt; 生成完整报告。
       </div>
     </div>

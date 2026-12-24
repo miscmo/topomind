@@ -65,7 +65,7 @@ export const LinkedDocumentList = memo(function LinkedDocumentList({
                   >
                     <FileText className={`mt-[2px] ${isActive ? PANEL_LIST.iconActive : PANEL_LIST.icon}`} />
                     <span className="min-w-0 flex-1">
-                      <span className={`block truncate text-[length:var(--font-size-base)] ${isActive ? PANEL_LIST.rowTitleActive : 'text-[var(--color-text-primary)]'} ${disabled ? 'opacity-60' : ''}`}>
+                      <span className={`block truncate text-[length:var(--font-size-base)] ${isActive ? PANEL_LIST.rowTitleActive : 'text-[color:var(--color-text-primary)]'} ${disabled ? 'opacity-60' : ''}`}>
                         {link.title || '未命名文档'}
                       </span>
                       {/* 来源面包屑独占一行且以「来源：」开头；状态徽章另起 span，不污染文本匹配。 */}
@@ -95,7 +95,7 @@ export const LinkedDocumentList = memo(function LinkedDocumentList({
                     )}
                     <PanelListAction
                       title="移除关联"
-                      className="hover:!bg-[var(--color-danger-soft)] hover:!text-[var(--color-danger)]"
+                      className="hover:!bg-[var(--color-danger-soft)] hover:!text-[color:var(--color-danger)]"
                       onClick={() => onRemove(link.docId)}
                     >
                       <Trash2 className="h-3.5 w-3.5" />

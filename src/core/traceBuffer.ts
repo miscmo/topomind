@@ -49,6 +49,11 @@ function resolveTraceId(explicit?: string | null): string | null {
   return explicit ?? getCurrentTraceId()
 }
 
+/** 当前是否存在可归属的 trace（热路径可先判断，避免为必被丢弃的步骤构造参数对象）。 */
+export function hasActiveTrace(traceId?: string | null): boolean {
+  return resolveTraceId(traceId) !== null
+}
+
 /** 记一个过程步骤；返回 null 表示当前无交互上下文，未记录。 */
 export function recordStep(step: StepInput, traceId?: string | null): TraceStep | null {
   const id = resolveTraceId(traceId)

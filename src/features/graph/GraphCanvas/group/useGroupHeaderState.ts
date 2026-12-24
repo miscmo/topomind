@@ -29,7 +29,7 @@ import {
 } from '../../../../domain/graph/nodeGroups'
 import { subscribeGroupHover } from './groupHoverTracker'
 import { GROUP_HEADER_HEIGHT } from './GroupHeader'
-import { isCanvasReadingModeActive } from '../model/canvasReadingMode'
+import { addCanvasReadingModeListener, isCanvasReadingModeActive } from '../model/canvasReadingMode'
 
 export interface GroupHeaderState {
   /** 指针当前落在哪个组内（最内层）；null = 不在任何组内。 */
@@ -94,6 +94,12 @@ export function useGroupHeaderState(options: {
       )
     return placement === 'below' ? below : null
   }, setHoveredGroupId), [])
+
+  // 进入阅读模式时指针直接停止命中覆盖层：无需等下一次 pointermove，立即清掉
+  // 已悬停组的 header，避免隐藏态 header 在阅读模式下残留可见。
+  useEffect(() => addCanvasReadingModeListener((activeReading) => {
+    if (activeReading) setHoveredGroupId(null)
+  }), [])
 
   return { hoveredGroupId }
 }

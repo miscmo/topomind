@@ -2,7 +2,7 @@
  * Pi 会话树只读窗口（一期）。
  *
  * 几何 / header / tab / footer 与 AgentSettingsWindow 共用同一套覆盖层契约：
- *   left = --tm-workspace-left-boundary、right = 0、inset-y = 0，
+ *   left = geometry.boundary、right = 0、inset-y = 0，
  *   data-tm-keep-right-panel 让右栏失焦自动折叠不把本窗口当成「离开」。
  * 两者互斥（同一覆盖层只显示一个）：本窗口打开时关 AI 设置；AI 设置打开时由
  * AgentSettingsWindow 的 effect 关掉本窗口，组件里再兜一层 settingsOpen 短路。
@@ -65,7 +65,7 @@ function Stat({ value, label }: { value: string; label: string }) {
   )
 }
 
-export default function SessionTreeWindow() {
+export default function SessionTreeWindow({ leftBoundary = 0 }: { leftBoundary?: number }) {
   const open = useSessionTreeWindowStore((state) => state.open)
   const settingsOpen = useAgentSettingsWindowStore((state) => state.open)
   const activeView = useSessionTreeWindowStore((state) => state.activeView)
@@ -229,8 +229,9 @@ export default function SessionTreeWindow() {
       data-tm-ai-tree-window=""
       data-tm-ai-tree-view={activeView}
       data-tm-keep-right-panel=""
+      data-tm-left-boundary-follow=""
       className={tmUI(TM_UI.aiSettingsWindow, 'absolute inset-y-0 right-0 tm-fade-enter')}
-      style={{ left: 'var(--tm-workspace-left-boundary, 0px)' }}
+      style={{ left: leftBoundary }}
     >
       <div className={TM_UI.aiSettingsHeader} data-tm-ai-tree-header="">
         <span className={TM_UI.aiSettingsTitle}>

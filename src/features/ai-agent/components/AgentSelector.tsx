@@ -66,7 +66,7 @@ function PromptPreview({ agent, effectiveMode, effectiveProtocol }: PreviewProps
         <div className="tm-hint mt-1">未提供变量：{rendered.missingVars.join('、')}（上下文信封接入后自动填充）</div>
       )}
       {!issue.ok && (
-        <div className="tm-hint mt-1 text-[var(--color-danger)]">
+        <div className="tm-hint mt-1 text-[color:var(--color-danger)]">
           模板存在未声明变量或非法写法，请到「设置 → AI 智能体」修正
         </div>
       )}

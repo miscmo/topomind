@@ -1,0 +1,562 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-24T12:50:00.000Z",
+  "title": "Design System: TopoMind",
+  "extensions": {
+    "colorMeta": {
+      "swiss-red": {
+        "role": "primary",
+        "displayName": "Swiss Red",
+        "canonical": "#c8102e",
+        "tonalRamp": [
+          "#5c0715",
+          "#7e0a1c",
+          "#9a0c22",
+          "#b50e28",
+          "#c8102e",
+          "#d93a52",
+          "#e97788",
+          "#f5bcc5"
+        ]
+      },
+      "swiss-red-hover": {
+        "role": "primary",
+        "displayName": "Swiss Red Hover",
+        "canonical": "#970c23",
+        "tonalRamp": [
+          "#45050f",
+          "#5f0716",
+          "#780a1c",
+          "#860b20",
+          "#970c23",
+          "#ae2a3d",
+          "#ca6270",
+          "#e6b0b8"
+        ]
+      },
+      "swiss-red-soft": {
+        "role": "primary",
+        "displayName": "Swiss Red Soft",
+        "canonical": "rgba(200, 16, 46, 0.1)",
+        "tonalRamp": [
+          "#5c0715",
+          "#9a0c22",
+          "#c8102e",
+          "#e97788",
+          "#f5bcc5",
+          "#fbe6ea",
+          "#fef6f7",
+          "#ffffff"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#111111",
+        "tonalRamp": [
+          "#111111",
+          "#262626",
+          "#3d3d3d",
+          "#555555",
+          "#707070",
+          "#909090",
+          "#b5b5b5",
+          "#e5e5e5"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Secondary Ink",
+        "canonical": "#4a4a4a",
+        "tonalRamp": [
+          "#2a2a2a",
+          "#3a3a3a",
+          "#4a4a4a",
+          "#5c5c5c",
+          "#707070",
+          "#8c8c8c",
+          "#b0b0b0",
+          "#dedede"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#666666",
+        "tonalRamp": [
+          "#333333",
+          "#444444",
+          "#555555",
+          "#666666",
+          "#7c7c7c",
+          "#969696",
+          "#b8b8b8",
+          "#e2e2e2"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#111111",
+          "#3d3d3d",
+          "#6b6b6b",
+          "#999999",
+          "#bfbfbf",
+          "#dcdcdc",
+          "#f2f2f2",
+          "#ffffff"
+        ]
+      },
+      "paper-muted": {
+        "role": "neutral",
+        "displayName": "Muted Paper",
+        "canonical": "#f2f2f2",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3a3a3a",
+          "#575757",
+          "#767676",
+          "#999999",
+          "#c2c2c2",
+          "#dedede",
+          "#f2f2f2"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#d4d4d4",
+        "tonalRamp": [
+          "#5e5e5e",
+          "#787878",
+          "#949494",
+          "#b0b0b0",
+          "#c4c4c4",
+          "#d4d4d4",
+          "#e5e5e5",
+          "#f5f5f5"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Strong Rule",
+        "canonical": "#8a8a8a",
+        "tonalRamp": [
+          "#3b3b3b",
+          "#525252",
+          "#666666",
+          "#7a7a7a",
+          "#8a8a8a",
+          "#a6a6a6",
+          "#c7c7c7",
+          "#e6e6e6"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Danger",
+        "canonical": "#b42318",
+        "tonalRamp": [
+          "#4a0e0a",
+          "#6b140e",
+          "#8a1a12",
+          "#a21f16",
+          "#b42318",
+          "#d44b3d",
+          "#e88a80",
+          "#f7c9c4"
+        ]
+      },
+      "danger-soft": {
+        "role": "tertiary",
+        "displayName": "Danger Soft",
+        "canonical": "rgba(180, 35, 24, 0.08)",
+        "tonalRamp": [
+          "#4a0e0a",
+          "#8a1a12",
+          "#b42318",
+          "#d44b3d",
+          "#e88a80",
+          "#f7c9c4",
+          "#fbe9e7",
+          "#ffffff"
+        ]
+      },
+      "warning": {
+        "role": "tertiary",
+        "displayName": "Warning",
+        "canonical": "#8a5a00",
+        "tonalRamp": [
+          "#2e1d00",
+          "#4a2f00",
+          "#664100",
+          "#7a4e00",
+          "#8a5a00",
+          "#b0812a",
+          "#d3b06a",
+          "#f0e2c2"
+        ]
+      },
+      "success": {
+        "role": "tertiary",
+        "displayName": "Success",
+        "canonical": "#1a6b3c",
+        "tonalRamp": [
+          "#092416",
+          "#0f3b23",
+          "#14502f",
+          "#176038",
+          "#1a6b3c",
+          "#3a9362",
+          "#77bd94",
+          "#c4e6d1"
+        ]
+      },
+      "dark-bg": {
+        "role": "neutral",
+        "displayName": "Dark Background",
+        "canonical": "#111111",
+        "tonalRamp": [
+          "#0f0f0f",
+          "#111111",
+          "#181818",
+          "#242424",
+          "#3d3d3d",
+          "#666666",
+          "#a3a3a3",
+          "#e0e0e0"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Dark Surface",
+        "canonical": "#181818",
+        "tonalRamp": [
+          "#0f0f0f",
+          "#181818",
+          "#242424",
+          "#333333",
+          "#4d4d4d",
+          "#737373",
+          "#a3a3a3",
+          "#e0e0e0"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark Ink",
+        "canonical": "#f2f2f2",
+        "tonalRamp": [
+          "#2a2a2a",
+          "#4a4a4a",
+          "#6e6e6e",
+          "#949494",
+          "#b8b8b8",
+          "#d6d6d6",
+          "#e9e9e9",
+          "#f2f2f2"
+        ]
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Dark Muted Surface",
+        "canonical": "#242424",
+        "tonalRamp": [
+          "#111111",
+          "#181818",
+          "#202020",
+          "#242424",
+          "#3a3a3a",
+          "#5c5c5c",
+          "#8a8a8a",
+          "#c2c2c2"
+        ]
+      },
+      "dark-accent": {
+        "role": "primary",
+        "displayName": "Dark Swiss Accent",
+        "canonical": "#fa758b",
+        "tonalRamp": [
+          "#5c0715",
+          "#8a0c23",
+          "#b50e28",
+          "#e22a48",
+          "#fa758b",
+          "#fca3b1",
+          "#fdcbd4",
+          "#feeef1"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "首页与设置等少数页面的最高层级标题。"
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Setup 与大型页面标题。"
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "页面标题、统计大数字与卡片重点值。"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "正文、设置项说明与常规界面文字。"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "控件文字、菜单项与紧凑标签。"
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "代码、路径、ID 与数值读数。"
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-sm",
+        "value": "0 1px 2px rgba(17, 17, 17, 0.05)",
+        "purpose": "轻微表面浮起、小控件。"
+      },
+      {
+        "name": "shadow-md",
+        "value": "0 2px 6px rgba(17, 17, 17, 0.07)",
+        "purpose": "轻微提示条、悬浮小面板。"
+      },
+      {
+        "name": "shadow-panel",
+        "value": "0 1px 2px rgba(17, 17, 17, 0.04)",
+        "purpose": "侧栏 / 状态栏边缘与内嵌卡片。"
+      },
+      {
+        "name": "shadow-popover",
+        "value": "0 10px 28px rgba(17, 17, 17, 0.12), 0 1px 3px rgba(17, 17, 17, 0.08)",
+        "purpose": "菜单、Popover、Tooltip 与对话框。"
+      },
+      {
+        "name": "shadow-focus-ring",
+        "value": "0 0 0 2px var(--color-focus-ring), 0 0 0 4px var(--color-focus-ring-soft)",
+        "purpose": "键盘焦点环。"
+      },
+      {
+        "name": "shadow-inset-border",
+        "value": "inset 0 0 0 1px var(--color-border-light)",
+        "purpose": "节点标题编辑态内描边。"
+      },
+      {
+        "name": "shadow-inset-border-focus",
+        "value": "inset 0 0 0 1px var(--color-border), 0 0 0 2px var(--color-accent-soft)",
+        "purpose": "节点标题编辑态焦点内描边。"
+      },
+      {
+        "name": "shadow-panel-left",
+        "value": "-2px 0 12px rgba(17, 17, 17, 0.05)",
+        "purpose": "右侧面板左缘阴影。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-transition",
+        "value": "160ms ease-out",
+        "purpose": "控件 hover / active / focus 状态过渡。"
+      },
+      {
+        "name": "popover-enter",
+        "value": "160ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "浮层入场（淡入 + 3px 位移）。"
+      },
+      {
+        "name": "popover-exit",
+        "value": "130ms cubic-bezier(0.4, 0, 0.6, 1)",
+        "purpose": "浮层退场（只改 opacity）。"
+      },
+      {
+        "name": "reduced-motion",
+        "value": "1ms",
+        "purpose": "prefers-reduced-motion 下将过渡压缩为瞬间到位。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      },
+      {
+        "name": "2xl",
+        "value": "1536px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "主操作按钮：瑞士红实底 + 白色文字，hover 压暗，不抬升不投影。",
+      "html": "<button class=\"ds-btn ds-btn--primary\" type=\"button\">新建知识库</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 36px; padding: 0 16px; border-radius: 4px; font: 500 14px/1 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out; } .ds-btn--primary { border: 1px solid transparent; background: var(--color-primary, #c8102e); color: var(--color-text-inverse, #ffffff); font-weight: 600; } .ds-btn--primary:hover { background: var(--color-primary-hover, #970c23); } .ds-btn--primary:active { background: var(--color-primary-hover, #970c23); } .ds-btn--primary:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-focus-ring, #c8102e), 0 0 0 4px var(--color-focus-ring-soft, rgba(200, 16, 46, 0.1)); } .ds-btn--primary:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "次要按钮：纸白底 + 1px 强描边，hover 加深边界与浅底。",
+      "html": "<button class=\"ds-btn ds-btn--secondary\" type=\"button\">回收站</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 4px; font: 500 11px/1 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out; } .ds-btn--secondary { border: 1px solid var(--color-control-border, #8a8a8a); background: var(--color-surface, #ffffff); color: var(--color-text-secondary, #4a4a4a); } .ds-btn--secondary:hover { border-color: var(--color-control-border-hover, #666666); background: var(--color-hover-bg, #f2f2f2); color: var(--color-text-primary, #111111); } .ds-btn--secondary:active { border-color: var(--color-control-border-hover, #666666); background: var(--color-active-bg, #e6e6e6); color: var(--color-accent, #c8102e); } .ds-btn--secondary:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; border-color: var(--color-accent, #c8102e); box-shadow: 0 0 0 2px var(--color-focus-ring, #c8102e), 0 0 0 4px var(--color-focus-ring-soft, rgba(200, 16, 46, 0.1)); } .ds-btn--secondary:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "破坏性操作按钮：危险色描边 + 浅底，hover 变为实底反色。",
+      "html": "<button class=\"ds-btn ds-btn--danger\" type=\"button\">清空回收站</button>",
+      "css": ".ds-btn--danger { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 36px; padding: 0 16px; border: 1px solid var(--color-danger, #b42318); border-radius: 4px; background: var(--color-danger-soft, rgba(180, 35, 24, 0.08)); color: var(--color-danger, #b42318); font: 500 14px/1 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out; } .ds-btn--danger:hover { background: var(--color-danger, #b42318); color: var(--color-text-inverse, #ffffff); } .ds-btn--danger:active { background: var(--color-danger-hover, #8f1b13); border-color: var(--color-danger-hover, #8f1b13); color: var(--color-text-inverse, #ffffff); } .ds-btn--danger:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-focus-ring, #c8102e), 0 0 0 4px var(--color-focus-ring-soft, rgba(200, 16, 46, 0.1)); } .ds-btn--danger:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Icon Button",
+      "kind": "button",
+      "description": "纯图标按钮：24px 方形命中区，透明底，hover 用浅底与强调色反馈。",
+      "html": "<button class=\"ds-icon-btn\" type=\"button\" aria-label=\"关闭\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button>",
+      "css": ".ds-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--color-text-secondary, #4a4a4a); cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out; } .ds-icon-btn:hover { background: var(--color-hover-bg, #f2f2f2); color: var(--color-accent, #c8102e); } .ds-icon-btn:active { background: var(--color-active-bg, #e6e6e6); color: var(--color-accent, #c8102e); } .ds-icon-btn:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-focus-ring, #c8102e), 0 0 0 4px var(--color-focus-ring-soft, rgba(200, 16, 46, 0.1)); } .ds-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "单行文本输入框：强描边 + 纸白底，焦点只换边框色。",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"输入知识库名称\" aria-label=\"知识库名称\" />",
+      "css": ".ds-input { box-sizing: border-box; width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--color-border-strong, #8a8a8a); border-radius: 4px; background: var(--color-surface, #ffffff); color: var(--color-text-primary, #111111); font: 400 12px/1.5 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; outline: none; transition: border-color 160ms ease-out; } .ds-input::placeholder { color: var(--color-text-muted, #666666); } .ds-input:hover { border-color: var(--color-control-border-hover, #666666); } .ds-input:focus { border-color: var(--color-accent, #c8102e); } .ds-input:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Menu / Popover",
+      "kind": "custom",
+      "refersTo": "menu",
+      "description": "菜单与浮层底板：纸面、1px 描边、6px 圆角、低对比浮层阴影。",
+      "html": "<div class=\"ds-menu\" role=\"menu\"><button class=\"ds-menu-item\" role=\"menuitem\" type=\"button\">打开</button><button class=\"ds-menu-item ds-menu-item--active\" role=\"menuitem\" type=\"button\">重命名</button></div>",
+      "css": ".ds-menu { display: flex; flex-direction: column; width: 180px; padding: 4px; border: 1px solid var(--color-border, #d4d4d4); border-radius: 6px; background: rgba(255, 255, 255, 0.98); color: var(--color-text-primary, #111111); box-shadow: 0 10px 28px rgba(17, 17, 17, 0.12), 0 1px 3px rgba(17, 17, 17, 0.08); } .ds-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: 4px; background: transparent; color: var(--color-text-primary, #111111); font: 400 12px/1.5 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; text-align: left; cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out; } .ds-menu-item:hover { background: var(--color-hover-bg, #f2f2f2); } .ds-menu-item:active { background: var(--color-active-bg, #e6e6e6); color: var(--color-accent, #c8102e); } .ds-menu-item--active { background: var(--color-accent-soft, rgba(200, 16, 46, 0.1)); color: var(--color-accent, #c8102e); } .ds-menu-item:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; }"
+    },
+    {
+      "name": "Dialog",
+      "kind": "custom",
+      "refersTo": "dialog",
+      "description": "模态对话框：纸白面板、6px 圆角、24px 内边距与单一浮层投影。",
+      "html": "<div class=\"ds-dialog\" role=\"dialog\" aria-modal=\"true\" aria-label=\"新建知识库\"><div class=\"ds-dialog-title\">新建知识库</div><div class=\"ds-dialog-body\">输入知识库名称后创建。</div></div>",
+      "css": ".ds-dialog { display: flex; flex-direction: column; gap: 16px; width: 440px; max-width: 90vw; padding: 24px; border: 1px solid var(--color-border, #d4d4d4); border-radius: 6px; background: var(--color-surface, #ffffff); color: var(--color-text-primary, #111111); box-shadow: 0 10px 28px rgba(17, 17, 17, 0.12), 0 1px 3px rgba(17, 17, 17, 0.08); } .ds-dialog-title { font: 600 14px/1.25 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; } .ds-dialog-body { font: 400 13px/1.5 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; color: var(--color-text-secondary, #4a4a4a); }"
+    },
+    {
+      "name": "Knowledge Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "知识库 / 知识卡片：1px 描边、6px 圆角、无 hover 位移与投影。",
+      "html": "<article class=\"ds-card\"><div class=\"ds-card-cover\">📚</div><div class=\"ds-card-body\"><span class=\"ds-card-title\">研究笔记</span><span class=\"ds-card-meta\">24 个节点</span></div></article>",
+      "css": ".ds-card { display: flex; flex-direction: column; width: 180px; overflow: hidden; border: 1px solid var(--color-border, #d4d4d4); border-radius: 6px; background: var(--color-surface, #ffffff); cursor: pointer; transition: border-color 160ms ease-out; } .ds-card:hover { border-color: var(--color-border-strong, #8a8a8a); } .ds-card:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; } .ds-card-cover { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1; background: var(--color-bg-muted, #f2f2f2); font-size: 28px; } .ds-card-body { display: flex; flex-direction: column; gap: 4px; padding: 10px; } .ds-card-title { font: 500 13px/1.25 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; color: var(--color-text-primary, #111111); } .ds-card-meta { font: 400 11px/1.25 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; color: var(--color-text-muted, #666666); }"
+    },
+    {
+      "name": "Breadcrumb / Pill",
+      "kind": "custom",
+      "description": "画布面包屑与提示条：锐利 4px 圆角、强描边、低对比浮层阴影。",
+      "html": "<nav class=\"ds-crumb\" aria-label=\"房间路径\"><button class=\"ds-crumb-item\" type=\"button\">首页</button><span class=\"ds-crumb-sep\">/</span><span class=\"ds-crumb-item ds-crumb-item--current\">研究笔记</span></nav>",
+      "css": ".ds-crumb { display: inline-flex; align-items: center; gap: 4px; max-width: min(560px, 70vw); height: 28px; padding: 0 8px; border: 1px solid var(--color-border-strong, #8a8a8a); border-radius: 4px; background: var(--color-surface, #ffffff); color: var(--color-text-secondary, #4a4a4a); font-size: 11px; box-shadow: 0 10px 28px rgba(17, 17, 17, 0.12), 0 1px 3px rgba(17, 17, 17, 0.08); } .ds-crumb-item { display: inline-flex; align-items: center; max-width: 160px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--color-text-secondary, #4a4a4a); font: 500 11px/1.25 Inter, 'Helvetica Neue', 'Segoe UI', sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; } .ds-crumb-item:hover { background: var(--color-hover-bg, #f2f2f2); color: var(--color-accent, #c8102e); } .ds-crumb-item:focus-visible { outline: 2px solid var(--color-focus-ring, #c8102e); outline-offset: 2px; } .ds-crumb-item--current { color: var(--color-primary, #c8102e); font-weight: 600; cursor: default; } .ds-crumb-sep { color: var(--color-border-strong, #8a8a8a); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Cartographer's Table",
+    "overview": "TopoMind 的界面像一张置于瑞士制图工作室里的制图桌：纸白的工作面、墨黑的标注、单一的瑞士红信号，节点与连线像地图上的地点与路线一样清晰可读。界面不争夺知识内容本身，而是用精确的网格、克制的描边和清晰的排印，帮助使用者定位主题、辨认关系、在全局拓扑与局部细节之间自由漫游。\n\n视觉语言是精确理性的 Minimal / Swiss 风格：中性灰阶承担绝大部分界面层级，唯一强调色负责焦点、选中与主操作；层级优先由 1px 描边、4/8px 间距节奏、字号与字重建立，而不是依赖装饰性渐变、玻璃拟态或拟物阴影。编辑器纸张主题、画布节点与容器保持同样的清晰秩序，但允许各自内容语义带来的必要区分。",
+    "keyCharacteristics": [
+      "纸白工作面 + 墨黑文字 + 单一瑞士红强调色，深浅两套主题共享同一套语义 token。",
+      "精确理性、低噪音的桌面工具气质；拒绝装饰性渐变、玻璃拟态与营销化动效。",
+      "细描边 (1px) 与扁平层级为主，阴影只用于浮层、对话框与面板边缘，且保持低对比。",
+      "锐利小圆角（控件 4px，卡片/菜单 6px，浮层/模态 6–12px），仅圆形图标按钮、状态点与滚动条保留胶囊形。",
+      "以 `src/styles/tokens.css` 为唯一视觉真源，组件通过 `controls.css` / `TM_UI` 复用状态与几何。"
+    ],
+    "rules": [
+      {
+        "name": "The One Hue Rule",
+        "body": "任何时刻只允许一个品牌色相族；primary、accent、soft、selected、highlight 与标题栏激活态必须一起从同一基色派生，禁止叠加第二品牌色。",
+        "section": "colors"
+      },
+      {
+        "name": "The Paper & Ink Rule",
+        "body": "层级先靠纸白 / 墨黑对比、1px 描边、留白与字重建立；不要用装饰性色块或阴影替代清晰的结构。",
+        "section": "colors"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "界面文字统一使用 Inter + 系统中文字体回退；等宽仅用于代码、路径与 ID，衬线仅用于纸张手稿主题。",
+        "section": "typography"
+      },
+      {
+        "name": "The Tight Heading Rule",
+        "body": "大标题使用 -0.02em 收紧字距并保持 1.25 行高；正文保持 1.5 行高，不要收紧或使用过小字号承载关键信息。",
+        "section": "typography"
+      },
+      {
+        "name": "The Fixed Chrome, Floating Work Rule",
+        "body": "标题栏与导航栏是固定 chrome；左右栏是画布上的浮层，不得改变画布节点坐标或 React Flow 视口；只有导航栏展开时挤压内容区。",
+        "section": "layout"
+      },
+      {
+        "name": "The 4/8 Rhythm Rule",
+        "body": "界面间距只使用 2/4/8/12/16/24/32/48/64 标尺；1px 只用于发丝线与边框，不得用随意像素值填补布局。",
+        "section": "layout"
+      },
+      {
+        "name": "The Rule Before Shadow Rule",
+        "body": "先用 1px 描边、表面色与留白分离层级；只有浮层、对话框与面板边缘允许低对比阴影，不要用阴影替代结构。",
+        "section": "elevation"
+      },
+      {
+        "name": "The Flat Control Rule",
+        "body": "主按钮 hover 只压暗底色，不抬升、不投影；按钮 / 输入 / 菜单的状态变化只通过底色、描边、文字与焦点环表达。",
+        "section": "elevation"
+      },
+      {
+        "name": "The Crisp Corner Rule",
+        "body": "控件统一 4px 圆角，卡片 / 菜单 6px，浮层 / 模态 6–12px；除非是圆形图标按钮、状态点或滚动条，否则不要使用胶囊形。",
+        "section": "shapes"
+      },
+      {
+        "name": "The Focus Never Vanishes Rule",
+        "body": "所有可交互控件必须保留可见键盘焦点：按钮、菜单、Tab 使用 2px 强调色 outline（offset 2px）或 2px 实心 ring + soft 外晕；文本输入控件不画 outline，改由 1px 边框变强调色指示焦点。",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "**Do** 使用 `src/styles/tokens.css` 的语义 token（`--color-*` / `--space-*` / `--radius-*` / `--shadow-*` / `--font-*`），通过 `TM_UI` 或 `.tm-*` 契约类复用控件视觉。",
+      "**Do** 保持单一品牌色相族：更换主题色时让 primary / accent / soft / selected / highlight / titlebar-active 一起派生，默认瑞士红为 `#c8102e`。",
+      "**Do** 用 4/8px 间距节奏、1px 描边、字号/字重与留白建立层级；控件圆角保持 4px，卡片/菜单 6px，浮层/模态 6–12px。",
+      "**Do** 所有交互控件提供清晰 hover / focus-visible / active / disabled 状态；纯图标按钮提供 `aria-label`，点击目标不小于 24×24px。",
+      "**Do** 文本颜色任意值写成显式 `text-[color:var(--color-*)]`，字号任意值写成 `text-[length:var(--font-size-*)]`，CSS 圆角/字号/间距只使用 token。",
+      "**Do** 同时验证浅色与深色主题；新增/修改关键前景背景对必须通过 `npm run verify:contrast` 的 WCAG AA 检查。"
+    ],
+    "donts": [
+      "**Don't** 在组件中写裸 hex / rgba / Tailwind 调色板类（`bg-black/40`、`text-white/70` 等）或 token 颜色 + `/opacity` 修饰（如 `bg-primary/90` 在 Tailwind 3 下会静默失效）。",
+      "**Don't** 使用装饰性渐变、玻璃拟态、`backdrop-blur`、拟物阴影或营销式动效；层级别用阴影替代 1px 描边与留白。",
+      "**Don't** 给主按钮 hover 加抬升/投影，或给卡片 hover 加位移/缩放；交互反馈只改底色、描边、文字与焦点环。",
+      "**Don't** 引入第二套并行主题系统或复制一份完整浅色主题覆盖块；主题结构只允许 `:root` 浅色基准 + `data-theme-base='dark'` 深色覆盖块。",
+      "**Don't** 用移除 outline 的方式隐藏文本输入焦点；焦点反馈必须是边框变色，且不叠加外扩光晕。",
+      "**Don't** 使用小于 24×24px 的可点击目标、仅靠颜色传达语义状态，或忽略 `prefers-reduced-motion` / 强制颜色模式。"
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "3fcb28b7348c3fe9aac5cbbf70d17ac5e549dfdda90697968040a6f6ea19a521"
+  }
+}

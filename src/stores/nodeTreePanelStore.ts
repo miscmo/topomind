@@ -15,6 +15,11 @@
  * 两页标题栏最右边的折叠按钮共用 `collapsed`，后者只写「折叠」这一个方向，
  * 不引入第二套状态。面板本体不渲染任何其它显隐控件。
  *
+ * 【2026-12-23 锁定】默认展开是覆盖画布的浮窗（leftDockLocked=false）；点标题栏
+ * 锁定按钮后变为与画布并列的常驻栏，画布为其让位，同时 pin 住所有折叠入口
+ * （空白画布自动折叠 / 竖 tab / 折叠按钮均不再收起）。锁定偏好本地持久化，
+ * 解锁后回到浮窗，保持展开。
+ *
  * 【命名说明】单一 Left Dock 之后本 store 仍叫 nodeTreePanelStore：它是左侧
  * 浮层偏好的唯一真源，历史文件名 / localStorage key / GUI 稳定选择器 /
  * verify-critical 静态锁都依赖它，重命名只会制造第二份状态。
@@ -32,6 +37,7 @@ export const LEFT_DOCK_DEFAULT_PANEL: LeftDockPanelId = 'agent'
 export const NODE_TREE_PANEL_WIDTH = 280
 
 const COLLAPSED_KEY = 'topomind_node_tree_panel_v1'
+const LEFT_DOCK_LOCKED_KEY = 'topomind_left_dock_locked_v1'
 const LEFT_DOCK_WIDTH_KEY = 'topomind_left_dock_width_v1'
 const LEFT_DOCK_OPACITY_KEY = 'topomind_left_dock_opacity_v1'
 /** 背板透明度下限：再低就会看不清左栏文字（只让背板半透明，内容保持不透明）。 */
@@ -51,6 +57,22 @@ function writeCollapsed(collapsed: boolean): void {
     window.localStorage.setItem(COLLAPSED_KEY, collapsed ? 'collapsed' : 'expanded')
   } catch {
     // 隐私模式下不可写，保持本次会话状态即可
+  }
+}
+
+function readLeftDockLocked(): boolean {
+  try {
+    return window.localStorage.getItem(LEFT_DOCK_LOCKED_KEY) === 'locked'
+  } catch {
+    return false
+  }
+}
+
+function writeLeftDockLocked(locked: boolean): void {
+  try {
+    window.localStorage.setItem(LEFT_DOCK_LOCKED_KEY, locked ? 'locked' : 'floating')
+  } catch {
+    // 与 collapsed 同口径：写不进时至少本次会话有效
   }
 }
 
@@ -99,6 +121,8 @@ function writeLeftDockOpacity(opacity: number): void {
 
 interface NodeTreePanelState {
   collapsed: boolean
+  /** 锁定后与画布并列展示并阻挡所有折叠入口；默认 false（浮窗） */
+  leftDockLocked: boolean
   /** 当前左栏页面（会话态，不持久化）；同一时刻只有一个页面可见 */
   activePanelId: LeftDockPanelId
   /** 用户拖出来的左栏宽度偏好（两页共用，localStorage 持久化） */
@@ -113,38 +137,54 @@ interface NodeTreePanelState {
   setActivePanel: (id: LeftDockPanelId) => void
   /** 两页标题栏共用的折叠入口：与「再点当前页 tab」写同一份 collapsed + localStorage */
   collapseLeftDock: () => void
+  /** 切换左栏锁定（与画布并列 / pin）；开启时确保展开 */
+  toggleLeftDockLocked: () => void
 }
 
-export const useNodeTreePanelStore = create<NodeTreePanelState>((set, get) => ({
-  collapsed: readCollapsed(),
-  activePanelId: LEFT_DOCK_DEFAULT_PANEL,
-  leftDockWidth: readLeftDockWidth(),
-  leftDockOpacity: readLeftDockOpacity(),
-  setLeftDockWidth: (width) => {
-    const next = Math.round(width)
-    if (!Number.isFinite(next) || next <= 0) return
-    writeLeftDockWidth(next)
-    set({ leftDockWidth: next })
-  },
-  setLeftDockOpacity: (opacity) => {
-    const next = normalizeLeftDockOpacity(opacity)
-    writeLeftDockOpacity(next)
-    set({ leftDockOpacity: next })
-  },
-  resetLeftDockWidth: () => {
-    writeLeftDockWidth(NODE_TREE_PANEL_WIDTH)
-    set({ leftDockWidth: NODE_TREE_PANEL_WIDTH })
-  },
-  setActivePanel: (id) => set((state) => {
-    // 单一 Left Dock：永远只有一个页面可见。
-    // 再点当前激活页 = 收起；点其它页 = 直接换页（不会叠出第二个面板）。
-    const collapsed = state.activePanelId === id && !state.collapsed
-    writeCollapsed(collapsed)
-    return collapsed ? { collapsed: true } : { activePanelId: id, collapsed: false }
-  }),
-  collapseLeftDock: () => {
-    if (get().collapsed) return
-    writeCollapsed(true)
-    set({ collapsed: true })
-  },
-}))
+export const useNodeTreePanelStore = create<NodeTreePanelState>((set, get) => {
+  const initiallyLocked = readLeftDockLocked()
+  return {
+    collapsed: initiallyLocked ? false : readCollapsed(),
+    leftDockLocked: initiallyLocked,
+    activePanelId: LEFT_DOCK_DEFAULT_PANEL,
+    leftDockWidth: readLeftDockWidth(),
+    leftDockOpacity: readLeftDockOpacity(),
+    setLeftDockWidth: (width) => {
+      const next = Math.round(width)
+      if (!Number.isFinite(next) || next <= 0) return
+      writeLeftDockWidth(next)
+      set({ leftDockWidth: next })
+    },
+    setLeftDockOpacity: (opacity) => {
+      const next = normalizeLeftDockOpacity(opacity)
+      writeLeftDockOpacity(next)
+      set({ leftDockOpacity: next })
+    },
+    resetLeftDockWidth: () => {
+      writeLeftDockWidth(NODE_TREE_PANEL_WIDTH)
+      set({ leftDockWidth: NODE_TREE_PANEL_WIDTH })
+    },
+    setActivePanel: (id) => set((state) => {
+      // 单一 Left Dock：永远只有一个页面可见。
+      // 锁定态下点当前页保持展开（锁定包含 pin 语义），点其它页仍直接换页。
+      const collapsed = state.activePanelId === id && !state.collapsed && !state.leftDockLocked
+      writeCollapsed(collapsed)
+      return collapsed ? { collapsed: true } : { activePanelId: id, collapsed: false }
+    }),
+    collapseLeftDock: () => {
+      if (get().collapsed || get().leftDockLocked) return
+      writeCollapsed(true)
+      set({ collapsed: true })
+    },
+    toggleLeftDockLocked: () => set((state) => {
+      const leftDockLocked = !state.leftDockLocked
+      writeLeftDockLocked(leftDockLocked)
+      // 锁定即展开（与右栏 pin 语义一致），解锁保持当前展开态回到浮窗。
+      if (leftDockLocked && state.collapsed) {
+        writeCollapsed(false)
+        return { leftDockLocked, collapsed: false }
+      }
+      return { leftDockLocked }
+    }),
+  }
+})

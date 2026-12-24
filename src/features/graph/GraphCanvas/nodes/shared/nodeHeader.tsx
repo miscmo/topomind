@@ -164,7 +164,7 @@ export function NodeHeaderLeading({
       {linkedDocumentCount > 0 && (
         <button
           type="button"
-          className="tm-card-detail nodrag nowheel flex items-center gap-[1px] shrink-0 px-[2px] rounded text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] leading-none cursor-pointer border-none bg-transparent"
+          className="tm-card-detail nodrag nowheel flex items-center gap-[1px] shrink-0 px-[2px] rounded text-[color:var(--color-accent)] hover:bg-[var(--color-accent-soft)] leading-none cursor-pointer border-none bg-transparent"
           style={{ fontSize: '0.92em' }}
           title={`${linkedDocumentCount} 篇关联文档 · 点击在右栏查看`}
           onPointerDown={(e) => e.stopPropagation()}
@@ -228,7 +228,7 @@ export function NodeHeaderTrailing({
       {hasDetail && (
         <button
           type="button"
-          className="tm-card-doc-icon flex items-center justify-center shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] rounded leading-none cursor-pointer border-none bg-transparent nodrag nowheel"
+          className="tm-card-doc-icon flex items-center justify-center shrink-0 text-[color:var(--color-text-muted)] hover:text-[color:var(--color-accent)] hover:bg-[var(--color-accent-soft)] rounded leading-none cursor-pointer border-none bg-transparent nodrag nowheel"
           title={documentIconTitle ?? '包含详情 · 点击在右栏查看本节点文档'}
           data-tm-doc-icon={nodeId}
           style={docIconStyle}
@@ -258,7 +258,7 @@ export function NodeHeaderTrailing({
       )}
       {childCount > 0 && (
         <div
-          className="flex items-center justify-center bg-[var(--color-accent)] text-[var(--color-text-inverse)] cursor-pointer transition-colors duration-75 hover:bg-[var(--color-accent-hover)] font-bold select-none nodrag nowheel"
+          className="flex items-center justify-center bg-[var(--color-accent)] text-[color:var(--color-text-inverse)] cursor-pointer transition-colors duration-75 hover:bg-[var(--color-accent-hover)] font-bold select-none nodrag nowheel"
           onPointerDownCapture={(e) => {
             e.stopPropagation()
           }}
@@ -372,7 +372,7 @@ export function NodeHeader({
         className={cn(
           "flex w-full rounded-md transition-colors duration-75 min-w-0 pointer-events-auto select-none break-words whitespace-pre-wrap",
           isVerticalTitle ? "min-h-0 flex-1 flex-col" : "h-full",
-          editing && "bg-[color-mix(in_srgb,var(--color-surface)_20%,transparent)] shadow-[inset_0_0_0_1px_var(--color-border-light)] focus-within:bg-[color-mix(in_srgb,var(--color-surface)_40%,transparent)] focus-within:shadow-[inset_0_0_0_1px_var(--color-border),0_0_0_2px_var(--color-accent-soft)]"
+          editing && "bg-[color-mix(in_srgb,var(--color-surface)_20%,transparent)] shadow-[var(--shadow-inset-border)] focus-within:bg-[color-mix(in_srgb,var(--color-surface)_40%,transparent)] focus-within:shadow-[var(--shadow-inset-border-focus)]"
         )}
         style={{
           ...titleFieldStyle,
@@ -402,6 +402,7 @@ export function NodeHeader({
         {editing ? (
           <input
             ref={inputRef}
+            aria-label="节点标题"
             className="w-full px-[3px] py-[1px] border-none rounded-none bg-transparent text-inherit font-inherit leading-inherit outline-none box-border pointer-events-auto shadow-none caret-current transition-colors duration-75 nodrag nowheel"
             style={{ flex: '0 1 auto', minHeight: 0, textAlign: titleAlign }}
             defaultValue={label}

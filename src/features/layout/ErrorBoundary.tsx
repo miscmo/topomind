@@ -79,13 +79,13 @@ function ErrorFallback({
   return (
     <div className="w-full h-full min-h-[200px] flex items-center justify-center p-6 bg-[var(--color-surface)] box-border">
       <div className="max-w-[420px] text-center">
-        <div className="text-[15px] font-semibold text-[var(--color-text-primary)] mb-2">
+        <div className="text-[length:var(--font-size-body-lg)] font-semibold text-[color:var(--color-text-primary)] mb-2">
           {label ? `${label}加载失败` : '内容加载失败'}
         </div>
-        <div className="text-[length:var(--font-size-md)] leading-relaxed text-[var(--color-text-secondary)] mb-4">
+        <div className="text-[length:var(--font-size-md)] leading-relaxed text-[color:var(--color-text-secondary)] mb-4">
           该区域遇到了意外错误，已停止渲染以避免影响其他内容。你的数据已保存在本地，可以重试加载。
         </div>
-        <pre className="max-h-[120px] overflow-auto text-left text-[length:var(--font-size-sm)] leading-relaxed text-[var(--color-text-muted)] bg-[var(--color-bg-muted)] border border-[var(--color-border-subtle)] rounded-md p-2.5 mb-4 whitespace-pre-wrap break-words">
+        <pre className="max-h-[120px] overflow-auto text-left text-[length:var(--font-size-sm)] leading-relaxed text-[color:var(--color-text-muted)] bg-[var(--color-bg-muted)] border border-[var(--color-border-subtle)] rounded-md p-2.5 mb-4 whitespace-pre-wrap break-words">
           {error?.message ?? String(error)}
         </pre>
         <div className="flex items-center justify-center gap-2">

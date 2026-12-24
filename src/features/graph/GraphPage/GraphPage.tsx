@@ -92,14 +92,25 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
           它们被程序化滚动时（scrollIntoView/focus 会沿祖先链带动 hidden 容器），
           图谱 + 右栏 + 编辑器状态栏会作为整体上移、底部露白且无法滚回。 */}
       <div id="graph-page" className="w-full h-full overflow-clip bg-[var(--color-canvas-bg)] pt-0">
-        {/* 【右栏浮层 2026-11-12】这里刻意不做 flex 两栏：
-            右栏一旦参与 flex，展开/折叠就会改变 #graph-panel 的宽度，React Flow 容器尺寸、
-            全部 Panel（top-left / top-center / bottom-center）的定位都会跟着重算，
-            体验上就是「控件被挤走」。
-            画布绝对铺满、isolate 自成一层，右栏绝对贴右盖在它上面：
-            画布对右栏状态完全无感知，宽度与 viewport 恒定不变。 */}
+        {/* 【右栏默认浮层】未锁定时画布绝对铺满、右栏绝对贴右盖在它上面；锁定后几何层把
+            右栏宽度写入画布右侧内缩，画布右侧让位形成并列布局。
+            这里始终不做 flex 两栏，避免浮窗模式下展开/折叠改变画布容器与 Panel 定位。 */}
         <div id="app-layout" className="relative w-full h-full" ref={layoutRef}>
-          <div id="graph-panel" className="absolute inset-0 isolate overflow-clip bg-[var(--color-canvas-bg)]">
+          {/* 画布锚点尺寸由几何层发布的两个内缩变量决定：
+              未锁定（默认浮窗）时左右内缩恒为 0，#graph-panel 仍绝对铺满，面板开合不挤压画布；
+              锁定任一侧栏后对应内缩变为侧栏宽度，画布实时让位（拖拽宽度期间也只改 CSS 变量）。
+              仍然不做 flex 两栏：画布宽度变化由 React Flow 自身的 ResizeObserver 吸收。 */}
+          <div
+            id="graph-panel"
+            data-tm-graph-panel=""
+            className="absolute inset-0 isolate overflow-clip bg-[var(--color-canvas-bg)]"
+            style={{
+              // 两侧内缩都走 React 数值属性：锁定侧栏拖宽时直接写 style.left/right，
+              // 提交后 geometry 数值变化由 React 正常接管；不经过继承型 CSS 变量以免整树重算样式。
+              left: geometry.canvasInsetLeft,
+              right: geometry.canvasInsetRight,
+            }}
+          >
             {/* 【2026-11-27】画布顶部只有 GraphCanvas 自己那一个 top-center 浮层：
                 房间路径面包屑（仅二层及以上房间）、只读提示条与选中菜单共用同一容器。
                 旧状态抽屉（最近打开 / 撤销前进 / 查看深度）与缩放滑动条已整体下线；
@@ -123,17 +134,16 @@ export default memo(function GraphPage({ tabId, isActive = true }: GraphPageProp
             <ContainerFullscreenEditorHost tabId={tabId} isActive={isActive} />
           </div>
           <RightPanelContainer tabId={tabId} isActive={isActive} geometry={geometry} />
-          {/* 【左侧 Dock 外壳】同样是 absolute 浮层：
-              不参与 flex 两栏，展开/折叠不改变 #graph-panel 宽度、Panel 定位或缩略图视口框。
-              2026-12-08 节点结构页已下线，外壳现在只承载 AI Agent / 画布设置两页。 */}
+          {/* 【左侧 Dock 外壳】默认同样是 absolute 浮层；锁定后几何层把左栏宽度写入
+              --tm-canvas-left-inset，画布左侧让位形成并列布局。 */}
           <NodeTreePanel tabId={tabId} isActive={isActive} geometry={geometry} />
-          {/* AI 设置窗口：只挂在活跃知识库标签页内，读本容器的 --tm-workspace-left-boundary
-              贴住左栏对话页右缘；层级高于右栏文档面板，展开文档时也会被整片盖住。
+          {/* AI 设置窗口：只挂在活跃知识库标签页内，按 geometry.boundary 贴住左栏右缘；
+              层级高于右栏文档面板，展开文档时也会被整片盖住。
               常驻挂载的非活跃标签页不渲染，避免出现多份同 id 的浮层 DOM。 */}
-          {isActive && <AgentSettingsWindow />}
+          {isActive && <AgentSettingsWindow leftBoundary={geometry.boundary} />}
           {/* Pi 会话树窗口与 AI 设置共用同一块覆盖层、互斥显示；同样只挂活跃标签页，
-              读本容器的 --tm-workspace-left-boundary 贴住左栏对话页右缘。 */}
-          {isActive && <SessionTreeWindow />}
+              按 geometry.boundary 贴住左栏右缘。 */}
+          {isActive && <SessionTreeWindow leftBoundary={geometry.boundary} />}
         </div>
         <GraphPageContextMenu store={contextMenuStore} isActive={isActive} />
         {moveDialogProps.moveState && (

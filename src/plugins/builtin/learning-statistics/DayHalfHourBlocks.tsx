@@ -88,7 +88,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
         </div>
         <div className="min-w-0">
           <div
-            className="mb-1 grid gap-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]"
+            className="mb-1 grid gap-1 text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]"
             style={{ gridTemplateColumns: `repeat(24, ${HEAT_CELL_SIZE}px)` }}
           >
             {HOURS.map((hour) => (
@@ -110,7 +110,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
+      <div className="mt-4 flex items-center gap-2 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">
         <span>少</span>
         {LEGEND_RATIOS.map((ratio) => (
           <span
@@ -142,7 +142,7 @@ export const DayHalfHourBlocks = memo(function DayHalfHourBlocks({
                   <div key={session.id} className="flex items-center justify-between gap-3 text-[length:var(--font-size-base)]">
                     <span>{formatTime(session.startTime)} - {formatTime(session.endTime)}</span>
                     <span className={MUTED_CLASS}>{isRunning ? '进行中' : '已完成'}</span>
-                    <span className="font-semibold text-[var(--color-accent)]">
+                    <span className="font-semibold text-[color:var(--color-accent)]">
                       {formatDurationCompact(session.duration)}
                     </span>
                   </div>

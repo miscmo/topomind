@@ -53,7 +53,7 @@ function StyleSection({ label, hint, children }: { label: string; hint?: string;
   return (
     <section className="border-t border-[var(--color-border-light)] py-3 last:pb-0">
       <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3 className="m-0 text-[length:var(--font-size-base)] font-medium text-[var(--color-text-primary)]">{label}</h3>
+        <h3 className="m-0 text-[length:var(--font-size-base)] font-medium text-[color:var(--color-text-primary)]">{label}</h3>
         {hint && <span className={TM_UI.hint}>{hint}</span>}
       </div>
       {children}
@@ -148,12 +148,12 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
   return (
     <div className="flex min-h-0 flex-col" data-tm-document-style-panel="">
       <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-[var(--color-border-subtle)] px-3.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]">
           <Palette className="h-3.5 w-3.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[length:var(--font-size-md)] font-medium text-[var(--color-text-primary)]">文档样式</div>
-          <div className="truncate text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">{title || '未命名文档'}</div>
+          <div className="truncate text-[length:var(--font-size-md)] font-medium text-[color:var(--color-text-primary)]">文档样式</div>
+          <div className="truncate text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">{title || '未命名文档'}</div>
         </div>
         <button type="button" className={TM_UI.iconButton} onClick={onClose} aria-label="关闭" title="关闭">
           <X className="h-3.5 w-3.5" />
@@ -172,7 +172,7 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
             <span className="flex h-4 w-4 shrink-0 items-center justify-center">
               {draft.icon
                 ? <EmojiGlyph char={draft.icon} size={13} />
-                : <FileText className="h-3.5 w-3.5 text-[var(--color-text-muted)]" />}
+                : <FileText className="h-3.5 w-3.5 text-[color:var(--color-text-muted)]" />}
             </span>
             <span
               className="min-w-0 flex-1 truncate"
@@ -186,9 +186,9 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
               {title || '未命名'}
             </span>
             <span className="flex shrink-0 items-center gap-0.5 opacity-40" aria-hidden="true">
-              <Plus className="h-3 w-3 text-[var(--color-text-muted)]" />
-              <Palette className="h-3 w-3 text-[var(--color-text-muted)]" />
-              <Trash2 className="h-3 w-3 text-[var(--color-text-muted)]" />
+              <Plus className="h-3 w-3 text-[color:var(--color-text-muted)]" />
+              <Palette className="h-3 w-3 text-[color:var(--color-text-muted)]" />
+              <Trash2 className="h-3 w-3 text-[color:var(--color-text-muted)]" />
             </span>
           </div>
         </div>
@@ -198,10 +198,10 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-bg-muted)]">
               {draft.icon
                 ? <EmojiGlyph char={draft.icon} size={16} />
-                : <FileText className="h-4 w-4 text-[var(--color-text-muted)]" />}
+                : <FileText className="h-4 w-4 text-[color:var(--color-text-muted)]" />}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">
+              <div className="truncate text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)]">
                 {draft.icon ? '自定义表情' : '文档默认图标'}
               </div>
               <div className={TM_UI.hint}>支持中文 / 拼音搜索</div>
@@ -255,7 +255,7 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
               title="恢复默认颜色"
               aria-label="跟随主题"
               aria-pressed={!draft.color}
-              className={`flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer transition-transform hover:scale-110 ${
+              className={`flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[color:var(--color-text-muted)] cursor-pointer transition-colors hover:bg-[var(--color-hover-bg)] ${
                 !draft.color ? 'ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-surface)]' : ''
               }`}
               onClick={clearColor}
@@ -271,7 +271,7 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
                   title={color}
                   aria-label={`设置颜色 ${color}`}
                   aria-pressed={active}
-                  className={`relative h-[22px] w-[22px] rounded-full border-none cursor-pointer transition-transform hover:scale-110 ${
+                  className={`relative h-[22px] w-[22px] rounded-full border-none cursor-pointer transition-opacity hover:opacity-85 ${
                     active ? 'ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-surface)]' : ''
                   }`}
                   style={{ backgroundColor: color }}
@@ -280,7 +280,7 @@ export function DocumentStylePanel({ title, anchor, initial, onApply, onClose }:
                     apply({ color }, { color })
                   }}
                 >
-                  {active && <Check className="pointer-events-none absolute inset-0 m-auto h-3 w-3 text-[var(--color-text-inverse)]" />}
+                  {active && <Check className="pointer-events-none absolute inset-0 m-auto h-3 w-3 text-[color:var(--color-text-inverse)]" />}
                 </button>
               )
             })}

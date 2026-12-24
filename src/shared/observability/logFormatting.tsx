@@ -47,7 +47,7 @@ export function highlightText(text: string, keyword: string): React.ReactNode {
   return (
     <React.Fragment>
       {text.slice(0, index)}
-      <mark className="bg-[var(--color-search-match)] text-[var(--color-text-inverse)] rounded-sm px-[1px]">
+      <mark className="bg-[var(--color-search-match)] text-[color:var(--color-text-inverse)] rounded-sm px-[1px]">
         {text.slice(index, index + keyword.length)}
       </mark>
       {text.slice(index + keyword.length)}

@@ -3,8 +3,9 @@
  *
  * Responsibilities:
  * - Track mousedown on resize handle
- * - Update panel width via onWidthChange during drag
- * - Disable text selection + set col-resize cursor during drag
+ * - Update panel width via onWidthChange during drag (coalesced to one rAF/frame)
+ * - Disable text selection + show col-resize cursor during drag via a single shield node
+ *   (setting inherited cursor/user-select on body would restyle the whole workspace tree)
  * - Clean up on mouseup
  */
 import { useState, useRef, useCallback, useEffect } from 'react'
@@ -38,8 +39,9 @@ export function useResizePanel(options: UseResizePanelOptions) {
   const currentWidthRef = useRef(initialWidth)
   const currentRawWidthRef = useRef(initialWidth)
   const boundsRef = useRef<{ min: number; max: number } | null>(null)
-  const originalUserSelectRef = useRef('')
-  const originalCursorRef = useRef('')
+  /** 高回报率鼠标可能一帧派发多次移动：只保留最新坐标，合到下一帧再更新。 */
+  const pendingMoveRef = useRef<MouseEvent | null>(null)
+  const moveRafRef = useRef<number | null>(null)
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>, startOptions?: ResizeStartOptions) => {
     e.preventDefault()
@@ -94,20 +96,60 @@ export function useResizePanel(options: UseResizePanelOptions) {
     })
   }, [direction, isResizing, minWidth, maxWidth, onWidthChange, onResizeChange])
 
+  // 拖拽期间盖一层透明全屏指针罩：鼠标始终命中这一张节点，光标 / 禁选只影响它自己。
+  // 不能写 document.body.style.cursor/user-select：两者都是继承属性，实测在 4800 节点
+  // 的文档编辑器上每次切换都会触发整树样式重算（约 60–75ms 单帧长任务）。
   useEffect(() => {
     if (!isResizing) return
-    originalUserSelectRef.current = document.body.style.userSelect
-    originalCursorRef.current = document.body.style.cursor
-    document.body.style.userSelect = 'none'
-    document.body.style.cursor = 'col-resize'
-    const onMove = (e: MouseEvent) => handleMouseMove(e)
-    const onUp = () => finishResize()
+    const shield = document.createElement('div')
+    shield.setAttribute('data-tm-panel-resize-shield', '')
+    shield.setAttribute('aria-hidden', 'true')
+    shield.style.cssText = [
+      'position:fixed',
+      'inset:0',
+      'z-index:var(--z-toast)',
+      'cursor:col-resize',
+      'background:transparent',
+      'user-select:none',
+      '-webkit-user-select:none',
+    ].join(';')
+    document.body.appendChild(shield)
+    return () => { shield.remove() }
+  }, [isResizing])
+
+  useEffect(() => {
+    if (!isResizing) return
+    const flushPendingMove = () => {
+      const pending = pendingMoveRef.current
+      pendingMoveRef.current = null
+      if (pending) handleMouseMove(pending)
+    }
+    const onMove = (e: MouseEvent) => {
+      pendingMoveRef.current = e
+      if (moveRafRef.current !== null) return
+      moveRafRef.current = window.requestAnimationFrame(() => {
+        moveRafRef.current = null
+        flushPendingMove()
+      })
+    }
+    const onUp = () => {
+      // 松手前先把最后一帧待处理的位移落下去，避免 onResizeEnd 提交旧宽度。
+      if (moveRafRef.current !== null) {
+        window.cancelAnimationFrame(moveRafRef.current)
+        moveRafRef.current = null
+      }
+      flushPendingMove()
+      finishResize()
+    }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     window.addEventListener('blur', onUp)
     return () => {
-      document.body.style.userSelect = originalUserSelectRef.current
-      document.body.style.cursor = originalCursorRef.current
+      if (moveRafRef.current !== null) {
+        window.cancelAnimationFrame(moveRafRef.current)
+        moveRafRef.current = null
+      }
+      pendingMoveRef.current = null
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('blur', onUp)

@@ -24,7 +24,7 @@ const TABS: Array<{ id: MonitorTab; label: string; icon: typeof Activity; hint: 
 ]
 
 const TM_UI = {
-  tab: 'flex items-center gap-2 py-2 px-4 bg-transparent border-none cursor-pointer text-left transition-all duration-75 rounded-md h-auto w-[calc(100%-16px)] mx-2 hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)] tm-tab',
+  tab: 'flex items-center gap-2 py-2 px-4 bg-transparent border-none cursor-pointer text-left transition-all duration-75 rounded-md h-auto w-[calc(100%-16px)] mx-2 hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)] tm-tab',
   badge: 'ml-auto py-[1px] px-[5px] rounded-lg min-w-[18px] text-center font-semibold tm-badge',
 }
 
@@ -49,8 +49,8 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="w-[220px] min-w-[220px] bg-[var(--titlebar-bg)] border-r border-[var(--color-border-subtle)] flex flex-col text-[var(--color-text-secondary)]">
-      <div className="flex items-center gap-2 px-4 pt-4 pb-3 font-semibold text-[var(--color-text-primary)] border-b border-[var(--color-border-subtle)] tracking-[0.3px]" style={{ fontSize: 'var(--font-size-lg)' }}>
+    <aside className="w-[220px] min-w-[220px] bg-[var(--titlebar-bg)] border-r border-[var(--color-border-subtle)] flex flex-col text-[color:var(--color-text-secondary)]">
+      <div className="flex items-center gap-2 px-4 pt-4 pb-3 font-semibold text-[color:var(--color-text-primary)] border-b border-[var(--color-border-subtle)] tracking-[0.3px]" style={{ fontSize: 'var(--font-size-lg)' }}>
         <span className="h-2 w-2 rounded-full bg-[var(--color-accent)] shrink-0" aria-hidden="true" />
         <span>TopoMind</span>
       </div>
@@ -63,8 +63,8 @@ export function Sidebar() {
             <button
               key={tab.id}
               className={`${TM_UI.tab} ${active
-                ? '!bg-[var(--color-selected-bg)] !text-[var(--color-accent)] font-semibold'
-                : 'text-[var(--color-text-secondary)]'}`}
+                ? '!bg-[var(--color-selected-bg)] !text-[color:var(--color-accent)] font-semibold'
+                : 'text-[color:var(--color-text-secondary)]'}`}
               style={{ fontSize: 'var(--font-size-md)' }}
               title={tab.hint}
               onClick={() => handleTabClick(tab.id)}
@@ -73,7 +73,7 @@ export function Sidebar() {
               <span>{tab.label}</span>
               {badge && badge > 0 ? (
                 <span
-                  className={`${TM_UI.badge} bg-[var(--color-danger)] text-[var(--color-text-inverse)]`}
+                  className={`${TM_UI.badge} bg-[var(--color-danger)] text-[color:var(--color-text-inverse)]`}
                   style={{ fontSize: 'var(--font-size-xs)' }}
                 >
                   {badge}
@@ -86,15 +86,15 @@ export function Sidebar() {
         })}
       </nav>
       <div className="mt-auto py-3 px-4 border-t border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)]">
-        <div className="uppercase tracking-[0.8px] text-[var(--color-text-muted)] mb-2 font-medium" style={{ fontSize: 'var(--font-size-xs)' }}>统计</div>
+        <div className="uppercase tracking-[0.8px] text-[color:var(--color-text-muted)] mb-2 font-medium" style={{ fontSize: 'var(--font-size-xs)' }}>统计</div>
         {(['DEBUG', 'INFO', 'WARN', 'ERROR'] as const).map((level) => (
           <div key={level} className="flex items-center gap-1.5 mb-1" style={{ fontSize: 'var(--font-size-sm)' }}>
             <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: LEVEL_COLORS[level] }} />
-            <span className="text-[var(--color-text-secondary)] flex-1">{level}</span>
-            <span className="text-[var(--color-text-primary)] font-mono">{stats[level.toLowerCase() as 'debug' | 'info' | 'warn' | 'error']}</span>
+            <span className="text-[color:var(--color-text-secondary)] flex-1">{level}</span>
+            <span className="text-[color:var(--color-text-primary)] font-mono">{stats[level.toLowerCase() as 'debug' | 'info' | 'warn' | 'error']}</span>
           </div>
         ))}
-        <div className="mt-2 pt-1.5 border-t border-[var(--color-border-subtle)] text-[var(--color-text-muted)] text-center" style={{ fontSize: 'var(--font-size-sm)' }}>
+        <div className="mt-2 pt-1.5 border-t border-[var(--color-border-subtle)] text-[color:var(--color-text-muted)] text-center" style={{ fontSize: 'var(--font-size-sm)' }}>
           共 {stats.total} 条
         </div>
       </div>

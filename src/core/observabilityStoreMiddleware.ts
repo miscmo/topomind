@@ -15,7 +15,7 @@
  *  - 无交互上下文时 recordStep 自动丢弃，不伪造因果。
  */
 import type { StoreApi } from 'zustand'
-import { stableHash32 } from '../shared/observability/logContract.ts'
+import { getCurrentTraceId, stableHash32 } from '../shared/observability/logContract.ts'
 import { recordStep } from './traceBuffer.ts'
 
 /** 运行时视图态：变化频繁、不持久化、无取证价值；函数名也会被自动跳过。 */
@@ -90,8 +90,17 @@ export function diffStateChange<T extends object>(
   next: T,
   options: StateObservationOptions,
 ): StateChangeSummary | null {
-  if (!prev || !next) return null
   const omitted = new Set<string>([...RUNTIME_STATE_KEYS, ...(options.omit ?? [])])
+  return diffStateChangeWithOmitted(prev, next, options, omitted)
+}
+
+function diffStateChangeWithOmitted<T extends object>(
+  prev: T,
+  next: T,
+  options: StateObservationOptions,
+  omitted: ReadonlySet<string>,
+): StateChangeSummary | null {
+  if (!prev || !next) return null
   const maxFields = Math.max(1, options.maxFields ?? 12)
   const fields: StateChangeField[] = []
   let changed = 0
@@ -121,8 +130,13 @@ export function attachStateObservation<T extends object>(
   store: StoreApi<T>,
   options: StateObservationOptions,
 ): () => void {
+  // 启动前预计算省略键集合：中间件每次 store 更新不再重建 Set / 拼数组。
+  const omitted = new Set<string>([...RUNTIME_STATE_KEYS, ...(options.omit ?? [])])
   return store.subscribe((state, prevState) => {
-    const summary = diffStateChange(prevState, state, options)
+    // 无活跃交互 trace 时 recordStep 必然丢弃，直接短路，避免无意义的
+    // JSON.stringify / 哈希 / 字段遍历（绝大多数后台状态更新都落在这里）。
+    if (!getCurrentTraceId()) return
+    const summary = diffStateChangeWithOmitted(prevState, state, options, omitted)
     if (!summary) return
     recordStep({
       name: `state.change.${options.name}`,
@@ -130,7 +144,7 @@ export function attachStateObservation<T extends object>(
       params: {
         store: summary.store,
         changed: summary.changed,
-        fields: summary.fields.map((f) => ({ key: f.key, from: f.from, to: f.to })),
+        fields: summary.fields,
       },
     })
   })

@@ -35,6 +35,40 @@ export interface IncrementalLayoutPlan {
 }
 
 /**
+ * 增量保存管线直接产出的差量提示（挂在 DB 载荷对象上，不参与序列化）。
+ *
+ * 管线在对象引用 diff 时已经知道变化节点/边，无需 storage 层再对整图做一遍
+ * 结构化比较；baseVersion 与 storage 记住的 token/version 匹配时可以 O(changes) 写盘。
+ * baseVersion === undefined 表示这次是全量载荷，成功后把 token/version 记为基线。
+ */
+export interface LayoutProjectionHint {
+  token: object
+  version: number
+  /** 期望的已落盘基线版本；缺省 = 本次是完整载荷 */
+  baseVersion?: number
+  changedChildren?: Record<string, unknown>
+  removedChildren?: string[]
+  edges?: unknown[]
+  changedEdges?: unknown[]
+  removedEdgeIds?: string[]
+  childCount: number
+  baseChildCount?: number
+  edgeCount: number
+  baseEdgeCount?: number
+}
+
+// 用 WeakMap 挂在载荷对象上：IPC 序列化不会看到它，旧载荷离开引用后自动释放。
+const layoutProjectionHints = new WeakMap<object, LayoutProjectionHint>()
+
+export function attachLayoutProjectionHint(payload: object, hint: LayoutProjectionHint): void {
+  layoutProjectionHints.set(payload, hint)
+}
+
+export function getLayoutProjectionHint(payload: object): LayoutProjectionHint | undefined {
+  return layoutProjectionHints.get(payload)
+}
+
+/**
  * 单次增量补丁最多携带的变更节点数：超过则退回全量写。
  * 既避免 IN (...) 绑定参数超过 SQLite 变量上限，也让大批量改动走更省事的老路径。
  */
@@ -106,6 +140,7 @@ function planEdgeChanges(prevEdges: unknown[], nextEdges: unknown[]): EdgePlan {
   if (prevEdges.length === nextEdges.length) {
     let identical = true
     for (let index = 0; index < nextEdges.length; index += 1) {
+      if (prevEdges[index] === nextEdges[index]) continue
       if (!sameValue(prevEdges[index], nextEdges[index])) {
         identical = false
         break
@@ -176,7 +211,8 @@ export function planLayoutPatch(
   for (const id of Object.keys(nextChildren)) {
     nextCount += 1
     const before = prevChildren[id]
-    if (Object.prototype.hasOwnProperty.call(prevChildren, id) && sameValue(before, nextChildren[id])) continue
+    if (Object.prototype.hasOwnProperty.call(prevChildren, id)
+      && (before === nextChildren[id] || sameValue(before, nextChildren[id]))) continue
     changedChildren[id] = nextChildren[id]
     changedCount += 1
   }

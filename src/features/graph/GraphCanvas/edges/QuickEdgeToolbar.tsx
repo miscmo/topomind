@@ -98,8 +98,8 @@ function QuickEdgeToolbar({
           className={cn(
             "flex h-7 max-w-[96px] items-center gap-1 rounded-xl px-1.5 text-[length:var(--font-size-sm)] transition-all duration-200",
             relationMenuOpen
-              ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)]"
-              : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
+              ? "bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]"
+              : "text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text)]"
           )}
         >
           <Link2 className="h-3.5 w-3.5 shrink-0" />
@@ -109,7 +109,7 @@ function QuickEdgeToolbar({
         {relationMenuOpen && (
           <div
             data-tm-edge-relation-menu=""
-            className="tm-fade-enter nodrag nopan absolute left-0 top-full z-[11] mt-2 flex w-[238px] flex-col gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-2 shadow-[var(--shadow-popover)]"
+            className="tm-fade-enter nodrag nopan absolute left-0 top-full z-[var(--z-edge-toolbar)] mt-2 flex w-[238px] flex-col gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-2 shadow-[var(--shadow-popover)]"
             style={{ pointerEvents: 'all' }}
           >
             {relations.map((item) => (
@@ -131,15 +131,15 @@ function QuickEdgeToolbar({
                   style={{ backgroundColor: item.style.color }}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[length:var(--font-size-base)] text-[var(--color-text-primary)]">{item.name}</span>
+                  <span className="block text-[length:var(--font-size-base)] text-[color:var(--color-text-primary)]">{item.name}</span>
                   {item.description && (
-                    <span className="block truncate text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]">{item.description}</span>
+                    <span className="block truncate text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]">{item.description}</span>
                   )}
                 </span>
-                {item.id === currentRelationId && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />}
+                {item.id === currentRelationId && <Check className="h-3.5 w-3.5 shrink-0 text-[color:var(--color-accent)]" />}
               </button>
             ))}
-            <div className="mt-1 border-t border-[var(--color-border)] pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[var(--color-text-muted)]">
+            <div className="mt-1 border-t border-[var(--color-border)] pt-1.5 text-[length:var(--font-size-xs)] leading-[1.5] text-[color:var(--color-text-muted)]">
               在右栏「样式 → 连线关系」中新增 / 改名 / 调整每种关系的样式
             </div>
           </div>
@@ -149,7 +149,7 @@ function QuickEdgeToolbar({
       <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
 
       <div
-        className="relative flex h-7 w-7 items-center justify-center rounded-xl text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)] transition-all duration-200 cursor-pointer"
+        className="relative flex h-7 w-7 items-center justify-center rounded-xl text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text)] transition-all duration-200 cursor-pointer"
         title="更改线条颜色"
       >
         <div
@@ -158,6 +158,7 @@ function QuickEdgeToolbar({
         />
         <input
           type="color"
+          aria-label="更改线条颜色"
           className="absolute inset-0 h-full w-full opacity-0 cursor-pointer z-20"
           value={edgeStyle.color || 'var(--color-surface)'}
           onChange={(event) => onStyleChange({ color: event.target.value })}
@@ -171,10 +172,11 @@ function QuickEdgeToolbar({
         className={cn(
           "flex h-7 w-7 items-center justify-center rounded-xl transition-all duration-200",
           isFormatPainterActive
-            ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] shadow-sm"
-            : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
+            ? "bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] shadow-sm"
+            : "text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text)]"
         )}
         onClick={onToggleFormatPainter}
+        aria-label={isFormatPainterActive ? "取消格式刷" : "格式刷"}
         title={isFormatPainterActive ? "取消格式刷 (Esc)" : "格式刷"}
       >
         <PaintRoller className="h-4 w-4" strokeWidth={isFormatPainterActive ? 2.5 : 2} />
@@ -186,10 +188,11 @@ function QuickEdgeToolbar({
         className={cn(
           "flex h-7 w-7 items-center justify-center rounded-xl transition-all duration-200",
           stylePanelOpen
-            ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] shadow-sm"
-            : "text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text)]"
+            ? "bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] shadow-sm"
+            : "text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text)]"
         )}
         onClick={() => { setStylePanelOpen((open) => !open); setRelationMenuOpen(false) }}
+        aria-label={stylePanelOpen ? "收起样式设置" : "样式设置"}
         title={stylePanelOpen ? "收起样式设置" : "样式设置（线型 / 线条 / 粗细 / 颜色）"}
       >
         <SlidersHorizontal className="h-4 w-4" strokeWidth={2} />
@@ -200,8 +203,9 @@ function QuickEdgeToolbar({
           <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
           <button
             type="button"
-            className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] transition-all duration-200"
+            className="flex h-7 w-7 items-center justify-center rounded-xl text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] transition-all duration-200"
             onClick={onResetAnchors}
+            aria-label="恢复自动锚点"
             title="恢复自动锚点（两端）"
           >
             <RotateCcw className="h-4 w-4" strokeWidth={2} />
@@ -214,8 +218,9 @@ function QuickEdgeToolbar({
           <div className="mx-0.5 h-4 w-[1px] bg-[var(--color-border-light)]" />
           <button
             type="button"
-            className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] transition-all duration-200"
+            className="flex h-7 w-7 items-center justify-center rounded-xl text-[color:var(--color-text-secondary)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] transition-all duration-200"
             onClick={onResetCurve}
+            aria-label="复位弯曲"
             title="复位弯曲（恢复成直线）"
           >
             <Spline className="h-4 w-4" strokeWidth={2} />
@@ -227,8 +232,9 @@ function QuickEdgeToolbar({
 
       <button
         type="button"
-        className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] transition-all duration-200"
+        className="flex h-7 w-7 items-center justify-center rounded-xl text-[color:var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[color:var(--color-danger)] transition-all duration-200"
         onClick={onDelete}
+        aria-label="删除连线"
         title="删除连线"
       >
         <Trash2 className="h-4 w-4" strokeWidth={2} />

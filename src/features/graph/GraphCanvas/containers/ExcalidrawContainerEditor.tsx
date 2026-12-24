@@ -12,6 +12,7 @@ import { Excalidraw } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
 import type { ContainerEditorProps } from './containerRenderers'
 import {
+  EXCALIDRAW_DEFAULT_BACKGROUND,
   normalizeExcalidrawDocumentContent,
   type ExcalidrawDocumentContent,
 } from '@/features/documents/public'
@@ -43,7 +44,7 @@ export const ExcalidrawContainerEditor = memo(function ExcalidrawContainerEditor
   const initialData = useMemo(() => ({
     elements: (normalized?.scene.elements ?? []) as never,
     appState: {
-      viewBackgroundColor: normalized?.scene.appState.viewBackgroundColor ?? '#ffffff',
+      viewBackgroundColor: normalized?.scene.appState.viewBackgroundColor ?? EXCALIDRAW_DEFAULT_BACKGROUND,
       gridSize: normalized?.scene.appState.gridSize ?? null,
       scrollX: normalized?.scene.appState.scrollX ?? 0,
       scrollY: normalized?.scene.appState.scrollY ?? 0,
@@ -70,7 +71,7 @@ export const ExcalidrawContainerEditor = memo(function ExcalidrawContainerEditor
         elements: elements as ExcalidrawDocumentContent['scene']['elements'],
         appState: {
           viewBackgroundColor: typeof appState.viewBackgroundColor === 'string'
-            ? appState.viewBackgroundColor : '#ffffff',
+            ? appState.viewBackgroundColor : EXCALIDRAW_DEFAULT_BACKGROUND,
           gridSize: typeof appState.gridSize === 'number' ? appState.gridSize : null,
           // 落盘 theme 是场景自身属性，刻意不跟随软件主题：否则切主题会把节点标脏。
           theme: 'light',
@@ -94,7 +95,7 @@ export const ExcalidrawContainerEditor = memo(function ExcalidrawContainerEditor
 
   if (versionError) {
     return (
-      <div className="flex h-full w-full items-center justify-center px-3 text-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)]">
+      <div className="flex h-full w-full items-center justify-center px-3 text-center text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)]">
         载荷版本不受支持，已保留原始数据，不提供编辑入口
       </div>
     )

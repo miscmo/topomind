@@ -32,7 +32,7 @@
   --epr-search-input-text-color: var(--color-text-primary);
   --epr-search-input-placeholder-color: var(--color-text-muted);
   --epr-search-input-border-radius: var(--radius-md);
-  --epr-search-input-height: 32px;
+  --epr-search-input-height: var(--control-height-lg);
   --epr-category-label-text-color: var(--color-text-muted);
   --epr-category-label-bg-color: var(--color-surface);
   --epr-category-icon-active-color: var(--color-primary);
@@ -40,9 +40,9 @@
   --epr-font-family: inherit;
   --epr-emoji-font-family: inherit;
   --epr-emoji-size: 22px;
-  --epr-emoji-padding: 4px;
-  --epr-horizontal-padding: 12px;
-  --epr-header-padding: 8px 12px;
+  --epr-emoji-padding: var(--space-xs);
+  --epr-horizontal-padding: var(--space-md);
+  --epr-header-padding: var(--space-sm) var(--space-md);
   --epr-preview-text-color: var(--color-text-secondary);
 
   --epr-dark-bg-color: var(--color-surface);
@@ -69,15 +69,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  height: 36px;
-  padding: 0 10px 0 14px;
+  gap: var(--space-sm);
+  height: var(--control-height-xl);
+  padding: 0 var(--space-md) 0 var(--space-lg);
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-surface);
 }
 
 .tm-emoji-picker .tm-emoji-title {
-  font-size: 13px;
+  font-size: var(--font-size-md);
   font-weight: 500;
   color: var(--color-text-primary);
 }
@@ -85,7 +85,7 @@
 .tm-emoji-picker .tm-emoji-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 
 .tm-emoji-picker .tm-emoji-cell,
@@ -105,15 +105,15 @@
 .tm-emoji-picker .tm-emoji-preview {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 14px;
+  gap: var(--space-sm);
+  height: var(--control-height-2xl);
+  padding: 0 var(--space-lg);
   border-top: 1px solid var(--color-border-subtle);
   background: var(--color-bg-muted);
 }
 
 .tm-emoji-picker .tm-emoji-preview-name {
-  font-size: 12px;
+  font-size: var(--font-size-base);
   color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -122,7 +122,7 @@
 
 .tm-emoji-picker .tm-emoji-preview-hint {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   white-space: nowrap;
 }

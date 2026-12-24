@@ -26,7 +26,7 @@ import { Crosshair, Eye, GitBranch, LayoutGrid, Move, Palette, Square, SquarePlu
 import { useGraphUiStore } from '@/stores/graphUiStore'
 import { useStorage } from '@/core/storage'
 import { TM_UI, tmUI } from '@/shared/ui/controlStyles'
-import { LeftDockCollapseButton } from '@/features/layout/public'
+import { LeftDockCollapseButton, LeftDockLockButton } from '@/features/layout/public'
 import { LEFT_DOCK_MIN_OPACITY, useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import StyleSection from '@/features/right-panel/components/StyleTab/StyleSection'
 import CanvasViewSettings from './CanvasViewSettings'
@@ -114,7 +114,10 @@ function CanvasSettingsControlPanel({ opacity, onOpacityChange, activeTab, onTab
           className={tmUI(TM_UI.settingsSlider, 'min-w-0 flex-1')}
         />
         <span className={tmUI(TM_UI.hint, 'w-9 shrink-0 text-right')}>{opacity}%</span>
-        <div className="shrink-0">{trailing}</div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <LeftDockLockButton />
+          {trailing}
+        </div>
       </div>
       <div
         role="tablist"

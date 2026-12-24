@@ -55,15 +55,6 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
   // 框选时 count 每帧都在变，订阅数值会让**所有**节点跟着重渲染；
   // 布尔只在跨过阈值（>1）时翻转一次，代价恒定。
   const isMultiSelected = useGraphStore((state) => state.selectedNodeCount > 1)
-  // 缩放期间降级的开关（详见 KnowledgeCard 的 detailLevel）。
-  // 两个订阅都是布尔：isViewportZooming 只在"开始/结束缩放"翻转，
-  // isLargeRoom 只在节点增删时翻转，都不会每帧变化。
-  const isViewportZooming = useGraphUiStore((s) => s.isViewportZooming)
-  // 门槛刻意压得比较低：实测「视口里 280 个节点」就已经明显掉帧，而很多中等房间的
-  // 节点总数恰好在 300 以下（此时整张图基本全在视口内），门槛设 300 会让它们完全
-  // 享受不到降级。缩放是瞬态（松手即恢复），120 个节点以上开始降级是划算的取舍。
-  const isLargeRoom = useGraphStore((state) => state.nodes.length > 120)
-  const zoomDegradedDuringZoom = isViewportZooming && isLargeRoom
   // 远景 detail 预算档位（0 完整 / 1 低细节 / 2 远景）：只在镜头跨滞回阈值时变化，
   // 不是每帧变化。L0 时与历史逐像素一致，L1/L2 按档减少每节点 DOM / 订阅 / 控件。
   const canvasDetailTier = useGraphUiStore((state) => state.canvasDetailTier)
@@ -367,7 +358,6 @@ export function useKnowledgeCardModel(id: string, data: KnowledgeNode['data'], s
       isConnectSource,
       contentInteractionsEnabled,
       isMultiSelected,
-      zoomDegradedDuringZoom,
       canvasDetailTier,
       nodeStyle,
       nodeWidth,

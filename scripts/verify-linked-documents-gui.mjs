@@ -2124,9 +2124,9 @@ async function main() {
       document.querySelector('[data-tm-canvas-zoom-percent]')?.__tmResetViewport?.())
     await waitFor(page, () => !!document.querySelector('.react-flow__node[data-id="node-a"]'), 8000)
     await setRightPanelCollapsed(page, false)
-    await waitFor(page, () => !!document.querySelector('[data-tm-right-panel-pin]'), 6000)
+    await waitFor(page, () => !!document.querySelector('[data-tm-right-panel-lock]'), 6000)
 
-    const pinPlacementW = await page.evaluate(() => {
+    const lockPlacementW = await page.evaluate(() => {
       const fullscreen = document.querySelector('button[aria-label="最大化面板"], button[aria-label="还原面板"]')
       const rail = fullscreen?.parentElement
       const labels = [...(rail?.querySelectorAll('button') ?? [])]
@@ -2134,15 +2134,15 @@ async function main() {
       return {
         labels,
         fullscreenIndex: labels.findIndex((l) => l === '最大化面板' || l === '还原面板'),
-        pinIndex: labels.findIndex((l) => l === '固定右侧面板' || l === '取消固定右侧面板'),
-        pins: document.querySelectorAll('[data-tm-right-panel-pin]').length,
+        lockIndex: labels.findIndex((l) => l === '锁定右侧栏' || l === '解锁右侧栏'),
+        locks: document.querySelectorAll('[data-tm-right-panel-lock]').length,
       }
     })
-    check('【阶段 W】pin 按钮在全屏按钮正下方且唯一',
-      pinPlacementW.fullscreenIndex >= 0
-      && pinPlacementW.pinIndex === pinPlacementW.fullscreenIndex + 1
-      && pinPlacementW.pins === 1,
-      JSON.stringify(pinPlacementW))
+    check('【阶段 W】锁定按钮在全屏按钮正下方且唯一',
+      lockPlacementW.fullscreenIndex >= 0
+      && lockPlacementW.lockIndex === lockPlacementW.fullscreenIndex + 1
+      && lockPlacementW.locks === 1,
+      JSON.stringify(lockPlacementW))
 
     const rightPanelVisibleW = () => page.evaluate(() => {
       const right = document.querySelector('.right-panel-container')
@@ -2228,49 +2228,76 @@ async function main() {
       pointerDownHitW && await waitPanelW(true),
       JSON.stringify({ pointerDownHitW, visible: await rightPanelVisibleW() }))
 
-    const pinClickedW = await page.evaluate(() => {
-      const button = document.querySelector('button[aria-label="固定右侧面板"]')
+    const lockClickedW = await page.evaluate(() => {
+      const button = document.querySelector('button[aria-label="锁定右侧栏"]')
       button?.click()
       return !!button
     })
-    const pinnedW = await waitFor(page, () =>
-      document.querySelector('.right-panel-container')?.getAttribute('data-tm-right-panel-pinned') === 'true', 6000)
-    check('【阶段 W】点击 pin 后面板进入固定展开态', pinClickedW && pinnedW && await rightPanelVisibleW(),
-      JSON.stringify({ pinClickedW, pinnedW }))
+    const lockedW = await waitFor(page, () =>
+      document.querySelector('.right-panel-container')?.getAttribute('data-tm-right-panel-locked') === 'true', 6000)
+    const dockedLayoutW = await page.evaluate(() => {
+      const app = document.querySelector('#app-layout')?.getBoundingClientRect()
+      const graph = document.querySelector('#graph-panel')?.getBoundingClientRect()
+      const right = document.querySelector('.right-panel-container')?.getBoundingClientRect()
+      if (!app || !graph || !right) return null
+      return {
+        appW: Math.round(app.width),
+        graphW: Math.round(graph.width),
+        graphRight: Math.round(graph.right),
+        rightW: Math.round(right.width),
+        rightLeft: Math.round(right.left),
+      }
+    })
+    check('【阶段 W】点击锁定后面板进入并列固定展开态且画布让位',
+      lockClickedW && lockedW && await rightPanelVisibleW()
+      && !!dockedLayoutW
+      && Math.abs(dockedLayoutW.graphW - (dockedLayoutW.appW - dockedLayoutW.rightW)) <= 2
+      && Math.abs(dockedLayoutW.graphRight - dockedLayoutW.rightLeft) <= 2,
+      JSON.stringify({ lockClickedW, lockedW, dockedLayoutW }))
 
     await clickNodeW('lod-c1')
     await sleep(200)
     const stillOpenAfterNoDocW = await rightPanelVisibleW()
-    check('【阶段 W】pin 后单击节点不折叠右栏', stillOpenAfterNoDocW,
+    check('【阶段 W】锁定后单击节点不折叠右栏', stillOpenAfterNoDocW,
       JSON.stringify({ visible: stillOpenAfterNoDocW }))
+
+    // 锁定面板时展示的文档节点也要固定：点击另一个有文档的节点不得切换右栏正文。
+    const clickedOtherDocNodeW = await clickNodeW('lod-root')
+    await sleep(400)
+    const lockedDocTextW = await page.evaluate(() =>
+      document.querySelector('.right-panel-container')?.innerText || '')
+    check('【阶段 W】锁定后点击其它有文档节点不切换文档（保持锁定节点）',
+      clickedOtherDocNodeW && lockedDocTextW.includes('A 自身文档')
+      && !lockedDocTextW.includes('LOD 树根文档'),
+      JSON.stringify({ clickedOtherDocNodeW, head: lockedDocTextW.slice(0, 120) }))
 
     await clickPaneW()
     await sleep(200)
     const stillOpenAfterPaneW = await rightPanelVisibleW()
-    check('【阶段 W】pin 后点击空白画布不再自动折叠', stillOpenAfterPaneW,
+    check('【阶段 W】锁定后点击空白画布不再自动折叠', stillOpenAfterPaneW,
       JSON.stringify({ visible: stillOpenAfterPaneW }))
 
-    // 界面已无手动按钮，改用 Ctrl+Tab 键盘入口验证 pin 的短路保护。
+    // 界面已无手动按钮，改用 Ctrl+Tab 键盘入口验证锁定的短路保护。
     await page.keyboard.down('Control')
     await page.keyboard.press('Tab')
     await page.keyboard.up('Control')
     await sleep(200)
     const stillOpenAfterManualW = await rightPanelVisibleW()
-    check('【阶段 W】pin 后键盘折叠入口也被挡住',
+    check('【阶段 W】锁定后键盘折叠入口也被挡住',
       stillOpenAfterManualW,
       JSON.stringify({ visible: stillOpenAfterManualW }))
 
-    const unpinClickedW = await page.evaluate(() => {
-      const button = document.querySelector('button[aria-label="取消固定右侧面板"]')
+    const unlockClickedW = await page.evaluate(() => {
+      const button = document.querySelector('button[aria-label="解锁右侧栏"]')
       button?.click()
       return !!button
     })
-    const unpinnedW = await waitFor(page, () =>
-      document.querySelector('.right-panel-container')?.getAttribute('data-tm-right-panel-pinned') === 'false', 6000)
-    check('【阶段 W】再次点击 pin 可取消固定', unpinClickedW && unpinnedW && await rightPanelVisibleW(),
-      JSON.stringify({ unpinClickedW, unpinnedW }))
+    const unlockedW = await waitFor(page, () =>
+      document.querySelector('.right-panel-container')?.getAttribute('data-tm-right-panel-locked') === 'false', 6000)
+    check('【阶段 W】再次点击锁定可解除锁定', unlockClickedW && unlockedW && await rightPanelVisibleW(),
+      JSON.stringify({ unlockClickedW, unlockedW }))
 
-    check('【阶段 W】取消 pin 后自动折叠恢复',
+    check('【阶段 W】取消锁定后自动折叠恢复',
       await clickPaneW() && await waitPanelW(false),
       JSON.stringify({ visible: await rightPanelVisibleW() }))
 
@@ -2546,15 +2573,15 @@ async function main() {
       docIconOpenedAA && panelAfterIconAA && ownDocShownAA,
       JSON.stringify({ docIconOpenedAA, panelAfterIconAA, ownDocShownAA }))
 
-    // ===== 阶段 AC：节点锁定在整个知识库内有效，切房间后仍显示原节点文档 =====
+    // ===== 阶段 AC：锁定右侧栏时节点文档在整个知识库内有效，切房间后仍显示原节点文档 =====
     const lockClickedAC = await page.evaluate(() => {
-      const btn = document.querySelector('button[aria-label="锁定当前节点"]')
+      const btn = document.querySelector('button[aria-label="锁定右侧栏"]')
       btn?.click()
       return !!btn
     })
     const lockedAC = await waitFor(page, () =>
-      !!document.querySelector('button[aria-label="解锁节点"]'), 6000)
-    check('【阶段 AC】可锁定当前节点', lockClickedAC && lockedAC,
+      document.querySelector('.right-panel-container')?.getAttribute('data-tm-right-panel-locked') === 'true', 6000)
+    check('【阶段 AC】可锁定当前节点并并列入驻右栏', lockClickedAC && lockedAC,
       JSON.stringify({ lockClickedAC, lockedAC }))
 
     await openNodeMenu(page, 'node-a')
@@ -2598,7 +2625,7 @@ async function main() {
         visible: !!right && getComputedStyle(right).display !== 'none',
         text: (right?.innerText || '').slice(0, 160),
         empty: (right?.innerText || '').includes('选择一个节点查看详情'),
-        unlock: !!document.querySelector('button[aria-label="解锁节点"]'),
+        unlock: !!document.querySelector('button[aria-label="解锁右侧栏"]'),
       }
     })
     check('【阶段 AC】切到别的房间仍显示锁定节点文档且可解锁',
@@ -2607,14 +2634,13 @@ async function main() {
       JSON.stringify(lockedStateAC))
 
     const unlockClickedAC = await page.evaluate(() => {
-      const btn = document.querySelector('button[aria-label="解锁节点"]')
+      const btn = document.querySelector('button[aria-label="解锁右侧栏"]')
       btn?.click()
       return !!btn
     })
-    // 解锁后当前房间没有选中节点，右栏进空状态；空状态不渲染「锁定当前节点」按钮，
-    // 因此以「解锁按钮消失」作为解除依据。
+    // 解锁后当前房间没有选中节点，右栏进空状态且回到浮窗；面板保持展开，不再锁住原文档。
     const unlockedAC = await waitFor(page, () =>
-      !document.querySelector('button[aria-label="解锁节点"]'), 6000)
+      document.querySelector('.right-panel-container')?.getAttribute('data-tm-right-panel-locked') === 'false', 6000)
     const emptyAfterUnlockAC = await waitFor(page, () =>
       (document.querySelector('.right-panel-container')?.innerText || '').includes('选择一个节点查看详情'), 6000)
     check('【阶段 AC】解锁后右栏恢复跟随当前房间选中',

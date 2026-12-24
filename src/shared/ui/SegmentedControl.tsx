@@ -73,8 +73,8 @@ export function SegmentedControl<T extends string | number | boolean>({
               itemStyles[size],
               grow && 'flex-1 min-w-0',
               active
-                ? 'bg-[var(--color-surface)] text-[var(--color-accent)] shadow-[var(--shadow-sm)]'
-                : 'bg-transparent text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-text-primary)]',
+                ? 'bg-[var(--color-surface)] text-[color:var(--color-accent)] shadow-[var(--shadow-sm)]'
+                : 'bg-transparent text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-text-primary)]',
               opt.disabled && 'opacity-50 cursor-not-allowed',
             )}
           >

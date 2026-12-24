@@ -76,7 +76,7 @@ function PreviewItem({
         />
         <span className={`${TM_UI.badge} text-xs`}>{item.op}</span>
         <span className={`${riskBadge(item.risk)} text-xs`}>{RISK_LABEL[item.risk]}风险</span>
-        <span className="text-xs text-[var(--color-text-secondary)]">影响 {item.affectedCount} 项</span>
+        <span className="text-xs text-[color:var(--color-text-secondary)]">影响 {item.affectedCount} 项</span>
       </div>
       <div className="mt-1 text-sm">{summary}</div>
       {disabled && (
@@ -84,7 +84,7 @@ function PreviewItem({
           不可提交：{humanizeDisplayText(item.blockedReason ?? 'blocked', labelOf)}
         </div>
       )}
-      <div className="mt-1 grid gap-1 text-xs text-[var(--color-text-secondary)]">
+      <div className="mt-1 grid gap-1 text-xs text-[color:var(--color-text-secondary)]">
         <div>前：<code>{humanizeDisplayText(compact(item.before), labelOf)}</code></div>
         <div>后：<code>{humanizeDisplayText(compact(item.after), labelOf)}</code></div>
       </div>
@@ -124,7 +124,7 @@ export default function PatchPreview({
         <span className={`${TM_UI.badge} text-xs`}>
           可提交 {plan.readyCount} / 共 {plan.items.length}
         </span>
-        <span className="text-xs text-[var(--color-text-secondary)]">
+        <span className="text-xs text-[color:var(--color-text-secondary)]">
           影响 {plan.totalAffected} 个对象
         </span>
       </div>
@@ -149,7 +149,7 @@ export default function PatchPreview({
 
       {rememberKeys && rememberKeys.length > 0 && (
         <label
-          className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]"
+          className="flex flex-wrap items-center gap-2 text-xs text-[color:var(--color-text-secondary)]"
           title="勾选后应用成功时记住这些工具的授权；之后同等工具的写操作不再询问，可在 AI 设置中随时撤销。"
         >
           <input

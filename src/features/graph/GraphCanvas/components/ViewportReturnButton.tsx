@@ -141,7 +141,7 @@ export default function ViewportReturnButton({ tabId }: { tabId: string }) {
           title="返回跳转前的视野（稍后自动消失）"
           className="nodrag nowheel px-1.5 py-0.5 font-medium tm-pill-btn"
         >
-          <CornerUpLeft className="tm-icon tm-icon--sm text-[var(--color-accent)]" aria-hidden="true" />
+          <CornerUpLeft className="tm-icon tm-icon--sm text-[color:var(--color-accent)]" aria-hidden="true" />
           <span className="max-w-[180px] truncate">返回「{rendered.label}」</span>
         </button>
         <button
@@ -149,12 +149,12 @@ export default function ViewportReturnButton({ tabId }: { tabId: string }) {
           data-tm-viewport-back-dismiss=""
           aria-label="关闭返回提示"
           onClick={() => dismiss(tabId)}
-          className="nodrag nowheel text-[var(--color-text-muted)] tm-icon-btn tm-icon-btn--round"
+          className="nodrag nowheel text-[color:var(--color-text-muted)] tm-icon-btn tm-icon-btn--round"
         >
           <X className="tm-icon tm-icon--sm" aria-hidden="true" />
         </button>
         <div
-          className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[var(--color-accent)] transition-[width] duration-100 ease-linear"
+          className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[var(--color-accent)] transition-[width] duration-100 ease-linear motion-reduce:transition-none"
           style={{ width: `${ratio * 100}%` }}
         />
       </div>

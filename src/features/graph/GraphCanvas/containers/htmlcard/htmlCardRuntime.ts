@@ -44,11 +44,11 @@ export const HTMLCARD_CSP = [
  * `:root[data-theme="dark"]` 覆盖 —— 覆盖能力由这里注入的 token 块提供。
  */
 const TOKEN_CSS = [
-  ':root{--tm-bg:#ffffff;--tm-fg:#111827;--tm-muted:#6b7280;--tm-border:#e5e7eb;'
+  ':root{--tm-bg:#ffffff;--tm-fg:#111111;--tm-muted:#666666;--tm-border:#e5e5e5;'
   + '--tm-accent:#2563eb;--tm-danger:#dc2626;--tm-success:#16a34a;--tm-radius:8px;'
   + '--tm-font:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}',
-  ':root[data-theme="dark"]{--tm-bg:#111827;--tm-fg:#f3f4f6;--tm-muted:#9ca3af;'
-  + '--tm-border:#374151;--tm-accent:#60a5fa;--tm-danger:#f87171;--tm-success:#4ade80}',
+  ':root[data-theme="dark"]{--tm-bg:#181818;--tm-fg:#f2f2f2;--tm-muted:#9a9a9a;'
+  + '--tm-border:#343434;--tm-accent:#fa758b;--tm-danger:#ff7b72;--tm-success:#5ee08c}',
   // body 即卡片的画布：不设 `#tm-root` 容器 —— 模型的整段 HTML（可能含 style / 标记 /
   // script，顺序任意）直接放在 body 里，宿主不需要「把模型节点搬进容器」，也就不会
   // 因为搬动而打乱模型自己的脚本执行顺序。

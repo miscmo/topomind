@@ -81,7 +81,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
           <div className="flex items-center gap-6">
             <div>
               <div className={`text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>今日学习</div>
-              <div className="mt-2 text-[32px] leading-none font-semibold text-[var(--color-accent)]">
+              <div className="mt-2 text-[length:var(--font-size-hero)] leading-none font-semibold text-[color:var(--color-accent)]">
                 {formatDuration(todayDuration)}
               </div>
             </div>
@@ -106,9 +106,9 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
         </div>
 
         <div className={`mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-[var(--color-border-subtle)] pt-3 text-[length:var(--font-size-base)] ${MUTED_CLASS}`}>
-          <span>连续 <span className="font-medium text-[var(--color-text-primary)]">{meta?.summary.currentStreak || 0}</span> 天</span>
-          <span>最长 <span className="font-medium text-[var(--color-text-primary)]">{meta?.summary.longestStreak || 0}</span> 天</span>
-          <span>累计 <span className="font-medium text-[var(--color-text-primary)]">{formatDurationCompact(meta?.summary.totalDuration || 0)}</span></span>
+          <span>连续 <span className="font-medium text-[color:var(--color-text-primary)]">{meta?.summary.currentStreak || 0}</span> 天</span>
+          <span>最长 <span className="font-medium text-[color:var(--color-text-primary)]">{meta?.summary.longestStreak || 0}</span> 天</span>
+          <span>累计 <span className="font-medium text-[color:var(--color-text-primary)]">{formatDurationCompact(meta?.summary.totalDuration || 0)}</span></span>
         </div>
       </section>
 
@@ -159,7 +159,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
             </div>
             <div className="min-w-0">
               <div
-                className="mb-1 grid gap-1 text-[length:var(--font-size-xs)] text-[var(--color-text-muted)]"
+                className="mb-1 grid gap-1 text-[length:var(--font-size-xs)] text-[color:var(--color-text-muted)]"
                 style={{ gridTemplateColumns: `repeat(${heatmap.weeks.length}, ${HEAT_CELL_SIZE}px)` }}
               >
                 {Array.from({ length: heatmap.weeks.length }).map((_, index) => (
@@ -200,7 +200,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
             </div>
           </div>
 
-          <div className="mt-4 flex items-center gap-2 text-[length:var(--font-size-sm)] text-[var(--color-text-muted)]">
+          <div className="mt-4 flex items-center gap-2 text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)]">
             <span>少</span>
             {[0, 0.3, 0.55, 0.8, 1.2].map((ratio) => (
               <span
@@ -217,7 +217,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
         <SectionCard
           title="学习趋势"
           testId="trend"
-          aside={<span className="text-[length:var(--font-size-base)] font-medium text-[var(--color-accent)]">{trendSummary}</span>}
+          aside={<span className="text-[length:var(--font-size-base)] font-medium text-[color:var(--color-accent)]">{trendSummary}</span>}
         >
           <div className="mt-4 flex items-end gap-1 h-[150px] overflow-x-auto pb-2">
             {trendPoints.map((point, index) => (
@@ -227,7 +227,7 @@ export const LearningOverviewPanel = memo(function LearningOverviewPanel({
                   style={{ height: Math.max(4, Math.round((point.duration / maxTrendDuration) * 118)) }}
                   title={`${point.label}: ${formatDuration(point.duration)}`}
                 />
-                <div className={`h-3 text-[9px] ${MUTED_CLASS}`}>
+                <div className={`h-3 text-[length:var(--font-size-micro)] ${MUTED_CLASS}`}>
                   {index % labelStep === 0 || index === trendPoints.length - 1 ? point.label : ''}
                 </div>
               </div>

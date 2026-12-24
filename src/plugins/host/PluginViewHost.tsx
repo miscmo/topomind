@@ -147,7 +147,7 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
 
   if (state.status === 'loading') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] text-[length:var(--font-size-md)]">
+      <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[color:var(--color-text-muted)] text-[length:var(--font-size-md)]">
         正在加载页面...
       </div>
     )
@@ -158,9 +158,9 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
     const canRetry = state.pluginId && state.pluginId !== 'host.legacy' && state.pluginState !== 'disabled'
 
     return (
-      <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[var(--color-text-muted)] px-6">
+      <div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[color:var(--color-text-muted)] px-6">
         <div className="max-w-[520px] text-center space-y-2">
-          <div className="text-[15px] font-medium text-[var(--color-text-primary)]">页面加载失败</div>
+          <div className="text-[length:var(--font-size-body-lg)] font-medium text-[color:var(--color-text-primary)]">页面加载失败</div>
           <div className="text-[length:var(--font-size-md)]">viewId: {viewId}</div>
           {state.pluginId && <div className="text-[length:var(--font-size-md)]">pluginId: {state.pluginId}</div>}
           {state.pluginState && <div className="text-[length:var(--font-size-md)]">state: {state.pluginState}</div>}
@@ -174,7 +174,7 @@ export function PluginViewHost({ viewId, fallbackRender }: PluginViewHostProps) 
             <div className="pt-2">
               <button
                 type="button"
-                className="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-md)] text-[var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
+                className="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-hover-bg)]"
                 onClick={retryActivation}
               >
                 重试激活插件

@@ -218,7 +218,7 @@ function DocumentNodeView({
             }}
           >
             {hasChildren ? (
-              <ChevronRight className={`h-3 w-3 text-[var(--color-text-muted)] transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+              <ChevronRight className={`h-3 w-3 text-[color:var(--color-text-muted)] transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
             ) : <span className="w-1" />}
           </span>
           <span className="w-4 h-4 flex items-center justify-center shrink-0">
@@ -270,7 +270,7 @@ function DocumentNodeView({
           </span>
           <span
             data-document-title
-            className={`block min-w-0 flex-1 truncate text-[length:var(--font-size-base)] leading-[1.4] text-[var(--color-text-primary)] ${isActive ? `${PANEL_LIST.rowTitleActive} font-medium` : ''}`}
+            className={`block min-w-0 flex-1 truncate text-[length:var(--font-size-base)] leading-[1.4] text-[color:var(--color-text-primary)] ${isActive ? `${PANEL_LIST.rowTitleActive} font-medium` : ''}`}
             style={{
               color: node.color || undefined,
               fontSize: node.fontSize || undefined,
@@ -332,7 +332,7 @@ function DocumentNodeView({
                 title="删除"
                 aria-label={`删除「${node.title}」`}
                 disabled={isBusy}
-                className="hover:!bg-[var(--color-danger-soft)] hover:!text-[var(--color-danger)]"
+                className="hover:!bg-[var(--color-danger-soft)] hover:!text-[color:var(--color-danger)]"
                 onClick={(e) => {
                   e.stopPropagation()
                   onQuickDelete?.(node.id)
@@ -380,7 +380,7 @@ function DocumentNodeView({
       {renderChildren && isExpanded && hiddenChildCount > 0 && (
         <button
           type="button"
-          className="mb-[2px] rounded-md py-1 pr-2.5 text-left text-[length:var(--font-size-sm)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] transition-colors"
+          className="mb-[2px] rounded-md py-1 pr-2.5 text-left text-[length:var(--font-size-sm)] text-[color:var(--color-text-muted)] hover:bg-[var(--color-hover-bg)] hover:text-[color:var(--color-accent)] transition-colors"
           style={{ paddingLeft: `${(level + 1) * 16 + 4}px` }}
           onClick={() => onShowMoreChildren?.(node.id)}
         >

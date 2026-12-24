@@ -157,7 +157,7 @@ export const DocumentBreadcrumb: React.FC<DocumentBreadcrumbProps> = ({
     
     if (children.length === 0) {
       return (
-        <div data-tm-breadcrumb-dropdown="" className="tm-fade-enter absolute top-full left-0 mt-1 w-48 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded shadow-lg z-50 text-xs text-[var(--color-text-muted)] px-3">
+        <div data-tm-breadcrumb-dropdown="" className="tm-fade-enter absolute top-full left-0 mt-1 w-48 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded shadow-lg z-50 text-xs text-[color:var(--color-text-muted)] px-3">
           (空)
         </div>
       )
@@ -171,7 +171,7 @@ export const DocumentBreadcrumb: React.FC<DocumentBreadcrumbProps> = ({
           return (
             <button
               key={child.id}
-              className={`flex items-center gap-2 px-3 py-1.5 text-left text-[length:var(--font-size-md)] hover:bg-[var(--color-hover-bg)] w-full shrink-0 truncate ${child.id === activeTopoDocumentId ? 'text-[var(--color-accent)] font-medium bg-[var(--color-accent-soft)]' : 'text-[var(--color-text)]'}`}
+              className={`flex items-center gap-2 px-3 py-1.5 text-left text-[length:var(--font-size-md)] hover:bg-[var(--color-hover-bg)] w-full shrink-0 truncate ${child.id === activeTopoDocumentId ? 'text-[color:var(--color-accent)] font-medium bg-[var(--color-accent-soft)]' : 'text-[color:var(--color-text)]'}`}
               style={child.color && child.id !== activeTopoDocumentId ? { color: child.color } : undefined}
               onClick={(e) => {
                 e.stopPropagation()
@@ -192,7 +192,7 @@ export const DocumentBreadcrumb: React.FC<DocumentBreadcrumbProps> = ({
 
   return (
     <div
-      className="flex items-center text-[length:var(--font-size-base)] text-[var(--color-text-muted)] select-none"
+      className="flex items-center text-[length:var(--font-size-base)] text-[color:var(--color-text-muted)] select-none"
       ref={breadcrumbRef}
       data-tm-document-breadcrumb=""
       data-tm-breadcrumb-dropdown-open={openDropdownId ? 'true' : 'false'}
@@ -204,7 +204,7 @@ export const DocumentBreadcrumb: React.FC<DocumentBreadcrumbProps> = ({
         return (
           <div key={item.id} className="flex items-center relative">
             <button
-              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-[var(--color-hover-bg)] transition-colors max-w-[120px] ${isOpen ? 'bg-[var(--color-hover-bg)] text-[var(--color-text)]' : ''} ${isLast ? 'text-[var(--color-text)]' : ''}`}
+              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-[var(--color-hover-bg)] transition-colors max-w-[120px] ${isOpen ? 'bg-[var(--color-hover-bg)] text-[color:var(--color-text)]' : ''} ${isLast ? 'text-[color:var(--color-text)]' : ''}`}
               style={!isLast && item.item?.color ? { color: item.item.color } : undefined}
               title={item.isRoot ? '单击展开子文档' : '单击展开子文档，双击进入此文档'}
               onClick={() => setOpenDropdownId(isOpen ? null : item.id)}
@@ -229,7 +229,7 @@ export const DocumentBreadcrumb: React.FC<DocumentBreadcrumbProps> = ({
                       {IconComp ? <IconComp size={12} /> : (typeof Icon === 'string' ? <EmojiGlyph char={Icon} size={12} /> : null)}
                     </div>
                     {childCount > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--color-primary)] text-[var(--color-text-inverse)] text-[length:var(--font-size-xs)] font-semibold leading-none ring-1 ring-[var(--color-surface)]">
+                      <span className="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--color-primary)] text-[color:var(--color-text-inverse)] text-[length:var(--font-size-xs)] font-semibold leading-none ring-1 ring-[var(--color-surface)]">
                         {childCount}
                       </span>
                     )}

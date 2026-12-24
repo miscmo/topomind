@@ -19,7 +19,7 @@
  * 宿主是 `.react-flow__edges`（CanvasEdgesPortal）：仍在节点层下方，层级不变；
  * 事件沿组件树冒泡到 GraphCanvas，与改造前一致。
  */
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useRef } from 'react'
 import { useStore, type Edge, type InternalNode, type ReactFlowState } from '@xyflow/react'
 import { shallow } from 'zustand/shallow'
 import type { KnowledgeEdge } from '../../../../types'
@@ -27,6 +27,31 @@ import { CanvasEdgesPortal } from '../components/CanvasLayerPortals'
 import FloatingEdge from './FloatingEdge'
 
 const EMPTY_VISIBLE_EDGES: KnowledgeEdge[] = []
+const EDGE_VISIBILITY_OVERSCAN_RATIO = 0.25
+
+interface EdgeWorldRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+interface EdgeCandidate extends EdgeWorldRect {
+  edge: KnowledgeEdge
+}
+
+interface EdgeVisibilityCache {
+  edges: readonly KnowledgeEdge[]
+  nodeLookup: ReactFlowState['nodeLookup']
+  queryRect: EdgeWorldRect
+  viewRect: EdgeWorldRect
+  /** 视口各边界在可见集合保持不变的前提下还能移动的安全距离。 */
+  safeLeft: number
+  safeRight: number
+  safeUp: number
+  safeDown: number
+  visible: KnowledgeEdge[]
+}
 
 /** 节点外包盒（口径同 xyflow system 的 nodeToBox：measured → width → initialWidth） */
 function getNodeBox(node: InternalNode) {
@@ -39,19 +64,70 @@ function getNodeBox(node: InternalNode) {
   }
 }
 
-/**
- * 可见边筛选：与 xyflow 的 isEdgeVisible 逐字同口径 —— 两端节点外包盒的并集与
- * 视口矩形的重叠面积（向上取整）> 0 即视为可见；退化成一个点的盒子补 1 单位宽高。
- */
-function selectVisibleEdges(state: ReactFlowState, edges: readonly KnowledgeEdge[]): KnowledgeEdge[] {
-  if (!state.width || !state.height) return EMPTY_VISIBLE_EDGES
+function viewportWorldRect(state: ReactFlowState, overscanRatio: number): EdgeWorldRect | null {
+  if (!state.width || !state.height) return null
   const [translateX, translateY, zoom] = state.transform
-  if (!Number.isFinite(zoom) || zoom <= 0) return EMPTY_VISIBLE_EDGES
-  const viewLeft = -translateX / zoom
-  const viewTop = -translateY / zoom
-  const viewRight = viewLeft + state.width / zoom
-  const viewBottom = viewTop + state.height / zoom
-  const visible: KnowledgeEdge[] = []
+  if (!Number.isFinite(zoom) || zoom <= 0) return null
+  const left = -translateX / zoom
+  const top = -translateY / zoom
+  const width = state.width / zoom
+  const height = state.height / zoom
+  const padX = width * overscanRatio
+  const padY = height * overscanRatio
+  return {
+    left: left - padX,
+    top: top - padY,
+    right: left + width + padX,
+    bottom: top + height + padY,
+  }
+}
+
+function candidateIntersects(candidate: EdgeCandidate, rect: EdgeWorldRect): boolean {
+  const overlapX = Math.max(0, Math.min(candidate.right, rect.right) - Math.max(candidate.left, rect.left))
+  const overlapY = Math.max(0, Math.min(candidate.bottom, rect.bottom) - Math.max(candidate.top, rect.top))
+  return Math.ceil(overlapX * overlapY) > 0
+}
+
+/**
+ * 计算当前可见集合不发生变化时，视口四条边界还能移动的最大安全距离。
+ * 任一条边界越过最近的 candidate 边界（edge 进入/离开）就必须重算可见集合。
+ */
+function edgeBoundaryMargins(
+  ref: EdgeWorldRect,
+  candidates: readonly EdgeCandidate[],
+): { left: number; right: number; up: number; down: number } {
+  let left = Number.POSITIVE_INFINITY
+  let right = Number.POSITIVE_INFINITY
+  let up = Number.POSITIVE_INFINITY
+  let down = Number.POSITIVE_INFINITY
+  for (const candidate of candidates) {
+    if (candidate.right > ref.left) right = Math.min(right, candidate.right - ref.left)
+    if (candidate.left >= ref.right) right = Math.min(right, candidate.left - ref.right)
+    if (candidate.right <= ref.left) left = Math.min(left, ref.left - candidate.right)
+    if (candidate.left < ref.right) left = Math.min(left, ref.right - candidate.left)
+    if (candidate.bottom > ref.top) down = Math.min(down, candidate.bottom - ref.top)
+    if (candidate.top >= ref.bottom) down = Math.min(down, candidate.top - ref.bottom)
+    if (candidate.bottom <= ref.top) up = Math.min(up, ref.top - candidate.bottom)
+    if (candidate.top < ref.bottom) up = Math.min(up, ref.bottom - candidate.top)
+  }
+  const EPSILON = 1e-4
+  const margin = (value: number) => (Number.isFinite(value) ? Math.max(0, value - EPSILON) : value)
+  return { left: margin(left), right: margin(right), up: margin(up), down: margin(down) }
+}
+
+/**
+ * 可见边候选收集：仍按 xyflow isEdgeVisible 同口径（两端节点外包盒并集与查询矩形
+ * 重叠面积向上取整 > 0），但用扩大后的查询矩形一次扫全量；外层 selector 在缓存
+ * 查询框仍覆盖当前视口时只过滤候选集，避免平移每帧 O(E) 扫描。
+ */
+function collectEdgeCandidates(
+  state: ReactFlowState,
+  edges: readonly KnowledgeEdge[],
+  overscanRatio: number,
+): { queryRect: EdgeWorldRect; candidates: EdgeCandidate[] } | null {
+  const queryRect = viewportWorldRect(state, overscanRatio)
+  if (!queryRect) return null
+  const candidates: EdgeCandidate[] = []
   for (const edge of edges) {
     if (edge.hidden) continue
     const sourceNode = state.nodeLookup.get(edge.source)
@@ -65,11 +141,28 @@ function selectVisibleEdges(state: ReactFlowState, edges: readonly KnowledgeEdge
     let bottom = Math.max(sourceBox.y2, targetBox.y2)
     if (left === right) right += 1
     if (top === bottom) bottom += 1
-    const overlapX = Math.max(0, Math.min(right, viewRight) - Math.max(left, viewLeft))
-    const overlapY = Math.max(0, Math.min(bottom, viewBottom) - Math.max(top, viewTop))
-    if (Math.ceil(overlapX * overlapY) > 0) visible.push(edge)
+    const candidate: EdgeCandidate = { edge, left, top, right, bottom }
+    if (candidateIntersects(candidate, queryRect)) candidates.push(candidate)
   }
-  return visible
+  return { queryRect, candidates }
+}
+
+/**
+ * 可见边筛选：与 xyflow 的 isEdgeVisible 逐字同口径 —— 两端节点外包盒的并集与
+ * 视口矩形的重叠面积（向上取整）> 0 即视为可见；退化成一个点的盒子补 1 单位宽高。
+ */
+export function selectVisibleEdges(
+  state: ReactFlowState,
+  edges: readonly KnowledgeEdge[],
+  overscanRatio = 0,
+): KnowledgeEdge[] {
+  const viewRect = viewportWorldRect(state, 0)
+  if (!viewRect) return EMPTY_VISIBLE_EDGES
+  const collected = collectEdgeCandidates(state, edges, overscanRatio)
+  if (!collected) return EMPTY_VISIBLE_EDGES
+  return collected.candidates
+    .filter((candidate) => candidateIntersects(candidate, viewRect))
+    .map((candidate) => candidate.edge)
 }
 
 /** 复刻 EdgeWrapper 的 `<g>` 类名契约：CSS 虚线动画 / 选中态 / pointer-events 都靠它 */
@@ -99,10 +192,53 @@ export default memo(function CanvasEdgesLayer({
   onEdgeDoubleClick,
   onEdgeContextMenu,
 }: CanvasEdgesLayerProps) {
-  // 每次 xyflow store 更新（平移 / 缩放每帧一次）只跑这一个 selector；返回的边数组
-  // 按引用浅比较，可见集合没变就不触发重渲染 —— 与 xyflow 的 useVisibleEdgeIds 同构。
+  // 每次 xyflow store 更新（平移 / 缩放每帧一次）走 O(1) 缓存 selector：
+  //  - 查询框（视口外扩 25%）覆盖当前视口，且四条边界都在可见集合不变的
+  //    安全距离内时，直接返回缓存结果，不遍历任何边；
+  //  - 越过任一 candidate 边界 / 视口越出查询框 / 节点或边变化时才 O(E) 重算；
+  //  - 返回的边数组按引用浅比较，可见集合没变就不触发重渲染。
+  const cacheRef = useRef<EdgeVisibilityCache | null>(null)
   const selector = useCallback(
-    (state: ReactFlowState) => selectVisibleEdges(state, edges),
+    (state: ReactFlowState) => {
+      const viewRect = viewportWorldRect(state, 0)
+      if (!viewRect) return EMPTY_VISIBLE_EDGES
+      const cache = cacheRef.current
+      if (cache
+        && cache.edges === edges
+        && cache.nodeLookup === state.nodeLookup
+        && viewRect.left >= cache.queryRect.left
+        && viewRect.top >= cache.queryRect.top
+        && viewRect.right <= cache.queryRect.right
+        && viewRect.bottom <= cache.queryRect.bottom
+        && viewRect.left >= cache.viewRect.left - cache.safeLeft
+        && viewRect.left <= cache.viewRect.left + cache.safeRight
+        && viewRect.right >= cache.viewRect.right - cache.safeLeft
+        && viewRect.right <= cache.viewRect.right + cache.safeRight
+        && viewRect.top >= cache.viewRect.top - cache.safeUp
+        && viewRect.top <= cache.viewRect.top + cache.safeDown
+        && viewRect.bottom >= cache.viewRect.bottom - cache.safeUp
+        && viewRect.bottom <= cache.viewRect.bottom + cache.safeDown) {
+        return cache.visible
+      }
+      const collected = collectEdgeCandidates(state, edges, EDGE_VISIBILITY_OVERSCAN_RATIO)
+      if (!collected) return EMPTY_VISIBLE_EDGES
+      const visible = collected.candidates
+        .filter((candidate) => candidateIntersects(candidate, viewRect))
+        .map((candidate) => candidate.edge)
+      const margins = edgeBoundaryMargins(viewRect, collected.candidates)
+      cacheRef.current = {
+        edges,
+        nodeLookup: state.nodeLookup,
+        queryRect: collected.queryRect,
+        viewRect,
+        safeLeft: margins.left,
+        safeRight: margins.right,
+        safeUp: margins.up,
+        safeDown: margins.down,
+        visible,
+      }
+      return visible
+    },
     [edges],
   )
   const visibleEdges = useStore(selector, shallow)

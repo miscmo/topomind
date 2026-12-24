@@ -17,7 +17,31 @@ import { createAiIndexService } from '../electron/services/ai-index-service.js'
 import { closeAllDatabases, inspectDatabase, backupDatabase } from '../electron/db/connection.js'
 import { cardTreeKey } from '../electron/services/unified-document-tree-service.js'
 import { graphMetaComparisonKey } from '../electron/services/graph-meta-service.js'
-import { SCHEMA_VERSION } from '../electron/db/schema.js'
+import { SCHEMA_VERSION, extractPlainText } from '../electron/db/schema.js'
+import { collectDocumentIndexSignals } from '../electron/db/util.js'
+import { collectDocumentLinkTargets } from '../electron/services/document-id-service.js'
+
+// 单次遍历索引信号必须与原先「FTS 纯文本 + 双链目标」两次遍历逐字段一致。
+{
+  const deepLeaf = { type: 'docLink', props: { docId: ' doc_deep ', title: ' 深层引用 ' } }
+  let deep = deepLeaf
+  for (let i = 0; i < 18; i += 1) deep = { title: `层${i}`, children: [deep, `arr-${i}`] }
+  const signalFixture = {
+    title: '根标题',
+    content: '根正文',
+    blocks: [
+      { type: 'paragraph', content: [{ type: 'text', text: '正文片段' }, { type: 'docLink', props: { docId: 'doc_a', title: ' A ' } }] },
+      { type: 'columnList', children: [[{ type: 'docLink', props: { docId: 'doc_a' } }, { type: 'docLink', props: { docId: 'doc_b', title: 'B' } }]] },
+      deep,
+    ],
+    extra: { ignoredKey: '不入正文', summary: '摘要' },
+  }
+  const signals = collectDocumentIndexSignals(signalFixture)
+  assert.equal(signals.body, extractPlainText(signalFixture), '合并遍历的 FTS 纯文本必须与 collectPlainText 完全一致')
+  assert.deepEqual(signals.targets, collectDocumentLinkTargets(signalFixture), '合并遍历的双链目标计数/标题快照必须与 collectDocumentLinkTargets 完全一致')
+  assert.equal(signals.targets.doc_a.count, 2)
+  assert.equal(signals.targets.doc_deep.title, '深层引用')
+}
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-db-core-'))
 const WORK = path.join(ROOT, 'workdir')
@@ -75,10 +99,15 @@ await check('createWorkDir 建立 SQLite v3 知识库且不含 kbs 目录', () =
   assert.ok(fs.existsSync(path.join(WORK, 'topomind.db')))
   assert.ok(!fs.existsSync(path.join(WORK, 'kbs')), '不允许再建 kbs 目录树')
   assert.equal(inspectDatabase(WORK).valid, true)
-  assert.equal(SCHEMA_VERSION, 3)
-  assert.equal(core.db(WORK).prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '3')
+  assert.equal(SCHEMA_VERSION, 4)
+  assert.equal(core.db(WORK).prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '4')
   const tables = core.db(WORK).prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name)
   for (const t of ['card_assets', 'legacy_orphans']) assert.ok(tables.includes(t), `v3 缺少表 ${t}`)
+  const docColumns = core.db(WORK).prepare("PRAGMA table_info('documents')").all().map((row) => row.name)
+  assert.ok(docColumns.indexOf('deleted_at') < docColumns.indexOf('content_json'), 'documents 元数据列必须排在正文之前')
+  assert.ok(docColumns.indexOf('legacy_scope') < docColumns.indexOf('content_json'), 'legacy_scope 必须排在正文之前')
+  assert.ok(!docColumns.includes('content_json') || docColumns.indexOf('content_json') > docColumns.indexOf('original_document_id'))
+  assert.ok(core.db(WORK).prepare("PRAGMA table_info('doc_links')").all().some((row) => row.name === 'ref_count'), 'doc_links 必须带物化引用计数列')
 })
 
 await check('isValidWorkDir 以 SQLite 为准', () => {
@@ -148,10 +177,11 @@ await check('文档 CRUD + FTS + 双链全部在库内', async () => {
   await docs.writeTopoDocument(WORK, '计算机/card-a', item.id, {
     schema: 'topomind.smart-document', version: 1, title: '笔记一',
     blocks: [{ id: 'b1', type: 'paragraph', content: [{ type: 'text', text: '向量数据库 与 拓扑' }] },
-      { id: 'b2', type: 'docLink', props: { docId: 'doc_target' } }],
+      { id: 'b2', type: 'docLink', props: { docId: 'doc_target' } },
+      { id: 'b3', type: 'docLink', props: { docId: 'doc_target' } }],
   })
   const content = await docs.readTopoDocument(WORK, '计算机/card-a', item.id)
-  assert.equal(content.blocks.length, 2)
+  assert.equal(content.blocks.length, 3)
   assert.equal(content.id, item.id)
   const docRow = core.db(WORK).prepare('SELECT node_id, legacy_scope FROM documents WHERE id = ?').get(item.id)
   assert.equal(docRow.node_id, 'card-a', '文档按 node_id 归属，无 scope 列')
@@ -159,10 +189,24 @@ await check('文档 CRUD + FTS + 双链全部在库内', async () => {
   const fts = core.db(WORK).prepare('SELECT doc_id, node_id FROM doc_fts WHERE doc_fts MATCH ?').all('拓扑')
   assert.equal(fts.length, 1)
   assert.equal(fts[0].node_id, 'card-a', 'doc_fts.node_id 是纯 ID')
-  assert.equal(core.db(WORK).prepare('SELECT dst_doc_id FROM doc_links WHERE src_doc_id = ?').get(item.id)?.dst_doc_id, 'doc_target')
+  assert.equal(core.db(WORK).prepare('SELECT dst_doc_id, ref_count FROM doc_links WHERE src_doc_id = ?').get(item.id)?.dst_doc_id, 'doc_target')
+  assert.equal(core.db(WORK).prepare('SELECT ref_count FROM doc_links WHERE src_doc_id = ? AND dst_doc_id = ?').get(item.id, 'doc_target').ref_count, 2, 'doc_links 必须物化引用次数')
+  {
+    const { createHash } = await import('node:crypto')
+    const hashRow = core.db(WORK).prepare(`SELECT m.content_hash, d.content_json
+      FROM doc_fts_map m JOIN documents d ON d.id = m.doc_id WHERE m.doc_id = ?`).get(item.id)
+    assert.equal(hashRow.content_hash, createHash('sha256').update(hashRow.content_json).digest('hex'),
+      'writeTopoDocument 复用的 content_hash 必须与落盘正文一致')
+  }
   assert.equal(core.listDocumentBacklinks(WORK, 'doc_target')[0].docId, item.id)
   const backlink = core.listDocumentBacklinks(WORK, 'doc_target')[0]
-  assert.ok(backlink.references >= 1 && backlink.breadcrumb && backlink.nodeName)
+  assert.equal(backlink.references, 2, '同一来源文档引用两次必须返回 2')
+  assert.ok(backlink.breadcrumb && backlink.nodeName)
+  // 旧库 NULL 兼容：清空 ref_count 后首次查询按正文回填，返回值与旧 referencesIn 一致。
+  core.db(WORK).prepare('UPDATE doc_links SET ref_count = NULL WHERE src_doc_id = ? AND dst_doc_id = ?').run(item.id, 'doc_target')
+  const fallbackBacklink = core.listDocumentBacklinks(WORK, 'doc_target')[0]
+  assert.equal(fallbackBacklink.references, 2, 'NULL ref_count 必须回退正文解析')
+  assert.equal(core.db(WORK).prepare('SELECT ref_count FROM doc_links WHERE src_doc_id = ? AND dst_doc_id = ?').get(item.id, 'doc_target').ref_count, 2, '回退解析后必须回填 ref_count')
   const relations = core.listDocumentRelations(WORK, item.id, true)
   assert.ok(Array.isArray(relations.incoming) && Array.isArray(relations.outgoing))
   assert.equal(relations.outgoing[0].docId, 'doc_target')
@@ -176,6 +220,12 @@ await check('文档 CRUD + FTS + 双链全部在库内', async () => {
   assert.equal(resolution.cardPath, '计算机/card-a')
   assert.ok(resolution.sourceLabel)
   assert.equal(core.resolveDocumentById(WORK, 'doc_missing').status, 'missing')
+  {
+    const batchIds = [item.id, 'doc_target', 'doc_missing', '', item.id]
+    assert.deepEqual(core.resolveDocumentsByIds(WORK, batchIds), batchIds.map((id) => core.resolveDocumentById(WORK, id)),
+      '批量 resolveDocumentsByIds 必须与逐条 resolveDocumentById 结果逐字段一致（含缺失/空/重复 id）')
+    assert.deepEqual(core.resolveDocumentsByIds(WORK, []), [], '空批量返回空数组')
+  }
 })
 
 await check('统一树按 SQLite 视图保留房间/从属层级与节点内文档路径', async () => {

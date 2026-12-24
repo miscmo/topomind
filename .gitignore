@@ -26,3 +26,6 @@ stats.html
 /build-*
 /.graph-store-test-*
 /.verify-build-tmp
+/.agents
+/.codex
+/.trae

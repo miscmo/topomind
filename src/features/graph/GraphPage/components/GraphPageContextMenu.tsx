@@ -553,7 +553,7 @@ const ContextMenuBody = memo(function ContextMenuBody({
   return (
     <div
       ref={menuRef}
-      className="fixed z-[50] min-w-[200px] bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] p-1.5 overflow-y-auto backdrop-blur-xl tm-popover-enter"
+      className="fixed z-[var(--z-contextmenu)] min-w-[200px] bg-[var(--titlebar-menu-bg)] border border-[var(--color-border)] rounded-xl shadow-[var(--shadow-popover)] p-1.5 overflow-y-auto tm-popover-enter"
       style={{
         // 结算态与真实菜单走完全相同的布局结构，只是不可见、不接事件。
         left: settlement ? -100000 : adjustedX,
@@ -573,13 +573,13 @@ const ContextMenuBody = memo(function ContextMenuBody({
         const currentIndex = navigableIndex
         const isFocused = focusedIndex === currentIndex
 
-        let textColor = 'text-[var(--color-text-primary)]'
-        let iconColor = 'text-[var(--color-text-muted)]'
+        let textColor = 'text-[color:var(--color-text-primary)]'
+        let iconColor = 'text-[color:var(--color-text-muted)]'
         let bgColor = isFocused ? 'bg-[var(--color-hover-bg)]' : 'bg-transparent'
 
         if (item.danger) {
-          textColor = isFocused ? 'text-[var(--color-danger-hover)]' : 'text-[var(--color-danger)]'
-          iconColor = isFocused ? 'text-[var(--color-danger-hover)]' : 'text-[var(--color-danger)]'
+          textColor = isFocused ? 'text-[color:var(--color-danger-hover)]' : 'text-[color:var(--color-danger)]'
+          iconColor = isFocused ? 'text-[color:var(--color-danger-hover)]' : 'text-[color:var(--color-danger)]'
           bgColor = isFocused ? 'bg-[var(--color-danger-soft)]' : 'bg-transparent'
         }
 
@@ -601,7 +601,7 @@ const ContextMenuBody = memo(function ContextMenuBody({
             )}
             <span className="flex-1">{item.label}</span>
             {item.shortcut && (
-              <span className="ml-auto text-[length:var(--font-size-sm)] tracking-widest text-[var(--color-text-muted)] opacity-70 font-sans">
+              <span className="ml-auto text-[length:var(--font-size-sm)] tracking-widest text-[color:var(--color-text-muted)] opacity-70 font-sans">
                 {item.shortcut}
               </span>
             )}

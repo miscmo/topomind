@@ -47,7 +47,7 @@ const PATTERNS = {
   // 硬编码颜色」，深色主题下观感与浅色不同却无法按主题调整，必须纳入同一套
   // 「只减不增」基线管理。
   // 匹配范围：颜色类前缀 + Tailwind 默认调色板名 + 可选色阶 + 可选不透明度。
-  // 放行：text-[var(--color-*)] 这类走 token 的任意值（不含调色板名）。
+  // 放行：text-[color:var(--color-*)] 这类走 token 且带显式类型提示的任意值（不含调色板名）。
   palette:
     /\b(?:bg|text|border|ring|outline|fill|stroke|from|via|to|divide|placeholder|caret|accent|shadow)-(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?(?:\/\d{1,3})?\b/g,
 }
@@ -63,8 +63,8 @@ const PATTERNS = {
  * 编辑器、ImageContainer 编辑器 / 预览、DocumentStylePanel。
  *
  * 这类写法**不会报错、不会视觉突兀**，只能靠门禁拦住。字号变量必须显式标注
- * `length:` 类型提示；颜色变量同样建议标注 `color:`（当前 759 处靠推断碰巧正确，
- * 不强制迁移，但新增代码一律要求显式）。
+ * `length:` 类型提示；颜色变量已全量迁移为 `text-[color:var(--color-*)]`，
+ * 并由下方 6e 门禁禁止未标注 `color:` 的写法回灌。
  */
 const FONT_SIZE_VAR_PATTERN = /text-\[var\(--font-size-[a-z0-9-]*\)\]/g
 const COLOR_VAR_WITHOUT_HINT = /text-\[var\(--color-[a-z0-9-]*\)\]/g
@@ -375,17 +375,141 @@ for (const file of files) {
   }
 }
 
-// 颜色变量靠推断碰巧正确（759 处），不强制迁移存量；但这是隐式契约，
-// 提示一次让后续改动者知道写法有讲究。真正该改的是新增代码。
-{
-  let untyped = 0
-  for (const file of files) {
-    const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
-    untyped += countMatches(text, COLOR_VAR_WITHOUT_HINT)
+// ---- 6b) token 颜色不得与 Tailwind `/opacity` 修饰符连用：静默失效，不设基线 ----
+// tailwind.config.js 的颜色是 var(--color-*)，Tailwind 3 无法从中生成 alpha 通道，
+// `bg-primary/90` 这类类名在构建产物里会整条消失（实测 17 处）。透明度请改用
+// color-mix() 任意值或已有 --color-*-soft 语义 token。
+const TOKEN_COLOR_OPACITY_PATTERN = /\b(?:bg|text|border|ring|outline|fill|stroke|from|via|to|divide|placeholder|caret|accent|shadow)-(?:background|foreground|primary|secondary|destructive|muted|accent|popover|card|surface|border|input)(?:-[a-z-]+)?\/\d{1,3}\b/g
+for (const file of files) {
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = text.match(TOKEN_COLOR_OPACITY_PATTERN)
+  if (bad) {
+    fail(`【P0】${file} 有 ${bad.length} 处 token 颜色 + /opacity 修饰：`
+      + `Tailwind 3 对 var(--color-*) 无法生成透明度，构建后规则会静默消失。`
+      + `请改用 color-mix() 任意值或 --color-*-soft 语义 token。`
+      + `命中：${[...new Set(bad)].slice(0, 3).join(' / ')}`)
   }
-  if (untyped > 0) {
-    console.log(`[design] 提示：${untyped} 处 text-[var(--color-*)] 依赖 Tailwind 的隐式 color 推断`
-      + `（当前恰好正确）。新增代码建议写 text-[color:var(--color-*)] 显式标注类型。`)
+}
+
+// ---- 6c) CSS 文件禁止 font-size 像素字面量：字号只能来自 --font-size-* token ----
+// 相对单位（em / rem）与 clamp() 允许保留，它们表达的是与上下文的相对关系。
+const CSS_FONT_SIZE_LITERAL = /font-size:\s*\d+(?:\.\d+)?px/g
+for (const file of files) {
+  if (!file.endsWith('.css') || file === 'src/styles/tokens.css') continue
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = text.match(CSS_FONT_SIZE_LITERAL)
+  if (bad) {
+    fail(`【P0】${file} 有 ${bad.length} 处 CSS 像素字号（${[...new Set(bad)].slice(0, 3).join(' / ')}）：`
+      + '请改用 tokens.css 的 --font-size-* 变量，避免绕过字号标尺与主题')
+  }
+}
+
+// ---- 6d) CSS 文件禁止圆角像素字面量：圆角只能来自 --radius-* / --control-radius-* token ----
+const CSS_RADIUS_LITERAL = /border-radius:\s*\d+(?:\.\d+)?px/g
+for (const file of files) {
+  if (!file.endsWith('.css') || file === 'src/styles/tokens.css') continue
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = text.match(CSS_RADIUS_LITERAL)
+  if (bad) {
+    fail(`【P0】${file} 有 ${bad.length} 处 CSS 像素圆角（${[...new Set(bad)].slice(0, 3).join(' / ')}）：`
+      + '请改用 tokens.css 的 --radius-* / --control-radius-* 变量')
+  }
+}
+
+// ---- 6e) 文本颜色任意值必须显式标注 color: 类型（绝对禁止，不设存量基线）----
+// `text-[var(--color-*)]` 在 Tailwind 3 里只是靠隐式推断碰巧落到 color；
+// 显式写 `text-[color:var(--color-*)]` 才能避免同类推断陷阱（与 font-size 的 length: 一致）。
+for (const file of files) {
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = text.match(COLOR_VAR_WITHOUT_HINT)
+  if (bad) {
+    fail(`【P0】${file} 有 ${bad.length} 处 text-[var(--color-*)] 未标注 color: 类型：`
+      + `必须写成 text-[color:var(--color-*)]。命中：${[...new Set(bad)].slice(0, 3).join(' / ')}`)
+  }
+}
+
+// ---- 6e-2) Tailwind 语义颜色 key 必须真实存在于 tailwind.config.js ----
+// 防止 `border-border-subtle` 这类「看着像 token、其实配置里没有」的类名静默失效。
+function readTailwindColorKeys() {
+  const source = fs.readFileSync(path.join(ROOT, 'tailwind.config.js'), 'utf8')
+  const start = source.indexOf('colors: {')
+  if (start < 0) return new Set()
+  const open = source.indexOf('{', start)
+  let depth = 0
+  let end = -1
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1
+    else if (source[i] === '}') {
+      depth -= 1
+      if (depth === 0) {
+        end = i
+        break
+      }
+    }
+  }
+  if (end < 0) return new Set()
+  const keys = new Set()
+  let base = null
+  for (const line of source.slice(open + 1, end).split(/\r?\n/)) {
+    const clean = line.replace(/\/\/.*$/, '')
+    const trimmed = clean.trim()
+    if (!trimmed || trimmed.startsWith('}')) continue
+    const indent = clean.match(/^ */)[0].length
+    const match = trimmed.match(/^['"]?([a-zA-Z0-9_-]+)['"]?\s*:\s*(.*)$/)
+    if (!match) continue
+    if (indent <= 8) {
+      keys.add(match[1])
+      base = match[2].trim().startsWith('{') ? match[1] : null
+    } else if (base && match[1] !== 'DEFAULT') {
+      keys.add(`${base}-${match[1]}`)
+    }
+  }
+  return keys
+}
+const tailwindColorKeys = readTailwindColorKeys()
+const SEMANTIC_COLOR_UTILITY_PATTERN = /\b(?:bg|text|border|ring|outline|fill|stroke|from|via|to|divide|placeholder|caret|accent|shadow)-((?:background|foreground|primary|secondary|destructive|muted|accent|popover|card|surface|border|input)(?:-[a-z]+)?)\b/g
+for (const file of files) {
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = []
+  for (const match of text.matchAll(SEMANTIC_COLOR_UTILITY_PATTERN)) {
+    if (!tailwindColorKeys.has(match[1])) bad.push(match[0])
+  }
+  if (bad.length > 0) {
+    fail(`【P0】${file} 使用了 tailwind.config.js 中不存在的语义颜色工具类：`
+      + `${[...new Set(bad)].slice(0, 3).join(' / ')}（配置里没有对应 color key，样式会静默失效）`)
+  }
+}
+
+// ---- 6f) CSS 间距像素字面量门禁：只允许 1px 发丝线，其余必须使用 --space-* ----
+function hasNonHairlineSpacingPx(value) {
+  let depth = 0
+  for (let i = 0; i < value.length;) {
+    const ch = value[i]
+    if (ch === '(') { depth += 1; i += 1; continue }
+    if (ch === ')') { depth = Math.max(0, depth - 1); i += 1; continue }
+    if (depth === 0) {
+      const match = value.slice(i).match(/^(-?(?:\d+(?:\.\d+)?))px\b/)
+      if (match) {
+        if (Number(match[1]) !== 1) return true
+        i += match[0].length
+        continue
+      }
+    }
+    i += 1
+  }
+  return false
+}
+const CSS_SPACING_DECLARATION = /^\s*(padding(?:-[a-z]+)?|margin(?:-[a-z]+)?|gap|row-gap|column-gap)\s*:\s*([^;]+);/gm
+for (const file of files) {
+  if (!file.endsWith('.css') || file === 'src/styles/tokens.css') continue
+  const text = stripComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+  const bad = []
+  for (const match of text.matchAll(CSS_SPACING_DECLARATION)) {
+    if (hasNonHairlineSpacingPx(match[2])) bad.push(match[0].trim())
+  }
+  if (bad.length > 0) {
+    fail(`【P0】${file} 有 ${bad.length} 处 CSS 像素间距字面量（只允许 1px 发丝线）：`
+      + `${bad.slice(0, 2).join(' / ')}。请改用 --space-* token`)
   }
 }
 

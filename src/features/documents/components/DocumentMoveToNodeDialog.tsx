@@ -109,28 +109,29 @@ export const DocumentMoveToNodeDialog = memo(function DocumentMoveToNodeDialog({
         aria-labelledby="document-move-to-node-title"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border-subtle)]">
-          <div id="document-move-to-node-title" className="text-[length:var(--font-size-lg)] font-semibold text-[var(--color-text-primary)]">移动到节点</div>
+          <div id="document-move-to-node-title" className="text-[length:var(--font-size-lg)] font-semibold text-[color:var(--color-text-primary)]">移动到节点</div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--color-bg-muted)] text-[var(--color-text-muted)]"
+            className="p-1 rounded hover:bg-[var(--color-bg-muted)] text-[color:var(--color-text-muted)]"
             aria-label="关闭"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="px-4 pt-3 pb-1.5 text-[length:var(--font-size-base)] leading-snug text-[var(--color-text-muted)]">
+        <div className="px-4 pt-3 pb-1.5 text-[length:var(--font-size-base)] leading-snug text-[color:var(--color-text-muted)]">
           将「{sourceTitle || '未命名文档'}」及其全部子文档移动到：
         </div>
         <div className="flex items-center px-3 py-2 border-b border-[var(--color-border-subtle)]">
-          <Search className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
+          <Search className="w-4 h-4 text-[color:var(--color-text-muted)] shrink-0" />
           <input
             ref={inputRef}
+            aria-label="搜索目标节点"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="搜索节点…"
-            className="flex-1 bg-transparent border-none outline-none px-2 text-[length:var(--font-size-md)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] min-w-0"
+            className="flex-1 bg-transparent border-none outline-none px-2 text-[length:var(--font-size-md)] text-[color:var(--color-text-primary)] placeholder:text-[color:var(--color-text-muted)] min-w-0"
           />
         </div>
         <div className="max-h-[300px] overflow-y-auto py-1">
@@ -145,11 +146,11 @@ export const DocumentMoveToNodeDialog = memo(function DocumentMoveToNodeDialog({
                 onMouseEnter={() => setSelectedIndex(index)}
                 className={`flex items-center gap-2.5 w-full px-3 py-2 text-left text-[length:var(--font-size-md)] transition-colors ${
                   index === selectedIndex
-                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                    : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)]'
+                    ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-accent)]'
+                    : 'text-[color:var(--color-text-primary)] hover:bg-[var(--color-bg-muted)]'
                 }`}
               >
-                <span className="flex items-center justify-center text-[var(--color-text-muted)]">
+                <span className="flex items-center justify-center text-[color:var(--color-text-muted)]">
                   {node.cardPath === '__ROOT__' ? <FolderInput className="w-4 h-4" /> : <CornerDownRight className="w-4 h-4" />}
                 </span>
                 <span className="truncate flex-1">{node.label}</span>
@@ -161,7 +162,7 @@ export const DocumentMoveToNodeDialog = memo(function DocumentMoveToNodeDialog({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+            className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] text-[color:var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
           >
             取消
           </button>
@@ -169,7 +170,7 @@ export const DocumentMoveToNodeDialog = memo(function DocumentMoveToNodeDialog({
             type="button"
             onClick={() => selected && onConfirm(selected)}
             disabled={!selected}
-            className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] font-medium bg-[var(--color-accent)] text-[var(--color-text-inverse)] disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 rounded-md text-[length:var(--font-size-md)] font-medium bg-[var(--color-accent)] text-[color:var(--color-text-inverse)] disabled:opacity-40 disabled:cursor-not-allowed"
           >
             移动
           </button>
