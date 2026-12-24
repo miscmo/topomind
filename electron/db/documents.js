@@ -160,7 +160,7 @@ export function createDocumentRepository(core) {
     return c.transaction(() => {
       c.db.prepare('UPDATE documents SET content_json = ?, version = version + 1, updated_at = ? WHERE id = ?')
         .run(serialized, updatedAt, row.id)
-      indexDocumentContent(c.db, { id: row.id, node_id: row.node_id, title: row.title, content_json: serialized }, normalized)
+      indexDocumentContent(c.db, { id: row.id, node_id: row.node_id, title: row.title, content_json: serialized }, normalized, contentHash)
     })
   }
 
@@ -369,7 +369,8 @@ export function createDocumentRepository(core) {
       const storage = await requireStorage(workDir)
       for (const plan of plans) {
         if (plan.action !== 'copy') continue
-        if (await storage.exists(plan.targetKey)) continue
+        // 目标 path-v1 key 可能已被其它根文档占用：旧实现会覆盖写入，这里保持一致，
+        // 不能静默跳过导致移动后的文档解析到别人的附件。
         try {
           const buffer = await storage.download(plan.blobKey)
           await storage.upload(plan.targetKey, buffer)
@@ -380,14 +381,15 @@ export function createDocumentRepository(core) {
     }
 
     const outcome = c.transaction(() => {
-      // 源节点剩余活动文档（排除随迁的整棵子树）仍引用的 ref：这些源行必须保留，与目标共享 blob_key。
+      // 源节点剩余文档（排除随迁子树）仍引用的 ref：包括已进回收站、之后可恢复的文档，
+      // 这些源行必须保留，避免恢复时失去共享 blob_key 映射。
       let remainingRefs = null
       const stillReferencedAtSource = (ref) => {
         if (!from.nodeId) return false
         if (remainingRefs === null) {
           remainingRefs = new Set()
           const placeholders = Array.from(ids).map(() => '?').join(',')
-          const remainingDocs = c.db.prepare(`SELECT content_json FROM documents WHERE node_id = ? AND deleted_at IS NULL AND id NOT IN (${placeholders})`).all(from.nodeId, ...ids)
+          const remainingDocs = c.db.prepare(`SELECT content_json FROM documents WHERE node_id = ? AND id NOT IN (${placeholders})`).all(from.nodeId, ...ids)
           for (const remaining of remainingDocs) {
             for (const kept of collectAttachmentRefs(remaining.content_json)) remainingRefs.add(kept)
           }

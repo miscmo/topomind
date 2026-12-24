@@ -1,10 +1,10 @@
 // @ts-check
 /**
- * db:* IPC 通道（69 个）—— SQLite 唯一真源的能力出口。
+ * db:* IPC 通道（70 个）—— SQLite 唯一真源的能力出口。
  *
  * 每个 handler 都必须经 requireActiveWorkDir 校验渲染层传入的 rootDir 与当前会话一致，
  * 再委托 dbService 执行。通道清单与 preload 白名单、src/core/db-backend.ts 三处一一对应
- * （门禁 verify:db:contracts 锁定 69 个）。
+ * （门禁 verify:db:contracts 锁定 70 个）。
  */
 import { ipcMain, dialog } from 'electron';
 import { dbService } from '../db-service.js';
@@ -162,6 +162,9 @@ export function registerDbHandlers() {
   });
   ipcMain.handle('db:resolveDocumentById', function(e, rootDir, docId, cardRef) {
     return dbService.resolveDocumentById(requireActiveWorkDir(rootDir), docId, cardRef);
+  });
+  ipcMain.handle('db:resolveDocumentsByIds', function(e, rootDir, docIds) {
+    return dbService.resolveDocumentsByIds(requireActiveWorkDir(rootDir), docIds);
   });
   ipcMain.handle('db:listDocumentBacklinks', function(e, rootDir, docId) {
     return dbService.listDocumentBacklinks(requireActiveWorkDir(rootDir), docId);

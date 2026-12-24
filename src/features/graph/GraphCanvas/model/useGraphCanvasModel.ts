@@ -80,7 +80,6 @@ export function useGraphCanvasModel({
   const pendingConnectionPointRef = useRef<{ x: number; y: number } | null>(null)
   const connectionFrameRef = useRef<number | null>(null)
   const connectingTargetIdRef = useRef<string | null>(connectingTargetId)
-  const previousBodyUserSelectRef = useRef<string | null>(null)
 
   useEffect(() => {
     return () => {
@@ -147,8 +146,13 @@ export function useGraphCanvasModel({
   useEffect(() => {
     if (!isCanvasPointerActive) return
 
-    previousBodyUserSelectRef.current = document.body.style.userSelect
-    document.body.style.userSelect = 'none'
+    // 不用 document.body.style.userSelect='none'：user-select 是继承属性，改 body 会让
+    // 整棵文档编辑器 DOM 重算样式（长文档实测 ~100ms 单帧）。改为捕获阶段截断
+    // selectstart，同样阻止拖拽期间跨区域选中文本，但不触发任何样式失效。
+    const preventSelection = (event: Event) => {
+      if (event.cancelable) event.preventDefault()
+    }
+    document.addEventListener('selectstart', preventSelection, true)
 
     const releasePointerLock = () => {
       const selection = window.getSelection()
@@ -165,13 +169,12 @@ export function useGraphCanvasModel({
     window.addEventListener('blur', releasePointerLock)
 
     return () => {
+      document.removeEventListener('selectstart', preventSelection, true)
       window.removeEventListener('mouseup', releasePointerLock)
       window.removeEventListener('pointerup', releasePointerLock)
       window.removeEventListener('pointercancel', releasePointerLock)
       window.removeEventListener('dragend', releasePointerLock)
       window.removeEventListener('blur', releasePointerLock)
-      document.body.style.userSelect = previousBodyUserSelectRef.current ?? ''
-      previousBodyUserSelectRef.current = null
     }
   }, [isCanvasPointerActive])
 

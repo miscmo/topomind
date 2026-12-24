@@ -8,7 +8,7 @@ import type { GraphMeta } from '../../core/storage'
 import { PERFORMANCE_METRICS, startPerformanceSpan } from '../../core/performance-log'
 import { CANVAS_OPERATIONS } from '@/shared/observability/performanceContract'
 import { readCanvasScale } from './canvasPerformanceContext'
-import { buildMetaFromNodesEdges } from './graphBuilder'
+import { createGraphSaveProjection } from './graphSaveProjection'
 import { buildGridOperations } from './gridOperations'
 import { buildNodeCrudOperations } from './nodeCrudOperations'
 import { buildEdgeOperations } from './edgeOperations'
@@ -55,9 +55,30 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
 
   // ===== Internal helpers =====
 
+  // 每房间一份增量投影状态（按对象引用差量更新，未变化节点/边复用跨层引用）。
+  // 房间切换时保留少量最近状态；温/冷缺失或大批量变更由投影内部回退完整链路。
+  const saveProjections = new Map<string, ReturnType<typeof createGraphSaveProjection>>()
+  const projectionFor = (dirPath: string) => {
+    let projection = saveProjections.get(dirPath)
+    if (!projection) {
+      projection = createGraphSaveProjection()
+      saveProjections.set(dirPath, projection)
+      while (saveProjections.size > 4) {
+        const oldest = saveProjections.keys().next().value
+        if (oldest === undefined) break
+        saveProjections.delete(oldest)
+      }
+    } else {
+      // LRU：最近保存的房间排到末尾。
+      saveProjections.delete(dirPath)
+      saveProjections.set(dirPath, projection)
+    }
+    return projection
+  }
+
   const buildGraphMetaSnapshot = (store: GraphState, dirPath: string): GraphMeta => {
-    // 这一步是全量 O(N+E) 序列化：SaveCoordinator 只合并写盘，不合并构建。
-    // 单独立一个指标，才能把「大图上变慢」与「界面操作变慢」分开归因。
+    // 传入 store.nodes / store.edges 原数组（而不是每次 Array.from map）：增量投影按
+    // 节点/边对象引用识别未变化条目，只重新计算变更项并复用下游 normalize / DB 载荷。
     const scale = readCanvasScale({ getState: () => store }, {
       operation: CANVAS_OPERATIONS.metaBuild,
       roomPath: dirPath,
@@ -68,14 +89,14 @@ export function buildGraphOperations(deps: GraphOpsDeps) {
       params: { ...scale },
     })
     try {
-      const meta = buildMetaFromNodesEdges(
-        Array.from(store.nodesMap.values()),
-        Array.from(store.edgesMap.values()),
-        { zoom: store.viewport.zoom, pan: { x: store.viewport.x, y: store.viewport.y } },
-        getRoomGrid(dirPath),
+      const meta = projectionFor(dirPath).update({
+        nodes: store.nodes,
+        edges: store.edges,
+        viewport: { zoom: store.viewport.zoom, pan: { x: store.viewport.x, y: store.viewport.y } },
+        grid: getRoomGrid(dirPath),
         // 组表是房间级顶层字段：必须一起序列化，否则组只活在内存里、刷新即丢。
-        store.groups,
-      )
+        groups: store.groups,
+      })
       span.end({ metaNodeCount: store.nodes.length })
       return meta
     } catch (error) {

@@ -1,8 +1,8 @@
 import type { GraphMeta } from '../../core/storage'
 import type { KnowledgeEdge, KnowledgeNode } from '../../types'
 import { resolveRoomChildRef } from '../../domain/graph/path-utils'
-import { graphMetaToRoomGraph } from '../../domain/graph/graphMapper'
 import { normalizeCanvasGridSize, rescaleNodesToGrid, type CanvasGridSize } from '../../domain/graph/canvasGrid'
+import { isGraphMetaNormalized, markGraphMetaNormalized } from '../../domain/graph/normalizeGraphMeta'
 import type { NodeGroup } from '../../domain/graph/nodeGroups'
 import { buildEdges, buildNodes } from './graphBuilder'
 
@@ -28,6 +28,27 @@ export interface LoadedRoomGraph {
   groups: Record<string, NodeGroup>
 }
 
+function pixelsAlignedToGrid(value: unknown, cell: number, minSteps: number): boolean {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false
+  const steps = Math.max(minSteps, Math.round(value / cell))
+  const expected = (steps === 0 ? 0 : steps) * cell
+  return value === expected
+}
+
+/** 只读扫描：房间已经是整格时直接复用原 meta，避免每次打开都全量克隆/重算节点。 */
+function metaNodesAlignedToGrid(meta: GraphMeta, grid: CanvasGridSize): boolean {
+  for (const node of Object.values(meta.nodes ?? {})) {
+    if (node.position) {
+      if (!pixelsAlignedToGrid(node.position.x, grid.width, Number.NEGATIVE_INFINITY)) return false
+      if (!pixelsAlignedToGrid(node.position.y, grid.height, Number.NEGATIVE_INFINITY)) return false
+    }
+    if (node.width !== (node.width ?? grid.width)) return false
+    if (!pixelsAlignedToGrid(node.width, grid.width, 1)) return false
+    if (!pixelsAlignedToGrid(node.height, grid.height, 1)) return false
+  }
+  return true
+}
+
 /**
  * 惰性对齐：房间打开时按「该房间自己的格子尺寸」把节点吸附到整格。
  * 从 = 到 = 房间 grid，所以只做 round 取整，不改变格数含义；已经是整格的房间
@@ -36,6 +57,13 @@ export interface LoadedRoomGraph {
 function alignMetaNodesToGrid(meta: GraphMeta, grid: CanvasGridSize): { meta: GraphMeta; aligned: boolean } {
   const entries = Object.entries(meta.nodes ?? {})
   if (entries.length === 0) return { meta: { ...meta, grid }, aligned: false }
+  if (metaNodesAlignedToGrid(meta, grid)) {
+    const gridMatches = meta.grid?.width === grid.width && meta.grid?.height === grid.height
+    if (gridMatches) return { meta, aligned: false }
+    const nextMeta = { ...meta, grid }
+    if (isGraphMetaNormalized(meta)) markGraphMetaNormalized(nextMeta)
+    return { meta: nextMeta, aligned: false }
+  }
   const alignedNodes = rescaleNodesToGrid(entries.map(([, node]) => node), grid, grid)
   let aligned = false
   const nodes: GraphMeta['nodes'] = {}
@@ -49,7 +77,9 @@ function alignMetaNodesToGrid(meta: GraphMeta, grid: CanvasGridSize): { meta: Gr
       || next.position?.y !== node.position?.y
     ) aligned = true
   })
-  return { meta: { ...meta, grid, nodes }, aligned }
+  const nextMeta = { ...meta, grid, nodes }
+  if (isGraphMetaNormalized(meta)) markGraphMetaNormalized(nextMeta)
+  return { meta: nextMeta, aligned }
 }
 
 export async function loadRoomGraph(
@@ -60,23 +90,21 @@ export async function loadRoomGraph(
   const rawMeta = await storage.readLayout(dirPath)
   const grid = normalizeCanvasGridSize(rawMeta.grid)
   const { meta, aligned: gridAligned } = alignMetaNodesToGrid(rawMeta, grid)
-  const roomPaths = Object.entries(meta.nodes ?? {}).map(([nodeId, node]) => (
+  const nodeEntries = Object.entries(meta.nodes ?? {})
+  const roomPaths = nodeEntries.map(([nodeId, node]) => (
     resolveRoomChildRef(dirPath, node.card?.ref || node.id || nodeId)
   ))
   const summaries = roomPaths.length > 0
     ? await storage.readRoomNodeSummaries(roomPaths)
     : {}
-  const savedPositions = Object.fromEntries(
-    Object.entries(meta.nodes ?? {}).flatMap(([nodeId, node]) => {
-      const roomPath = resolveRoomChildRef(dirPath, node.card?.ref || node.id || nodeId)
-      const position = summaries[roomPath]?.position
-      return position ? [[nodeId, position]] : []
-    })
-  )
+  const savedPositions: Record<string, { x: number; y: number }> = {}
+  for (let i = 0; i < nodeEntries.length; i += 1) {
+    const position = summaries[roomPaths[i]]?.position
+    if (position) savedPositions[nodeEntries[i][0]] = position
+  }
 
-  // 一次转换同时喂给 buildNodes / buildEdges：旧实现各调一次，等于把
-  // 1469 节点 + 1427 边的全量 GraphMeta→RoomGraph 转换白跑一遍。
-  const roomGraph = graphMetaToRoomGraph(dirPath, meta)
+  // 归一化读盘产物直接进入 buildNodes / buildEdges（marker 快路径），不再先构造
+  // 一份中间 RoomGraph；未归一化的调用方仍由两个构建函数内部回落旧转换路径。
   return {
     meta,
     grid,
@@ -85,7 +113,7 @@ export async function loadRoomGraph(
     // 组表已在 normalizeGraphMeta 里归一化（矩形脏值 / 父子环 / 悬挂父引用）。
     // 留白老档的「收紧到成员包围盒」在 useGraphRoomLoader 应用最终节点布局时做。
     groups: meta.groups ?? {},
-    nodes: buildNodes(dirPath, meta, summaries, kbPath, roomGraph),
-    edges: buildEdges(meta, dirPath, roomGraph),
+    nodes: buildNodes(dirPath, meta, summaries, kbPath),
+    edges: buildEdges(meta, dirPath),
   }
 }

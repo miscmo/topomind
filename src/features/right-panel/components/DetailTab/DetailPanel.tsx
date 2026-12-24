@@ -6,7 +6,7 @@
  * 关联文档属于别的节点，读写 / 附件 / 草稿 / 缓存键一律用 documentCardPath，
  * 否则会把内容写到当前节点的 _docs 目录（本需求最大的事故风险）。
  */
-import { FolderOpen, Link2, Lock, MapPin, Pin, PinOff } from 'lucide-react'
+import { FolderOpen, Link2, Lock, LockOpen, MapPin } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, memo, useMemo, useRef, useState } from 'react'
 import { useGraphStore, useGraphStoreApi, useSelectedNodeId } from '../../../../stores/graphStore'
 import { useRightPanelStore } from '../../../../stores/rightPanelStore'
@@ -70,10 +70,15 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
 
   const storage = useStorage()
   const graphStoreApi = useGraphStoreApi()
-  // 空状态下也要能取消 pin：画布点击会清空选中，文档布局随之卸载，
-  // 固定入口必须放在 DetailPanel 这一层，否则 pin 后点击画布就再也解不开。
-  const isRightPanelPinned = useRightPanelStore((s) => s.rightPanelPinned)
-  const toggleRightPanelPinned = useRightPanelStore((s) => s.toggleRightPanelPinned)
+  // 空状态下也要能解除右栏锁定：画布点击会清空选中，文档布局随之卸载，
+  // 锁定入口必须放在 DetailPanel 这一层，否则锁定后点击画布就再也解不开。
+  const isRightPanelLocked = useRightPanelStore((s) => s.rightPanelLocked)
+  const toggleRightPanelLocked = useRightPanelStore((s) => s.toggleRightPanelLocked)
+  const handleToggleRightPanelLock = useCallback(() => {
+    const willLock = !useRightPanelStore.getState().rightPanelLocked
+    toggleRightPanelLocked()
+    if (!willLock) unlock(kbPath)
+  }, [kbPath, toggleRightPanelLocked, unlock])
 
   const graphChildCount = useGraphStore((s) => selectedNodeId ? s.nodesMap.get(selectedNodeId)?.data.childCount ?? 0 : 0)
   const graphNodeLabel = useGraphStore((s) => selectedNodeId ? s.nodesMap.get(selectedNodeId)?.data.label ?? '' : '')
@@ -598,14 +603,15 @@ const DetailPanel = memo(function DetailPanel({ tabId, isActive = true }: Detail
           <button
             type="button"
             className={`flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--color-text-muted)] bg-transparent transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] ${
-              isRightPanelPinned ? '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]' : ''
+              isRightPanelLocked ? '!bg-[var(--color-accent-soft)] !text-[var(--color-accent)]' : ''
             }`}
-            onClick={toggleRightPanelPinned}
-            title={isRightPanelPinned ? '已固定右侧面板（点击取消固定）' : '固定右侧面板（不随节点/画布点击自动折叠）'}
-            aria-label={isRightPanelPinned ? '取消固定右侧面板' : '固定右侧面板'}
-            data-tm-right-panel-pin={isRightPanelPinned ? 'true' : 'false'}
+            onClick={handleToggleRightPanelLock}
+            title={isRightPanelLocked ? '已锁定右侧栏（与画布并列，点击解锁）' : '锁定右侧栏（与画布并列展示，不自动折叠）'}
+            aria-label={isRightPanelLocked ? '解锁右侧栏' : '锁定右侧栏'}
+            aria-pressed={isRightPanelLocked}
+            data-tm-right-panel-lock={isRightPanelLocked ? 'true' : 'false'}
           >
-            {isRightPanelPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+            {isRightPanelLocked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
           </button>
           {lockedTarget && (
             <button

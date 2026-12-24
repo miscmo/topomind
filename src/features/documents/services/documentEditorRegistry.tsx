@@ -4,7 +4,7 @@ import type { TopoDocumentType } from '../../../core/storage'
 import type { TocItem } from '../types/workspaceTypes'
 import { normalizeSmartDocumentContent } from '../SmartDocumentEditor/smartDocumentTypes'
 import type { BlockNoteBlock, SmartDocumentContent } from '../SmartDocumentEditor/smartDocumentTypes'
-import { canDeriveAttachmentRefFromUrl, getAttachmentFileNameFromRef, getAttachmentRefFromBlockProps, normalizeAttachmentRef } from '../SmartDocumentEditor/attachmentPath'
+import { blocksMayReferenceAttachments, canDeriveAttachmentRefFromUrl, getAttachmentFileNameFromRef, getAttachmentRefFromBlockProps, normalizeAttachmentRef } from '../SmartDocumentEditor/attachmentPath'
 import { normalizeMindMapDocumentContent } from '../MindMapDocumentEditor/mindMapDocumentTypes'
 import { useStorage } from '../../../core/storage'
 import { logger } from '../../../core/logger'
@@ -245,9 +245,13 @@ function SmartDocumentAdapter({
   preview = false,
 }: DocumentEditorAdapterProps) {
   const store = useStorage()
-  const persistedValue = React.useMemo(
-    () => normalizeSmartDocumentContent(parseJsonValue(value), title),
-    [title, value]
+  // 复用结构化文档值缓存：编辑器回传的同一对象直接返回，避免每次键入都
+  // normalizeSmartDocumentContent 全树重建（5000 块约 3.6ms/次）。
+  const { objectValue: persistedValue, handleChange: handlePersistedChange } = useStructuredDocumentValue(
+    value,
+    title,
+    normalizeSmartDocumentContent,
+    onChange
   )
   const documentInstanceKey = attachmentInsertTargetKey || title
   // AI 文档写入是「编辑器外部写盘」：BlockNote 的 initialContent 只在 mount 时读一次，
@@ -257,6 +261,14 @@ function SmartDocumentAdapter({
   const externalRevision = useDocumentExternalRevision(externalDocId)
   const editorInstanceKey = `${documentInstanceKey}#r${externalRevision}`
   const resolvedDocId = documentId || externalDocId
+  // 文档是否可能出现本地附件引用：只有候选文档才等待 listAttachments / 解析附件 URL；
+  // 绝大多数纯文本文档直接挂载编辑器，避免一次无意义 IPC 与加载态阻塞 node_select。
+  const needsAttachmentBootstrap = React.useMemo(
+    () => blocksMayReferenceAttachments(persistedValue.blocks),
+    // 只在文档实例切换 / 外部写入 revision 变化时重算；用户键入不重复全树扫描。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editorInstanceKey]
+  )
   const attachmentUrlCacheRef = React.useRef<Map<string, string>>(new Map())
   const attachmentUrlCachedAtRef = React.useRef<Map<string, number>>(new Map())
   const knownAttachmentNamesRef = React.useRef<Set<string>>(new Set())
@@ -281,15 +293,16 @@ function SmartDocumentAdapter({
    */
   // 1.2s 兜底放行的目标 editorKey；首轮解析正常完成时无需写它，直接由派生条件放行。
   const [timedOutEditorKey, setTimedOutEditorKey] = React.useState<string | null>(null)
-  const [attachmentNamesLoaded, setAttachmentNamesLoaded] = React.useState(false)
+  const [attachmentLoadedKey, setAttachmentLoadedKey] = React.useState('')
   const attachmentBootstrapTimerRef = React.useRef<number | null>(null)
   // 切换附件目录时重建缓存快照：按 key 在渲染期调整 state，避免 effect 内同步 setState。
   const [cacheCardPath, setCacheCardPath] = React.useState(attachmentCardPath)
   if (cacheCardPath !== attachmentCardPath) {
     setCacheCardPath(attachmentCardPath)
     setAttachmentSnapshot({ urls: new Map(), names: new Set() })
-    setAttachmentNamesLoaded(false)
   }
+  const attachmentLoadKey = `${attachmentCardPath ?? ''}\u0000${editorInstanceKey}`
+  const attachmentNamesLoaded = !needsAttachmentBootstrap || attachmentLoadedKey === attachmentLoadKey
 
   // 选中态通道：把「当前打开的文档」与「光标/选区所在块」上报给全局 store，
   // AI 发问时据此冻结 (docId, blockIds)，才能按 id 精确修改而不是靠内容猜。
@@ -318,26 +331,27 @@ function SmartDocumentAdapter({
     attachmentUrlCachedAtRef.current = new Map()
     knownAttachmentNamesRef.current = new Set()
 
-    if (!attachmentCardPath) return
+    if (!attachmentCardPath || !needsAttachmentBootstrap) return
     let cancelled = false
+    const loadKey = attachmentLoadKey
     store.listAttachments(attachmentCardPath)
       .then((items) => {
         if (cancelled) return
         knownAttachmentNamesRef.current = new Set(items.map((item) => item.name))
-        setAttachmentNamesLoaded(true)
+        setAttachmentLoadedKey(loadKey)
         publishAttachmentSnapshot()
       })
       .catch((error) => {
         if (cancelled) return
         // 名单拉取失败也要放行：附件降级为相对引用，不能让编辑器卡在加载态。
-        setAttachmentNamesLoaded(true)
+        setAttachmentLoadedKey(loadKey)
         logger.warn('SmartDocumentEditor', 'Failed to preload attachment refs', error)
         publishAttachmentSnapshot()
       })
     return () => {
       cancelled = true
     }
-  }, [attachmentCardPath, store, publishAttachmentSnapshot])
+  }, [attachmentCardPath, attachmentLoadKey, needsAttachmentBootstrap, store, publishAttachmentSnapshot])
 
   const expireStaleUrls = React.useCallback(() => {
     if (pruneExpiredAttachmentUrls(attachmentUrlCacheRef.current, attachmentUrlCachedAtRef.current)) {
@@ -354,13 +368,19 @@ function SmartDocumentAdapter({
     expireStaleUrls()
   }, [attachmentSnapshot, persistedValue, expireStaleUrls])
 
+  const hasAttachmentContext = needsAttachmentBootstrap
+    || attachmentSnapshot.urls.size > 0
+    || attachmentSnapshot.names.size > 0
   const { runtimeValue, missingAttachmentRefs } = React.useMemo(() => {
+    // 无附件上下文时整树扫描没有任何语义效果（getAttachmentRefFromBlockProps 恒 null），
+    // 直接返回原对象，避免纯文本文档每次键入都遍历全部块。
+    if (!hasAttachmentContext) return { runtimeValue: persistedValue, missingAttachmentRefs: [] as string[] }
     return buildSmartDocumentRuntimeValue(
       persistedValue,
       attachmentSnapshot.urls,
       attachmentSnapshot.names
     )
-  }, [attachmentSnapshot, persistedValue])
+  }, [attachmentSnapshot, hasAttachmentContext, persistedValue])
 
   const missingAttachmentRefsKey = React.useMemo(
     () => missingAttachmentRefs.join('|'),
@@ -426,10 +446,10 @@ function SmartDocumentAdapter({
     // final safety net for legacy attachment shapes.
     const blockCountChanged = nextValue.blocks.length !== lastBlockCountRef.current
     lastBlockCountRef.current = nextValue.blocks.length
-    onChange(blockCountChanged
+    handlePersistedChange(blockCountChanged
       ? buildSmartDocumentPersistedValue(nextValue, knownAttachmentNamesRef.current)
       : nextValue)
-  }, [onChange])
+  }, [handlePersistedChange])
 
   const cacheAttachmentRef = React.useCallback(async (attachmentRef: string) => {
     if (!attachmentCardPath) {

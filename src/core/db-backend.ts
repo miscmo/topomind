@@ -2,7 +2,7 @@
  * SQLite 存储能力后端（Electron 端）ES Module 版本
  * 通过 window.electronAPI (IPC) 调用主进程 SQLite 能力
  *
- * 69 个 `db:*` 通道的 args / result 单一真源是 `src/shared/ipc/contract.ts` 的
+ * 70 个 `db:*` 通道的 args / result 单一真源是 `src/shared/ipc/contract.ts` 的
  * `IpcInvokeSignatures`：`_call` 泛型按通道名自动推导参数元组与返回类型，
  * 本文件不再手写 `as Promise<T>` 断言；DTO 定义统一在 `src/shared/ipc/db-types.ts`。
  */
@@ -163,6 +163,7 @@ export interface DB {
   searchUnifiedDocuments: (rootDir: string, query: string, options?: { limit?: number; force?: boolean }) => Promise<DBDocumentCandidate[]>
   resolveUnifiedDocumentPath: (rootDir: string, docId: string) => Promise<string[]>
   resolveDocumentById: (rootDir: string, docId: string, cardRef?: string) => Promise<DocumentResolution>
+  resolveDocumentsByIds: (rootDir: string, docIds: string[]) => Promise<DocumentResolution[]>
   updateNodeLinkedDocuments: (rootDir: string, nodePath: string, links: LinkedDocumentRef[]) => Promise<LinkedDocumentRef[]>
   listDocumentBacklinks: (rootDir: string, docId: string) => Promise<DBDocumentBacklink[]>
   listDocumentRelations: (rootDir: string, docId: string, force?: boolean) => Promise<DBDocumentRelations>
@@ -264,6 +265,8 @@ const DBImpl: DB = {
     _call('db:resolveUnifiedDocumentPath', rootDir, docId),
   resolveDocumentById: (rootDir, docId, cardRef) =>
     _call('db:resolveDocumentById', rootDir, docId, cardRef ?? ''),
+  resolveDocumentsByIds: (rootDir, docIds) =>
+    _call('db:resolveDocumentsByIds', rootDir, docIds),
   updateNodeLinkedDocuments: (rootDir, nodePath, links) =>
     _call('db:updateNodeLinkedDocuments', rootDir, nodePath, links),
   listDocumentBacklinks: (rootDir, docId) =>

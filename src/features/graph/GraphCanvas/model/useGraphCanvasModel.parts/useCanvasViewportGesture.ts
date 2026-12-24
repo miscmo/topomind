@@ -180,14 +180,18 @@ export function useCanvasViewportGesture({
     finishViewportGesture()
     if (!zoomingRef.current) return
     zoomingRef.current = false
-    useGraphUiStore.getState().setViewportZooming(false)
-  }, [finishViewportGesture])
+    // 只有活跃标签页能改全局降级态；后台画布收尾不得清掉活跃画布的 zooming 状态。
+    if (isCanvasActive) useGraphUiStore.getState().setViewportZooming(false)
+  }, [finishViewportGesture, isCanvasActive])
 
   const handleMove = useCallback((_: unknown, viewport: Viewport) => {
     updateZoomLevel(viewport.zoom)
     const previousZoom = lastMoveZoomRef.current
     lastMoveZoomRef.current = viewport.zoom
     const zoomChanged = previousZoom !== null && Math.abs(viewport.zoom - previousZoom) > 0.0005
+    // 后台常驻画布的 transform 变化（例如切回前的 zoom 恢复）不得进入手势采样，
+    // 也不能写全局 viewportZooming / 读活跃画布的只读统计。
+    if (!isCanvasActive) return
 
     // 手势会话：逐帧只在 ref 里累加，绝不在这里写日志或 setState。
     // 每帧都产出新 gesture 对象再写回 ref，不原地改上一帧对象（react-hooks/immutability）。
@@ -234,7 +238,7 @@ export function useCanvasViewportGesture({
       if (zoomEndTimerRef.current !== null) window.clearTimeout(zoomEndTimerRef.current)
       zoomEndTimerRef.current = window.setTimeout(endZooming, 180)
     }
-  }, [endZooming, finishViewportGesture, updateZoomLevel])
+  }, [endZooming, finishViewportGesture, isCanvasActive, updateZoomLevel])
 
   useEffect(() => () => endZooming(), [endZooming])
 
@@ -247,6 +251,7 @@ export function useCanvasViewportGesture({
      */
     if (typeof event === 'object' && event !== null && (event as { sync?: boolean }).sync === true) return
     updateZoomLevel(viewport.zoom)
+    if (!isCanvasActive) return
     endZooming()
     /**
      * 【比例按房间持久化 2026-12-09】画布恒为固定左上角：x/y 由滚动条派生，
@@ -259,7 +264,7 @@ export function useCanvasViewportGesture({
       void graph.scheduleCurrentRoomSave()
     }
     finishViewportGesture()
-  }, [endZooming, finishViewportGesture, graph, setStoredViewport, storedViewport, updateZoomLevel])
+  }, [endZooming, finishViewportGesture, graph, isCanvasActive, setStoredViewport, storedViewport, updateZoomLevel])
 
   return { lodZoom, lodTier, updateZoomLevel, handleMove, handleMoveEnd }
 }

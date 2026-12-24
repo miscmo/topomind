@@ -3,7 +3,12 @@ import type { MouseEvent } from 'react'
 import { PanelRightClose } from 'lucide-react'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
 import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
-import { applyGeometryPatch, resolveWorkspaceContainer } from '@/features/layout/public'
+import { resolveWorkspaceContainer } from '@/features/layout/public'
+import {
+  freezeHeavyEditorWidthIn,
+  restoreEditorWidthFreeze,
+  type EditorWidthFreezeEntry,
+} from '@/features/documents/public'
 import { computeGeometry, type WorkspaceGeometry } from '@/domain/layout/workspaceGeometry'
 import { TM_UI } from '@/shared/ui/controlStyles'
 import { useResizePanel } from '../../hooks/useResizePanel'
@@ -58,18 +63,74 @@ const RIGHT_PANEL_OVERLAY_SELECTOR = [
 export default memo(function RightPanelContainer({ tabId, isActive = true, geometry }: RightPanelContainerProps) {
   const collapsed = useRightPanelStore((s) => s.rightPanelCollapsed)
   const maximized = useRightPanelStore((s) => s.rightPanelMaximized)
-  const pinned = useRightPanelStore((s) => s.rightPanelPinned)
+  const locked = useRightPanelStore((s) => s.rightPanelLocked)
   const activeTab = useRightPanelStore((s) => s.rightPanelTab)
   const setWidth = useRightPanelStore((s) => s.setRightPanelWidth)
   const setActiveTab = useRightPanelStore((s) => s.setRightPanelTab)
   const collapse = useRightPanelStore((s) => s.collapseRightPanel)
   const [willAutoCollapse, setWillAutoCollapse] = useState(false)
   const [edgeHint, setEdgeHint] = useState<string | null>(null)
+  const willAutoCollapseRef = useRef(false)
+  const edgeHintRef = useRef<string | null>(null)
   // 本次拖拽的边界按 mousedown 时的实测容器宽度重算，不用可能塌陷的渲染快照。
   const [dragBounds, setDragBounds] = useState<{ min: number; max: number; leftWidth: number } | null>(null)
   const dragStartWidthRef = useRef(geometry.rightWidth)
   const containerRef = useRef<HTMLDivElement>(null)
   const hadFocusRef = useRef(false)
+  const dragLayoutFreezeRef = useRef<EditorWidthFreezeEntry[]>([])
+  const dragLayoutFreezeAttemptedRef = useRef(false)
+
+  const updateWillAutoCollapse = useCallback((next: boolean) => {
+    if (willAutoCollapseRef.current === next) return
+    willAutoCollapseRef.current = next
+    setWillAutoCollapse(next)
+  }, [])
+
+  const updateEdgeHint = useCallback((next: string | null) => {
+    if (edgeHintRef.current === next) return
+    edgeHintRef.current = next
+    setEdgeHint(next)
+  }, [])
+
+  /** 只对可见的超长文档冻结 `.smart-document-content` 宽度；面板外壳 / 背景 / 滚动条仍实时跟手。 */
+  const freezeHeavyEditorLayout = useCallback(() => {
+    const entries = freezeHeavyEditorWidthIn(containerRef.current)
+    if (entries.length > 0) dragLayoutFreezeRef.current = entries
+  }, [])
+
+  const restoreHeavyEditorLayout = useCallback(() => {
+    const entries = dragLayoutFreezeRef.current
+    dragLayoutFreezeRef.current = []
+    dragLayoutFreezeAttemptedRef.current = false
+    restoreEditorWidthFreeze(entries)
+  }, [])
+
+  /**
+   * 拖拽期实时改宽：只写右栏自身的非继承 width 属性，不碰 #app-layout 上的继承型
+   * 自定义属性（那会让右栏内整棵文档编辑器 DOM 每帧重算样式）。锁定态同时直接写
+   * 画布右侧内缩；mouseup 提交 store 后由 React 的数值 width/right 接管。
+   */
+  const applyPreviewWidth = useCallback((nextWidth: number) => {
+    const panel = containerRef.current
+    if (!panel) return
+    if (!dragLayoutFreezeAttemptedRef.current) {
+      dragLayoutFreezeAttemptedRef.current = true
+      freezeHeavyEditorLayout()
+    }
+    panel.style.width = `${nextWidth}px`
+    if (useRightPanelStore.getState().rightPanelLocked) {
+      const graphPanel = resolveWorkspaceContainer(panel)?.querySelector<HTMLElement>('[data-tm-graph-panel]')
+      if (graphPanel) graphPanel.style.right = `${nextWidth}px`
+    }
+  }, [freezeHeavyEditorLayout])
+
+  const restorePreviewWidth = useCallback(() => {
+    const panel = containerRef.current
+    if (!panel) return
+    panel.style.width = `${geometry.rightWidth}px`
+    const graphPanel = resolveWorkspaceContainer(panel)?.querySelector<HTMLElement>('[data-tm-graph-panel]')
+    if (graphPanel) graphPanel.style.right = `${geometry.canvasInsetRight}px`
+  }, [geometry.canvasInsetRight, geometry.rightWidth])
 
   const resizeMin = dragBounds?.min ?? geometry.rightMin
   const resizeMax = dragBounds?.max ?? geometry.rightMax
@@ -77,42 +138,45 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
 
   const { isResizing, handleMouseDown: handleResizeMouseDown } = useResizePanel({
     initialWidth: geometry.rightWidth,
-    // 拖拽期间只改 #app-layout 上的 CSS 变量：右栏与它内部的编辑器不逐帧重渲染。
-    onWidthChange: (nextWidth) => {
-      applyGeometryPatch(resolveWorkspaceContainer(containerRef.current), {
-        rightDesiredWidth: nextWidth,
-      })
-    },
+    onWidthChange: applyPreviewWidth,
     minWidth: resizeMin,
     maxWidth: resizeMax,
     onResizeChange: ({ rawWidth }) => {
       // 折叠阈值必须实时取本次拖拽的起点宽度：ref 更新不触发渲染，用渲染快照
-      // 可能在第一次移动时还是上一次拖拽的旧值。
-      setWillAutoCollapse(rawWidth <= Math.floor(dragStartWidthRef.current / 2))
-      if (rawWidth >= resizeMax) setEdgeHint(`已到${boundaryName}`)
-      else if (rawWidth <= resizeMin) setEdgeHint('已到右栏最小宽度')
-      else setEdgeHint(null)
+      // 可能在第一次移动时还是上一次拖拽的旧值。锁定态没有折叠语义，不做提示。
+      updateWillAutoCollapse(
+        !useRightPanelStore.getState().rightPanelLocked
+        && rawWidth <= Math.floor(dragStartWidthRef.current / 2),
+      )
+      if (rawWidth >= resizeMax) updateEdgeHint(`已到${boundaryName}`)
+      else if (rawWidth <= resizeMin) updateEdgeHint('已到右栏最小宽度')
+      else updateEdgeHint(null)
     },
     onResizeEnd: ({ rawWidth, width: nextWidth }) => {
-      setWillAutoCollapse(false)
-      setEdgeHint(null)
+      updateWillAutoCollapse(false)
+      updateEdgeHint(null)
       setDragBounds(null)
-      if (rawWidth <= Math.floor(dragStartWidthRef.current / 2)) {
+      restoreHeavyEditorLayout()
+      if (
+        rawWidth <= Math.floor(dragStartWidthRef.current / 2)
+        && !useRightPanelStore.getState().rightPanelLocked
+      ) {
         collapse()
         return
       }
       // 几何快照异常时宁可不提交：把 0 / 非法宽度写回偏好，会让面板从此一直卡在下限。
-      // 直接用当前偏好重算一次 CSS 变量，把这次误拖整体回滚。
+      // 直接把本次误拖的 DOM 宽度回滚到当前有效几何。
       if (!Number.isFinite(nextWidth) || nextWidth <= 0) {
-        applyGeometryPatch(resolveWorkspaceContainer(containerRef.current), {
-          rightDesiredWidth: useRightPanelStore.getState().rightPanelWidth,
-        })
+        restorePreviewWidth()
         return
       }
       // 只有用户主动拖拽才写 desired；左栏开合 / rail 显隐 / 窗口 resize 都不会回写。
       setWidth(nextWidth)
     },
   })
+
+  // 组件在拖拽中被卸载时，保证内容宽度 / overflow 的拖拽期临时样式被还原。
+  useEffect(() => () => restoreHeavyEditorLayout(), [restoreHeavyEditorLayout])
 
   // 【2026-11-21 按需展开 + 失焦隐藏 / 2026-12-05 折叠按钮常驻】
   // 折叠入口已上提到容器层（下面那枚按钮），展开态的任何内容分支里都存在；
@@ -125,7 +189,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
   //   debounce 里尚未落盘的正文（2026-11-21 GUI 阶段 D 实测：输入不见且后续 40+
   //   条右栏断言连锁失败）。点画布空白收起由既有的
   //   `applyRightPanelAutoVisibility(false)` 负责，不需要这条路径补位；
-  // - pinned / maximized 由 store 与下面的显式判断双重短路。
+  // - locked / maximized 由 store 与下面的显式判断双重短路。
   useEffect(() => {
     // 所有 KB 标签页常驻挂载：非活跃标签页绝不能装全局失焦监听，更不能因为
     // 别的标签页里的点击把状态写进「当前活跃知识库」的分桶。
@@ -142,7 +206,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
     }
     const collapseIfFocusLost = () => {
       const state = useRightPanelStore.getState()
-      if (state.rightPanelCollapsed || state.rightPanelPinned || state.rightPanelMaximized) return
+      if (state.rightPanelCollapsed || state.rightPanelLocked || state.rightPanelMaximized) return
       // 任何模态 / 浮层打开期间一律不折叠：对话框常 portal 到 body，
       // 焦点移进去时 relatedTarget 可能为空，只看 activeElement 会误判成「离开右栏」，
       // 折叠会让 DetailPanel 失活并把对话框一起卸载（2026-11-21 实测踩坑）。
@@ -174,7 +238,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
     const onPointerDown = (event: PointerEvent) => {
       // 只补 focusout 覆盖不到的场景：焦点在右栏里，用户点了不可聚焦的画布区域。
       // 点标题栏 / 导航 / 左栏 / 浮层都不算「回到工作对象」，不能顺手收掉右栏。
-      if (!hadFocusRef.current || pinned || maximized) return
+      if (!hadFocusRef.current || locked || maximized) return
       if (event.target instanceof Node && container.contains(event.target)) return
       if (isOverlayTarget(event.target)) return
       if (!(event.target instanceof Element) || !event.target.closest('#graph-panel')) return
@@ -188,7 +252,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
       document.removeEventListener('focusout', onFocusOut, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
     }
-  }, [collapsed, pinned, maximized, isActive])
+  }, [collapsed, locked, maximized, isActive])
 
   // 窗口尺寸变化由 useWorkspaceGeometry 的 ResizeObserver 统一重算 effective；
   // 用户偏好宽度保持不动，窗口放大后右栏会自动恢复原来的宽度。
@@ -215,38 +279,45 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
           rightDesiredWidth: right.rightPanelWidth,
           rightCollapsed: right.rightPanelCollapsed,
           maximized: right.rightPanelMaximized,
+          leftLocked: left.leftDockLocked,
+          rightLocked: right.rightPanelLocked,
         })
       : null
     const min = live?.rightMin ?? geometry.rightMin
     const max = live?.rightMax ?? geometry.rightMax
     setDragBounds({ min, max, leftWidth: live?.leftWidth ?? geometry.leftWidth })
-    setWillAutoCollapse(false)
-    setEdgeHint(null)
+    updateWillAutoCollapse(false)
+    updateEdgeHint(null)
+    dragLayoutFreezeAttemptedRef.current = false
     handleResizeMouseDown(event, { startWidth, minWidth: min, maxWidth: max })
-  }, [geometry.rightWidth, geometry.rightMin, geometry.rightMax, geometry.leftWidth, handleResizeMouseDown])
+  }, [geometry.rightWidth, geometry.rightMin, geometry.rightMax, geometry.leftWidth, handleResizeMouseDown, updateEdgeHint, updateWillAutoCollapse])
 
   const handleResizeDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
     event.stopPropagation()
-    setWillAutoCollapse(false)
-    setEdgeHint(null)
+    updateWillAutoCollapse(false)
+    updateEdgeHint(null)
     collapse()
-  }, [collapse])
+  }, [collapse, updateEdgeHint, updateWillAutoCollapse])
 
-  // 【右栏浮层 2026-11-12 / 2026-11-25 互斥改造】常态贴右、最大化铺满 B 右侧可用区，
-  // 两种形态都是 absolute，绝不参与 app-layout 的 flex 计算：折叠/展开只切换显隐，
-  // 画布宽度、React Flow Panel 定位和缩略图视口框都不受影响。z-30 高于画布 isolate 层（0），
-  // 低于 fixed 右键菜单 z-50 与全局弹窗，避免浮层把菜单盖住；与左栏 / 导航栏零重叠靠
-  // --tm-workspace-left-boundary 保证，不靠 z-index 互相遮挡。
+  // 【右栏浮层 / 锁定并列 2026-11-12 / 2026-11-25 / 2026-12-23】常态贴右、最大化铺满 B
+  // 右侧可用区，两种形态都是 absolute，绝不参与 app-layout 的 flex 计算：
+  // 未锁定时只是盖在画布上的浮窗，折叠/展开不改变画布宽度、React Flow Panel 定位和
+  // 缩略图视口框；锁定后几何层把 rightWidth 写成画布右内缩变量，主画布让开位置，
+  // 与左栏的零重叠仍靠 geometry.boundary 保证。
+  // z-30 高于画布 isolate 层（0），低于 fixed 右键菜单 z-50 与全局弹窗。
   return (
     <div
       ref={containerRef}
       className={`${collapsed ? 'hidden' : 'flex'} h-full shrink-0 right-panel-container absolute inset-y-0 right-0 z-30 ${maximized ? 'bg-[var(--color-canvas-bg)]' : ''}`}
       style={maximized
-        ? { left: 'var(--tm-workspace-left-boundary, 0px)', width: 'auto' }
-        : { width: 'var(--tm-right-panel-width, 600px)' }}
-      data-tm-right-panel-overlay="true"
-      data-tm-right-panel-pinned={pinned ? 'true' : 'false'}
+        ? { left: geometry.boundary, width: 'auto' }
+        : { width: geometry.rightWidth }}
+      data-tm-right-panel-resizing={isResizing ? 'true' : 'false'}
+      data-tm-right-panel-maximized={maximized ? 'true' : 'false'}
+      data-tm-right-panel-overlay={locked ? 'false' : 'true'}
+      data-tm-right-panel-locked={locked ? 'true' : 'false'}
+      data-tm-right-panel-mode={locked ? 'docked' : 'floating'}
       data-tm-right-panel-focus-auto-hide="true"
       data-tm-right-panel-left-boundary={geometry.boundary}
       aria-hidden={collapsed}
@@ -255,14 +326,14 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
         常驻折叠入口：与内部的 DetailPanel / 样式分区 / 空状态 / 引用预览完全解耦，
         「右栏展开」的任一时刻都只有这一枚按钮，绝不随选中节点或文档有无而消失。
         位置刻意贴在文档 rail 第一格（rail 顶部相应留出 pt-10），视觉顺序仍是
-        折叠 → 全屏 → 固定。pin 时按钮保留但禁用，语义由 store 统一短路。
+        折叠 → 全屏 → 锁定。锁定时按钮保留但禁用，语义由 store 统一短路。
       */}
       <button
         type="button"
         data-tm-right-panel-collapse=""
         aria-label="折叠右侧面板"
-        title={pinned ? '已固定右侧面板，先取消固定再折叠' : '折叠右侧面板'}
-        disabled={pinned}
+        title={locked ? '已锁定右侧栏，先解锁再折叠' : '折叠右侧面板'}
+        disabled={locked}
         onClick={collapse}
         className="absolute left-1 top-2 z-40 flex h-7 w-7 items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--color-hover-bg)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
       >
@@ -295,7 +366,7 @@ export default memo(function RightPanelContainer({ tabId, isActive = true, geome
       <RightPanelShell
         tabId={tabId}
         rightPanelTab={activeTab}
-        width={maximized ? '100%' : 'var(--tm-right-panel-width, 600px)'}
+        width="100%"
         onTabChange={setActiveTab}
         isActive={isActive && !collapsed}
       />

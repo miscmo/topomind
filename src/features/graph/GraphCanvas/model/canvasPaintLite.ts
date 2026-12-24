@@ -41,8 +41,45 @@ function getSnapshot(): boolean {
   return lite
 }
 
+/** 诊断 / 门禁用：当前是否任一画布宿主处于降级态。 */
+export function isCanvasPaintLiteActive(): boolean {
+  return lite
+}
+
 const holds = new WeakMap<HTMLElement, number>()
 const timers = new WeakMap<HTMLElement, number>()
+/** 当前持有降级属性的宿主集合：多标签页常驻挂载时，任一宿主活动都必须保持 lite。 */
+const activeHosts = new Set<HTMLElement>()
+/** 单宿主激活订阅：投影层需要精确知道「本宿主」何时进入/退出降级（多 tab 互不串味）。 */
+const hostListeners = new WeakMap<HTMLElement, Set<() => void>>()
+
+function notifyHost(host: HTMLElement): void {
+  const listeners = hostListeners.get(host)
+  if (!listeners) return
+  for (const listener of listeners) listener()
+}
+
+/** 订阅单个滚动宿主的 paint-lite 激活态；卸载时清理，避免旧宿主残留回调。 */
+export function subscribeCanvasPaintLiteHost(host: HTMLElement | null, listener: () => void): () => void {
+  if (!host) return () => {}
+  let listeners = hostListeners.get(host)
+  if (!listeners) {
+    listeners = new Set()
+    hostListeners.set(host, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    const current = hostListeners.get(host)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) hostListeners.delete(host)
+  }
+}
+
+/** 单个宿主当前是否处于手势降级态（比全局 lite 更精确，区分多标签页）。 */
+export function isHostCanvasPaintLiteActive(host: HTMLElement | null): boolean {
+  return !!host && activeHosts.has(host)
+}
 
 function clearTimer(host: HTMLElement): void {
   const timer = timers.get(host)
@@ -52,9 +89,13 @@ function clearTimer(host: HTMLElement): void {
 }
 
 function applyAttr(host: HTMLElement): void {
-  if (host.getAttribute(CANVAS_PAINT_LITE_ATTR) === 'true') return
-  host.setAttribute(CANVAS_PAINT_LITE_ATTR, 'true')
-  setLite(true)
+  const wasActive = activeHosts.has(host)
+  if (host.getAttribute(CANVAS_PAINT_LITE_ATTR) !== 'true') {
+    host.setAttribute(CANVAS_PAINT_LITE_ATTR, 'true')
+  }
+  activeHosts.add(host)
+  if (!wasActive) notifyHost(host)
+  setLite(activeHosts.size > 0)
 }
 
 function scheduleRelease(host: HTMLElement, delayMs: number): void {
@@ -65,7 +106,9 @@ function scheduleRelease(host: HTMLElement, delayMs: number): void {
     if (host.getAttribute(CANVAS_PAINT_LITE_ATTR) !== null) {
       host.removeAttribute(CANVAS_PAINT_LITE_ATTR)
     }
-    setLite(false)
+    const wasActive = activeHosts.delete(host)
+    if (wasActive) notifyHost(host)
+    setLite(activeHosts.size > 0)
   }, delayMs)
   timers.set(host, timer)
 }
@@ -104,7 +147,9 @@ export function resetCanvasPaintLite(host: HTMLElement): void {
   if (host.getAttribute(CANVAS_PAINT_LITE_ATTR) !== null) {
     host.removeAttribute(CANVAS_PAINT_LITE_ATTR)
   }
-  setLite(false)
+  const wasActive = activeHosts.delete(host)
+  if (wasActive) notifyHost(host)
+  setLite(activeHosts.size > 0)
 }
 
 /** 边箭头 marker defs 的低频订阅：手势期暂时不渲染 marker（引用失效 ⇒ 不画箭头）。 */

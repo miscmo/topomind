@@ -8,7 +8,7 @@
  *  - 业务 DTO（children / edges / meta）形状保持与旧渲染层一致，字段白名单集中在本文件。
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { syncDocumentFts } from './schema.js'
+import { syncDocumentFts, PLAIN_TEXT_KEYS } from './schema.js'
 import { resolveRoomIdByRef, createLogicalCardPathResolver, lastSegment } from './room-ids.js'
 
 export const ROOT_ASSET_SCOPE = '__ROOT__'
@@ -478,7 +478,7 @@ export function rowToDocItem(row) {
   return item
 }
 
-import { DOCUMENT_EXTENSIONS } from '../services/document-id-service.js'
+import { DOCUMENT_EXTENSIONS, DOC_LINK_INLINE_TYPE, LINK_SCAN_MAX_DEPTH } from '../services/document-id-service.js'
 
 export const DOC_EXTENSIONS = Object.fromEntries(
   Object.entries(DOCUMENT_EXTENSIONS).map(([type, ext]) => [type, ext.replace(/^\./, '')])
@@ -486,52 +486,104 @@ export const DOC_EXTENSIONS = Object.fromEntries(
 
 const sha256Hex = (text) => createHash('sha256').update(String(text ?? '')).digest('hex')
 const EMPTY_LIST_HASH = sha256Hex('[]')
+const PLAIN_TEXT_MAX_DEPTH = 16
+const PLAIN_TEXT_MAX_CHARS = 120000
+
+/**
+ * 单次遍历同时产出 FTS 纯文本与 docLink 目标计数：
+ *  - 纯文本递归口径与 schema.js collectPlainText 逐字一致（白名单键 / 数组字符串 / 深度 16 / 截断 12 万字符）；
+ *  - 双链递归口径与 document-id-service collectDocumentLinkTargets 逐字一致（docLink 内联节点 / 深度 64）。
+ * 原先写文档要分别遍历整篇正文两次，现在合并为一次遍历，输出完全等价。
+ */
+export function collectDocumentIndexSignals(parsed) {
+  const parts = []
+  const targets = {}
+  const visit = (value, depth) => {
+    if (value == null || depth > LINK_SCAN_MAX_DEPTH) return
+    if (typeof value === 'string') {
+      if (depth <= PLAIN_TEXT_MAX_DEPTH) parts.push(value)
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1)
+      return
+    }
+    if (typeof value !== 'object') return
+    if (
+      value.type === DOC_LINK_INLINE_TYPE
+      && isPlainObject(value.props)
+      && typeof value.props.docId === 'string'
+    ) {
+      const id = value.props.docId.trim()
+      if (id) {
+        const previous = targets[id]
+        const rawTitle = value.props.title
+        const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 200) : ''
+        targets[id] = {
+          count: (previous?.count ?? 0) + 1,
+          title: previous?.title || title,
+        }
+      }
+    }
+    if (depth <= PLAIN_TEXT_MAX_DEPTH) {
+      for (const [key, child] of Object.entries(value)) {
+        if (typeof child === 'string') {
+          if (PLAIN_TEXT_KEYS.has(key)) parts.push(child)
+        } else if (child && typeof child === 'object') {
+          visit(child, depth + 1)
+        }
+      }
+      return
+    }
+    for (const child of Object.values(value)) {
+      if (child && typeof child === 'object') visit(child, depth + 1)
+    }
+  }
+  visit(parsed, 0)
+  return {
+    body: parts.join(' ').slice(0, PLAIN_TEXT_MAX_CHARS),
+    targets,
+  }
+}
 
 /** 维护 FTS 与双链派生表：doc_fts 记录 node_id（孤儿/未归属文档为空串）。 */
-export function indexDocumentContent(database, docRow, parsedContent) {
+export function indexDocumentContent(database, docRow, parsedContent, precomputedContentHash) {
   // 正文只解析一次：写盘方已持有解析后的对象时直接传入，避免 3 次全树 parse。
   let parsed = parsedContent
   if (parsed === undefined) {
     try { parsed = JSON.parse(docRow.content_json || 'null') } catch { parsed = null }
   }
+  // 单次遍历同时喂给 FTS 纯文本与 doc_links 目标计数（不再两遍全树扫描）。
+  const { body, targets } = collectDocumentIndexSignals(parsed)
   // FTS 只在行指纹变化（或索引行缺失）时按 rowid 替换；纯文本/标题/节点都没变就跳过。
   syncDocumentFts(database, {
     id: docRow.id,
     node_id: docRow.node_id ?? null,
     title: docRow.title,
     content_json: docRow.content_json,
-  }, parsed)
+  }, parsed, body)
 
-  // 双链：先算「实际存在于库中的目标集合」指纹，集合没变就跳过 DELETE + 逐条 INSERT。
-  const targets = collectLinkTargets(parsed)
+  // 双链：指纹把目标集合与次数一起纳入；集合/次数没变就跳过写表。
+  // ref_count 物化后，反向链接查询不再需要重新解析来源文档的整篇正文。
   const docExists = database.prepare('SELECT 1 FROM documents WHERE id = ?')
   const resolved = []
-  for (const target of targets) {
-    if (docExists.get(target)) resolved.push(target)
+  for (const [target, info] of Object.entries(targets)) {
+    if (!docExists.get(target)) continue
+    const count = Math.max(1, Number(info?.count) || 1)
+    resolved.push({ id: target, count })
   }
-  resolved.sort()
+  resolved.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const linksHash = resolved.length ? sha256Hex(JSON.stringify(resolved)) : EMPTY_LIST_HASH
   const state = database.prepare('SELECT links_hash FROM doc_fts_map WHERE doc_id = ?').get(docRow.id)
   if (!state || state.links_hash !== linksHash) {
     database.prepare('DELETE FROM doc_links WHERE src_doc_id = ?').run(docRow.id)
-    const insert = database.prepare("INSERT OR IGNORE INTO doc_links(src_doc_id, dst_doc_id, kind) VALUES (?, ?, 'inline')")
-    for (const target of resolved) insert.run(docRow.id, target)
+    const insert = database.prepare("INSERT OR IGNORE INTO doc_links(src_doc_id, dst_doc_id, kind, ref_count) VALUES (?, ?, 'inline', ?)")
+    for (const item of resolved) insert.run(docRow.id, item.id, item.count)
   }
   database.prepare('UPDATE doc_fts_map SET content_hash = ?, links_hash = ? WHERE doc_id = ?')
-    .run(sha256Hex(typeof docRow.content_json === 'string' ? docRow.content_json : ''), linksHash, docRow.id)
-}
-
-function collectLinkTargets(value, depth = 0) {
-  const result = new Set()
-  const scan = (item, level) => {
-    if (level > 24 || item == null) return
-    if (Array.isArray(item)) { item.forEach((v) => scan(v, level + 1)); return }
-    if (typeof item !== 'object') return
-    if (item.type === 'docLink' && typeof item.props?.docId === 'string') result.add(item.props.docId)
-    for (const v of Object.values(item)) {
-      if (typeof v === 'object') scan(v, level + 1)
-    }
-  }
-  scan(value, depth)
-  return result
+    .run(
+      precomputedContentHash ?? sha256Hex(typeof docRow.content_json === 'string' ? docRow.content_json : ''),
+      linksHash,
+      docRow.id,
+    )
 }

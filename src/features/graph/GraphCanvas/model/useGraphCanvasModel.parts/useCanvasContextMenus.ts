@@ -12,6 +12,7 @@ import type { KnowledgeNode } from '@/types'
 import type { GraphStoreApi } from '@/stores/graphStore'
 import { getRoomGrid, useGraphUiStore } from '@/stores/graphUiStore'
 import { useRightPanelStore } from '@/stores/rightPanelStore'
+import { useNodeTreePanelStore } from '@/stores/nodeTreePanelStore'
 import { isCanvasReadOnly } from '@/stores/canvasReadOnlyStore'
 import { useEdgeRelationEditorStore, useEdgeRelationPickerStore } from '@/stores/edgeRelationPickerStore'
 import { getCellRangeSelectionForTab } from '@/stores/cellRangeSelectionStore'
@@ -70,7 +71,11 @@ export function useCanvasContextMenus({
     setIsSearchOpen(false)
     
     graph.onPaneClick()
-    if (event) useRightPanelStore.getState().applyRightPanelAutoVisibility(false)
+    if (event) {
+      useRightPanelStore.getState().applyRightPanelAutoVisibility(false)
+      // 左栏默认也是浮窗：点画布空白即自动折叠；锁定态在 store 内短路，不破坏并列布局。
+      useNodeTreePanelStore.getState().collapseLeftDock()
+    }
   }, [graph, onCloseContextMenu, setIsSearchOpen])
 
   const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {

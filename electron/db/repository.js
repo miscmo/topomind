@@ -18,7 +18,7 @@ import {
   newKbId, normalizePathRef, pathSegments, lastSegment,
   findKbByRef, kbPathSegment, findNodeById, ensureRootRoom,
   resolveRoomIdByRef, resolveNodeRowByRef, resolveTreeTarget, docScopeOf, docWhere,
-  logicalCardPath, breadcrumbOfRoom, collectNodeSubtree, collectKbScope,
+  logicalCardPath, createLogicalCardPathResolver, breadcrumbOfRoom, collectNodeSubtree, collectKbScope,
 } from './room-ids.js'
 import { formatDocumentSource, formatDocumentInNodePath, countDocumentLinks, normalizeLinkedDocuments } from '../services/document-id-service.js'
 import { createUnifiedTreeRepository } from './unified-tree.js'
@@ -744,43 +744,109 @@ export function createRepository(options = {}) {
     requireArray(roomPaths, '房间键列表')
     if (roomPaths.length > 20000) throw new Error('单次读取的房间数量过多')
     const database = db(workDir)
-    // 循环内复用 prepared statement；节点只做 COUNT / 取单节点坐标，不再 SELECT * 把整房间节点行
-    // （含 container_json / extra_json）全部物化后只为 length + 一个坐标。
-    const findRootRoom = database.prepare('SELECT id FROM rooms WHERE kb_id = ? AND parent_node_id IS NULL LIMIT 1')
-    const findChildRoom = database.prepare('SELECT id FROM rooms WHERE parent_node_id = ? LIMIT 1')
-    const findNode = database.prepare('SELECT id FROM nodes WHERE id = ?')
-    const countRoomNodes = database.prepare('SELECT COUNT(*) AS count FROM nodes WHERE room_id = ? AND deleted_at IS NULL')
-    const singleRoomNode = database.prepare('SELECT position_x, position_y FROM nodes WHERE room_id = ? AND deleted_at IS NULL LIMIT 1')
-    const hasNodeDetail = database.prepare('SELECT 1 FROM documents WHERE node_id = ? AND deleted_at IS NULL LIMIT 1')
-    const hasLegacyDetail = database.prepare('SELECT 1 FROM documents WHERE node_id IS NULL AND legacy_scope = ? AND deleted_at IS NULL LIMIT 1')
-    const result = {}
-    for (const raw of roomPaths) {
+    // 批量摘要：旧实现每个路径执行 3–5 条 SQL（4000 节点实测 41ms）。这里按输入
+    // 一次性解析 KB / 节点 / 子房间，再用 json_each 做集合查询与分组聚合；
+    // 结果与逐路径口径逐字段一致（缺失节点 / 无子房间 / 单节点房间坐标都保留）。
+    const chunked = function* (list, size = 800) {
+      for (let i = 0; i < list.length; i += size) yield list.slice(i, i + size)
+    }
+    const items = roomPaths.map((raw) => {
       const segments = pathSegments(normalizePathRef(raw))
+      return {
+        raw: String(raw),
+        segLen: segments.length,
+        first: segments[0] || '',
+        last: segments.length > 0 ? segments[segments.length - 1] : '',
+        roomId: null,
+      }
+    })
+    const result = {}
+    if (items.length === 0) return result
+
+    const kbRefs = new Set()
+    const requestedNodeIds = new Set()
+    for (const item of items) {
+      if (item.segLen === 1) kbRefs.add(item.first)
+      else if (item.segLen > 1) requestedNodeIds.add(item.last)
+    }
+    const kbByRef = new Map()
+    for (const ref of kbRefs) kbByRef.set(ref, findKbByRef(database, ref) || null)
+
+    // 节点 → 子房间（只返回存在的节点；UNIQUE(parent_node_id) 保证至多一条）。
+    const nodeRoomById = new Map()
+    for (const chunk of chunked([...requestedNodeIds])) {
+      const rows = database.prepare(`SELECT n.id AS node_id, r.id AS room_id
+        FROM nodes n LEFT JOIN rooms r ON r.parent_node_id = n.id
+        WHERE n.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(chunk))
+      for (const row of rows) nodeRoomById.set(row.node_id, row.room_id ?? null)
+    }
+
+    const rootRoomByKb = new Map()
+    const kbIds = [...new Set([...kbByRef.values()].filter(Boolean).map((kb) => kb.id))]
+    for (const chunk of chunked(kbIds)) {
+      const rows = database.prepare(`SELECT kb_id, id AS room_id FROM rooms
+        WHERE parent_node_id IS NULL AND kb_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(chunk))
+      for (const row of rows) rootRoomByKb.set(row.kb_id, row.room_id)
+    }
+
+    const roomIds = new Set()
+    for (const item of items) {
       let roomId = null
-      let nodeId = null
-      let kb = null
-      if (segments.length === 1) {
-        kb = findKbByRef(database, segments[0])
-        roomId = kb ? findRootRoom.get(kb.id)?.id ?? null : null
-      } else if (segments.length > 1) {
-        const node = findNode.get(segments[segments.length - 1])
-        if (node) {
-          nodeId = node.id
-          roomId = findChildRoom.get(node.id)?.id ?? null
-        }
+      if (item.segLen === 1) {
+        const kb = kbByRef.get(item.first)
+        roomId = kb ? (rootRoomByKb.get(kb.id) ?? null) : null
+      } else if (item.segLen > 1 && nodeRoomById.has(item.last)) {
+        roomId = nodeRoomById.get(item.last)
       }
-      const childCount = roomId ? Number(countRoomNodes.get(roomId)?.count ?? 0) : 0
-      const summary = { childCount, hasDetail: false }
-      if (childCount === 1) {
-        const pos = singleRoomNode.get(roomId)
-        if (pos && pos.position_x != null && pos.position_y != null) summary.position = { x: pos.position_x, y: pos.position_y }
+      item.roomId = roomId
+      if (roomId) roomIds.add(roomId)
+    }
+
+    // 一次分组聚合拿 childCount 与「房间唯一节点」的坐标（childCount===1 时 MIN 即该节点）。
+    const roomStats = new Map()
+    for (const chunk of chunked([...roomIds])) {
+      const rows = database.prepare(`SELECT n.room_id AS room_id, COUNT(*) AS child_count,
+        MIN(n.position_x) AS px, MIN(n.position_y) AS py
+        FROM nodes n
+        WHERE n.deleted_at IS NULL AND n.room_id IN (SELECT value FROM json_each(?))
+        GROUP BY n.room_id`).all(JSON.stringify(chunk))
+      for (const row of rows) roomStats.set(row.room_id, row)
+    }
+
+    const detailNodeIds = new Set()
+    for (const chunk of chunked([...nodeRoomById.keys()])) {
+      const rows = database.prepare(`SELECT DISTINCT node_id FROM documents
+        WHERE deleted_at IS NULL AND node_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(chunk))
+      for (const row of rows) detailNodeIds.add(row.node_id)
+    }
+    const legacyDetailKeys = new Set()
+    for (const kb of kbByRef.values()) {
+      if (kb) legacyDetailKeys.add(String(kb.legacy_id ?? kb.name))
+    }
+    const legacyDetailScopes = new Set()
+    for (const chunk of chunked([...legacyDetailKeys])) {
+      const rows = database.prepare(`SELECT DISTINCT legacy_scope FROM documents
+        WHERE deleted_at IS NULL AND node_id IS NULL AND legacy_scope IN (SELECT value FROM json_each(?))`).all(JSON.stringify(chunk))
+      for (const row of rows) legacyDetailScopes.add(row.legacy_scope)
+    }
+
+    for (const item of items) {
+      const stat = item.roomId ? roomStats.get(item.roomId) : null
+      const childCount = Number(stat?.child_count ?? 0)
+      let position = null
+      if (childCount === 1 && stat && stat.px != null && stat.py != null) {
+        position = { x: stat.px, y: stat.py }
       }
-      if (nodeId) {
-        summary.hasDetail = Boolean(hasNodeDetail.get(nodeId))
-      } else if (kb) {
-        summary.hasDetail = Boolean(hasLegacyDetail.get(String(kb.legacy_id ?? kb.name)))
+      let hasDetail = false
+      if (item.segLen === 1) {
+        const kb = kbByRef.get(item.first)
+        if (kb) hasDetail = legacyDetailScopes.has(String(kb.legacy_id ?? kb.name))
+      } else if (item.segLen > 1 && nodeRoomById.has(item.last)) {
+        hasDetail = detailNodeIds.has(item.last)
       }
-      result[String(raw)] = summary
+      const summary = { childCount, hasDetail }
+      if (position) summary.position = position
+      result[item.raw] = summary
     }
     return result
   }
@@ -848,6 +914,54 @@ export function createRepository(options = {}) {
     return { cardPath, nodeName: '', breadcrumb: formatDocumentSource(cardPath, '') }
   }
 
+  /**
+   * 批量查询用的归属解析器：同一节点 / 同一 legacy 作用域只解析一次。
+   * 列表查询里几十上百篇文档常挂在同一节点上，逐行 documentPlace 会触发重复
+   * 的节点 / 房间 / KB 查询；这里复用单次读取的路径转换器并缓存结果。
+   * 查询侧尽量提供 node_name（LEFT JOIN nodes n）以避免逐行再查节点名。
+   */
+  function createDocumentPlaceResolver(database) {
+    const resolveNodePath = createLogicalCardPathResolver(database)
+    const nodeNameCache = new Map()
+    const legacyKbCache = new Map()
+    const placeCache = new Map()
+    return (row) => {
+      const nodeId = typeof row.node_id === 'string' && row.node_id ? row.node_id : ''
+      const legacyRaw = row.legacy_scope && row.legacy_scope !== ROOT_ASSET_SCOPE ? String(row.legacy_scope) : ''
+      const cacheKey = nodeId ? `n:${nodeId}` : `l:${legacyRaw}`
+      const cached = placeCache.get(cacheKey)
+      if (cached) return cached
+      let place = null
+      if (nodeId) {
+        const cardPath = resolveNodePath(nodeId)
+        if (cardPath) {
+          let nodeName = typeof row.node_name === 'string' ? row.node_name : ''
+          if (!nodeName) {
+            if (!nodeNameCache.has(nodeId)) {
+              nodeNameCache.set(nodeId, String(database.prepare('SELECT name FROM nodes WHERE id = ?').get(nodeId)?.name ?? ''))
+            }
+            nodeName = nodeNameCache.get(nodeId)
+          }
+          nodeName = nodeName || lastSegment(cardPath)
+          place = { cardPath, nodeName, breadcrumb: formatDocumentSource(cardPath, nodeName) }
+        }
+      }
+      if (!place) {
+        let kb = legacyKbCache.get(legacyRaw)
+        if (kb === undefined) {
+          kb = legacyRaw
+            ? database.prepare('SELECT id, name, legacy_id, deleted_at FROM kbs WHERE legacy_id = ? OR name = ? ORDER BY (deleted_at IS NOT NULL) LIMIT 1').get(legacyRaw, legacyRaw) || null
+            : null
+          legacyKbCache.set(legacyRaw, kb)
+        }
+        const cardPath = kb ? kbPathSegment(kb) : ROOT_ASSET_SCOPE
+        place = { cardPath, nodeName: '', breadcrumb: formatDocumentSource(cardPath, '') }
+      }
+      placeCache.set(cacheKey, place)
+      return place
+    }
+  }
+
   function docCandidates(workDir, options = {}) {
     const database = db(workDir)
     // 只取清单 / 面包屑 / 节点内路径需要的元数据列（不再 SELECT * 拉 content_json）；
@@ -856,13 +970,20 @@ export function createRepository(options = {}) {
       FROM documents d LEFT JOIN nodes n ON n.id = d.node_id
       WHERE d.deleted_at IS NULL ORDER BY d.node_id, d.sort_order`).all()
     const pathCache = new Map()
+    const legacyPlaceCache = new Map()
     const placeOf = (row) => {
       if (row.node_id) {
         if (!pathCache.has(row.node_id)) pathCache.set(row.node_id, logicalCardPath(database, row.node_id))
         const cardPath = pathCache.get(row.node_id) || row.node_id
         return { cardPath, nodeName: row.node_name || lastSegment(cardPath) }
       }
-      return documentPlace(database, row)
+      const cacheKey = String(row.legacy_scope ?? '')
+      let place = legacyPlaceCache.get(cacheKey)
+      if (!place) {
+        place = documentPlace(database, row)
+        legacyPlaceCache.set(cacheKey, place)
+      }
+      return place
     }
     const pathMaps = new Map()
     for (const row of rows) {
@@ -919,7 +1040,7 @@ export function createRepository(options = {}) {
     const database = db(workDir)
     const missing = () => ({ status: 'missing', docId: id, cardPath: '', title: '', type: 'smart', nodeName: '', sourceLabel: '未知位置' })
     if (!id) return missing()
-    const row = database.prepare(`SELECT d.*, n.name AS node_name FROM documents d
+    const row = database.prepare(`SELECT d.id, d.node_id, d.legacy_scope, d.type, d.title, n.name AS node_name FROM documents d
       LEFT JOIN nodes n ON n.id = d.node_id WHERE d.id = ? AND d.deleted_at IS NULL`).get(id)
     if (row) {
       const place = documentPlace(database, row)
@@ -928,7 +1049,7 @@ export function createRepository(options = {}) {
         cardPath: place.cardPath, nodeName: place.nodeName, sourceLabel: place.breadcrumb,
       }
     }
-    const trashed = database.prepare('SELECT * FROM documents WHERE id = ? AND deleted_at IS NOT NULL').get(id)
+    const trashed = database.prepare('SELECT id, node_id, legacy_scope, type, title FROM documents WHERE id = ? AND deleted_at IS NOT NULL').get(id)
     if (trashed) {
       const place = documentPlace(database, trashed)
       return {
@@ -940,40 +1061,141 @@ export function createRepository(options = {}) {
     }
     return missing()
   }
+  /** 批量 docId 反查：一次 IPC / 一次 IN 查询；逐字段口径与 resolveDocumentById 一致。 */
+  function resolveDocumentsByIds(workDir, docIds) {
+    const input = Array.isArray(docIds) ? docIds : []
+    const ids = input.map((raw) => String(raw ?? '').trim())
+    const unique = [...new Set(ids.filter(Boolean))]
+    const missing = (id) => ({
+      status: 'missing', docId: id, cardPath: '', title: '', type: 'smart', nodeName: '', sourceLabel: '未知位置',
+    })
+    if (unique.length === 0) return ids.map(missing)
+    const database = db(workDir)
+    const placeOf = createDocumentPlaceResolver(database)
+    const resolved = new Map()
+    const encoded = JSON.stringify(unique)
+    const activeRows = database.prepare(`SELECT d.id, d.node_id, d.legacy_scope, d.type, d.title, n.name AS node_name
+      FROM documents d LEFT JOIN nodes n ON n.id = d.node_id
+      WHERE d.id IN (SELECT value FROM json_each(?)) AND d.deleted_at IS NULL`).all(encoded)
+    for (const row of activeRows) {
+      const place = placeOf(row)
+      resolved.set(row.id, {
+        status: 'ok', docId: row.id, title: row.title, type: row.type,
+        cardPath: place.cardPath, nodeName: place.nodeName, sourceLabel: place.breadcrumb,
+      })
+    }
+    const remaining = unique.filter((id) => !resolved.has(id))
+    if (remaining.length > 0) {
+      const trashedRows = database.prepare(`SELECT d.id, d.node_id, d.legacy_scope, d.type, d.title, n.name AS node_name
+        FROM documents d LEFT JOIN nodes n ON n.id = d.node_id
+        WHERE d.id IN (SELECT value FROM json_each(?)) AND d.deleted_at IS NOT NULL`).all(JSON.stringify(remaining))
+      const trashNameStmt = database.prepare(
+        'SELECT trash_name FROM trash_items WHERE category = ? AND restored_at IS NULL AND payload_json LIKE ?'
+      )
+      for (const row of trashedRows) {
+        const place = placeOf(row)
+        resolved.set(row.id, {
+          status: 'trashed', docId: row.id, title: row.title, type: row.type,
+          cardPath: place.cardPath, nodeName: place.nodeName, sourceLabel: place.breadcrumb,
+          trashName: trashNameStmt.get('topo-documents', `%${row.id}%`)?.trash_name || '',
+        })
+      }
+    }
+    return ids.map((id) => resolved.get(id) ?? missing(id))
+  }
   function resolveUnifiedDocumentPath(workDir, docId) {
     return unifiedTree(workDir).resolveDocumentPath(workDir, docId)
   }
-  function referencesIn(row, docId) {
-    try { return countDocumentLinks(JSON.parse(row.content_json || 'null'), docId) || 1 } catch { return 1 }
+  /**
+   * 读取一条链接的引用次数：新写入的 doc_links 已带 ref_count，旧库 NULL 时按需从
+   * 来源正文回填并写回，之后同一查询不再解析正文。语义与旧 referencesIn 同口径。
+   */
+  function resolveReferenceCount(database, sourceDocId, targetDocId, storedCount) {
+    const known = Number(storedCount)
+    if (storedCount != null && Number.isFinite(known) && known > 0) return Math.trunc(known)
+    let count
+    try {
+      const row = database.prepare('SELECT content_json FROM documents WHERE id = ?').get(sourceDocId)
+      count = countDocumentLinks(JSON.parse(row?.content_json || 'null'), targetDocId) || 1
+    } catch { count = 1 }
+    if (sourceDocId) {
+      try {
+        database.prepare('UPDATE doc_links SET ref_count = ? WHERE src_doc_id = ? AND dst_doc_id = ? AND ref_count IS NULL')
+          .run(count, sourceDocId, targetDocId)
+      } catch { /* 只读/旧库缺失列时忽略回填，不影响返回值 */ }
+    }
+    return count
   }
+
   function listDocumentBacklinks(workDir, docId) {
     const database = db(workDir)
     const target = String(docId)
-    const rows = database.prepare(`SELECT l.src_doc_id, d.* FROM doc_links l
-      LEFT JOIN documents d ON d.id = l.src_doc_id
+    // 显式列出元数据列：绝不 SELECT d.*（content_json 在行尾，取它会读取整篇正文）。
+    const rows = database.prepare(`SELECT l.src_doc_id, l.ref_count,
+      d.id, d.node_id, d.legacy_scope, d.type, d.title, n.name AS node_name
+      FROM doc_links l
+      JOIN documents d ON d.id = l.src_doc_id
+      LEFT JOIN nodes n ON n.id = d.node_id
       WHERE l.dst_doc_id = ? AND d.deleted_at IS NULL`).all(target)
+    const placeOf = createDocumentPlaceResolver(database)
     return rows.map((row) => ({
       docId: row.src_doc_id,
       title: row.title,
       type: row.type,
-      ...documentPlace(database, row),
-      references: referencesIn(row, target),
+      ...placeOf(row),
+      references: resolveReferenceCount(database, row.src_doc_id, target, row.ref_count),
       status: 'ok',
     }))
   }
+
   function listDocumentRelations(workDir, docId, force = false) {
     const database = db(workDir)
     const target = String(docId)
     const incoming = listDocumentBacklinks(workDir, target)
-    const current = database.prepare('SELECT * FROM documents WHERE id = ? AND deleted_at IS NULL').get(target)
-    const outgoing = database.prepare('SELECT dst_doc_id FROM doc_links WHERE src_doc_id = ?').all(target)
-      .map((link) => {
-        const row = database.prepare('SELECT * FROM documents WHERE id = ? AND deleted_at IS NULL').get(link.dst_doc_id)
-        if (!row) return { docId: link.dst_doc_id, title: link.dst_doc_id, type: '', cardPath: '',
-          nodeName: '', breadcrumb: '', references: current ? referencesIn(current, link.dst_doc_id) : 1, status: 'missing' }
-        return { docId: row.id, title: row.title, type: row.type, ...documentPlace(database, row),
-          references: current ? referencesIn(current, row.id) : 1, status: 'ok' }
-      })
+    const current = database.prepare('SELECT id, node_id, legacy_scope, type, title FROM documents WHERE id = ? AND deleted_at IS NULL').get(target)
+    let currentContentLoaded = false
+    let currentContent = null
+    const countInCurrent = (dstDocId) => {
+      if (!current) return 1
+      if (!currentContentLoaded) {
+        currentContentLoaded = true
+        try {
+          const row = database.prepare('SELECT content_json FROM documents WHERE id = ?').get(target)
+          currentContent = JSON.parse(row?.content_json || 'null')
+        } catch { currentContent = null }
+      }
+      try { return countDocumentLinks(currentContent, dstDocId) || 1 } catch { return 1 }
+    }
+    const resolveOutgoingCount = (link) => {
+      if (!current) return 1
+      const known = Number(link.ref_count)
+      if (link.ref_count != null && Number.isFinite(known) && known > 0) return Math.trunc(known)
+      const count = countInCurrent(link.dst_doc_id)
+      try {
+        database.prepare('UPDATE doc_links SET ref_count = ? WHERE src_doc_id = ? AND dst_doc_id = ? AND ref_count IS NULL')
+          .run(count, target, link.dst_doc_id)
+      } catch { /* 忽略旧库回填失败 */ }
+      return count
+    }
+    const links = database.prepare(`SELECT l.dst_doc_id, l.ref_count,
+      d.id, d.node_id, d.legacy_scope, d.type, d.title, n.name AS node_name
+      FROM doc_links l
+      LEFT JOIN documents d ON d.id = l.dst_doc_id AND d.deleted_at IS NULL
+      LEFT JOIN nodes n ON n.id = d.node_id
+      WHERE l.src_doc_id = ?`).all(target)
+    const placeOf = createDocumentPlaceResolver(database)
+    const outgoing = links.map((link) => {
+      if (!link.id) {
+        return {
+          docId: link.dst_doc_id, title: link.dst_doc_id, type: '', cardPath: '',
+          nodeName: '', breadcrumb: '', references: resolveOutgoingCount(link), status: 'missing',
+        }
+      }
+      return {
+        docId: link.id, title: link.title, type: link.type, ...placeOf(link),
+        references: resolveOutgoingCount(link), status: 'ok',
+      }
+    })
     return {
       incoming, outgoing,
       // SQL 即活索引：只有显式 force 才等价「重新解析全库正文」，常规查询零解析。
@@ -1076,7 +1298,7 @@ export function createRepository(options = {}) {
     listKBs, createKbsDir, deleteKbsDir, renameKB, listTrashKBs, restoreTrashKB, clearTrashKBs,
     readCardChildren, getGraphMeta, setGraphMeta, backupRoomGraph, readRoomNodeSummaries,
     listRoomNodeTargets, updateNodeLinkedDocuments,
-    listDocumentCandidates, searchUnifiedDocuments, resolveDocumentById, resolveUnifiedDocumentPath,
+    listDocumentCandidates, searchUnifiedDocuments, resolveDocumentById, resolveDocumentsByIds, resolveUnifiedDocumentPath,
     listDocumentBacklinks, listDocumentRelations, listUnifiedTreeLevel,
     listAllTrashItems, clearAllTrashItems, restoreGlobalTrashItem,
     MAX_ATTACHMENT_BYTES, MAX_IMPORT_FILES, MAX_IMPORT_BYTES, IMPORTABLE,

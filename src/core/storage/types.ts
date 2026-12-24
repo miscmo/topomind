@@ -180,6 +180,8 @@ export interface LinkedDocumentStorageBackend {
   /** docId → 从根到该文档的 key 链，用于树自动展开。 */
   resolveUnifiedDocumentPath: (docId: string) => Promise<string[]>
   resolveDocumentById: (docId: string, cardRef?: string) => Promise<DocumentResolution>
+  /** 批量 docId 反查（关联视图一次 IPC 解析全部链接，结果顺序与入参一一对应）。 */
+  resolveDocumentsByIds: (docIds: string[]) => Promise<DocumentResolution[]>
   updateNodeLinkedDocuments: (nodePath: string, links: LinkedDocumentRef[]) => Promise<LinkedDocumentRef[]>
   /** 文档双链（兼容入口）：只取入链，走关系索引。 */
   listDocumentBacklinks: (docId: string) => Promise<DocumentBacklink[]>

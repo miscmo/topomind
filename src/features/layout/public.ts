@@ -7,13 +7,12 @@
  * 自身依赖的 CustomTitleBar / NavRail 内部业务（debug / learning-tracker）不随本出口暴露。
  */
 export { default as LeftDockCollapseButton } from './LeftDockCollapseButton'
+export { default as LeftDockLockButton } from './LeftDockLockButton'
 export { ErrorBoundary } from './ErrorBoundary'
 export { compactRoomPath, useRoomPathItems, useRoomPathNavigate } from './Breadcrumb/Breadcrumb'
 export type { RoomPathItem } from './Breadcrumb/Breadcrumb'
 export {
-  applyGeometryPatch,
   resolveWorkspaceContainer,
   useWorkspaceGeometry,
-  writeGeometryVars,
 } from './useWorkspaceGeometry'
 export { HOST_VIEW_IDS } from './NavRail/navModel'

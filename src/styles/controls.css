@@ -2023,6 +2023,20 @@
   width: 100%;
   height: 100%;
 }
+/* 手势投影画布：portal 到 .react-flow__renderer，z-index 3 位于节点层(2)与面板(5)之间。
+   pointer-events:none 保证手势期间指针穿透；仅投影激活属性存在时可见。 */
+.tm-canvas-projection {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  visibility: hidden;
+}
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .tm-canvas-projection {
+  visibility: visible;
+}
 
 /* ===== 固定左上角模式：Excel 风格冻结行列标头（2026-12-09）=====
    三条独立标尺 + 一块让位的内容区，全部相对 sticky 层（= 视口）定位，因此

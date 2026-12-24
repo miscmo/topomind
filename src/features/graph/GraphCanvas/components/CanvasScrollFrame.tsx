@@ -77,6 +77,7 @@ import { isCanvasReadingModeActive } from '../model/canvasReadingMode'
 import { resetCanvasPaintLite, touchCanvasPaintLite } from '../model/canvasPaintLite'
 import CanvasRulerHeaders from './CanvasRulerHeaders'
 import CanvasOverlayScrollbars from './CanvasOverlayScrollbars'
+import CanvasProjectionLayer from './CanvasProjectionLayer'
 import FixedCanvasZoomControl from './FixedCanvasZoomControl'
 import RoomBreadcrumb from './RoomBreadcrumb'
 
@@ -543,6 +544,8 @@ export default function CanvasScrollFrame({
       const toZoom = clampRawZoomForMode('normal', fromZoom * Math.pow(2, -delta * 0.002))
       if (Math.abs(toZoom - fromZoom) < 0.0005) return
       const next = zoomAtViewportTopLeft(boundsRef.current, fromZoom, toZoom, { x, y, zoom: fromZoom })
+      // 滚轮缩放同样属于相机手势：置位降级 / 投影态（滚动位置不变时也要生效）。
+      touchCanvasPaintLite(host)
       applyLegalViewport(next.viewport)
     }
 
@@ -618,6 +621,7 @@ export default function CanvasScrollFrame({
               缩放控件也放进这一层，左下角自然落在行号条右侧。 */}
           <div className={TM_UI.canvasRulerContent} data-tm-canvas-ruler-content="">
             {children}
+            <CanvasProjectionLayer hostRef={scrollHostRef} grid={grid} tabId={tabId} />
             <FixedCanvasZoomControl />
           </div>
           {rulersVisible && <CanvasRulerHeaders grid={grid} />}

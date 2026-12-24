@@ -39,11 +39,11 @@ const mainChannels = channels(main, /ipcMain\.handle\('(db:[^']+)'/g)
 const preloadChannels = channels(preload, /'(db:[^']+)'/g)
 const backendChannels = channels(backend, /_call\('(db:[^']+)'/g)
 
-check('69 个 db:* 能力在 main / preload / db-backend 三处一一对应', () => {
-  assert.equal(mainChannels.length, 69, `main.js handler 数: ${mainChannels.length}`)
-  assert.equal(new Set(mainChannels).size, 69)
-  assert.equal(new Set(preloadChannels).size, 69)
-  assert.equal(new Set(backendChannels).size, 69)
+check('70 个 db:* 能力在 main / preload / db-backend 三处一一对应', () => {
+  assert.equal(mainChannels.length, 70, `main.js handler 数: ${mainChannels.length}`)
+  assert.equal(new Set(mainChannels).size, 70)
+  assert.equal(new Set(preloadChannels).size, 70)
+  assert.equal(new Set(backendChannels).size, 70)
   for (const channel of mainChannels) {
     assert.ok(preloadChannels.includes(channel), `preload 白名单缺少 ${channel}`)
     assert.ok(backendChannels.includes(channel), `db-backend 缺少 ${channel}`)

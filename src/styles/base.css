@@ -120,6 +120,17 @@ body{display:flex;flex-direction:column}
 .tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] .react-flow__resize-control,
 .tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] [data-tm-resize-label]{opacity:0!important;box-shadow:none!important}
 .tm-canvas-scroll-host[data-tm-canvas-paint-lite='true'] .react-flow__edgelabel-renderer{opacity:0!important}
+/* 【2026-12-23 P0-2 手势投影】相机手势进行中 DOM 节点/连线/编组/背景暂时退出绘制，
+   由 CanvasProjectionLayer 在单张 Canvas2D 上画轻量拓扑（静止态属性不存在，零变化）。
+   节点外框保留 inline width/height 做命中盒，仅隐藏视觉子节点：手势结束前误触仍能
+   命中真实节点并同步摘属性恢复 DOM。 */
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__background,
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__edges,
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__edgelabel-renderer,
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__viewport-portal{display:none!important}
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__node > *{display:none!important}
+.tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__node{
+  background:transparent!important;border:none!important;box-shadow:none!important;outline:none!important}
 /* 【阅读模式 2026-12-21】按住 Space 期间整块画布都是可拖表面：节点 / 连线 / 组覆盖层
    一律 pointer-events:none，指针落到空白 pane 上由 canvas-reading-pan 手势接管。
    浮层控件（缩放控件 / 滚动条 / 面包屑 / 面板 / 菜单）不在选择器内，保持可点。 */

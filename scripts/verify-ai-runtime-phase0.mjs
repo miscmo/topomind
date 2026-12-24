@@ -59,7 +59,7 @@ try {
     const info = openDatabase(dir)
     const version = info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value
     assert.equal(Number(version), SCHEMA_VERSION)
-    assert.equal(SCHEMA_VERSION, 3)
+    assert.equal(SCHEMA_VERSION, 4)
     const tables = tableNames(info)
     for (const name of ['ai_runs', 'ai_run_events', 'ai_approvals']) assert.ok(tables.includes(name), `缺少表 ${name}`)
     const indexes = info.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((row) => row.name)
@@ -80,7 +80,7 @@ try {
     assert.equal(before.needsMigration, true)
 
     const info = openDatabase(dir)
-    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '3')
+    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '4')
     assert.equal(info.db.prepare('SELECT name FROM kbs WHERE legacy_id = ?').get('kb-legacy')?.name, '旧库')
     assert.match(info.db.prepare('SELECT id FROM kbs WHERE legacy_id = ?').get('kb-legacy').id, /^kb_/)
     assert.ok(tableNames(info).includes('ai_run_events'))
@@ -92,28 +92,28 @@ try {
     // 再次打开幂等：版本不变，不再产生第二份备份。
     closeAllDatabases()
     const again = openDatabase(dir)
-    assert.equal(again.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '3')
+    assert.equal(again.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '4')
     assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1)
     assert.equal(inspectDatabase(dir).needsMigration, undefined)
   })
 
-  await check('v3 自愈：表被删后重跑 createSchema 幂等补回，版本仍为 3', () => {
+  await check('v4 自愈：表被删后重跑 createSchema 幂等补回，版本仍为 4', () => {
     const dir = workDir('heal')
     const info = openDatabase(dir)
     info.db.exec('DROP TABLE ai_approvals')
     assert.equal(tableNames(info).includes('ai_approvals'), false)
     createSchema(info.db, {})
     assert.ok(tableNames(info).includes('ai_approvals'))
-    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '3')
+    assert.equal(info.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, '4')
   })
 
-  await check('高于当前版本（v4）的库直接拒开，绝不降级写入', () => {
-    const dir = workDir('v4')
+  await check('高于当前版本（v5）的库直接拒开，绝不降级写入', () => {
+    const dir = workDir('v5')
     fs.mkdirSync(dir, { recursive: true })
     const file = path.join(dir, 'topomind.db')
     const raw = new DatabaseSync(file, { open: true })
     raw.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-    raw.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '4')").run()
+    raw.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '5')").run()
     raw.close()
     assert.equal(inspectDatabase(dir).valid, false)
     assert.throws(() => openDatabase(dir), /不支持的 SQLite schema 版本/)

@@ -108,13 +108,30 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
     const host = hostRef.current
     if (!host) return
 
+    // 拖拽期禁选用捕获阶段截断 selectstart：不写 host/body 的继承型 user-select，
+    // 避免每次开始/结束拖拽让整棵画布节点子树重算样式。
+    let selectGuardActive = false
+    const preventSelectStart = (event: Event) => {
+      if (event.cancelable) event.preventDefault()
+    }
+    const enableSelectGuard = () => {
+      if (selectGuardActive) return
+      selectGuardActive = true
+      document.addEventListener('selectstart', preventSelectStart, true)
+    }
+    const disableSelectGuard = () => {
+      if (!selectGuardActive) return
+      selectGuardActive = false
+      document.removeEventListener('selectstart', preventSelectStart, true)
+    }
+
     const finishSession = (target: RefObject<PanSession | null>, dragging: boolean, inertClick: boolean) => {
       const session = target.current
       target.current = null
       host.removeAttribute('data-tm-canvas-pan-dragging')
       // 【2026-12-22 P0】拖拽期的绘制降级在松手后延时恢复（见 canvasPaintLite）。
       if (session?.dragging) endCanvasPaintLiteHold(host)
-      host.style.userSelect = ''
+      disableSelectGuard()
       if (dragging || inertClick || session?.inertClick) suppressFollowUpClick()
     }
 
@@ -126,7 +143,7 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
         if (Math.hypot(dx, dy) < PAN_DRAG_THRESHOLD_PX) return
         session.dragging = true
         host.setAttribute('data-tm-canvas-pan-dragging', 'true')
-        host.style.userSelect = 'none'
+        enableSelectGuard()
         beginCanvasPaintLiteHold(host)
       }
       // 抓住画布拖：指针右移 ⇒ 内容右移 ⇒ viewport.x 增大 ⇒ scrollLeft 减小。
@@ -310,6 +327,7 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       host.removeEventListener('auxclick', preventMiddleDefault)
       finishSession(sessionRef, false, false)
       finishSession(readingSessionRef, false, false)
+      disableSelectGuard()
       resetCanvasPaintLite(host)
     }
   }, [hostRef])

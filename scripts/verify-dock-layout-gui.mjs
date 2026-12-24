@@ -261,17 +261,89 @@ async function main() {
         labels,
         collapseInRail: labels.indexOf('折叠右侧面板'),
         fullscreenIndex: labels.findIndex((l) => l === '最大化面板' || l === '还原面板'),
-        pinIndex: labels.findIndex((l) => l === '固定右侧面板' || l === '取消固定右侧面板'),
+        lockIndex: labels.findIndex((l) => l === '锁定右侧栏' || l === '解锁右侧栏'),
         collapseCount: document.querySelectorAll('[data-tm-right-panel-collapse]').length,
         collapseInContainer: !!collapse && !!container && container.contains(collapse)
           && !fullscreen?.parentElement?.contains(collapse),
         collapseVisible: !!collapse && getComputedStyle(collapse).display !== 'none',
       }
     })
-    check('右栏折叠按钮常驻容器层（不在文档 rail 内），全屏 → 固定 顺序不变且唯一',
-      rail.collapseInRail === -1 && rail.fullscreenIndex === 0 && rail.pinIndex === 1
+    check('右栏折叠按钮常驻容器层（不在文档 rail 内），全屏 → 锁定 顺序不变且唯一',
+      rail.collapseInRail === -1 && rail.fullscreenIndex === 0 && rail.lockIndex === 1
       && rail.collapseCount === 1 && rail.collapseInContainer && rail.collapseVisible,
       JSON.stringify(rail))
+
+    // 右栏拖宽：直接写非继承 width，松手提交；拖拽遮罩必须清理干净。
+    const dragStart = await page.evaluate(() => {
+      const panel = document.querySelector('.right-panel-container')
+      const handle = document.querySelector('[data-tm-right-panel-resize]')
+      if (!panel || !handle) return null
+      const pr = panel.getBoundingClientRect()
+      const hr = handle.getBoundingClientRect()
+      return { width: Math.round(pr.width), x: hr.left + hr.width / 2, y: hr.top + hr.height / 2 }
+    })
+    if (dragStart) {
+      await page.mouse.move(dragStart.x, dragStart.y)
+      await page.mouse.down()
+      await page.mouse.move(dragStart.x - 60, dragStart.y, { steps: 6 })
+      await page.mouse.up()
+      await sleep(350)
+    }
+    const dragEnd = await page.evaluate(() => {
+      const panel = document.querySelector('.right-panel-container')
+      const shell = panel?.querySelector(':scope > div:last-child')
+      const r = panel?.getBoundingClientRect()
+      const sr = shell?.getBoundingClientRect()
+      return {
+        width: r ? Math.round(r.width) : -1,
+        shellWidth: sr ? Math.round(sr.width) : -1,
+        resizing: panel?.getAttribute('data-tm-right-panel-resizing') || '',
+        shieldLeft: document.querySelectorAll('[data-tm-panel-resize-shield]').length,
+      }
+    })
+    check('右栏拖拽改宽生效、外壳跟随、遮罩清理且提交为非拖拽态',
+      !!dragStart && dragEnd.width >= dragStart.width + 40
+      && Math.abs(dragEnd.shellWidth - dragEnd.width) <= 1
+      && dragEnd.resizing === 'false' && dragEnd.shieldLeft === 0,
+      JSON.stringify({ before: dragStart?.width, ...dragEnd }))
+
+    // 左栏拖宽：同样直写非继承 width / 提交后 React 数值 width 接管，不得残留根变量或拖拽态。
+    const leftDragStart = await page.evaluate(() => {
+      const panel = document.querySelector('[data-tm-node-tree-panel]')
+      const handle = document.querySelector('[data-tm-left-dock-resize]')
+      if (!panel || !handle) return null
+      const pr = panel.getBoundingClientRect()
+      const hr = handle.getBoundingClientRect()
+      return { width: Math.round(pr.width), x: hr.left + hr.width / 2, y: hr.top + hr.height / 2 }
+    })
+    if (leftDragStart) {
+      await page.mouse.move(leftDragStart.x, leftDragStart.y)
+      await page.mouse.down()
+      await page.mouse.move(leftDragStart.x + 40, leftDragStart.y, { steps: 5 })
+      await page.mouse.up()
+      await sleep(350)
+    }
+    const leftDragEnd = await page.evaluate(() => {
+      const panel = document.querySelector('[data-tm-node-tree-panel]')
+      const r = panel?.getBoundingClientRect()
+      const layout = document.querySelector('#app-layout')
+      return {
+        width: r ? Math.round(r.width) : -1,
+        styleWidth: panel?.style.width || '',
+        resizing: panel?.getAttribute('data-tm-left-dock-resizing') || '',
+        shieldLeft: document.querySelectorAll('[data-tm-panel-resize-shield]').length,
+        rootVars: layout ? {
+          leftWidth: layout.style.getPropertyValue('--tm-left-dock-width'),
+          boundary: layout.style.getPropertyValue('--tm-workspace-left-boundary'),
+        } : null,
+      }
+    })
+    check('左栏拖拽改宽生效、提交为非拖拽态且不写根节点继承变量',
+      !!leftDragStart && leftDragEnd.width >= leftDragStart.width + 30
+      && leftDragEnd.styleWidth.endsWith('px')
+      && leftDragEnd.resizing === 'false' && leftDragEnd.shieldLeft === 0
+      && leftDragEnd.rootVars?.leftWidth === '' && leftDragEnd.rootVars?.boundary === '',
+      JSON.stringify({ before: leftDragStart?.width, ...leftDragEnd }))
 
     await page.evaluate(() => document.querySelector('[data-tm-right-panel-collapse]')?.click())
     const rightCollapsed = await waitFor(page, () => {

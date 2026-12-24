@@ -81,6 +81,7 @@
     "verify:canvas:edge-batch-layer": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-edge-batch-layer.mts",
     "verify:canvas:edge-batch-layer:gui": "node scripts/verify-canvas-edge-batch-layer-gui.mjs",
     "verify:canvas:frame-performance": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-canvas-frame-performance.mts",
+    "verify:graph:save-cache": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-graph-save-cache.mts",
     "verify:logging": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-logging.mts",
     "verify:ipc:contracts": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/verify-ipc-contracts.mts",
     "gen:events": "node --experimental-strip-types --experimental-specifier-resolution=node ./scripts/gen-event-types.mts",

@@ -201,12 +201,14 @@ async function main() {
         win: rect(win), dock: rect(dock), layout: rect(layout), rail: rect(rail), right: rect(right),
         winZ: Number(getComputedStyle(win).zIndex) || 0,
         rightZ: right ? Number(getComputedStyle(right).zIndex) || 0 : 0,
-        boundary: parseFloat(getComputedStyle(layout).getPropertyValue('--tm-workspace-left-boundary')),
+        boundary: dock && layout
+          ? Math.round(dock.getBoundingClientRect().right - layout.getBoundingClientRect().left)
+          : 0,
         keepRightPanel: win.hasAttribute('data-tm-keep-right-panel'),
         viewportWidth: window.innerWidth,
       }
     })
-    check('窗口左边界 = 左栏对话页右缘（--tm-workspace-left-boundary）',
+    check('窗口左边界 = 左栏对话页右缘（geometry.boundary）',
       !!geo && Math.abs(geo.win.left - geo.dock.right) <= 2
       && Math.abs(geo.win.left - (geo.layout.left + geo.boundary)) <= 2,
       JSON.stringify({ winLeft: geo?.win.left, dockRight: geo?.dock.right, boundary: geo?.boundary }))

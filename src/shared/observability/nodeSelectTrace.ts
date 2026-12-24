@@ -67,7 +67,7 @@ interface EditorMountWaiter {
   timer: ReturnType<typeof setTimeout> | null
 }
 
-const editorMountWaiters = new Map<string, EditorMountWaiter>()
+const editorMountWaiters = new Map<string, Set<EditorMountWaiter>>()
 const editorMountRecords = new Map<string, number>()
 
 function settleWaiter(waiter: EditorMountWaiter, result: NodeSelectEditorMountResult): void {
@@ -94,11 +94,7 @@ export function waitForNodeSelectEditorMount(
       cancel: () => {},
     }
   }
-  const previous = editorMountWaiters.get(documentKey)
-  if (previous) {
-    editorMountWaiters.delete(documentKey)
-    settleWaiter(previous, { mountedAt: null, timedOut: false, skipped: true })
-  }
+  const waiters = editorMountWaiters.get(documentKey)
   const deferred: {
     resolve?: (result: NodeSelectEditorMountResult) => void
     waiter?: EditorMountWaiter
@@ -109,8 +105,10 @@ export function waitForNodeSelectEditorMount(
   const timer = setTimeout(() => {
     const current = deferred.waiter
     if (!current) return
-    if (editorMountWaiters.get(documentKey) === current) {
-      editorMountWaiters.delete(documentKey)
+    const group = editorMountWaiters.get(documentKey)
+    if (group) {
+      group.delete(current)
+      if (group.size === 0) editorMountWaiters.delete(documentKey)
     }
     current.timer = null
     current.resolve({ mountedAt: null, timedOut: true, skipped: false })
@@ -123,12 +121,15 @@ export function waitForNodeSelectEditorMount(
     timer,
   }
   deferred.waiter = waiter
-  editorMountWaiters.set(documentKey, waiter)
+  if (waiters) waiters.add(waiter)
+  else editorMountWaiters.set(documentKey, new Set([waiter]))
   return {
     promise,
     cancel: () => {
-      if (editorMountWaiters.get(documentKey) === waiter) {
-        editorMountWaiters.delete(documentKey)
+      const group = editorMountWaiters.get(documentKey)
+      if (group) {
+        group.delete(waiter)
+        if (group.size === 0) editorMountWaiters.delete(documentKey)
       }
       settleWaiter(waiter, { mountedAt: null, timedOut: false, skipped: true })
     },
@@ -145,17 +146,25 @@ export function notifyNodeSelectEditorMounted(documentKey: string, at: number = 
     const oldest = editorMountRecords.keys().next().value
     if (typeof oldest === 'string') editorMountRecords.delete(oldest)
   }
-  const waiter = editorMountWaiters.get(documentKey)
-  if (!waiter || at < waiter.sinceAt) return
-  editorMountWaiters.delete(documentKey)
-  settleWaiter(waiter, { mountedAt: at, timedOut: false, skipped: false })
+  const waiters = editorMountWaiters.get(documentKey)
+  if (!waiters) return
+  let settled = false
+  for (const waiter of [...waiters]) {
+    if (at < waiter.sinceAt) continue
+    waiters.delete(waiter)
+    settleWaiter(waiter, { mountedAt: at, timedOut: false, skipped: false })
+    settled = true
+  }
+  if (settled && waiters.size === 0) editorMountWaiters.delete(documentKey)
 }
 
 /** 文档明确没有可挂载的编辑器（已下线类型 / 无文档）时调用：提前结束等待。 */
 export function skipNodeSelectEditorMount(documentKey: string): void {
   if (!documentKey) return
-  const waiter = editorMountWaiters.get(documentKey)
-  if (!waiter) return
+  const waiters = editorMountWaiters.get(documentKey)
+  if (!waiters) return
   editorMountWaiters.delete(documentKey)
-  settleWaiter(waiter, { mountedAt: null, timedOut: false, skipped: true })
+  for (const waiter of [...waiters]) {
+    settleWaiter(waiter, { mountedAt: null, timedOut: false, skipped: true })
+  }
 }

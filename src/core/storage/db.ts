@@ -8,11 +8,25 @@ import { basenameRef, joinRefs, normalizeRef } from '../../domain/graph/path-uti
 import { normalizeEdgeAnchor } from '../../domain/graph/edgeAnchors'
 import { normalizeCurveControl, type CurveControl } from '../../domain/graph/edgeCurve'
 import { normalizeLinkedDocuments, type LinkedDocumentRef, type DocumentResolution } from '../../domain/graph/linkedDocuments'
-import { normalizeEdgeRelationLabel, readEdgeRelationId } from '../../domain/graph/edgeRelations'
+import { normalizeEdgeRelationLabel } from '../../domain/graph/edgeRelations'
 import { normalizeTreeOrder } from '../../domain/graph/treeOrder.ts'
 import { normalizeCanvasGridSize, type CanvasGridSize } from '../../domain/graph/canvasGrid.ts'
 import { normalizeNodeGroups, type NodeGroup } from '../../domain/graph/nodeGroups.ts'
-import { createLayoutSnapshot, planLayoutPatch, type LayoutRoomSnapshot } from './layoutPatch'
+import {
+  markGraphMetaNormalized,
+  normalizeArrowPosition,
+  normalizeArrowShape,
+  normalizeArrowSize,
+  normalizeCard,
+  normalizeLineMode,
+  normalizeLineStyle,
+  normalizeLineWidth,
+  normalizeNodeKind,
+  normalizeNodeStyle,
+  normalizeRelation,
+  normalizeWeight,
+} from '../../domain/graph/normalizeGraphMeta'
+import { createLayoutSnapshot, getLayoutProjectionHint, planLayoutPatch, type LayoutRoomSnapshot } from './layoutPatch'
 
 interface DBGraphChild {
   name: string
@@ -81,10 +95,39 @@ const isRecord = (value: unknown): value is Record<string, unknown> => (
   typeof value === 'object' && value !== null && !Array.isArray(value)
 )
 
+type DBGraphWriteEdge = {
+  id: string; source: string; target: string; relation: EdgeRelation; weight: EdgeWeight
+  relationLabel?: string
+  lineMode?: 'smoothstep' | 'straight' | 'curve'; lineStyle?: 'solid' | 'dashed'
+  color?: string; lineWidth?: number; arrow?: boolean; arrowSize?: number; arrowShape?: EdgeArrowShape; arrowPosition?: EdgeArrowPosition
+  curveControl?: CurveControl | null; sourceAnchor?: EdgeAnchor | null; targetAnchor?: EdgeAnchor | null
+  highlighted?: boolean; faded?: boolean
+}
+
+// 保存热路径缓存：normalizeGraphMeta 输出的节点/边对象在未变化时跨保存复用引用，
+// 落盘 DB 形状按这些引用缓存；差量规划对相同引用直接短路，不再重复做整图字段投影。
+const dbChildCache = new WeakMap<object, DBGraphChild>()
+const dbEdgeCache = new WeakMap<object, DBGraphWriteEdge>()
+// 整容器缓存：normalizeGraphMeta 跨保存复用节点表/边数组引用时，直接复用整份 DB 投影。
+const dbChildrenByMetaNodes = new WeakMap<object, Record<string, DBGraphChild>>()
+const dbEdgesByMetaEdges = new WeakMap<object, DBGraphWriteEdge[]>()
+type ConvertedGraphDB = {
+  children?: Record<string, DBGraphChild>
+  edges?: DBGraphWriteEdge[]
+  zoom?: number; pan?: { x: number; y: number }
+  grid?: CanvasGridSize
+  groups?: Record<string, NodeGroup>
+}
+// 增量保存管线按变化节点直接拼出完整 DB 载荷（未变化节点保留引用），挂到 GraphMeta 上；
+// convertGraphToDB 命中后 O(1) 返回，避免再次遍历整图。WeakMap 保证旧 meta 自动释放。
+const preconvertedGraphDB = new WeakMap<object, ConvertedGraphDB>()
+
+export function attachPrecomputedDbPayload(meta: GraphMeta, payload: ConvertedGraphDB): GraphMeta {
+  preconvertedGraphDB.set(meta, payload)
+  return meta
+}
+
 /** 与 normalizeGraphMeta 同规则：只放行已知枚举，未知值回落缺省 knowledge。 */
-const normalizeNodeKind = (value: unknown): GraphNodeKind | undefined => (
-  value === 'knowledge' || value === 'shape' || value === 'container' ? value : undefined
-)
 
 const toCardInfo = (parentCardPath: string, key: string, rawChild: unknown): CardInfo => {
   const child = isRecord(rawChild) ? rawChild : {}
@@ -123,7 +166,7 @@ export function convertDBToGraph(raw: DBGraphLike, _roomRef = ''): GraphMeta {
     const ref = normalizeRef(key)
     nodes[ref] = {
       id: ref,
-      card: { ref, name: child.name, updatedAt: undefined },
+      card: normalizeCard({ ref, name: child.name }, ref),
       kind: normalizeNodeKind(child.kind),
       container: normalizeContainerRef(child.container),
       height: Number.isFinite(child.height) ? child.height as number : 52,
@@ -133,129 +176,151 @@ export function convertDBToGraph(raw: DBGraphLike, _roomRef = ''): GraphMeta {
       position: Number.isFinite(child.x) && Number.isFinite(child.y)
         ? { x: child.x as number, y: child.y as number }
         : undefined,
-      style: child.style,
+      color: undefined,
+      style: normalizeNodeStyle(child.style),
       templateId: typeof child.templateId === 'string' && child.templateId ? child.templateId : undefined,
       emojis: Array.isArray(child.emojis) ? child.emojis.filter((emoji): emoji is string => typeof emoji === 'string') : undefined,
       linkedDocuments: normalizeLinkedDocuments(child.linkedDocuments),
       treeOrder: normalizeTreeOrder(child.treeOrder),
-      primaryDocumentId: typeof child.primaryDocumentId === 'string' ? child.primaryDocumentId : undefined,
+      primaryDocumentId: typeof child.primaryDocumentId === 'string' && child.primaryDocumentId
+        ? child.primaryDocumentId
+        : undefined,
       groupId: typeof child.groupId === 'string' && child.groupId ? child.groupId : undefined,
     }
   }
 
-  const edges: Array<{
-    id: string; source: CardInfo; target: CardInfo; relation: EdgeRelation; weight: EdgeWeight
-  relationLabel?: string
-  lineMode?: 'smoothstep' | 'straight' | 'curve'; lineStyle?: 'solid' | 'dashed'
-  color?: string; lineWidth?: number; arrow?: boolean; arrowSize?: number; arrowShape?: EdgeArrowShape; arrowPosition?: EdgeArrowPosition
-  curveControl?: CurveControl | null; sourceAnchor?: EdgeAnchor | null; targetAnchor?: EdgeAnchor | null
-  highlighted?: boolean; faded?: boolean
-  }> = (raw.edges ?? []).map(e => ({
-    id: e.id,
-    source: { ref: normalizeRef(e.source), name: '', updatedAt: undefined },
-    target: { ref: normalizeRef(e.target), name: '', updatedAt: undefined },
-    relation: readEdgeRelationId(e.relation),
-    relationLabel: normalizeEdgeRelationLabel(e.relationLabel),
-    weight: e.weight ?? 'minor',
-    lineMode: e.lineMode,
-    lineStyle: e.lineStyle,
-    color: e.color,
-    lineWidth: e.lineWidth,
-    arrow: e.arrow,
-    arrowSize: e.arrowSize,
-    arrowShape: e.arrowShape,
-    arrowPosition: e.arrowPosition,
-    curveControl: normalizeCurveControl(e.curveControl, e.curveBend),
-    sourceAnchor: normalizeEdgeAnchor(e.sourceAnchor),
-    targetAnchor: normalizeEdgeAnchor(e.targetAnchor),
-    highlighted: e.highlighted,
-    faded: e.faded,
-  }))
+  const edges: GraphMeta['edges'] = []
+  const edgeIds = new Set<string>()
+  for (const e of raw.edges ?? []) {
+    const id = typeof e.id === 'string' ? e.id.trim() : ''
+    if (!id || edgeIds.has(id)) continue
+    const source = normalizeCard({ ref: normalizeRef(e.source), name: '' }, '')
+    const target = normalizeCard({ ref: normalizeRef(e.target), name: '' }, '')
+    if (!source.ref || !target.ref) continue
+    edges.push({
+      id,
+      source,
+      target,
+      relation: normalizeRelation(e.relation),
+      relationLabel: normalizeEdgeRelationLabel(e.relationLabel),
+      weight: normalizeWeight(e.weight),
+      lineMode: normalizeLineMode(e.lineMode),
+      lineStyle: normalizeLineStyle(e.lineStyle),
+      color: typeof e.color === 'string' ? e.color : undefined,
+      arrow: typeof e.arrow === 'boolean' ? e.arrow : undefined,
+      lineWidth: normalizeLineWidth(e.lineWidth),
+      arrowSize: normalizeArrowSize(e.arrowSize),
+      arrowShape: normalizeArrowShape(e.arrowShape),
+      arrowPosition: normalizeArrowPosition(e.arrowPosition),
+      curveControl: normalizeCurveControl(e.curveControl, e.curveBend),
+      sourceAnchor: normalizeEdgeAnchor(e.sourceAnchor),
+      targetAnchor: normalizeEdgeAnchor(e.targetAnchor),
+      highlighted: typeof e.highlighted === 'boolean' ? e.highlighted : undefined,
+      faded: typeof e.faded === 'boolean' ? e.faded : undefined,
+    })
+    edgeIds.add(id)
+  }
 
-  return {
+  const rawPan = raw.pan && typeof raw.pan === 'object'
+    && Number.isFinite(raw.pan.x) && Number.isFinite(raw.pan.y)
+    ? { x: raw.pan.x, y: raw.pan.y }
+    : { x: 0, y: 0 }
+  const meta: GraphMeta = {
     nodes,
     edges,
     viewport: {
       zoom: (typeof raw.zoom === 'number' && Number.isFinite(raw.zoom)) ? raw.zoom : 1,
-      pan: (raw.pan && typeof raw.pan === 'object' && Number.isFinite(raw.pan.x) && Number.isFinite(raw.pan.y))
-        ? raw.pan
-        : { x: 0, y: 0 },
+      pan: rawPan,
     },
     grid: normalizeCanvasGridSize(raw.grid),
     groups: normalizeNodeGroups(raw.groups),
   }
+  // DB 读路径已按 normalizeGraphMeta 完全同一口径完成归一化，下游免二次全量遍历。
+  return markGraphMetaNormalized(meta)
 }
 
-export function convertGraphToDB(meta: GraphMeta, _roomRef = ''): {
-  children?: Record<string, DBGraphChild>
-  edges?: Array<{
-    id: string; source: string; target: string; relation: EdgeRelation; weight: EdgeWeight
-  relationLabel?: string
-  lineMode?: 'smoothstep' | 'straight' | 'curve'; lineStyle?: 'solid' | 'dashed'
-    color?: string; lineWidth?: number; arrow?: boolean; arrowSize?: number; arrowShape?: EdgeArrowShape; arrowPosition?: EdgeArrowPosition
-    curveControl?: CurveControl | null; sourceAnchor?: EdgeAnchor | null; targetAnchor?: EdgeAnchor | null
-    highlighted?: boolean; faded?: boolean
-  }>
-  zoom?: number; pan?: { x: number; y: number }
-  grid?: CanvasGridSize
-  groups?: Record<string, NodeGroup>
-} {
-  const children: Record<string, DBGraphChild> = {}
-  for (const node of Object.values(meta.nodes)) {
-    const ref = normalizeRef(node.card?.ref || node.id)
-    const key = ref || basenameRef(node.id) || node.id
-    children[key] = {
-      name: node.card.name,
-      // P1：kind 必须写在 map 本体里。历史上只在返回类型加字段、漏写 map，
-      // 结果画面生效但 _graph.json 从来没有该值，重开知识库全部复位。
-      kind: normalizeNodeKind(node.kind),
-      // 必须写在 map 本体里：历史上只在返回类型加字段，画面生效但从未落盘。
-      container: normalizeContainerRef(node.container),
-      x: node.position?.x,
-      y: node.position?.y,
-      width: node.width,
-      height: node.height,
-      widthMode: node.widthMode,
-      heightMode: node.heightMode,
-      style: node.style,
-      // 模板引用必须写在 map 本体里：历史上只在返回类型加字段、
-      // 画面生效但 _graph.json 从来没有该值，重开知识库全部复位。
-      templateId: node.templateId,
-      emojis: node.emojis,
-      // 必须写在 map 本体里：历史上只在返回类型加字段，画面生效但从未落盘。
-      linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
-      treeOrder: normalizeTreeOrder(node.treeOrder),
-      primaryDocumentId: node.primaryDocumentId,
-      groupId: node.groupId,
+export function convertGraphToDB(meta: GraphMeta, _roomRef = ''): ConvertedGraphDB {
+  const precomputed = preconvertedGraphDB.get(meta)
+  if (precomputed) return precomputed
+  let children = dbChildrenByMetaNodes.get(meta.nodes)
+  if (!children) {
+    children = {}
+    for (const node of Object.values(meta.nodes)) {
+      const ref = normalizeRef(node.card?.ref || node.id)
+      const key = ref || basenameRef(node.id) || node.id
+      const cached = dbChildCache.get(node)
+      if (cached) {
+        children[key] = cached
+        continue
+      }
+      const child: DBGraphChild = {
+        name: node.card.name,
+        // P1：kind 必须写在 map 本体里。历史上只在返回类型加字段、漏写 map，
+        // 结果画面生效但 _graph.json 从来没有该值，重开知识库全部复位。
+        kind: normalizeNodeKind(node.kind),
+        // 必须写在 map 本体里：历史上只在返回类型加字段，画面生效但从未落盘。
+        container: normalizeContainerRef(node.container),
+        x: node.position?.x,
+        y: node.position?.y,
+        width: node.width,
+        height: node.height,
+        widthMode: node.widthMode,
+        heightMode: node.heightMode,
+        style: node.style,
+        // 模板引用必须写在 map 本体里：历史上只在返回类型加字段、
+        // 画面生效但 _graph.json 从来没有该值，重开知识库全部复位。
+        templateId: node.templateId,
+        emojis: node.emojis,
+        // 必须写在 map 本体里：历史上只在返回类型加字段，画面生效但从未落盘。
+        linkedDocuments: normalizeLinkedDocuments(node.linkedDocuments),
+        treeOrder: normalizeTreeOrder(node.treeOrder),
+        primaryDocumentId: node.primaryDocumentId,
+        groupId: node.groupId,
+      }
+      dbChildCache.set(node, child)
+      children[key] = child
     }
+    dbChildrenByMetaNodes.set(meta.nodes, children)
+  }
+
+  let edges = dbEdgesByMetaEdges.get(meta.edges)
+  if (!edges) {
+    edges = meta.edges.map((e) => {
+      const cached = dbEdgeCache.get(e)
+      if (cached) return cached
+      const edge: DBGraphWriteEdge = {
+        id: e.id,
+        source: normalizeRef(e.source.ref),
+        target: normalizeRef(e.target.ref),
+        relation: e.relation,
+        relationLabel: normalizeEdgeRelationLabel(e.relationLabel),
+        weight: e.weight,
+        lineMode: e.lineMode,
+        lineStyle: e.lineStyle,
+        color: e.color,
+        lineWidth: e.lineWidth,
+        arrow: e.arrow,
+        arrowSize: e.arrowSize,
+        arrowShape: e.arrowShape,
+        arrowPosition: e.arrowPosition,
+        // null 用 undefined 表示：JSON.stringify 会直接省略该键，避免每条边都写
+        // 一个 "curveControl": null 白白撑大 _graph.json（万级边时尤其明显）。
+        // 读入侧 normalizeCurveControl(undefined) 仍回落为 null，语义不变。
+        curveControl: normalizeCurveControl(e.curveControl) ?? undefined,
+        sourceAnchor: normalizeEdgeAnchor(e.sourceAnchor),
+        targetAnchor: normalizeEdgeAnchor(e.targetAnchor),
+        highlighted: e.highlighted,
+        faded: e.faded,
+      }
+      dbEdgeCache.set(e, edge)
+      return edge
+    })
+    dbEdgesByMetaEdges.set(meta.edges, edges)
   }
 
   return {
     children,
-    edges: meta.edges.map(e => ({
-      id: e.id,
-      source: normalizeRef(e.source.ref),
-      target: normalizeRef(e.target.ref),
-      relation: e.relation,
-      relationLabel: normalizeEdgeRelationLabel(e.relationLabel),
-      weight: e.weight,
-      lineMode: e.lineMode,
-      lineStyle: e.lineStyle,
-      color: e.color,
-      lineWidth: e.lineWidth,
-      arrow: e.arrow,
-      arrowSize: e.arrowSize,
-      arrowShape: e.arrowShape,
-      arrowPosition: e.arrowPosition,
-      // null 用 undefined 表示：JSON.stringify 会直接省略该键，避免每条边都写
-      // 一个 "curveControl": null 白白撑大 _graph.json（万级边时尤其明显）。
-      // 读入侧 normalizeCurveControl(undefined) 仍回落为 null，语义不变。
-      curveControl: normalizeCurveControl(e.curveControl) ?? undefined,
-      sourceAnchor: normalizeEdgeAnchor(e.sourceAnchor),
-      targetAnchor: normalizeEdgeAnchor(e.targetAnchor),
-      highlighted: e.highlighted,
-      faded: e.faded,
-    })),
+    edges,
     zoom: meta.viewport.zoom,
     pan: meta.viewport.pan,
     // 房间级格子尺寸必须写在 map 本体里：只在返回类型加字段会「画面生效、刷新即丢」。
@@ -276,10 +341,14 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
   // 只把变化/新增节点、删除 id、变化边传给主进程（增量保存）。
   // 绕过 writeLayout 直接改 nodes/edges/rooms 的操作后必须清空，下一次保存自动回退全量写。
   const layoutSnapshots = new Map<string, LayoutRoomSnapshot>()
+  // 增量保存管线（带差量 hint）的基线：只记 token + version；与快照互斥，
+  // 避免为了下一次差量而把整图 children 物化/驻留内存。
+  const layoutProjectionTokens = new Map<string, { token: object; version: number }>()
   const LAYOUT_SNAPSHOT_LIMIT = 24
   const layoutSnapshotKey = (rootDir: string, roomPath: string) => `${rootDir}\u0000${roomPath}`
   const rememberLayoutSnapshot = (rootDir: string, roomPath: string, payload: Parameters<typeof createLayoutSnapshot>[0]) => {
     const key = layoutSnapshotKey(rootDir, roomPath)
+    layoutProjectionTokens.delete(key)
     layoutSnapshots.delete(key)
     layoutSnapshots.set(key, createLayoutSnapshot(payload))
     while (layoutSnapshots.size > LAYOUT_SNAPSHOT_LIMIT) {
@@ -288,9 +357,24 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
       layoutSnapshots.delete(oldest)
     }
   }
+  const rememberProjectionToken = (key: string, token: object, version: number) => {
+    layoutSnapshots.delete(key)
+    layoutProjectionTokens.delete(key)
+    layoutProjectionTokens.set(key, { token, version })
+    while (layoutProjectionTokens.size > LAYOUT_SNAPSHOT_LIMIT) {
+      const oldest = layoutProjectionTokens.keys().next().value
+      if (oldest === undefined) break
+      layoutProjectionTokens.delete(oldest)
+    }
+  }
   const invalidateLayoutSnapshots = () => {
     layoutSnapshots.clear()
+    layoutProjectionTokens.clear()
   }
+  /** 把带懒加载 getter 的投影载荷展开为普通对象再交给 IPC（仅全量回退路径需要）。 */
+  const materializeFullPayload = (payload: Parameters<typeof DB.writeGraphMeta>[2]) => ({
+    ...payload,
+  }) as Parameters<typeof DB.writeGraphMeta>[2]
 
   return {
     createVault: async (dirPath: string): Promise<void> => {
@@ -395,6 +479,51 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
       const converted = convertGraphToDB(meta, roomPath)
       const payload = converted as Parameters<typeof DB.writeGraphMeta>[2]
       const snapshotKey = layoutSnapshotKey(rootDir, roomPath)
+      const hint = getLayoutProjectionHint(payload)
+      if (hint) {
+        // 增量保存管线：首轮全量载荷成功后记住 token/version；后续差量直接按 hint 拼补丁，
+        // 不再物化整图 children / 扫描全图。token 不符则退回一次全量并接管基线。
+        if (hint.baseVersion === undefined) {
+          await DB.writeGraphMeta(rootDir, roomPath, materializeFullPayload(payload))
+          rememberProjectionToken(snapshotKey, hint.token, hint.version)
+          return
+        }
+        const remembered = layoutProjectionTokens.get(snapshotKey)
+        if (remembered && remembered.token === hint.token && remembered.version === hint.baseVersion) {
+          const patchPayload = {
+            zoom: converted.zoom,
+            pan: converted.pan,
+            grid: converted.grid,
+            groups: converted.groups,
+            patch: true,
+            ...(hint.changedChildren && Object.keys(hint.changedChildren).length > 0
+              ? { children: hint.changedChildren }
+              : {}),
+            ...(hint.removedChildren?.length ? { removedChildren: hint.removedChildren } : {}),
+            ...(hint.edges ? { edges: hint.edges } : {}),
+            ...(hint.changedEdges?.length ? { changedEdges: hint.changedEdges } : {}),
+            ...(hint.removedEdgeIds?.length ? { removedEdgeIds: hint.removedEdgeIds } : {}),
+            baseChildCount: hint.baseChildCount ?? 0,
+            baseEdgeCount: hint.baseEdgeCount ?? 0,
+            childCount: hint.childCount,
+          } as Parameters<typeof DB.writeGraphMeta>[2]
+          try {
+            await DB.writeGraphMeta(rootDir, roomPath, patchPayload)
+            rememberProjectionToken(snapshotKey, hint.token, hint.version)
+            return
+          } catch {
+            // 口径同普通增量写：主进程基线被其他入口改动时，丢掉基线用全量重试一次。
+            layoutProjectionTokens.delete(snapshotKey)
+            layoutSnapshots.delete(snapshotKey)
+            await DB.writeGraphMeta(rootDir, roomPath, materializeFullPayload(payload))
+            rememberProjectionToken(snapshotKey, hint.token, hint.version)
+            return
+          }
+        }
+        await DB.writeGraphMeta(rootDir, roomPath, materializeFullPayload(payload))
+        rememberProjectionToken(snapshotKey, hint.token, hint.version)
+        return
+      }
       const plan = planLayoutPatch(layoutSnapshots.get(snapshotKey), payload)
       if (plan) {
         // 只传变化项：主进程跳过整图节点/边读取，IPC 也不再克隆 2MB 级整图载荷。
@@ -419,6 +548,7 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
           // 主进程基线校验失败（房间被其他入口改过）或后端不识别增量载荷：
           // 丢掉旧快照，用本次全量载荷重试一次，成功后重建快照。
           layoutSnapshots.delete(snapshotKey)
+          layoutProjectionTokens.delete(snapshotKey)
           await DB.writeGraphMeta(rootDir, roomPath, payload)
         }
         rememberLayoutSnapshot(rootDir, roomPath, payload)
@@ -454,6 +584,10 @@ export function createDbStorageBackend(getRootDir: () => string | null): Storage
 
     resolveDocumentById: async (docId: string, cardRef?: string): Promise<DocumentResolution> => {
       return DB.resolveDocumentById(requireRootDir(), docId, cardRef)
+    },
+
+    resolveDocumentsByIds: async (docIds: string[]): Promise<DocumentResolution[]> => {
+      return DB.resolveDocumentsByIds(requireRootDir(), docIds)
     },
 
     updateNodeLinkedDocuments: async (nodePath: string, links: LinkedDocumentRef[]): Promise<LinkedDocumentRef[]> => {

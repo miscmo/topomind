@@ -147,6 +147,7 @@ export const IPC_INVOKE_CHANNELS = [
   'db:moveTopoNodesToRoom',
   'db:listDocumentCandidates',
   'db:resolveDocumentById',
+  'db:resolveDocumentsByIds',
   'db:updateNodeLinkedDocuments',
   'db:listDocumentBacklinks',
   'db:listDocumentRelations',
@@ -282,7 +283,7 @@ export type IpcReceiveChannel = (typeof IPC_RECEIVE_CHANNELS)[number]
 export type IpcMainOnlyChannel = (typeof MAIN_ONLY_INVOKE_CHANNELS)[number]
 
 // ---------------------------------------------------------------------------
-// 载荷类型：130 个渲染侧 invoke 通道已全部声明精确签名（db 69 + app/storage 15 +
+// 载荷类型：131 个渲染侧 invoke 通道已全部声明精确签名（db 70 + app/storage 15 +
 // log 10 + ai 9 + pi 27）；DTO 分布在 ./db-types、./ai-types、./agent-types、./pi-types
 // 与 ../observability/logContract，本文件只做类型引用与签名表。
 // Signatures 未列出的通道（未来新增）仍受通道名约束，载荷类型回退 unknown。
@@ -374,7 +375,7 @@ export interface StorageConfigChangedPayload {
 
 /** 已声明精确签名的 invoke 通道。 */
 export interface IpcInvokeSignatures {
-  // ===== db:*（69 个，SQLite 唯一真源能力出口；DTO 见 ./db-types） =====
+  // ===== db:*（70 个，SQLite 唯一真源能力出口；DTO 见 ./db-types） =====
   'db:listKBs': { args: [rootDir: string]; result: DBKBInfo[] }
   'db:listTrashKBs': { args: [rootDir: string]; result: DBTrashItem[] }
   'db:restoreTrashKB': { args: [rootDir: string, trashName: string]; result: string }
@@ -411,6 +412,7 @@ export interface IpcInvokeSignatures {
   'db:moveTopoNodesToRoom': { args: [rootDir: string, sourceRoomPath: string, nodeIds: string[], targetRoomPath: string, options?: DBNodeMoveOptions]; result: MoveTopoNodesToRoomResult }
   'db:listDocumentCandidates': { args: [rootDir: string]; result: DBDocumentCandidate[] }
   'db:resolveDocumentById': { args: [rootDir: string, docId: string, cardRef?: string]; result: DocumentResolution }
+  'db:resolveDocumentsByIds': { args: [rootDir: string, docIds: string[]]; result: DocumentResolution[] }
   'db:updateNodeLinkedDocuments': { args: [rootDir: string, nodePath: string, links: LinkedDocumentRef[]]; result: LinkedDocumentRef[] }
   'db:listDocumentBacklinks': { args: [rootDir: string, docId: string]; result: DBDocumentBacklink[] }
   'db:listDocumentRelations': { args: [rootDir: string, docId: string, force?: boolean]; result: DBDocumentRelations }

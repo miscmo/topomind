@@ -39,6 +39,7 @@ export const IPC_INVOKE_CHANNELS = Object.freeze([
   'db:moveTopoNodesToRoom',
   'db:listDocumentCandidates',
   'db:resolveDocumentById',
+  'db:resolveDocumentsByIds',
   'db:updateNodeLinkedDocuments',
   'db:listDocumentBacklinks',
   'db:listDocumentRelations',

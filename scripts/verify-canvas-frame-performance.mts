@@ -10,6 +10,11 @@
  *       隐藏描边层 / 正文 / 标题装饰 / handle / 缩放控件 / 边标签层；
  *     - 拖拽阈值处 begin hold、松手 end hold、卸载 reset；scroll 同步 touch；
  *     - EdgeArrowMarkerDefs 在手势期不渲染 <marker>。
+ *  P0-2 相机手势 Canvas2D 投影：
+ *     - canvasPaintLite 单宿主激活订阅（多 tab 隔离、重复 touch 不重复通知）；
+ *     - canvasProjectionModel 真跑：场景构建 / 贴边裁剪 / xyflow 同口径边可见性 / 格线原点；
+ *     - CanvasProjectionLayer 仅在首帧绘制完成后挂 data-tm-canvas-projection，
+ *       pointerdown 同步恢复 DOM，节点外框保留命中盒；静止态画布隐藏；
  *  P1 击杀每帧强制布局与标头 React 重渲染：
  *     - CanvasScrollFrame 以 hostSizeRef + readHostSize 缓存宿主尺寸，ResizeObserver
  *       是唯一常规 DOM 读点；syncFromScroll / applySpacerSize / publish* 不再读
@@ -59,6 +64,9 @@ const {
   endCanvasPaintLiteHold,
   touchCanvasPaintLite,
   resetCanvasPaintLite,
+  isCanvasPaintLiteActive,
+  subscribeCanvasPaintLiteHost,
+  isHostCanvasPaintLiteActive,
 } = paintLite
 
 assert.equal(CANVAS_PAINT_LITE_ATTR, 'data-tm-canvas-paint-lite')
@@ -129,6 +137,45 @@ function createFakeHost() {
   endCanvasPaintLiteHold(host, 10)
   await sleep(40)
   assert.equal(host.getAttribute(CANVAS_PAINT_LITE_ATTR), null, '多余 end 后单次 hold/end 仍能正常恢复')
+}
+
+// 1e) 多宿主隔离：一个宿主 reset 不得清掉另一个仍在手势中的宿主的全局 lite 状态
+{
+  const { host: hostA } = createFakeHost()
+  const { host: hostB } = createFakeHost()
+  beginCanvasPaintLiteHold(hostA)
+  beginCanvasPaintLiteHold(hostB)
+  assert.equal(isCanvasPaintLiteActive(), true)
+  resetCanvasPaintLite(hostA)
+  assert.equal(hostA.getAttribute(CANVAS_PAINT_LITE_ATTR), null)
+  assert.equal(hostB.getAttribute(CANVAS_PAINT_LITE_ATTR), 'true')
+  assert.equal(isCanvasPaintLiteActive(), true, '另一个宿主仍在手势中时必须保持 lite')
+  resetCanvasPaintLite(hostB)
+  assert.equal(isCanvasPaintLiteActive(), false)
+}
+
+// 1f) 单宿主订阅：投影层必须只收到「本宿主」的激活 / 释放通知，且重复 touch 不重复通知
+{
+  const { host: hostA } = createFakeHost()
+  const { host: hostB } = createFakeHost()
+  let eventsA = 0
+  let eventsB = 0
+  const unsubA = subscribeCanvasPaintLiteHost(hostA, () => { eventsA += 1 })
+  const unsubB = subscribeCanvasPaintLiteHost(hostB, () => { eventsB += 1 })
+  assert.equal(isHostCanvasPaintLiteActive(hostA), false)
+  touchCanvasPaintLite(hostA, 20)
+  assert.equal(eventsA, 1, '宿主首次激活必须通知一次')
+  assert.equal(eventsB, 0, '另一个宿主的激活不得串到本宿主')
+  assert.equal(isHostCanvasPaintLiteActive(hostA), true)
+  touchCanvasPaintLite(hostA, 20)
+  assert.equal(eventsA, 1, '持续滚动重复 touch 不得每次触发重渲染/重启动')
+  await sleep(60)
+  assert.equal(eventsA, 2, '延时释放必须通知本宿主')
+  assert.equal(isHostCanvasPaintLiteActive(hostA), false)
+  unsubA()
+  unsubB()
+  resetCanvasPaintLite(hostA)
+  resetCanvasPaintLite(hostB)
 }
 
 // ============================================================
@@ -275,6 +322,139 @@ assert.equal(FAR_VIEW_DETAIL_MAX_ACTIVE, 96, '每 scope 远景完整骨架上限
   const farSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/model/farViewDetailBudget.ts')
   assert.ok(!/\bfrom\s+['"]/.test(farSrc) && !/\brequire\(/.test(farSrc), '远景预算必须是零依赖纯 TS，Node 才能真跑')
   assert.equal(/\.style\.|document\.|window\./.test(farSrc), false, '远景预算不得触碰 DOM')
+}
+
+// 2h) 视口平移后，被淘汰但更靠近中心的卡片必须能恢复（不永久骨架化）
+{
+  resetFarViewDetailBudget()
+  const scope: Record<string, unknown> = {}
+  let transform: [number, number, number] = [0, 0, 1]
+  const nodeLookup = new Map<string, unknown>()
+  nodeLookup.set('far', { internals: { positionAbsolute: { x: 500, y: 500 }, userNode: { measured: { width: 10, height: 10 } } } })
+  for (let i = 1; i <= FAR_VIEW_DETAIL_MAX_ACTIVE; i += 1) {
+    nodeLookup.set(`near${i}`, { internals: { positionAbsolute: { x: 100000 + i, y: 0 }, userNode: { measured: { width: 10, height: 10 } } } })
+  }
+  const listeners: Array<(next: unknown, prev: unknown) => void> = []
+  scope.getState = () => ({ transform, width: 1000, height: 1000, nodeLookup })
+  scope.subscribe = (listener: (next: unknown, prev: unknown) => void) => {
+    listeners.push(listener)
+    return () => {
+      const index = listeners.indexOf(listener)
+      if (index >= 0) listeners.splice(index, 1)
+    }
+  }
+  let restored = 0
+  const releases: Array<() => void> = []
+  const releaseFar = acquireFarViewDetailLease(scope, 'far', 1000, () => {}, {
+    restore: () => { restored += 1 }, width: 10, height: 10,
+  })
+  releases.push(releaseFar)
+  for (let i = 1; i < FAR_VIEW_DETAIL_MAX_ACTIVE; i += 1) {
+    releases.push(acquireFarViewDetailLease(scope, `near${i}`, i, () => {}, { width: 10, height: 10 }))
+  }
+  releases.push(acquireFarViewDetailLease(scope, `near${FAR_VIEW_DETAIL_MAX_ACTIVE}`, 1, () => {}, { width: 10, height: 10 }))
+  assert.equal(activeFarViewDetailCount(scope), FAR_VIEW_DETAIL_MAX_ACTIVE)
+  assert.equal(restored, 0, '刚被淘汰时不应立刻恢复')
+  const prevState = (scope.getState as () => unknown)()
+  transform = [1, 0, 1]
+  const nextState = (scope.getState as () => unknown)()
+  for (const listener of listeners.slice()) listener(nextState, prevState)
+  await sleep(30)
+  assert.equal(restored, 1, '视口平移后靠近中心的被淘汰卡片必须恢复')
+  assert.equal(activeFarViewDetailCount(scope), FAR_VIEW_DETAIL_MAX_ACTIVE)
+  for (const release of releases) release()
+  assert.equal(activeFarViewDetailCount(scope), 0)
+}
+
+// ============================================================
+// 2.5) P0-2 手势投影模型真跑：场景 / 裁剪 / 格线对齐
+// ============================================================
+const projectionModel = await loadBundled('../src/features/graph/GraphCanvas/model/canvasProjectionModel.ts')
+{
+  const grid = { width: 30, height: 24 }
+  const nodes = [
+    {
+      id: 'p-a', position: { x: 0, y: 0 }, width: 240, height: 156, selected: false,
+      data: { label: 'Alpha', kind: 'knowledge', cardRef: 'p-a' },
+    },
+    {
+      id: 'p-b', position: { x: 600, y: 300 }, width: 120, height: 72, selected: true,
+      data: {
+        label: 'Beta', kind: 'knowledge', cardRef: 'p-b',
+        primaryDocumentId: 'doc-b', nodeStyle: { showNodeTitle: true },
+      },
+    },
+    {
+      id: 'p-c', position: { x: 1200, y: 0 }, width: 180, height: 90, selected: false,
+      data: { label: 'Gamma', kind: 'knowledge', cardRef: 'p-c', primaryDocumentId: 'doc-c' },
+    },
+  ]
+  const edges = [
+    {
+      id: 'p-e1', source: 'p-a', target: 'p-b',
+      data: { relation: 'related', weight: 'minor', lineMode: 'smoothstep', lineStyle: 'dashed', color: '#999', lineWidth: 1.2 },
+      style: { stroke: '#888888', strokeWidth: 1.2, strokeDasharray: '6 4', opacity: 0.6 },
+    },
+  ]
+  const groups = {
+    'grp-p': { id: 'grp-p', name: '测试组', frame: { col: 2, row: 2, columns: 4, rows: 4 } },
+  }
+  const scene = projectionModel.buildProjectionScene({ nodes, edges, groups }, { grid })
+  assert.equal(scene.nodes.length, 3)
+  assert.equal(scene.edges.length, 1)
+  assert.equal(scene.groups.length, 1)
+  const nodeA = scene.nodes.find((node: any) => node.id === 'p-a')
+  const nodeB = scene.nodes.find((node: any) => node.id === 'p-b')
+  const nodeC = scene.nodes.find((node: any) => node.id === 'p-c')
+  assert.equal(nodeA.showTitle, true)
+  assert.equal(nodeA.headerHeight, 156, '无正文节点标题区铺满整卡')
+  assert.equal(nodeB.showTitle, true, '带正文但显式 showNodeTitle=true 必须保留标题')
+  assert.equal(nodeB.headerHeight, 28, '带正文节点标题区固定 clamp 到 28')
+  assert.ok(nodeB.selected && nodeB.border.includes('--color-accent') && nodeB.borderWidth >= 2,
+    '选中节点必须用 accent 描边并加粗')
+  assert.equal(nodeC.showTitle, false, '带正文且未显式开启标题时必须隐藏标题区')
+  assert.equal(nodeC.headerHeight, 0)
+
+  const edge = scene.edges[0]
+  assert.ok(edge.path.startsWith('M'), '投影边必须复用 floating 路径函数产出 SVG 路径')
+  assert.deepEqual(edge.dash, [6, 4])
+  assert.ok(Math.abs(edge.opacity - 0.6) < 1e-6)
+  assert.ok(edge.minX <= 0 && edge.maxX >= 720 && edge.minY <= 0 && edge.maxY >= 372,
+    '边可见性包围盒按两端节点外包盒并集（xyflow 同口径）')
+  const group = scene.groups[0]
+  assert.equal(group.frameStyle, 'double')
+  assert.equal(group.outerWidth, 1)
+  assert.equal(group.headerAbove, true, '上方有空间时组标题在显示框顶部')
+  assert.ok(group.x === 60 && group.width === 120)
+
+  const vis = projectionModel.selectVisibleProjectionItems(scene, { x: 0, y: 0, zoom: 1 }, { width: 800, height: 600 })
+  assert.deepEqual(vis.nodes.map((node: any) => node.id).sort(), ['p-a', 'p-b'])
+  assert.deepEqual(vis.edges.map((item: any) => item.id), ['p-e1'])
+  assert.deepEqual(vis.groups.map((item: any) => item.id), ['grp-p'])
+  const zoomed = projectionModel.projectionViewportWorldRect({ x: -100, y: -50, zoom: 2 }, { width: 800, height: 600 })
+  assert.deepEqual(zoomed, { x: 50, y: 25, width: 400, height: 300 })
+  const visZoomed = projectionModel.selectVisibleProjectionItems(scene, { x: -100, y: -50, zoom: 2 }, { width: 800, height: 600 })
+  assert.deepEqual(visZoomed.nodes.map((node: any) => node.id), ['p-a'])
+  const far = projectionModel.selectVisibleProjectionItems(scene, { x: -10000, y: -10000, zoom: 1 }, { width: 800, height: 600 })
+  assert.equal(far.nodes.length + far.edges.length + far.groups.length, 0, '视口外条目必须全部裁剪')
+
+  // 两端节点都在视口外，但外包盒并集穿过视口：与 xyflow isEdgeVisible 同口径仍需画边。
+  const crossing = projectionModel.buildProjectionScene({
+    nodes: [
+      { id: 'left', position: { x: 0, y: 0 }, width: 120, height: 72, data: { label: 'L' } },
+      { id: 'right', position: { x: 4000, y: 0 }, width: 120, height: 72, data: { label: 'R' } },
+    ],
+    edges: [{ id: 'cross', source: 'left', target: 'right', data: { relation: 'related', weight: 'minor', lineMode: 'straight' } }],
+    groups: {},
+  }, { grid })
+  const crossingVis = projectionModel.selectVisibleProjectionItems(crossing, { x: -1000, y: 0, zoom: 1 }, { width: 800, height: 600 })
+  assert.equal(crossingVis.nodes.length, 0)
+  assert.deepEqual(crossingVis.edges.map((item: any) => item.id), ['cross'])
+
+  const origin = projectionModel.projectionGridLineOrigin({ x: -45, y: -20, zoom: 1 }, grid)
+  assert.deepEqual(origin, { stepX: 30, stepY: 24, startX: 15, startY: 4 })
+  const originHalf = projectionModel.projectionGridLineOrigin({ x: -15, y: -12, zoom: 0.5 }, grid)
+  assert.deepEqual(originHalf, { stepX: 15, stepY: 12, startX: 0, startY: 0 })
 }
 
 // ============================================================
@@ -444,11 +624,14 @@ assert.ok(busSrc.includes('target.addEventListener(type, (event) => dispatchInpu
 // 6) P3 静态契约：KnowledgeCard 远景骨架分支
 // ============================================================
 const cardSrc = await readSrc('src/features/graph/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx')
-assert.ok(cardSrc.includes("import { acquireFarViewDetailLease } from './model/farViewDetailBudget'"), '卡片必须引入远景预算')
+assert.ok(cardSrc.includes("from './model/farViewDetailBudget'")
+  && cardSrc.includes('acquireFarViewDetailLease') && cardSrc.includes('updateFarViewDetailPriority'),
+  '卡片必须引入远景预算（acquire + priority 更新）')
 assert.ok(cardSrc.includes('const budgetKey = isMinimalDetail && !visuallySelected && !isConnectTarget && !isConnectSource'),
   '只有 L2 且非选中 / 非连线态才占预算名额')
-assert.ok(cardSrc.includes('acquireFarViewDetailLease(flowStore, budgetKey, priority, demoteCard)'),
-  '优先级必须按距视口中心距离计算，scope 用本标签页 flowStore')
+assert.ok(cardSrc.includes('acquireFarViewDetailLease(flowStore, budgetKey, computeBudgetPriority(')
+  && cardSrc.includes('restore: restoreCard'),
+  '优先级必须按距视口中心距离计算，scope 用本标签页 flowStore，并登记恢复回调')
 assert.ok(cardSrc.includes('if (budgetSkeleton) {'), '必须有被淘汰后的骨架早退分支')
 {
   const start = cardSrc.indexOf('if (budgetSkeleton) {')
@@ -459,9 +642,79 @@ assert.ok(cardSrc.includes('if (budgetSkeleton) {'), '必须有被淘汰后的�
     '骨架壳必须保留锚点壳与视觉壳语义宿主')
   assert.ok(branch.includes('data-tm-node-budget-skeleton="true"'), '骨架壳必须暴露 data-tm-node-budget-skeleton')
   assert.ok(branch.includes('onPointerDownCapture={selectNode}'), '骨架壳必须仍可点选')
-  assert.equal(/<NodeHeader|<Handle|<NodeResizer|data-tm-node-stroke/.test(branch), false,
-    '骨架壳不得挂标题 / 描边 / Handle / 缩放控件')
+  assert.ok(branch.includes('{nodeHandleElements}'), '骨架壳必须保留 Handle 供 React Flow 测量连线端点')
+  assert.equal(/<NodeHeader|<NodeResizer|data-tm-node-stroke/.test(branch), false,
+    '骨架壳不得挂标题 / 描边 / 缩放控件')
 }
+
+// ============================================================
+// 6.5) P0-2 静态契约：手势投影层接线 / CSS / 无 React 帧内状态
+// ============================================================
+const projectionLayerSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasProjectionLayer.tsx')
+const projectionModelSrc = await readSrc('src/features/graph/GraphCanvas/model/canvasProjectionModel.ts')
+const portalsSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasLayerPortals.tsx')
+assert.ok(frameSrc.includes("import CanvasProjectionLayer from './CanvasProjectionLayer'"), '画布外壳必须挂载投影层')
+assert.ok(frameSrc.includes('<CanvasProjectionLayer hostRef={scrollHostRef} grid={grid} tabId={tabId} />'), '投影层必须传入滚动宿主、房间格子与标签页 id')
+{
+  const start = frameSrc.indexOf('const applyWheelZoom = (delta: number) => {')
+  const end = frameSrc.indexOf('\n    }', start)
+  assert.ok(start > 0 && end > start, '必须仍能定位 applyWheelZoom')
+  const body = frameSrc.slice(start, end)
+  assert.ok(body.includes('touchCanvasPaintLite(host)'), '滚轮缩放也必须触发 paint-lite / 投影激活')
+}
+assert.ok(paintLiteSrc.includes('const hostListeners = new WeakMap<HTMLElement, Set<() => void>>()'),
+  '宿主订阅必须用 WeakMap，旧宿主可释放')
+assert.ok(paintLiteSrc.includes('export function subscribeCanvasPaintLiteHost')
+  && paintLiteSrc.includes('export function isHostCanvasPaintLiteActive'),
+  'paint-lite 必须暴露单宿主激活订阅与查询')
+assert.ok(portalsSrc.includes("domNode.querySelector<HTMLElement>('.react-flow__renderer')")
+  && portalsSrc.includes('export function useCanvasRendererHost'),
+  '投影画布必须能拿到 .react-flow__renderer 宿主（位于节点层与面板之间）')
+assert.ok(projectionLayerSrc.includes('useCanvasRendererHost()'), '投影层必须 portal 进 renderer')
+assert.ok(projectionLayerSrc.includes('subscribeCanvasPaintLiteHost(host, syncActivation)'),
+  '投影层必须订阅本宿主 paint-lite 生命周期')
+assert.ok(projectionLayerSrc.includes('getCanvasDragSessionSnapshot().active'), '节点/组拖动会话期间不得启用投影')
+assert.ok(projectionLayerSrc.includes('new Path2D(edge.path)'), '投影边必须转成 Path2D 复用')
+assert.ok(projectionLayerSrc.includes("host.setAttribute(CANVAS_PROJECTION_ATTR, 'true')"),
+  '投影层必须等首帧画完再挂 data-tm-canvas-projection 隐藏 DOM')
+assert.ok(projectionLayerSrc.includes("host.addEventListener('pointerdown', onPointerDown, { capture: true })"),
+  '投影激活期 pointerdown 必须同步恢复 DOM，避免交互命中错位')
+assert.equal(projectionLayerSrc.includes('useState('), false, '投影层不得引入 React 逐帧状态')
+assert.ok(projectionLayerSrc.includes('requestAnimationFrame'), '逐帧绘制必须 rAF 合并')
+assert.ok(projectionLayerSrc.includes('window.requestIdleCallback')
+  && projectionLayerSrc.includes('schedulePrewarm()')
+  && projectionLayerSrc.includes('unsubscribeGraph()'),
+'投影场景必须在数据稳定后空闲预热，卸载时取消调度')
+assert.ok(projectionLayerSrc.includes('useTabStore.subscribe')
+  && projectionLayerSrc.includes('if (!isTabActive()) return')
+  && projectionLayerSrc.includes('unsubscribeTab()'),
+  '非活跃标签页必须跳过投影预热，切页时取消预热并停止投影')
+assert.ok(projectionModelSrc.includes('getEdgeParams(')
+  && projectionModelSrc.includes('getCurvedEdgePath(')
+  && projectionModelSrc.includes('getSmoothStepPath(')
+  && projectionModelSrc.includes('getStraightPath('),
+  '投影模型必须复用 FloatingEdge 同一套几何路径函数')
+for (const selector of [
+  "[data-tm-canvas-projection='true'] .react-flow__background",
+  "[data-tm-canvas-projection='true'] .react-flow__edges",
+  "[data-tm-canvas-projection='true'] .react-flow__viewport-portal",
+]) {
+  assert.ok(baseCss.includes(selector), `base.css 缺少投影隐藏规则：${selector}`)
+}
+assert.ok(baseCss.includes(".tm-canvas-scroll-host[data-tm-canvas-projection='true'] .react-flow__node > *{display:none!important}"),
+  '投影期必须隐藏节点视觉子节点，但保留 .react-flow__node 外框命中盒')
+{
+  const start = controlsCss.indexOf('.tm-canvas-projection {')
+  const end = controlsCss.indexOf('}', start)
+  assert.ok(start > 0 && end > start, 'controls.css 必须有 .tm-canvas-projection 规则')
+  const rule = controlsCss.slice(start, end)
+  assert.ok(rule.includes('position: absolute;') && rule.includes('inset: 0;'), '投影画布必须铺满 renderer')
+  assert.ok(rule.includes('z-index: 3;'), '投影画布层级必须位于节点层(2)与面板(5)之间')
+  assert.ok(rule.includes('pointer-events: none;'), '投影画布不得拦截指针事件')
+  assert.ok(rule.includes('visibility: hidden;'), '静止态投影画布必须不可见')
+}
+assert.ok(controlsCss.includes(".tm-canvas-scroll-host[data-tm-canvas-projection='true'] .tm-canvas-projection"),
+  '投影画布可见性必须由宿主投影属性控制')
 
 // ============================================================
 // 7) 总入口登记
@@ -472,5 +725,5 @@ const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url
 assert.ok(typeof pkg.scripts['verify:canvas:frame-performance'] === 'string', 'package.json 必须登记 verify:canvas:frame-performance')
 
 console.log(
-  `CANVAS_FRAME_PERFORMANCE_VERIFIED: paint-lite ${CANVAS_PAINT_LITE_RESTORE_MS}ms 恢复 · 宿主尺寸缓存 0 热帧读取 · 标头脱离 React + translate3d · wheel/scroll/resize passive · 远景硬预算 ${FAR_VIEW_DETAIL_MAX_ACTIVE}/scope`,
+  `CANVAS_FRAME_PERFORMANCE_VERIFIED: paint-lite ${CANVAS_PAINT_LITE_RESTORE_MS}ms 恢复 · 手势 Canvas2D 投影（场景裁剪 / 路径复用 / DOM 退场）· 宿主尺寸缓存 0 热帧读取 · 标头脱离 React + translate3d · wheel/scroll/resize passive · 远景硬预算 ${FAR_VIEW_DETAIL_MAX_ACTIVE}/scope`,
 )
