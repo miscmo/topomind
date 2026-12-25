@@ -16,7 +16,8 @@ export function CardSnappedConnectionLine({
   connectionLineStyle,
 }: ConnectionLineComponentProps) {
   const activeTabId = useTabStore((s) => s.activeTabId)
-  const markerId = `${CONNECTION_ARROW_MARKER_ID}-${activeTabId}`
+  // tabId 可能含空格 / 冒号，SVG marker id 与 url(#...) 只允许安全字符。
+  const markerId = `${CONNECTION_ARROW_MARKER_ID}-${String(activeTabId ?? '').replace(/[^a-zA-Z0-9_-]/g, '_')}`
   const connectingSourceId = useGraphUiStore((s) => s.connectingSourceId)
   const connectingTargetId = useGraphUiStore((s) => s.connectingTargetId)
   const defaultEdgeStyle = useGraphUiStore((s) => s.defaultEdgeStyle)

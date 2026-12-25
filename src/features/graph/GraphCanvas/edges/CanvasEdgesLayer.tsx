@@ -1,56 +1,72 @@
 /**
- * 连线批量绘制层（2026-12-19）。
+ * 连线批量绘制层（2026-12-25，远景聚合 path 版）。
  *
- * 【为什么不再走 xyflow 的 EdgeRenderer】
- * xyflow 为每条可见边挂一个 EdgeWrapper：独立一个 `<svg style={{ zIndex }}>` 根
- * （各自建立层叠上下文 / 绘制层）、`<g>`、两个 `<path>`，外加每边 2 个 store 订阅
- * 与若干事件包装。5000 节点 / 4999 边、30% 缩放下只挂约 650 条边，但 650 个独立
- * svg 仍让 Chromium 每次镜头更新都要重算几百个绘制层 —— 这是远景拖动掉帧余下的
- * 主成本（无正文裸卡片夹具上 detail 预算已无法再降）。
- *
- * 这里把整张图的可见连线收进**一个** `<svg>`，每条边只剩一个 `<g>` + 两个
- * `<path>`（几何 / 样式 / 浮层仍由 FloatingEdge 渲染，逐像素不变）：
- *  - 单根 svg 只有一个绘制层，所有边共享同一层；
- *  - 不再把 edges 交给 ReactFlow（传空数组）：xyflow 的 EdgeWrapper / 每边 svg
- *    包装 / 每边订阅与事件包装全部消失；
- *  - 可见性裁剪按 xyflow 同一口径（isEdgeVisible）自己实现，避免全量挂 4999 条；
- *  - 点击 / 双击 / 右键直接落到 `<g>` 上，复用画布既有的三个处理入口。
- *
- * 宿主是 `.react-flow__edges`（CanvasEdgesPortal）：仍在节点层下方，层级不变；
- * 事件沿组件树冒泡到 GraphCanvas，与改造前一致。
+ * 所有可见连线收进**一个** `<svg>`（portal 到 `.react-flow__edges`），按画布细节档位分两条路径：
+ *  - 近景档 L0（canvasDetailTier === 0）：每条边一个 `<g>` + `FloatingEdge`（关系名 / 锚点 /
+ *    弯曲手柄 / 工具栏等中点浮层完整保留）；
+ *  - 远景档 L1/L2：不挂中点浮层，也不建逐边 DOM，而是按（样式 + 箭头 + 选中/动画 + 世界分桶）
+ *    把池窗口内所有边合并成少量聚合 `<path>`，平移期间零 DOM 改动；事件用坐标命中测试 +
+ *    `domNode` 捕获委托处理。
+ * 边集合由画布可见性窗口统一驱动：
+ *  - 节点窗口与边窗口解耦：节点按池窗口挂载，边按更紧的可见窗口同步换批；
+ *  - 聚合模式覆盖池窗口内全部边，命中测试只用可见窗口 queryRect 内的边；
+ *  - 批内边节点引用随项下发，FloatingEdge 不再逐条订阅 xyflow store。
  */
-import { memo, useCallback, useRef } from 'react'
-import { useStore, type Edge, type InternalNode, type ReactFlowState } from '@xyflow/react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
+import type { Edge, InternalNode } from '@xyflow/react'
+import { useNativeFlowContext, useReactFlow, useStore, type NativeFlowState } from '../native/nativeFlow'
 import { shallow } from 'zustand/shallow'
 import type { KnowledgeEdge } from '../../../../types'
+import { useGraphUiStore } from '../../../../stores/graphUiStore'
 import { CanvasEdgesPortal } from '../components/CanvasLayerPortals'
-import FloatingEdge from './FloatingEdge'
+import type { CanvasVisibilityRect } from '../model/useCanvasVisibilityWindow'
+import FloatingEdge, { resolveSimpleEdgeGeometry } from './FloatingEdge'
 
-const EMPTY_VISIBLE_EDGES: KnowledgeEdge[] = []
-const EDGE_VISIBILITY_OVERSCAN_RATIO = 0.25
+const EMPTY_VISIBLE_EDGES: EdgeRenderItem[] = []
+/**
+ * 远景聚合 path 的世界分桶大小：单条巨型 path 的包围盒覆盖整张图，会让 Skia
+ * 每帧无法按视口裁剪、整条重栅格化；分桶后离屏桶能被外层裁剪跳过。
+ */
+const MERGED_EDGE_TILE_SIZE = 400
 
-interface EdgeWorldRect {
-  left: number
-  top: number
-  right: number
-  bottom: number
+interface MergedEdgeGroup {
+  key: string
+  d: string
+  style: CSSProperties | undefined
+  markerStart: string | undefined
+  markerEnd: string | undefined
+  selected: boolean
+  animated: boolean
+  className: string
 }
 
-interface EdgeCandidate extends EdgeWorldRect {
+let edgeHitContext: CanvasRenderingContext2D | null = null
+function getEdgeHitContext(): CanvasRenderingContext2D | null {
+  if (edgeHitContext) return edgeHitContext
+  if (typeof document === 'undefined') return null
+  edgeHitContext = document.createElement('canvas').getContext('2d')
+  return edgeHitContext
+}
+
+interface EdgeCandidate extends CanvasVisibilityRect {
   edge: KnowledgeEdge
+  sourceNode: InternalNode
+  targetNode: InternalNode
+}
+
+/** 传给 FloatingEdge 的静态几何项：边组件不再逐条订阅 xyflow store。 */
+export interface EdgeRenderItem {
+  edge: KnowledgeEdge
+  sourceNode: InternalNode
+  targetNode: InternalNode
 }
 
 interface EdgeVisibilityCache {
   edges: readonly KnowledgeEdge[]
-  nodeLookup: ReactFlowState['nodeLookup']
-  queryRect: EdgeWorldRect
-  viewRect: EdgeWorldRect
-  /** 视口各边界在可见集合保持不变的前提下还能移动的安全距离。 */
-  safeLeft: number
-  safeRight: number
-  safeUp: number
-  safeDown: number
-  visible: KnowledgeEdge[]
+  nodeLookup: NativeFlowState['nodeLookup']
+  nodes: NativeFlowState['nodes']
+  queryRect: CanvasVisibilityRect
+  visible: EdgeRenderItem[]
 }
 
 /** 节点外包盒（口径同 xyflow system 的 nodeToBox：measured → width → initialWidth） */
@@ -64,105 +80,65 @@ function getNodeBox(node: InternalNode) {
   }
 }
 
-function viewportWorldRect(state: ReactFlowState, overscanRatio: number): EdgeWorldRect | null {
-  if (!state.width || !state.height) return null
-  const [translateX, translateY, zoom] = state.transform
-  if (!Number.isFinite(zoom) || zoom <= 0) return null
-  const left = -translateX / zoom
-  const top = -translateY / zoom
-  const width = state.width / zoom
-  const height = state.height / zoom
-  const padX = width * overscanRatio
-  const padY = height * overscanRatio
-  return {
-    left: left - padX,
-    top: top - padY,
-    right: left + width + padX,
-    bottom: top + height + padY,
-  }
-}
-
-function candidateIntersects(candidate: EdgeCandidate, rect: EdgeWorldRect): boolean {
+function candidateIntersects(candidate: EdgeCandidate, rect: CanvasVisibilityRect): boolean {
   const overlapX = Math.max(0, Math.min(candidate.right, rect.right) - Math.max(candidate.left, rect.left))
   const overlapY = Math.max(0, Math.min(candidate.bottom, rect.bottom) - Math.max(candidate.top, rect.top))
   return Math.ceil(overlapX * overlapY) > 0
 }
 
-/**
- * 计算当前可见集合不发生变化时，视口四条边界还能移动的最大安全距离。
- * 任一条边界越过最近的 candidate 边界（edge 进入/离开）就必须重算可见集合。
- */
-function edgeBoundaryMargins(
-  ref: EdgeWorldRect,
-  candidates: readonly EdgeCandidate[],
-): { left: number; right: number; up: number; down: number } {
-  let left = Number.POSITIVE_INFINITY
-  let right = Number.POSITIVE_INFINITY
-  let up = Number.POSITIVE_INFINITY
-  let down = Number.POSITIVE_INFINITY
-  for (const candidate of candidates) {
-    if (candidate.right > ref.left) right = Math.min(right, candidate.right - ref.left)
-    if (candidate.left >= ref.right) right = Math.min(right, candidate.left - ref.right)
-    if (candidate.right <= ref.left) left = Math.min(left, ref.left - candidate.right)
-    if (candidate.left < ref.right) left = Math.min(left, ref.right - candidate.left)
-    if (candidate.bottom > ref.top) down = Math.min(down, candidate.bottom - ref.top)
-    if (candidate.top >= ref.bottom) down = Math.min(down, candidate.top - ref.bottom)
-    if (candidate.bottom <= ref.top) up = Math.min(up, ref.top - candidate.bottom)
-    if (candidate.top < ref.bottom) up = Math.min(up, ref.bottom - candidate.top)
-  }
-  const EPSILON = 1e-4
-  const margin = (value: number) => (Number.isFinite(value) ? Math.max(0, value - EPSILON) : value)
-  return { left: margin(left), right: margin(right), up: margin(up), down: margin(down) }
+/** 边包围盒（两端节点盒并集，世界坐标），与可见性裁剪同口径。 */
+function getEdgeBox(sourceNode: InternalNode, targetNode: InternalNode): CanvasVisibilityRect {
+  const sourceBox = getNodeBox(sourceNode)
+  const targetBox = getNodeBox(targetNode)
+  const left = Math.min(sourceBox.x, targetBox.x)
+  const top = Math.min(sourceBox.y, targetBox.y)
+  let right = Math.max(sourceBox.x2, targetBox.x2)
+  let bottom = Math.max(sourceBox.y2, targetBox.y2)
+  if (left === right) right += 1
+  if (top === bottom) bottom += 1
+  return { left, top, right, bottom }
 }
 
-/**
- * 可见边候选收集：仍按 xyflow isEdgeVisible 同口径（两端节点外包盒并集与查询矩形
- * 重叠面积向上取整 > 0），但用扩大后的查询矩形一次扫全量；外层 selector 在缓存
- * 查询框仍覆盖当前视口时只过滤候选集，避免平移每帧 O(E) 扫描。
- */
-function collectEdgeCandidates(
-  state: ReactFlowState,
+function collectEdgesInRect(
+  state: NativeFlowState,
   edges: readonly KnowledgeEdge[],
-  overscanRatio: number,
-): { queryRect: EdgeWorldRect; candidates: EdgeCandidate[] } | null {
-  const queryRect = viewportWorldRect(state, overscanRatio)
-  if (!queryRect) return null
-  const candidates: EdgeCandidate[] = []
+  queryRect: CanvasVisibilityRect,
+): EdgeRenderItem[] {
+  const visible: EdgeRenderItem[] = []
   for (const edge of edges) {
     if (edge.hidden) continue
     const sourceNode = state.nodeLookup.get(edge.source)
     const targetNode = state.nodeLookup.get(edge.target)
     if (!sourceNode || !targetNode) continue
-    const sourceBox = getNodeBox(sourceNode)
-    const targetBox = getNodeBox(targetNode)
-    const left = Math.min(sourceBox.x, targetBox.x)
-    const top = Math.min(sourceBox.y, targetBox.y)
-    let right = Math.max(sourceBox.x2, targetBox.x2)
-    let bottom = Math.max(sourceBox.y2, targetBox.y2)
-    if (left === right) right += 1
-    if (top === bottom) bottom += 1
-    const candidate: EdgeCandidate = { edge, left, top, right, bottom }
-    if (candidateIntersects(candidate, queryRect)) candidates.push(candidate)
+    const box = getEdgeBox(sourceNode, targetNode)
+    const candidate: EdgeCandidate = { edge, sourceNode, targetNode, ...box }
+    if (candidateIntersects(candidate, queryRect)) {
+      visible.push({ edge, sourceNode, targetNode })
+    }
   }
-  return { queryRect, candidates }
+  return visible
 }
 
 /**
- * 可见边筛选：与 xyflow 的 isEdgeVisible 逐字同口径 —— 两端节点外包盒的并集与
- * 视口矩形的重叠面积（向上取整）> 0 即视为可见；退化成一个点的盒子补 1 单位宽高。
+ * 兼容旧导出：按给定 state 视口矩形精确筛选（不依赖可见性窗口）。
+ * 批量层实际走 window queryRect，避免每帧随 transform 重算边集合。
  */
 export function selectVisibleEdges(
-  state: ReactFlowState,
+  state: NativeFlowState,
   edges: readonly KnowledgeEdge[],
-  overscanRatio = 0,
 ): KnowledgeEdge[] {
-  const viewRect = viewportWorldRect(state, 0)
-  if (!viewRect) return EMPTY_VISIBLE_EDGES
-  const collected = collectEdgeCandidates(state, edges, overscanRatio)
-  if (!collected) return EMPTY_VISIBLE_EDGES
-  return collected.candidates
-    .filter((candidate) => candidateIntersects(candidate, viewRect))
-    .map((candidate) => candidate.edge)
+  if (!state.width || !state.height) return []
+  const [translateX, translateY, zoom] = state.transform
+  if (!Number.isFinite(zoom) || zoom <= 0) return []
+  const left = -translateX / zoom
+  const top = -translateY / zoom
+  const viewRect: CanvasVisibilityRect = {
+    left,
+    top,
+    right: left + state.width / zoom,
+    bottom: top + state.height / zoom,
+  }
+  return collectEdgesInRect(state, edges, viewRect).map((item) => item.edge)
 }
 
 /** 复刻 EdgeWrapper 的 `<g>` 类名契约：CSS 虚线动画 / 选中态 / pointer-events 都靠它 */
@@ -181,6 +157,7 @@ function edgeGroupClassName(edge: KnowledgeEdge): string {
 
 export interface CanvasEdgesLayerProps {
   edges: readonly KnowledgeEdge[]
+  queryRect: CanvasVisibilityRect | null
   onEdgeClick: (event: React.MouseEvent, edge: Edge) => void
   onEdgeDoubleClick: (event: React.MouseEvent, edge: Edge) => void
   onEdgeContextMenu: (event: React.MouseEvent, edge: Edge) => void
@@ -188,68 +165,199 @@ export interface CanvasEdgesLayerProps {
 
 export default memo(function CanvasEdgesLayer({
   edges,
+  queryRect,
   onEdgeClick,
   onEdgeDoubleClick,
   onEdgeContextMenu,
 }: CanvasEdgesLayerProps) {
-  // 每次 xyflow store 更新（平移 / 缩放每帧一次）走 O(1) 缓存 selector：
-  //  - 查询框（视口外扩 25%）覆盖当前视口，且四条边界都在可见集合不变的
-  //    安全距离内时，直接返回缓存结果，不遍历任何边；
-  //  - 越过任一 candidate 边界 / 视口越出查询框 / 节点或边变化时才 O(E) 重算；
-  //  - 返回的边数组按引用浅比较，可见集合没变就不触发重渲染。
+  // queryRect 由可见性窗口批量更新；同一窗口内 xyflow store 的 transform 更新
+  // 直接返回缓存数组，不遍历边、不触发重渲染。
   const cacheRef = useRef<EdgeVisibilityCache | null>(null)
   const selector = useCallback(
-    (state: ReactFlowState) => {
-      const viewRect = viewportWorldRect(state, 0)
-      if (!viewRect) return EMPTY_VISIBLE_EDGES
+    (state: NativeFlowState) => {
+      if (!queryRect) return EMPTY_VISIBLE_EDGES
       const cache = cacheRef.current
       if (cache
         && cache.edges === edges
         && cache.nodeLookup === state.nodeLookup
-        && viewRect.left >= cache.queryRect.left
-        && viewRect.top >= cache.queryRect.top
-        && viewRect.right <= cache.queryRect.right
-        && viewRect.bottom <= cache.queryRect.bottom
-        && viewRect.left >= cache.viewRect.left - cache.safeLeft
-        && viewRect.left <= cache.viewRect.left + cache.safeRight
-        && viewRect.right >= cache.viewRect.right - cache.safeLeft
-        && viewRect.right <= cache.viewRect.right + cache.safeRight
-        && viewRect.top >= cache.viewRect.top - cache.safeUp
-        && viewRect.top <= cache.viewRect.top + cache.safeDown
-        && viewRect.bottom >= cache.viewRect.bottom - cache.safeUp
-        && viewRect.bottom <= cache.viewRect.bottom + cache.safeDown) {
+        && cache.nodes === state.nodes
+        && cache.queryRect === queryRect) {
         return cache.visible
       }
-      const collected = collectEdgeCandidates(state, edges, EDGE_VISIBILITY_OVERSCAN_RATIO)
-      if (!collected) return EMPTY_VISIBLE_EDGES
-      const visible = collected.candidates
-        .filter((candidate) => candidateIntersects(candidate, viewRect))
-        .map((candidate) => candidate.edge)
-      const margins = edgeBoundaryMargins(viewRect, collected.candidates)
+      const visible = collectEdgesInRect(state, edges, queryRect)
       cacheRef.current = {
         edges,
         nodeLookup: state.nodeLookup,
-        queryRect: collected.queryRect,
-        viewRect,
-        safeLeft: margins.left,
-        safeRight: margins.right,
-        safeUp: margins.up,
-        safeDown: margins.down,
+        nodes: state.nodes,
+        queryRect,
         visible,
       }
       return visible
     },
-    [edges],
+    [edges, queryRect],
   )
   const visibleEdges = useStore(selector, shallow)
-  if (visibleEdges.length === 0) return null
+  const domNode = useStore((state) => state.domNode)
+  const nodeLookup = useStore((state) => state.nodeLookup)
+  const { suppressClickUntilRef } = useNativeFlowContext()
+  const flow = useReactFlow()
+  // 远景档（L1/L2）边不挂中点浮层，走聚合 path；近景（L0）才走完整 FloatingEdge。
+  const canvasDetailTier = useGraphUiStore((s) => s.canvasDetailTier)
+  const mergedMode = canvasDetailTier !== 0
+  const visibleEdgesRef = useRef<EdgeRenderItem[]>([])
+
+  /**
+   * 大批量远景：按样式把**池窗口内全部**边合并成聚合 path（d 拼接），一次挂载、平移零改动。
+   * 节点池换批导致 nodeLookup 变化时才重建（80 帧平移里通常 1~2 次），
+   * 不再每隔几帧换边一批 DOM，也就没有成片的边卸载 / 重建与 Layerize 尖峰。
+   */
+  const mergedGroups = useMemo<MergedEdgeGroup[] | null>(() => {
+    if (!mergedMode) return null
+    const groups = new Map<string, {
+      style: CSSProperties | undefined
+      markerStart: string | undefined
+      markerEnd: string | undefined
+      selected: boolean
+      animated: boolean
+      className: string
+      parts: string[]
+    }>()
+    for (const edge of edges) {
+      if (edge.hidden) continue
+      const sourceNode = nodeLookup.get(edge.source)
+      const targetNode = nodeLookup.get(edge.target)
+      if (!sourceNode || !targetNode) continue
+      const geometry = resolveSimpleEdgeGeometry(edge.data, edge.style, sourceNode, targetNode)
+      const style = edge.style as CSSProperties | undefined
+      const selected = edge.data?.selected === true
+      const animated = edge.animated === true
+      const className = edge.className ?? ''
+      // 按源节点所在世界网格分桶：单条巨型 path 的包围盒覆盖整张图，会让 Skia
+      // 每帧无法按视口裁剪、整条重栅格化；分桶后离屏桶能被外层裁剪跳过。
+      const sourcePos = sourceNode.internals?.positionAbsolute ?? sourceNode.position ?? { x: 0, y: 0 }
+      const tileX = Math.floor(sourcePos.x / MERGED_EDGE_TILE_SIZE)
+      const tileY = Math.floor(sourcePos.y / MERGED_EDGE_TILE_SIZE)
+      const key = `${style ? JSON.stringify(style) : ''}|${className}|${geometry.markerStart ?? ''}|${geometry.markerEnd ?? ''}|${selected ? 1 : 0}|${animated ? 1 : 0}|${tileX}|${tileY}`
+      let group = groups.get(key)
+      if (!group) {
+        group = {
+          style,
+          markerStart: geometry.markerStart,
+          markerEnd: geometry.markerEnd,
+          selected,
+          animated,
+          className,
+          parts: [],
+        }
+        groups.set(key, group)
+      }
+      group.parts.push(geometry.edgePath)
+    }
+    return [...groups.entries()].map(([key, group]) => ({
+      key,
+      d: group.parts.join(' '),
+      style: group.style,
+      markerStart: group.markerStart,
+      markerEnd: group.markerEnd,
+      selected: group.selected,
+      animated: group.animated,
+      className: group.className,
+    }))
+  }, [edges, mergedMode, nodeLookup])
+
+  useLayoutEffect(() => {
+    visibleEdgesRef.current = visibleEdges
+  }, [visibleEdges])
+
+  const hitTestEdge = useCallback((clientX: number, clientY: number): KnowledgeEdge | null => {
+    const items = visibleEdgesRef.current
+    if (items.length === 0) return null
+    const world = flow.screenToFlowPosition({ x: clientX, y: clientY }, { snapToGrid: false })
+    const zoom = flow.getZoom() || 1
+    const tolerance = 8 / zoom
+    const ctx = getEdgeHitContext()
+    if (!ctx) return null
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    for (const { edge, sourceNode, targetNode } of items) {
+      const geometry = resolveSimpleEdgeGeometry(edge.data, edge.style, sourceNode, targetNode)
+      const rawWidth = Number((edge.style as CSSProperties | undefined)?.strokeWidth ?? 1.2)
+      const baseWidth = Number.isFinite(rawWidth) ? rawWidth : 1.2
+      ctx.lineWidth = Math.max(baseWidth + tolerance * 2, tolerance * 2)
+      if (ctx.isPointInStroke(new Path2D(geometry.edgePath), world.x, world.y)) return edge
+    }
+    return null
+  }, [flow])
+
+  useEffect(() => {
+    if (!mergedMode || !domNode) return
+    const resolve = (event: MouseEvent) => {
+      const target = event.target
+      if (target instanceof Element
+        && target.closest('.react-flow__node,.react-flow__panel,.react-flow__resize-control,.react-flow__handle,[data-tm-group-frames],button,input,textarea,select,a')) {
+        return null
+      }
+      return hitTestEdge(event.clientX, event.clientY)
+    }
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0) return
+      // 节点拖拽 / NodeResizer 结束后的抑制窗口：松手恰好压在边上不误选连线。
+      if (performance.now() < suppressClickUntilRef.current) return
+      const edge = resolve(event)
+      if (!edge) return
+      event.stopPropagation()
+      event.preventDefault()
+      onEdgeClick(event as unknown as React.MouseEvent, edge as unknown as Edge)
+    }
+    const onDoubleClick = (event: MouseEvent) => {
+      if (performance.now() < suppressClickUntilRef.current) return
+      const edge = resolve(event)
+      if (!edge) return
+      event.stopPropagation()
+      event.preventDefault()
+      onEdgeDoubleClick(event as unknown as React.MouseEvent, edge as unknown as Edge)
+    }
+    const onContextMenu = (event: MouseEvent) => {
+      const edge = resolve(event)
+      if (!edge) return
+      event.stopPropagation()
+      event.preventDefault()
+      onEdgeContextMenu(event as unknown as React.MouseEvent, edge as unknown as Edge)
+    }
+    domNode.addEventListener('click', onClick, true)
+    domNode.addEventListener('dblclick', onDoubleClick, true)
+    domNode.addEventListener('contextmenu', onContextMenu, true)
+    return () => {
+      domNode.removeEventListener('click', onClick, true)
+      domNode.removeEventListener('dblclick', onDoubleClick, true)
+      domNode.removeEventListener('contextmenu', onContextMenu, true)
+    }
+  }, [mergedMode, domNode, hitTestEdge, onEdgeClick, onEdgeDoubleClick, onEdgeContextMenu, suppressClickUntilRef])
+
+  if (visibleEdges.length === 0 && (!mergedGroups || mergedGroups.length === 0)) return null
 
   return (
     <CanvasEdgesPortal>
       {/* 根 svg 由 xyflow CSS 统一设为 absolute / overflow:visible / pointer-events:none；
-          命中只发生在每条边 `<g>` 的描边上，空白处穿透到 pane。 */}
+          近景命中只发生在每条边 `<g>` 的描边上，远景由 domNode 捕获委托按坐标判定。 */}
       <svg className="tm-canvas-edges-svg">
-        {visibleEdges.map((edge) => {
+        {mergedGroups ? mergedGroups.map((group) => (
+          <path
+            key={group.key}
+            className={[
+              'react-flow__edge-path',
+              'tm-canvas-merged-edge',
+              group.selected ? 'selected' : '',
+              group.animated ? 'animated' : '',
+              group.className,
+            ].filter(Boolean).join(' ')}
+            d={group.d}
+            fill="none"
+            style={group.style}
+            markerStart={group.markerStart}
+            markerEnd={group.markerEnd}
+          />
+        )) : visibleEdges.map(({ edge, sourceNode, targetNode }) => {
           // 三个事件入口沿用 Edge 类型（画布层历史上一直按 Edge 传递）
           const reactFlowEdge = edge as unknown as Edge
           return (
@@ -271,6 +379,8 @@ export default memo(function CanvasEdgesLayer({
                 target={edge.target}
                 style={edge.style}
                 data={edge.data}
+                sourceNode={sourceNode}
+                targetNode={targetNode}
               />
             </g>
           )

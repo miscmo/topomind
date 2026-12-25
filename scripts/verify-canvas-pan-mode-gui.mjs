@@ -260,6 +260,14 @@ async function readCanvasState(page) {
       return { left: Math.round(r.left), top: Math.round(r.top),
         width: Math.round(r.width), height: Math.round(r.height) }
     }
+    const trackOffset = (el) => {
+      const track = el?.querySelector('.tm-canvas-ruler-track')
+      if (!track) return null
+      const transform = getComputedStyle(track).transform
+      if (!transform || transform === 'none') return { x: 0, y: 0 }
+      const m = new DOMMatrixReadOnly(transform)
+      return { x: Math.round(m.m41), y: Math.round(m.m42) }
+    }
     const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(vp?.style.transform ?? '')
     const vTrack = document.querySelector('[data-tm-canvas-scrollbar="vertical"]')
     const hTrack = document.querySelector('[data-tm-canvas-scrollbar="horizontal"]')
@@ -312,6 +320,10 @@ async function readCanvasState(page) {
         rowIndexes: indexes(row),
         columnRect: rect(column),
         rowRect: rect(row),
+        columnTrack: trackOffset(column),
+        rowTrack: trackOffset(row),
+        columnTrackCount: column ? column.querySelectorAll(':scope > .tm-canvas-ruler-track').length : 0,
+        rowTrackCount: row ? row.querySelectorAll(':scope > .tm-canvas-ruler-track').length : 0,
         cornerRect: rect(corner),
         contentRect: rect(content),
         hostRect: rect(host),
@@ -490,8 +502,10 @@ async function main() {
     check('100% 下每格都标（步长 1），标头刻度从滚动 0 位起算',
       fixed.rulers?.columnStep === 1 && fixed.rulers?.rowStep === 1
       && fixed.rulers.columnOffset === 0 && fixed.rulers.rowOffset === 0
+      && fixed.rulers.columnTrackCount === 1 && fixed.rulers.rowTrackCount === 1
       && fixed.rulers.columnLabels[1] === 'B' && fixed.rulers.rowLabels[1] === '2',
       JSON.stringify({ columnStep: fixed.rulers?.columnStep, rowStep: fixed.rulers?.rowStep,
+        columnTracks: fixed.rulers?.columnTrackCount, rowTracks: fixed.rulers?.rowTrackCount,
         column: fixed.rulers?.columnLabels.slice(0, 3), row: fixed.rulers?.rowLabels.slice(0, 3) }))
 
     // ---- 滚动条不得越过行列标号（2026-12-10）----
@@ -531,11 +545,18 @@ async function main() {
       !!afterWheel.rulers && afterWheel.rulers.columnOffset === 0
       && afterWheel.rulers.rowOffset >= 100
       && afterWheel.rulers.rowLabels[0] !== '1'
-      && afterWheel.rulers.columnLabels[0] === 'A',
+      && afterWheel.rulers.columnLabels[0] === 'A'
+      && !!afterWheel.rulers.rowTrack && !!afterWheel.rulers.columnTrack
+      && Math.abs(afterWheel.rulers.rowTrack.x) < 1
+      && Math.abs(afterWheel.rulers.rowTrack.y + afterWheel.rulers.rowOffset) < 2
+      && Math.abs(afterWheel.rulers.columnTrack.x + afterWheel.rulers.columnOffset) < 2
+      && Math.abs(afterWheel.rulers.columnTrack.y) < 1,
       JSON.stringify({ columnOffset: afterWheel.rulers?.columnOffset,
         rowOffset: afterWheel.rulers?.rowOffset,
         rowHead: afterWheel.rulers?.rowLabels.slice(0, 3),
-        columnHead: afterWheel.rulers?.columnLabels.slice(0, 3) }))
+        columnHead: afterWheel.rulers?.columnLabels.slice(0, 3),
+        columnTrack: afterWheel.rulers?.columnTrack,
+        rowTrack: afterWheel.rulers?.rowTrack }))
 
     // ---- 左键拖拽空白 = 平移画布；镜头仍只由 scroll 驱动、范围被合法域钳死 ----
     const blankHit = await page.evaluate(() => {
@@ -1163,8 +1184,18 @@ async function main() {
       const el = document.querySelector('.react-flow__node[data-id="pan-node-a"]')
       if (!el) return null
       const r = el.getBoundingClientRect()
+      // 吸附后的节点可能部分探出画布右缘 / 左缘；抓取点取「节点与画布内容区
+      // 交集」的中点，既避开覆盖式滚动条命中区，也避免抓在画布外丢事件。
+      const host = document.querySelector('[data-tm-canvas-scroll-host]')?.getBoundingClientRect()
+      const pad = 20
+      const left = host ? Math.max(r.left, host.left + pad) : r.left
+      const right = host ? Math.min(r.right, host.right - pad) : r.right
+      const top = host ? Math.max(r.top, host.top + pad) : r.top
+      const bottom = host ? Math.min(r.bottom, host.bottom - pad) : r.bottom
+      const hasIntersection = right > left && bottom > top
       return { left: Math.round(r.left), top: Math.round(r.top),
-        cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
+        cx: hasIntersection ? (left + right) / 2 : r.left + r.width / 2,
+        cy: hasIntersection ? (top + bottom) / 2 : r.top + r.height / 2 }
     })
     const hostRectOf = () => page.evaluate(() => {
       const host = document.querySelector('[data-tm-canvas-scroll-host]')

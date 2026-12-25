@@ -16,7 +16,7 @@
  * 每帧都会卸载 / 重装监听器并丢掉 hover 状态。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../native/nativeFlow'
 import {
   groupFramePixels,
   planGroupHeaderBandRows,

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useMemo, type CSSProperties } from 'react'
-import { Panel, ReactFlow, type Edge, type Node, type NodeTypes } from '@xyflow/react'
+import type { Edge, Node } from '@xyflow/react'
+import { NativeFlow as ReactFlow, Panel, type NativeConnectionLineComponent, type NativeNodeComponent } from './native/nativeFlow'
 import { PaintRoller } from 'lucide-react'
 import KnowledgeCard from './nodes/KnowledgeCard'
 import ContainerCard from './nodes/ContainerCard'
@@ -22,6 +23,9 @@ import ViewportReturnButton from './components/ViewportReturnButton'
 import { useGraphCanvasModel, type UseGraphCanvasModelProps } from './model/useGraphCanvasModel'
 import { useCellRangeSelectionGesture } from './model/useCellRangeSelectionGesture'
 import { useCanvasDragAutoPan } from './model/useCanvasDragAutoPan'
+import { useCanvasVisibilityWindow } from './model/useCanvasVisibilityWindow'
+import { useCanvasNodePoolVisibility } from './model/canvasNodePoolVisibility'
+import { computeHiddenNodeBorderSides } from './model/nodeBorderFusion'
 import {
   beginCanvasDragSession,
   endCanvasDragSession,
@@ -128,6 +132,18 @@ export default memo(function GraphCanvas({
   const cellRegionShiftDraft = useCellRegionShiftDraft()
   const activeCellRegionShiftDraft = cellRegionShiftDraft?.tabId === tabId ? cellRegionShiftDraft : null
   const backgroundOffset = useMemo<[number, number]>(() => [grid.width / 2, grid.height / 2], [grid.width, grid.height])
+  // 可见性窗口（改造二）：自己维护外扩窗口并批量换窗，替代 React Flow 每帧严格裁剪。
+  const visibilityWindow = useCanvasVisibilityWindow(tabId, nodes as Node[], edges)
+  // 相邻节点公共边融合：端点相同的节点边框只由叠放优先级最高的节点绘制一次。
+  // 只在池窗口内已挂载的节点之间判定：未挂载邻居的描边不会被画出来，若让它充当
+  // 胜出者会把可见节点共用边裁空；同时避免每次拖动都对整张图做 O(N) 端点分组。
+  const nodeBorderHiddenSides = useMemo(
+    () => computeHiddenNodeBorderSides(visibilityWindow.nodes as Node[]),
+    [visibilityWindow.nodes],
+  )
+  // 节点池可见性：池内但可见窗口外的节点直写 visibility:hidden，不产生 paint chunk。
+  // poolRect 变化（池换批）时重建元素缓存；每帧只写发生变化的元素。
+  useCanvasNodePoolVisibility(tabId, containerRef, visibilityWindow.poolRect)
   // 节点连线手柄开关（工作区 _config.json，缺省开启）：关闭时画布整体禁连，
   // 卡片 / 容器也会收起右侧手柄，不留下「看得见却拖不动」的死入口。
   const connectHandlesEnabled = useGraphUiStore((s) => s.nodeConnectHandlesEnabled !== false)
@@ -207,7 +223,6 @@ export default memo(function GraphCanvas({
     handleEdgeDoubleClick,
     handleEdgeContextMenu,
     handlePaneContextMenu,
-    handleSelectionContextMenu,
     setIsSearchOpen,
     handleSearchSelectNode,
   } = actions
@@ -344,10 +359,11 @@ export default memo(function GraphCanvas({
       >
       <ReactFlow
         id={tabId}
-        nodes={nodes as Node[]}
+        nodes={visibilityWindow.nodes as Node[]}
+        allNodes={nodes as Node[]}
         edges={NO_FLOW_EDGES}
-        onlyRenderVisibleElements
-        nodeTypes={nodeTypes as NodeTypes}
+        nodeTypes={nodeTypes as unknown as Record<string, NativeNodeComponent>}
+        nodeBorderHiddenSides={nodeBorderHiddenSides}
 
         onNodesChange={handleNodesChange}
 
@@ -355,7 +371,7 @@ export default memo(function GraphCanvas({
         onConnectStart={connectHandlesEnabled ? graph.onConnectStart : undefined}
         onConnectEnd={connectHandlesEnabled ? graph.onConnectEnd : undefined}
         connectionRadius={12}
-        connectionLineComponent={CardSnappedConnectionLine}
+        connectionLineComponent={CardSnappedConnectionLine as unknown as NativeConnectionLineComponent}
 
         onNodeClick={graph.onNodeClick as (event: React.MouseEvent, node: Node) => void}
         onNodeContextMenu={handleNodeContextMenu}
@@ -368,7 +384,6 @@ export default memo(function GraphCanvas({
         onSelectionDragStop={endCanvasDragSession}
         onPaneClick={handlePaneClickWithDeactivate}
         onPaneContextMenu={handlePaneContextMenu}
-        onSelectionContextMenu={handleSelectionContextMenu}
         onMove={handleMove}
         onMoveEnd={handleMoveEnd}
         minZoom={zoomBounds.minRawZoom}
@@ -412,6 +427,7 @@ export default memo(function GraphCanvas({
             不再交给 xyflow EdgeRenderer 逐边建 `<svg>` 包装（见 CanvasEdgesLayer 注释）。 */}
         <CanvasEdgesLayer
           edges={edges}
+          queryRect={visibilityWindow.queryRect}
           onEdgeClick={handleEdgeClick}
           onEdgeDoubleClick={handleEdgeDoubleClick}
           onEdgeContextMenu={handleEdgeContextMenu}

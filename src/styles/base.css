@@ -108,6 +108,14 @@ body{display:flex;flex-direction:column}
    会压过父层继承的 pointer-events:none；这里显式关掉，平移期不再对 650 条边的
    描边做命中测试（与节点同一条降本策略）。 */
 .tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edge{pointer-events:none}
+/* 远景聚合边没有 `.react-flow__edge` 祖先，选中 / 虚线动画沿用逐边 DOM 的视觉契约。 */
+.tm-canvas-merged-edge.selected {
+  stroke: var(--xy-edge-stroke-selected, var(--xy-edge-stroke-selected-default));
+}
+.tm-canvas-merged-edge.animated {
+  stroke-dasharray: 5;
+  animation: dashdraw 0.5s linear infinite;
+}
 /* 【阅读模式 2026-12-21】按住 Space 期间整块画布都是可拖表面：节点 / 连线 / 组覆盖层
    一律 pointer-events:none，指针落到空白 pane 上由 canvas-reading-pan 手势接管。
    浮层控件（缩放控件 / 滚动条 / 面包屑 / 面板 / 菜单）不在选择器内，保持可点。 */

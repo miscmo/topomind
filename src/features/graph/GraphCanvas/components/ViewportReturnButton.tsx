@@ -6,7 +6,7 @@
  * 离开落点 / 点击返回 / 主动关闭。所有交互都要 nodrag nowheel，否则会被画布手势抢走。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Panel, useReactFlow, useStore } from '@xyflow/react'
+import { Panel, useReactFlow, useStore } from '../native/nativeFlow'
 import { CornerUpLeft, X } from 'lucide-react'
 import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import { useGraphStoreApi } from '../../../../stores/graphStore'

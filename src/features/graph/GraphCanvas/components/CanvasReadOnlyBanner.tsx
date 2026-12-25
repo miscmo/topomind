@@ -12,7 +12,7 @@
  * 外层容器 pointer-events-none，只有卡片自己吃鼠标事件，间隙不挡画布。
  */
 import { memo, useCallback } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../native/nativeFlow'
 import { Lock, Focus } from 'lucide-react'
 import {
   ZOOM_REFERENCE,

@@ -115,3 +115,37 @@ export function buildCenteredNodeStroke(width: number): CSSProperties {
     boxShadow: `0 0 0 ${half} var(--tm-card-border), inset 0 0 0 ${half} var(--tm-card-border)`,
   }
 }
+
+/**
+ * 相邻节点公共边融合：把被更高优先级节点接管的方向从描边层裁掉，只保留
+ * 其余方向的完整居中描边（含盒外半条阴影）。返回 CSS `clip-path` 值；
+ * 没有需要裁的边时返回 undefined（保持原 box-shadow 渲染路径零变化）。
+ */
+export function buildNodeBorderClipPath(
+  width: number,
+  height: number,
+  borderWidth: number,
+  hiddenSides?: string,
+): string | undefined {
+  if (!hiddenSides || !Number.isFinite(width) || !Number.isFinite(height)) return undefined
+  const hidden = new Set(hiddenSides.split(',').map((s) => s.trim()).filter(Boolean))
+  if (hidden.size === 0) return undefined
+  const w = Number.isFinite(borderWidth) && borderWidth > 0 ? borderWidth : 0
+  if (w <= 0) return undefined
+  const half = w / 2
+  const sides = ['top', 'right', 'bottom', 'left'].filter((side) => !hidden.has(side))
+  if (sides.length === 4) return undefined
+  if (sides.length === 0) return 'inset(50%)'
+  const rects: Array<[number, number, number, number]> = []
+  for (const side of sides) {
+    if (side === 'top') rects.push([-half, -half, width + half, half])
+    else if (side === 'right') rects.push([width - half, -half, width + half, height + half])
+    else if (side === 'bottom') rects.push([-half, height - half, width + half, height + half])
+    else rects.push([-half, -half, half, height + half])
+  }
+  const fmt = (value: number) => Number(value.toFixed(3))
+  const d = rects.map(([x1, y1, x2, y2]) => (
+    `M ${fmt(x1)} ${fmt(y1)} H ${fmt(x2)} V ${fmt(y2)} H ${fmt(x1)} Z`
+  )).join(' ')
+  return `path("${d}")`
+}

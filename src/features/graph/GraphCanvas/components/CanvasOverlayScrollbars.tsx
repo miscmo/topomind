@@ -38,6 +38,7 @@ import {
   subscribeCanvasScrollbar,
   type CanvasScrollbarSnapshot,
 } from '../model/canvasScrollbarRuntime'
+import { getVisualScrollApplier } from '../model/canvasPanRuntime'
 
 type Axis = 'vertical' | 'horizontal'
 
@@ -173,8 +174,10 @@ function ScrollbarTrack({
 
 export default memo(function CanvasOverlayScrollbars({
   hostRef,
+  tabId,
 }: {
   hostRef: RefObject<HTMLDivElement | null>
+  tabId: string
 }) {
   const verticalThumbRef = useRef<HTMLDivElement | null>(null)
   const horizontalThumbRef = useRef<HTMLDivElement | null>(null)
@@ -211,24 +214,38 @@ export default memo(function CanvasOverlayScrollbars({
     ))
   }), [applyGeometry])
 
+  const writeAxisScroll = useCallback((axis: Axis, value: number, flush = false) => {
+    const host = hostRef.current
+    if (!host) return
+    const applier = getVisualScrollApplier(tabId)
+    if (applier) {
+      const current = applier.getOffset()
+      if (axis === 'vertical') applier.scrollTo(current.left, value)
+      else applier.scrollTo(value, current.top)
+      if (flush) applier.flush()
+      return
+    }
+    if (axis === 'vertical') host.scrollTop = value
+    else host.scrollLeft = value
+  }, [hostRef, tabId])
+
   const handleDragStart = useCallback((axis: Axis, thumbLength: number, pointer: number) => {
     const host = hostRef.current
     if (!host) return
     const snap = getCanvasScrollbarSnapshot()
+    const offset = getVisualScrollApplier(tabId)?.getOffset() ?? { left: host.scrollLeft, top: host.scrollTop }
     sessionRef.current = {
       axis,
       startPointer: pointer,
-      startScroll: axis === 'vertical' ? host.scrollTop : host.scrollLeft,
+      startScroll: axis === 'vertical' ? offset.top : offset.left,
       maxScroll: axis === 'vertical' ? snap.maxScrollTop : snap.maxScrollLeft,
       trackLength: axis === 'vertical' ? snap.trackHeight : snap.trackWidth,
       thumbLength,
     }
     setDraggingAxis(axis)
-  }, [hostRef])
+  }, [hostRef, tabId])
 
   const handleTrackPress = useCallback((axis: Axis, pointerOffset: number) => {
-    const host = hostRef.current
-    if (!host) return
     const snap = getCanvasScrollbarSnapshot()
     const thumb = computeThumbForAxis(axis, snap)
     const next = scrollForCanvasScrollbarPointer({
@@ -237,9 +254,8 @@ export default memo(function CanvasOverlayScrollbars({
       maxScroll: axis === 'vertical' ? snap.maxScrollTop : snap.maxScrollLeft,
       trackLength: axis === 'vertical' ? snap.trackHeight : snap.trackWidth,
     })
-    if (axis === 'vertical') host.scrollTop = next
-    else host.scrollLeft = next
-  }, [hostRef])
+    writeAxisScroll(axis, next, true)
+  }, [writeAxisScroll])
 
   // 拖动期间监听 window：指针移出滑块 / 轨道 / 画布也不会丢事件。
   useEffect(() => {
@@ -259,12 +275,12 @@ export default memo(function CanvasOverlayScrollbars({
         maxScroll: session.maxScroll,
         trackLength: session.trackLength,
       })
-      if (session.axis === 'vertical') host.scrollTop = next
-      else host.scrollLeft = next
+      writeAxisScroll(session.axis, next)
     }
     const onUp = () => {
       sessionRef.current = null
       setDraggingAxis(null)
+      getVisualScrollApplier(tabId)?.flush()
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -274,7 +290,7 @@ export default memo(function CanvasOverlayScrollbars({
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
     }
-  }, [draggingAxis, hostRef])
+  }, [draggingAxis, hostRef, tabId, writeAxisScroll])
 
   return (
     <>

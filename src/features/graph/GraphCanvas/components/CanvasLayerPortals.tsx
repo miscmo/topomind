@@ -18,7 +18,7 @@
  *  - React context 能穿过 ReactFlow 的子树（边与覆盖层都是 GraphCanvas 的后代）。
  */
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
-import { useStore } from '@xyflow/react'
+import { useStore } from '../native/nativeFlow'
 import { createPortal } from 'react-dom'
 
 interface CanvasLayerContainers {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useReactFlow, useStoreApi, type Node, type NodeChange } from '@xyflow/react'
+import type { Node, NodeChange } from '@xyflow/react'
+import { useReactFlow, useStoreApi } from '../native/nativeFlow'
 import { getRoomGrid, useGraphUiStore } from '../../../../stores/graphUiStore'
 import { isCanvasReadOnly } from '../../../../stores/canvasReadOnlyStore'
 import { useGraphStore, useGraphStoreApi } from '../../../../stores/graphStore'

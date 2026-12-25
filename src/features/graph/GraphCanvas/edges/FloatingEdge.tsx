@@ -3,8 +3,8 @@ import {
   BaseEdge,
   getSmoothStepPath,
   getStraightPath,
-  useInternalNode,
   type EdgeProps,
+  type InternalNode,
 } from '@xyflow/react'
 import { STYLE_CONFIG_DEFAULTS } from '../../../../domain/style/styleDefaults'
 import { EDGE_LINE_WIDTH_LIMIT, clampNumber } from '../../../../domain/style/styleConstraints'
@@ -53,18 +53,22 @@ function readEdgeStyleSnapshot(edgeData: KnowledgeEdge['data'] | undefined): Edg
 }
 
 /**
- * 批量绘制层只传入渲染所需的五个字段（不再由 xyflow 的 EdgeWrapper 逐边注入
- * 连接点坐标 / label 样式 / 可选中状态等）：几何仍由 xyflow store 的
- * `useInternalNode` 实时推导，保证与改造前逐像素一致。
+ * 批量绘制层传入渲染所需的字段：边几何从父层统一选取的节点引用推导，
+ * 不再由每条边各自 `useInternalNode` 订阅 xyflow store（每次平移会被唤醒数千个订阅）。
  */
-type FloatingEdgeProps = Pick<EdgeProps, 'id' | 'source' | 'target' | 'style' | 'data'>
+type EdgeBaseProps = Pick<EdgeProps, 'id' | 'style' | 'data'> & {
+  sourceNode: InternalNode
+  targetNode: InternalNode
+}
+
+type FloatingEdgeProps = EdgeBaseProps & Pick<EdgeProps, 'source' | 'target'>
 
 function FloatingEdge({
   id,
-  source,
-  target,
   style,
   data,
+  sourceNode,
+  targetNode,
 }: FloatingEdgeProps) {
   // EdgeProps 的 data 是宽松类型，这里按 KnowledgeEdge 的数据契约取值
   const edgeData = data as KnowledgeEdge['data'] | undefined
@@ -90,8 +94,6 @@ function FloatingEdge({
   // 工具栏下拉菜单展开时提层级，避免两端锚点手柄穿透菜单面板
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false)
 
-  const sourceNode = useInternalNode(source)
-  const targetNode = useInternalNode(target)
   // 远景模式的「极低缩放不画箭头」已随该模式一起下线：连线整体跟着镜头
   // 等比缩放，箭头在任何比例都完整保留。
   const showArrows = true
@@ -337,3 +339,57 @@ function FloatingEdge({
 }
 
 export default memo(FloatingEdge)
+
+/** SimpleEdge / 远景聚合边层共用的纯几何与箭头推导，保证两条渲染路径逐字同源。 */
+export function resolveSimpleEdgeGeometry(
+  data: EdgeProps['data'],
+  style: EdgeProps['style'],
+  sourceNode: InternalNode,
+  targetNode: InternalNode,
+): { edgePath: string; markerStart: string | undefined; markerEnd: string | undefined } {
+  const edgeData = data as KnowledgeEdge['data'] | undefined
+  const { sx, sy, tx, ty, sourcePos, targetPos } = getEdgeParams(
+    sourceNode,
+    targetNode,
+    { sourceAnchor: edgeData?.sourceAnchor, targetAnchor: edgeData?.targetAnchor },
+  )
+  const isStraight = edgeData?.lineMode === 'straight' || data?.type === 'straight'
+  const isCurve = edgeData?.lineMode === 'curve' || data?.type === 'curve'
+  const liveControl = normalizeCurveControl(edgeData?.curveControl) ?? DEFAULT_CURVE_CONTROL
+  const [edgePath] = isCurve
+    ? getCurvedEdgePath(sx, sy, tx, ty, liveControl)
+    : isStraight
+      ? getStraightPath({
+          sourceX: sx,
+          sourceY: sy,
+          targetX: tx,
+          targetY: ty,
+        })
+      : getSmoothStepPath({
+          sourceX: sx,
+          sourceY: sy,
+          sourcePosition: sourcePos,
+          targetPosition: targetPos,
+          targetX: tx,
+          targetY: ty,
+          borderRadius: 16,
+        })
+  const markerSpec = resolveEdgeMarkerSpec(edgeData, style, true)
+  const arrowEnabled = markerSpec !== null
+  const arrowPosition = edgeData?.arrowPosition ?? STYLE_CONFIG_DEFAULTS.defaultEdgeStyle.arrowPosition
+  const showStart = arrowEnabled && (arrowPosition === 'start' || arrowPosition === 'both')
+  const showEnd = arrowEnabled && (arrowPosition === 'end' || arrowPosition === 'both')
+  const markerId = markerSpec?.id ?? ''
+  return {
+    edgePath,
+    markerStart: showStart ? `url(#${markerId})` : undefined,
+    markerEnd: showEnd ? `url(#${markerId})` : undefined,
+  }
+}
+
+/**
+ * 远景档（canvasDetailTier !== 0）的边只保留路径本体，不挂任何中点浮层；
+ * 这些边由 CanvasEdgesLayer 按样式 + 世界分桶合并进少量聚合 `<path>`，跳过
+ * 每条边的 React 组件与 reconciliation。几何 / 箭头推导与 FloatingEdge 共用
+ * resolveSimpleEdgeGeometry，逐字同源；近景 tier 0 仍走 FloatingEdge。
+ */

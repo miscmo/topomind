@@ -122,3 +122,29 @@ export function applyFixedViewport(target: FixedViewportTarget, tabId?: string):
   applier(target)
   return true
 }
+
+/**
+ * 视觉滚动入口（改造一后续）：拖拽平移 / 滚动条拖拽 / 普通滚轮改走这里，
+ * 每帧只更新视觉镜头与逻辑 scroll offset，不再写原生 scrollLeft/Top；
+ * 手势结束 / 停止后由 flush 把 host scroll 与 store 一次同步。
+ */
+export interface VisualScrollApplier {
+  getOffset: () => { left: number; top: number }
+  scrollTo: (left: number, top: number) => void
+  flush: () => void
+}
+
+const visualScrollAppliers = new Map<string, VisualScrollApplier>()
+
+export function registerVisualScrollApplier(tabId: string, applier: VisualScrollApplier): () => void {
+  if (!tabId) return () => {}
+  visualScrollAppliers.set(tabId, applier)
+  return () => {
+    if (visualScrollAppliers.get(tabId) === applier) visualScrollAppliers.delete(tabId)
+  }
+}
+
+export function getVisualScrollApplier(tabId?: string): VisualScrollApplier | null {
+  const key = resolveTabId(tabId)
+  return key ? visualScrollAppliers.get(key) ?? null : null
+}

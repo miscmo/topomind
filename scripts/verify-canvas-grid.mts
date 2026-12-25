@@ -185,7 +185,7 @@ assert.match(canvasSrc, /lineWidth=\{CANVAS_GRID_LINE_WIDTH\}/, '格线宽度取
 assert.match(canvasSrc, /color="var\(--color-canvas-grid\)"/, '格线颜色引用设计 token，不写死色值')
 assert.match(backgroundSrc, /className="react-flow__background"/, '背景组件必须保留 React Flow 背景类名契约')
 assert.match(backgroundSrc, /react-flow__background-pattern lines/, '背景必须是格线而不是点阵')
-assert.match(backgroundSrc, /store\.subscribe\(/, '格线 pattern 必须直接订阅 xyflow store 直写 DOM，不走 React 每帧渲染')
+assert.match(backgroundSrc, /subscribeVisualViewport\(/, '格线 pattern 必须直接订阅视觉视口通道直写 DOM，不走 React 每帧渲染')
 assert.match(backgroundSrc, /patternTransform/, '格线 patternTransform 公式必须保留')
 assert.doesNotMatch(canvasSrc, /<Background\b/, '画布不得再用每帧 React 重渲染的 xyflow Background')
 // 【2026-12-12】自由画布下线：瞬时缩放比例（自由模式滚轮缩放的反馈）整体移除，
@@ -323,6 +323,8 @@ assert.match(containerSrc, /handleConnectable = connectHandlesEnabled && !canvas
   '容器节点同样遵守多选 / 只读 / 开关')
 assert.match(containerSrc, /isConnectable=\{handleConnectable\}[\s\S]*?isConnectableStart=\{handleConnectable\}[\s\S]*?isConnectableEnd=\{handleConnectable\}/,
   '容器节点三个可连接开关同样一起下发')
+assert.equal((containerSrc.match(/w-0 h-0 border-none invisible/g) ?? []).length, 2,
+  '容器隐藏手柄同样用 invisible（visibility:hidden）而非 opacity-0，避免合成/绘制层开销')
 
 assert.doesNotMatch(canvasSrc, /<SelectionMirrorMenu/, '画布顶部选中操作浮动菜单已整体下线')
 assert.match(ctxMenuSrc, /MIRROR_MIN_SELECTED_NODES/, '镜像仍要求 >=2 个节点')
@@ -380,4 +382,32 @@ assert.doesNotMatch(cardSrc, /shadow-\[0_0_0_1px_var\(--color-accent\)\]|shadow-
 assert.match(cardSrc, /\(visuallySelected \|\| isConnectTarget\) && "z-10"/, '选中 / 连线目标态仍抬层')
 assert.match(cardSrc, /'--tm-card-border': isConnectTarget/, '选中 / 连线目标态只换描边颜色，中心线不动')
 
-console.log('CANVAS_GRID_VERIFIED  房间级可调格子 / 格数不变重算 / 惰性对齐 / 整格新建与 resize / 无 min-max 与 auto 尺寸 / 连线手柄开关 / 右键镜像 / 格数 tooltip / 居中描边 box-shadow 合成（盖在内容之上） / 画布外观接线齐全')
+// ---- 相邻节点公共边重合融合：端点相同只渲染一条，后设置 / 选中抬层生效 ----
+const fusionSrc = await readSrc('src/features/graph/GraphCanvas/model/nodeBorderFusion.ts')
+assert.ok(fusionSrc.includes('computeHiddenNodeBorderSides')
+  && fusionSrc.includes('SELECTED_PRIORITY')
+  && fusionSrc.includes('endpointKey'),
+  '节点边框融合必须按无序端点对分组，并遵循选中抬层 + 后设置节点优先')
+const fusionMod = await loadBundled('../src/features/graph/GraphCanvas/model/nodeBorderFusion.ts')
+const fuseNodes = [
+  { id: 'a', position: { x: 0, y: 0 }, width: 60, height: 48, selected: false },
+  { id: 'b', position: { x: 60, y: 0 }, width: 60, height: 48, selected: false },
+]
+const fuseRight = fusionMod.computeHiddenNodeBorderSides(fuseNodes)
+assert.deepEqual([...fuseRight.entries()], [['a', 'right']],
+  '右邻居后设置：左边节点裁掉公共右边，只由右边节点绘制一次')
+const fuseSelected = fusionMod.computeHiddenNodeBorderSides([
+  { id: 'a', position: { x: 0, y: 0 }, width: 60, height: 48, selected: true },
+  { id: 'b', position: { x: 60, y: 0 }, width: 60, height: 48, selected: false },
+])
+assert.deepEqual([...fuseSelected.entries()], [['b', 'left']],
+  '选中节点抬层优先：邻居裁掉公共左边，选中描边完整保留')
+const clipRight = strokeMod.buildNodeBorderClipPath(60, 48, 1, 'right')
+assert.ok(typeof clipRight === 'string' && clipRight.startsWith('path("'),
+  '被融合裁掉的边必须以 clip-path 裁掉，保留其余方向完整居中描边')
+assert.equal(strokeMod.buildNodeBorderClipPath(60, 48, 1, undefined), undefined,
+  '无共享边时不得输出 clip-path，保持原描边路径零变化')
+assert.equal(strokeMod.buildNodeBorderClipPath(60, 48, 1, 'top,right,bottom,left'), 'inset(50%)',
+  '四边全被接管时隐藏整层描边')
+
+console.log('CANVAS_GRID_VERIFIED  房间级可调格子 / 格数不变重算 / 惰性对齐 / 整格新建与 resize / 无 min-max 与 auto 尺寸 / 连线手柄开关 / 右键镜像 / 格数 tooltip / 居中描边 box-shadow 合成（盖在内容之上） / 节点公共边重合融合 / 画布外观接线齐全')

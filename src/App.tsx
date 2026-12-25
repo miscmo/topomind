@@ -4,7 +4,7 @@
  * Monitor window via hash (#/monitor) renders independently
  */
 import { memo, useEffect, lazy, Suspense, useState } from 'react'
-import { ReactFlowProvider } from '@xyflow/react'
+import { NativeFlowProvider } from './features/graph/GraphCanvas/native/nativeFlow'
 const SetupPage = lazy(() => import('./features/setup/SetupPage'))
 const PromptModal = lazy(() => import('./shared/ui/PromptModal/PromptModal').then(m => ({ default: m.PromptModal })))
 const ConfirmModal = lazy(() => import('./shared/ui/ConfirmModal/ConfirmModal').then(m => ({ default: m.ConfirmModal })))
@@ -218,11 +218,11 @@ export default memo(function App() {
                       <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-[var(--color-surface)] text-[color:var(--color-text-muted)] text-[length:var(--font-size-md)]">加载知识库中...</div>}>
                         {/* 按标签页隔离：所有标签页是常驻挂载的，单个标签页崩溃不应带走整个应用 */}
                         <ErrorBoundary label={`知识库标签页「${tab.label || tab.kbPath || tab.id}」`} resetKeys={[tab.id, activeTabId === tab.id]}>
-                          <ReactFlowProvider>
+                          <NativeFlowProvider tabId={tab.id}>
                             <GraphStoreProvider>
                               <GraphPage tabId={tab.id} isActive={activeTabId === tab.id} />
                             </GraphStoreProvider>
-                          </ReactFlowProvider>
+                          </NativeFlowProvider>
                         </ErrorBoundary>
                       </Suspense>
                     </div>

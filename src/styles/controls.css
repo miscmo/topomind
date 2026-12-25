@@ -2108,13 +2108,20 @@
   white-space: nowrap;
   color: var(--color-text-muted);
 }
+/* 刻度带先固定在自己的世界位置，整条轨迹由 track 每帧一次 translate3d 平移；
+   独立合成层保证滚动时只移动位图、不重绘刻度文字，也不再逐带写 style。 */
+.tm-canvas-ruler-track {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
 /* 【2026-12-22 P1】刻度位置由 transform: translate3d 平移（见 CanvasRulerHeaders），
    这里 left/top 固定为 0、主轴尺寸交给 CSS，宽度/高度只在真正变化时写 style。 */
-.tm-canvas-ruler-column > .tm-canvas-ruler-band {
+.tm-canvas-ruler-column > .tm-canvas-ruler-track > .tm-canvas-ruler-band {
   height: 100%;
   border-left: 1px solid var(--color-border-light);
 }
-.tm-canvas-ruler-row > .tm-canvas-ruler-band {
+.tm-canvas-ruler-row > .tm-canvas-ruler-track > .tm-canvas-ruler-band {
   width: 100%;
   border-top: 1px solid var(--color-border-light);
 }

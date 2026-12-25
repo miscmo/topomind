@@ -510,7 +510,7 @@ async function main() {
     const switchOn = connectPanel && await page.evaluate(() =>
       document.querySelector('[data-tm-canvas-connect-handles]')?.getAttribute('data-tm-canvas-connect-handles-state') === 'on')
     check('画布设置提供连线手柄开关，默认开启且选中节点可见「+」手柄',
-      !!switchOn && !!handleClsOn && !handleClsOn.includes('opacity-0'),
+      !!switchOn && !!handleClsOn && !handleClsOn.includes('opacity-0') && !handleClsOn.includes('invisible'),
       JSON.stringify({ connectPanel, handleClsOn }))
 
     if (connectPanel) {
@@ -524,7 +524,7 @@ async function main() {
       await sleep(250)
       const handleClsOff = await sourceHandleClass()
       check('关闭后选中节点也不再显示连线手柄',
-        !!handleClsOff && handleClsOff.includes('opacity-0'), JSON.stringify({ handleClsOff }))
+        !!handleClsOff && handleClsOff.includes('invisible'), JSON.stringify({ handleClsOff }))
       // 反向契约：隐藏不等于关闭。xyflow 的 .connectionindicator 会把
       // pointer-events 覆盖回 all 并给 crosshair，必须确认隐形靶区真的没了。
       const offHandleHit = await page.evaluate(() => {

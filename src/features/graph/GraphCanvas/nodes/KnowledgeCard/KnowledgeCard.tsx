@@ -5,12 +5,13 @@
  * @file components/GraphCanvas/nodes/KnowledgeCard/KnowledgeCard.tsx
  */
 import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { Handle, NodeResizer, Position, useStoreApi, type NodeProps } from '@xyflow/react'
+import type { NodeProps } from '@xyflow/react'
+import { Handle, NodeResizer, Position, useStoreApi } from '../../native/nativeFlow'
 import type { KnowledgeNode } from '../../../../../types'
 import { cn } from '@/lib/utils'
 import { useKnowledgeCardModel } from './model/useKnowledgeCardModel'
 import { acquireFarViewDetailLease, updateFarViewDetailPriority } from './model/farViewDetailBudget'
-import { buildCenteredNodeStroke, getKnowledgeCardStyles } from './utils/styles'
+import { buildCenteredNodeStroke, buildNodeBorderClipPath, getKnowledgeCardStyles } from './utils/styles'
 import { useGraphContext } from '../../../../../contexts/GraphContext'
 import { NodeDocumentPreview } from './NodeDocumentPreview'
 import { refreshNodeBodyPreview, useNodeBodyPreview } from './model/nodeBodyPreviewStore'
@@ -30,7 +31,7 @@ import {
   NodeHeaderTrailing,
   useNodeHeaderEmoji,
 } from '../shared/nodeHeader'
-type KnowledgeCardProps = NodeProps<KnowledgeNode>
+type KnowledgeCardProps = NodeProps<KnowledgeNode> & { hiddenBorderSides?: string }
 
 // 【交互契约】hover 不产生任何视觉反馈：节点在鼠标悬停时保持完全静止，
 // 只有点击选中（xyflow 的 selected + elevateNodesOnSelect 抬层）才出现
@@ -80,7 +81,7 @@ const NodeBodySection = memo(function NodeBodySection({
   )
 })
 
-function KnowledgeCard({ id, data, selected, dragging, width, height }: KnowledgeCardProps) {
+function KnowledgeCard({ id, data, selected, dragging, width, height, hiddenBorderSides }: KnowledgeCardProps) {
   const { state, actions, refs } = useKnowledgeCardModel(id, data, selected, width, height)
   // 只读时把「加号连线手柄 / emoji 编辑」这类视觉编辑入口一并收起，
   // 只订阅布尔，缩放期间不会让所有卡片重渲染。
@@ -168,7 +169,10 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   const budgetKey = isMinimalDetail && !visuallySelected && !isConnectTarget && !isConnectSource
     ? id
     : null
-  const [budgetDemotedKey, setBudgetDemotedKey] = useState<string | null>(null)
+  // 新挂载的 L2 卡片默认先按骨架渲染：名额已满时直接进入等待表，不会先渲染完整
+  // 骨架再被 demote（避免每帧边缘节点进出都触发一次结构 DOM 抖动）；只有拿到活跃
+  // 名额的卡片才经 onActive 恢复完整 L2 骨架。
+  const [budgetDemotedKey, setBudgetDemotedKey] = useState<string | null>(() => budgetKey)
   if (budgetDemotedKey !== null && budgetDemotedKey !== budgetKey) setBudgetDemotedKey(null)
   const budgetSkeleton = budgetKey !== null && budgetDemotedKey === budgetKey
   const demoteCard = useCallback(() => { setBudgetDemotedKey(budgetKey) }, [budgetKey])
@@ -195,6 +199,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
     const measuredHeight = internals?.userNode.measured?.height ?? 0
     return acquireFarViewDetailLease(flowStore, budgetKey, computeBudgetPriority(measuredWidth, measuredHeight), demoteCard, {
       restore: restoreCard,
+      onActive: restoreCard,
       width: measuredWidth,
       height: measuredHeight,
     })
@@ -269,10 +274,15 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
   // 可见；接缝处这半边又被邻居的不透明底色盖掉，于是「右边有邻居」的竖边比
   // 「右边留空」的整整偏 1px（真机实测：自由边落在边界右侧 1px、接缝边落在左侧
   // 1px，zoom 100/125/172% 全都如此）。描边必须画在内容之上，内外两半才都在。
-  const strokeLayerStyle = useMemo<CSSProperties>(() => ({
-    ...buildCenteredNodeStroke(isConnectTarget ? 2 : (nodeStyle.borderWidth ?? 1)),
-    borderRadius: 0,
-  }), [isConnectTarget, nodeStyle.borderWidth])
+  const strokeWidth = isConnectTarget ? 2 : (nodeStyle.borderWidth ?? 1)
+  const strokeLayerStyle = useMemo<CSSProperties>(() => {
+    const clipPath = buildNodeBorderClipPath(nodeWidth, nodeHeight, strokeWidth, hiddenBorderSides)
+    return {
+      ...buildCenteredNodeStroke(isConnectTarget ? 2 : (nodeStyle.borderWidth ?? 1)),
+      borderRadius: 0,
+      ...(clipPath ? { clipPath } : null),
+    }
+  }, [hiddenBorderSides, nodeHeight, nodeStyle.borderWidth, nodeWidth, isConnectTarget, strokeWidth])
 
   // Handle 元素恒保留：React Flow 靠恒在的 `.source` / `.target` class 测量端点、
   // 画已有连线，与「能不能拉新线」无关，所以不能条件卸载。
@@ -288,9 +298,12 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
 
   // Handle 元素必须恒保留（包括远景预算降级骨架分支）：React Flow 靠 .source/.target
   // 的 DOM 测量端点来画已有连线，骨架壳省略它会让被淘汰节点的边消失或错位。
+  // 隐藏态用 visibility:hidden（invisible）而不是 opacity:0：opacity < 1 会创建
+  // 合成/绘制层，1500 节点 × 2 手柄在 30% 缩放下会显著推高每帧 Layerize；
+  // visibility 隐藏不参与绘制但保留布局与测量盒，React Flow 测量不受影响。
   const nodeHandleElements = (
     <>
-      <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
+      <Handle type="target" position={Position.Left} className="w-0 h-0 border-none invisible" isConnectable={false} />
       <Handle
         type="source"
         position={Position.Right}
@@ -304,7 +317,7 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         className={cn(
           "w-5 h-5 border-[1.5px] border-accent rounded-full shadow-[var(--shadow-sm)] !-right-[18px] z-30 flex items-center justify-center transition-all duration-75",
           // crosshair 只在手柄真正可见 / 可连接时挂，隐藏时不再留下十字光标。
-          showConnectHandle ? "opacity-100 cursor-crosshair" : "opacity-0 pointer-events-none",
+          showConnectHandle ? "opacity-100 cursor-crosshair" : "invisible pointer-events-none",
           isConnectSource
             ? "bg-[var(--color-accent-soft)] text-[color:var(--color-accent)] ring-2 ring-[var(--color-accent-soft)]"
             : "bg-[var(--color-surface)] text-[color:var(--color-text-primary)] hover:bg-[var(--color-accent-soft)] hover:text-[color:var(--color-accent)]"
@@ -390,8 +403,9 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
 
       {/* 多选时整组缩放手柄都不渲染：
           ① 多选本来就不支持单个节点 resize，手柄纯属干扰；
-          ② NodeResizer 是 8 个句柄 + 4 条线，框选时每多选中一个节点就要挂载一整组，
-             选中几十上百个节点时这笔 DOM / reconciliation 开销相当可观。
+          ② NodeResizer 只保留四角 resize 手柄（有意收窄，不渲染四边控制条），
+             框选时每多选中一个节点就要挂载一整组，选中几十上百个节点时这笔
+             DOM / reconciliation 开销相当可观。
           显隐只跟随选中 / 连线态：hover 不挂载任何控件，节点悬停时保持静止。 */}
       {!isLowDetail && !isMultiSelected && !canvasReadOnly && (
       <NodeResizer
@@ -401,7 +415,6 @@ function KnowledgeCard({ id, data, selected, dragging, width, height }: Knowledg
         minWidth={grid.width}
         minHeight={grid.height}
         handleClassName="w-2 h-2 bg-[var(--color-surface)] border-[1.5px] border-[var(--color-accent)] rounded-sm shadow-sm z-30"
-        lineClassName="border-transparent z-20"
         onResizeStart={(_, params) => startResizePreview(params)}
         onResize={(_, params) => updateResizePreview(params)}
         onResizeEnd={(_, params) => hideResizePreviewSoon(params)}

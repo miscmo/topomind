@@ -12,7 +12,7 @@
  * 组选中状态自持在本 hook 内；空格让给画布阅读模式（见 canvasReadingMode）。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../native/nativeFlow'
 import { subscribeInput, type InputContext } from '../../../../shared/input/inputBus.ts'
 import { useGraphStoreApi } from '../../../../stores/graphStore'
 import { useGraphContext } from '../../../../contexts/GraphContext'
