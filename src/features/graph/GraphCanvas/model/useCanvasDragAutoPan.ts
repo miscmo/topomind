@@ -13,27 +13,23 @@
  * 与滚轮、拖滚动条、空白拖拽平移共用同一条真源。
  *
  * 【为什么要在下一帧补发合成事件】
- * xyflow 的 XYDrag 每帧用「**绝对指针 client 坐标 + 当前 transform**」重算节点
- * 位置（getPointerPosition），组手势的 useGroupGesture 也是每帧
- * `screenToFlowPosition(client)` 重算。指针停在边缘不动时没有新事件，
- * 节点就停在原世界坐标不动 —— 滚动只会让节点在屏幕上「被镜头带走」。
- * 所以每帧滚完之后必须**再喂一次同坐标的 move 事件**，让它们按新 transform
- * 重算：节点 / 组于是始终跟手，屏幕上不动、世界坐标持续外扩。
+ * NativeFlow 的拖拽每帧用「**绝对指针 client 坐标 + 当前视觉视口**」重算节点
+ * 位置，组手势的 useGroupGesture 也是每帧 `screenToFlowPosition(client)` 重算。
+ * 指针停在边缘不动时没有新事件，节点就停在原世界坐标不动 —— 滚动只会让节点
+ * 在屏幕上「被镜头带走」。所以每帧滚完之后必须**再喂一次同坐标的 pointermove**，
+ * 让它们按新视口重算：节点 / 组于是始终跟手，屏幕上不动、世界坐标持续外扩。
  *
  * 顺序必须是「本帧滚 → 下一帧补发」：scroll 事件在渲染更新阶段才派发，
- * transform 要等它走完 syncFromScroll 才会变；同帧补发会读到旧 transform，
- * 补发等于没补。
+ * 视觉视口要等它走完 syncFromScroll 才会变；同帧补发会读到旧视口，补发等于没补。
  *
  * 【为什么发 pointermove + mousemove 两条】
- * 组手势监听 window 的 pointermove（按 pointerId 过滤会话）；
- * xyflow 走 d3-drag，d3 把 mousemove / mouseup 挂在 `select(event.view)`（= window）
- * 上，且 mousemove 不校验 buttons。两条都发才能同时喂饱两条链路。
- * 合成事件必须带 pointerId（组手势过滤）与 view: window（d3 的 select(event.view)）。
+ * NativeFlow 拖拽与组手势都监听 window 的 pointermove（按 pointerId 过滤会话）；
+ * 仍补发 mousemove 兼容其它 window 级指针消费者（如连线落点记录）。合成事件必须
+ * 带 pointerId（组手势过滤）与 view: window。
  *
- * 【安全网】xyflow 的 abort 路径不回调 onNodeDragStop、组手势没有
- * setPointerCapture（窗口外松手收不到 pointerup），所以这里统一用
- * blur / Escape / pointerup / pointercancel / 「pointermove 但 buttons === 0」
- * 把会话 reset 归零，绝不让跟随循环变成常驻。
+ * 【安全网】NativeFlow / 组手势没有 setPointerCapture（窗口外松手收不到
+ * pointerup），所以这里统一用 blur / Escape / pointerup / pointercancel /
+ * 「pointermove 但 buttons === 0」把会话 reset 归零，绝不让跟随循环变成常驻。
  */
 import { useEffect } from 'react'
 import { subscribeInput } from '../../../../shared/input/inputBus.ts'

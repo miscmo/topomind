@@ -156,14 +156,15 @@ assert.ok(panGestureCode.includes('event.button === 1')
   && panGestureSrc.includes("host.addEventListener('mousedown', preventMiddleDefault)")
   && panGestureSrc.includes("host.addEventListener('auxclick', preventMiddleDefault)"),
   '中键拖拽平移：任何落点（除浮层控件）都能用，并阻止浏览器中键自动滚动')
-assert.ok(panGestureCode.includes('host.scrollLeft = next.left')
+assert.ok(panGestureCode.includes('applier.scrollTo(next.left, next.top)')
+  && panGestureCode.includes('host.scrollLeft = next.left')
   && panGestureCode.includes('host.scrollTop = next.top')
   && panGestureCode.includes('requestAnimationFrame(applyPendingScroll)')
   && !panGestureCode.includes('setViewport')
   && !panGestureCode.includes('panBy')
   && !panGestureCode.includes('panOnDrag')
   && !panGestureCode.includes('transform'),
-  '阅读模式 / 中键平移只写原生 scrollLeft/Top（rAF 合并）：镜头唯一真源仍是滚动条，禁止绕过写 transform')
+  '阅读模式 / 中键平移优先走视觉滚动 applier（rAF 合并），未挂载时回落写 scrollLeft/Top；禁止绕过写 transform')
 assert.ok(panGestureSrc.includes('PAN_CHROME_SELECTOR')
   && panGestureSrc.includes('[data-tm-canvas-zoom-control]')
   && panGestureSrc.includes('[data-tm-canvas-scrollbar]')
@@ -172,11 +173,12 @@ assert.ok(panGestureSrc.includes('PAN_CHROME_SELECTOR')
 
 // ---- 5) 滚轮层：Ctrl/⌘ 与阅读模式普通滚轮统一走左上角锚定缩放 ----
 assert.ok(frameSrc.includes('useCanvasReadingMode(tabId, scrollHostRef)')
-  && frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef)'),
+  && frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef, tabId)'),
   '滚动宿主必须同时挂上平移手势与阅读模式按键层')
 assert.ok(frameCode.includes('const zoomModifier = event.ctrlKey || event.metaKey')
-  && frameCode.includes('if (!zoomModifier && !isCanvasReadingModeActive()) return'),
-  '滚轮只在 Ctrl/⌘ 或阅读模式下接管，其余交还默认滚动')
+  && frameCode.includes('const shiftHorizontal = event.shiftKey && event.deltaX === 0')
+  && frameCode.includes('applyVisualScrollOffset(offset.left + dx, offset.top + dy)'),
+  '普通滚轮转为视觉滚动（不写原生 scroll）；Ctrl/⌘ 与阅读模式仍走左上角锚定缩放')
 assert.ok(frameCode.includes("'.nowheel, .react-flow__panel, [data-tm-container-surface=\"active\"]'")
   && frameCode.includes('if (!zoomModifier && overControl) return')
   && frameCode.includes('if (overControl) return')

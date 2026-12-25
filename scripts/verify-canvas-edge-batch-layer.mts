@@ -31,6 +31,9 @@ const layerSrc = await readSrc('src/features/graph/GraphCanvas/edges/CanvasEdges
 const canvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
 const portalsSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasLayerPortals.tsx')
 const edgeSrc = await readSrc('src/features/graph/GraphCanvas/edges/FloatingEdge.tsx')
+const edgeCode = edgeSrc
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:])\/\/.*$/gm, '$1')
 const baseCss = await readSrc('src/styles/base.css')
 
 // ---- 1) 单根 svg + portal 宿主 ----
@@ -40,7 +43,14 @@ const layerCode = layerSrc
   .replace(/(^|[^:])\/\/.*$/gm, '$1')
 const svgOpenTags = layerCode.match(/<svg\b/g) ?? []
 assert.equal(svgOpenTags.length, 1, 'CanvasEdgesLayer 必须只有一根 svg（所有可见边共享一个绘制层）')
-assert.ok(layerSrc.includes('<svg className="tm-canvas-edges-svg">'), '根 svg 的类名契约必须保留')
+assert.ok(layerSrc.includes('className="tm-canvas-edges-svg"'), '根 svg 的类名契约必须保留')
+assert.equal(layerSrc.includes('reconcileImperativeEdges'), false,
+  '不得保留不可达的命令式逐边 DOM 对账路径（远景走聚合 path）')
+assert.ok(layerSrc.includes('resolveSimpleEdgeGeometry(edge.data, edge.style, sourceNode, targetNode)')
+  && layerSrc.includes('ctx.isPointInStroke(')
+  && layerSrc.includes("domNode.addEventListener('click', onClick, true)"),
+  '远景档边必须走聚合 path + 几何与 FloatingEdge 同源 + 坐标命中委托')
+assert.ok(edgeSrc.includes('export function resolveSimpleEdgeGeometry'), '边几何推导必须单一真源供远景聚合边层复用')
 assert.ok(layerSrc.includes("import { CanvasEdgesPortal } from '../components/CanvasLayerPortals'"),
   '批量层必须经 CanvasEdgesPortal 挂进 .react-flow__edges（节点层下方，层级不变）')
 assert.ok(layerSrc.includes('<CanvasEdgesPortal>') && layerSrc.includes('</CanvasEdgesPortal>'),
@@ -51,17 +61,23 @@ assert.ok(!layerSrc.includes('ViewportPortal'), '批量层不得改挂 .react-fl
 // ---- 2) 可见性裁剪与订阅契约 ----
 assert.ok(layerSrc.includes("import { shallow } from 'zustand/shallow'"), '必须从 zustand/shallow 引浅比较')
 assert.ok(layerSrc.includes('useStore(selector, shallow)'), '必须用单订阅 + 浅比较（可见集合不变不重渲染）')
-assert.ok(layerSrc.includes('collectEdgeCandidates(state, edges, EDGE_VISIBILITY_OVERSCAN_RATIO)'),
-  'selector 必须走纯候选收集函数并带 overscan 查询框')
-assert.ok(layerSrc.includes('candidateIntersects(candidate, viewRect)'),
-  '缓存命中时只对候选集做当前视口判定')
+assert.ok(layerSrc.includes('collectEdgesInRect(state, edges, queryRect)'),
+  'selector 必须走可见性窗口 queryRect 候选收集函数（窗口外批量换边）')
+assert.ok(layerSrc.includes('cache.queryRect === queryRect'),
+  '同一可见性窗口内必须复用缓存边集合（与节点可见性窗口同步批量换窗）')
 assert.ok(layerSrc.includes('const cacheRef = useRef<EdgeVisibilityCache | null>(null)')
-  && layerSrc.includes('cache.nodeLookup === state.nodeLookup'),
-  '可见边候选必须按 edges / nodeLookup 引用缓存，避免平移每帧 O(E) 扫描')
-assert.ok(layerSrc.includes('const selector = useCallback(') && layerSrc.includes('[edges]'),
-  'selector 必须按 edges 引用缓存，避免每次渲染换函数导致每帧重跑')
+  && layerSrc.includes('cache.nodeLookup === state.nodeLookup')
+  && layerSrc.includes('cache.nodes === state.nodes'),
+  '可见边候选必须按 edges / nodeLookup / nodes / queryRect 引用缓存，节点移动或窗口变化时失效')
+assert.ok(layerSrc.includes('visible.push({ edge, sourceNode, targetNode })')
+  && layerSrc.includes('sourceNode={sourceNode}') && layerSrc.includes('targetNode={targetNode}'),
+  '节点引用必须由批量层统一下发，边组件不得逐条订阅 xyflow store')
+assert.equal(edgeCode.includes('useInternalNode'), false,
+  'FloatingEdge 不得使用 useInternalNode（1616 条边 × 2 个订阅会在平移时全部被唤醒）')
+assert.ok(layerSrc.includes('const selector = useCallback(') && layerSrc.includes('[edges, queryRect]'),
+  'selector 必须按 edges / queryRect 引用缓存，避免每次渲染换函数导致每帧重跑')
 assert.ok(layerSrc.includes('EMPTY_VISIBLE_EDGES'), '空可见集合必须是稳定空数组（浅比较相等不重渲染）')
-assert.ok(layerSrc.includes('if (!state.width || !state.height) return null'),
+assert.ok(layerSrc.includes('if (!state.width || !state.height) return []'),
   '视口未测量时不得把全部边挂上去')
 assert.ok(layerSrc.includes('state.nodeLookup.get(edge.source)') && layerSrc.includes('state.nodeLookup.get(edge.target)'),
   '可见性裁剪必须查两端节点盒（与 xyflow isEdgeVisible 同口径）')
@@ -96,8 +112,9 @@ assert.ok(layerSrc.includes('onEdgeClick: (event: React.MouseEvent, edge: Edge) 
   '三个事件入口签名的契约不变（沿用 Edge 类型）')
 assert.ok(layerSrc.includes('id={edge.id}') && layerSrc.includes('source={edge.source}')
   && layerSrc.includes('target={edge.target}') && layerSrc.includes('style={edge.style}')
-  && layerSrc.includes('data={edge.data}'),
-  'FloatingEdge 必须只收窄后的五个 props（几何 / 样式 / 浮层逻辑不变）')
+  && layerSrc.includes('data={edge.data}') && layerSrc.includes('sourceNode={sourceNode}')
+  && layerSrc.includes('targetNode={targetNode}'),
+  'FloatingEdge 接收边字段与批量层统一下发的两端节点引用（几何 / 样式 / 浮层逻辑不变）')
 assert.ok(layerSrc.includes('memo(function CanvasEdgesLayer'), '批量层本身必须 memo')
 
 // ---- 4) GraphCanvas 切边路径 ----
@@ -120,7 +137,8 @@ assert.ok(canvasSrc.includes('<CanvasEdgesLayer')
   '批量层必须接真实 edges 与三个既有 handler')
 assert.ok(canvasSrc.includes('<EdgeArrowMarkerDefs edges={edges}'),
   '箭头 marker 定义仍必须用真实 edges（跨 svg 的 url(#id) 依赖）')
-assert.ok(canvasSrc.includes('nodeTypes={nodeTypes as NodeTypes}') && canvasSrc.includes('onNodesChange={handleNodesChange}'),
+assert.ok(canvasSrc.includes('nodeTypes={nodeTypes as unknown as Record<string, NativeNodeComponent>}')
+  && canvasSrc.includes('onNodesChange={handleNodesChange}'),
   '节点渲染与拖拽路径不得受影响')
 
 // ---- 5) portal 宿主与 CSS 命中 ----
@@ -138,6 +156,29 @@ assert.ok(!edgeSrc.includes('EdgeLabelRenderer') && edgeSrc.includes('CanvasEdge
   'FloatingEdge 的中点浮层仍走自建 CanvasEdgeLabelPortal')
 assert.ok(edgeSrc.includes('<BaseEdge') && edgeSrc.includes('resolveEdgeMarkerSpec'),
   '边本体与箭头仍走 BaseEdge + resolveEdgeMarkerSpec')
+
+// ---- 6b) 远景背景化：所有 L1/L2 连线按样式 + 空间分桶合并 path，不建逐边 DOM ----
+assert.ok(layerSrc.includes('const MERGED_EDGE_TILE_SIZE = 400')
+  && layerSrc.includes('const mergedMode = canvasDetailTier !== 0')
+  && !layerSrc.includes('MERGED_EDGE_MIN_COUNT'),
+  'L1/L2 远景所有连线必须进入聚合 path 背景层，不再按数量阈值退回逐边 DOM')
+assert.ok(!layerSrc.includes('fuseEdgeRenderItems'),
+  '带箭头的连线是连线、不是节点边框：不得相互融合')
+assert.ok(layerSrc.includes('tm-canvas-merged-edge') && layerSrc.includes('fill="none"')
+  && layerSrc.includes('markerStart={group.markerStart}') && layerSrc.includes('markerEnd={group.markerEnd}')
+  && layerSrc.includes("group.selected ? 'selected' : ''")
+  && layerSrc.includes("group.animated ? 'animated' : ''")
+  && layerSrc.includes('group.className'),
+  '聚合 path 必须保留 .react-flow__edge-path 视觉契约、箭头 marker、选中 / 动画 / 自定义 class')
+assert.ok(baseCss.includes('.tm-canvas-merged-edge.selected')
+  && baseCss.includes('.tm-canvas-merged-edge.animated')
+  && baseCss.includes('var(--xy-edge-stroke-selected'),
+  '聚合 path 必须有对应的选中描边色与虚线动画 CSS 规则')
+assert.ok(layerSrc.includes('ctx.isPointInStroke(')
+  && layerSrc.includes("domNode.addEventListener('click', onClick, true)")
+  && layerSrc.includes('performance.now() < suppressClickUntilRef.current')
+  && layerSrc.includes('useNativeFlowContext()'),
+  '聚合 path 模式必须保留边命中测试、事件委托与拖拽/缩放后的 click 抑制')
 
 // ---- 7) 门禁登记 ----
 const verifyAllSrc = await readFile(new URL('./verify-all.mjs', import.meta.url), 'utf-8')

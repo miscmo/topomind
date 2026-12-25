@@ -253,9 +253,8 @@ assert.equal(FAR_VIEW_DETAIL_MAX_ACTIVE, 96, '每 scope 远景完整骨架上限
   }
   const extraWrapper = wrapper()
   const releaseExtra = acquireFarViewDetailLease(extraWrapper, 'w-extra', 1, () => { demoted.push('w-extra') })
-  assert.equal(activeFarViewDetailCount(extraWrapper), FAR_VIEW_DETAIL_MAX_ACTIVE,
-    '不同包装对象共享同一底层 store 时必须归一到同一预算上限')
-  assert.deepEqual(demoted, [`w${FAR_VIEW_DETAIL_MAX_ACTIVE}`], '第 97 张卡片必须触发同域淘汰')
+  assert.equal(activeFarViewDetailCount(extraWrapper), FAR_VIEW_DETAIL_MAX_ACTIVE)
+  assert.deepEqual(demoted, ['w-extra'], '名额已满且新卡片并不更近时必须直接进入等待表，不得抢走活跃名额或触发骨架 DOM 抖动')
   assert.equal(subscribeCalls, 1, '同一底层 store 只允许挂一份 transform 订阅（不得每卡片各挂一份）')
   releaseExtra()
   for (const release of releases) release()
@@ -326,7 +325,10 @@ assert.ok(frameSrc.includes('hostSizeRef.current.width = next.width') && frameSr
   assert.equal(/\.client(Width|Height)/.test(body), false, 'syncFromScroll 每帧路径不得读 clientWidth/clientHeight')
   assert.ok(body.includes('const size = readHostSize(host)'), 'syncFromScroll 必须复用尺寸缓存')
   assert.equal(body.includes('CanvasPaintLite'), false, 'syncFromScroll 不得再触发 paint-lite')
-  assert.ok(body.includes('panZoom.syncViewport(next)'), 'scroll → transform 同步通道契约不变')
+  assert.ok(body.includes('applyVisualViewport(next)') && body.includes('flushVisualToStore()')
+    && body.includes('publishVisualState(tabId, size, next'), 'scroll 每帧必须直写视觉 transform，store 仅低频同步')
+  assert.ok(frameSrc.includes('panZoom.syncViewport(visual)') && frameSrc.includes('store.setState({ transform })'),
+    '低频 store 同步仍必须经 d3 syncViewport + store.setState，保持事件与同步语义')
 }
 {
   const start = frameSrc.indexOf('const applySpacerSize = useCallback')
@@ -342,8 +344,9 @@ assert.ok(frameSrc.includes('hostSizeRef.current.width = next.width') && frameSr
   assert.ok(start > 0 && end > start, '必须仍能定位 publish* 函数区')
   const body = frameSrc.slice(start, end)
   assert.equal(/\.client(Width|Height)/.test(body), false, 'publishRulerState / publishScrollbarState 不得读宿主尺寸')
-  assert.ok(body.includes('publishRulerState(host, size, zoom, ruler)'), 'publishFrameState 必须把缓存尺寸传给标尺')
-  assert.ok(body.includes('publishScrollbarState(host, size, bounds, zoom, ruler)'), 'publishFrameState 必须把缓存尺寸传给滚动条')
+  assert.ok(body.includes('publishRulerState(host, size, zoom, ruler, offset)')
+    && body.includes('publishScrollbarState(host, size, bounds, zoom, ruler, offset)'),
+    'publishFrameState 必须把缓存尺寸与逻辑 scroll offset 传给标尺 / 滚动条')
   assert.ok(frameSrc.includes('function publishRulerState(\n  host: HTMLElement,\n  size: { width: number; height: number },'),
     'publishRulerState 必须以 size 为参数')
   assert.ok(frameSrc.includes('function publishScrollbarState(\n  host: HTMLElement,\n  size: { width: number; height: number },'),
@@ -367,7 +370,8 @@ assert.ok(headersSrc.includes('computeCanvasRulerAxis(') && headersSrc.includes(
 assert.ok(headersSrc.includes('translate3d('), '刻度带位置必须走 transform: translate3d')
 assert.equal(headersSrc.includes('.style.left'), false, '刻度带不得写 style.left（会标脏布局）')
 assert.equal(headersSrc.includes('.style.top'), false, '刻度带不得写 style.top（会标脏布局）')
-assert.ok(headersSrc.includes("setAttrIfChanged(columnHost, 'data-tm-canvas-ruler-step'"), '标头语义属性必须仍写入')
+assert.ok(headersSrc.includes("setAttrIfChanged(host, 'data-tm-canvas-ruler-step'")
+  && headersSrc.includes("data-tm-canvas-ruler-offset"), '标头语义属性必须仍写入')
 assert.ok(headersSrc.includes('data-tm-canvas-ruler-column') && headersSrc.includes('data-tm-canvas-ruler-row') && headersSrc.includes('data-tm-canvas-ruler-corner'),
   '标头语义宿主必须保留')
 
@@ -381,13 +385,18 @@ const controlsCss = await readSrc('src/styles/controls.css')
   assert.ok(rule.includes('position: absolute;'), '刻度带必须仍脱离文档流绝对定位')
 }
 {
-  const colStart = controlsCss.indexOf('.tm-canvas-ruler-column > .tm-canvas-ruler-band {')
+  const trackStart = controlsCss.indexOf('.tm-canvas-ruler-track {')
+  const trackEnd = controlsCss.indexOf('}', trackStart)
+  assert.ok(trackStart > 0 && trackEnd > trackStart, 'controls.css 必须登记 .tm-canvas-ruler-track')
+  const trackRule = controlsCss.slice(trackStart, trackEnd)
+  assert.ok(trackRule.includes('will-change: transform;'), '标尺轨迹必须独立合成层，平移只走合成')
+  const colStart = controlsCss.indexOf('.tm-canvas-ruler-column > .tm-canvas-ruler-track > .tm-canvas-ruler-band {')
   const colEnd = controlsCss.indexOf('}', colStart)
-  assert.ok(colStart > 0 && colEnd > colStart)
+  assert.ok(colStart > 0 && colEnd > colStart, '列标刻度带规则必须挂在轨迹层下')
   assert.ok(controlsCss.slice(colStart, colEnd).includes('height: 100%;'), '列标刻度带高度必须交给 CSS 100%')
-  const rowStart = controlsCss.indexOf('.tm-canvas-ruler-row > .tm-canvas-ruler-band {')
+  const rowStart = controlsCss.indexOf('.tm-canvas-ruler-row > .tm-canvas-ruler-track > .tm-canvas-ruler-band {')
   const rowEnd = controlsCss.indexOf('}', rowStart)
-  assert.ok(rowStart > 0 && rowEnd > rowStart)
+  assert.ok(rowStart > 0 && rowEnd > rowStart, '行号刻度带规则必须挂在轨迹层下')
   assert.ok(controlsCss.slice(rowStart, rowEnd).includes('width: 100%;'), '行号刻度带宽度必须交给 CSS 100%')
 }
 
@@ -452,14 +461,80 @@ assert.ok(frameSrc.includes('<FixedCanvasZoomControl />'), '缩放控件仍保�
 assert.ok(baseCss.includes('.react-flow__node{\n  contain:layout style;\n}'),
   '节点 DOM 必须有 layout/style containment，避免内部挂载向整层扩散布局/样式计算')
 const graphCanvasSrc = await readSrc('src/features/graph/GraphCanvas/GraphCanvas.tsx')
-assert.ok(graphCanvasSrc.includes('onlyRenderVisibleElements'), '仍保留可见节点裁剪，避免离屏节点 DOM 常驻')
+assert.ok(graphCanvasSrc.includes('useCanvasVisibilityWindow(tabId')
+  && graphCanvasSrc.includes('nodes={visibilityWindow.nodes as Node[]}')
+  && graphCanvasSrc.includes('allNodes={nodes as Node[]}')
+  && !graphCanvasSrc.includes('onlyRenderVisibleElements'),
+  '画布必须用可见性窗口批量驱动节点渲染，并传全量 allNodes 供多选拖拽；不得再传 NativeFlow 不支持的 onlyRenderVisibleElements')
+assert.ok(graphCanvasSrc.includes('computeHiddenNodeBorderSides(visibilityWindow.nodes as Node[])'),
+  '节点公共边融合必须只在池窗口内已挂载节点之间判定（避免未挂载邻居裁空可见边，也避免整图 O(N) 重算）')
 assert.ok(graphCanvasSrc.includes('<CanvasGridBackground')
   && !graphCanvasSrc.includes('<Background'), '背景必须使用直写 DOM 的 CanvasGridBackground，不每帧走 React 重渲染')
 const gridBackgroundSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasGridBackground.tsx')
-assert.ok(gridBackgroundSrc.includes('store.subscribe(')
+assert.ok(gridBackgroundSrc.includes('subscribeVisualViewport(')
   && gridBackgroundSrc.includes("pattern.setAttribute('patternTransform'"),
-  '格线 pattern 必须在 store 订阅回调里直写 DOM')
+  '格线 pattern 必须在视觉视口订阅回调里直写 DOM')
+const viewportRuntimeSrc = await readSrc('src/features/graph/GraphCanvas/model/canvasViewportRuntime.ts')
+assert.ok(viewportRuntimeSrc.includes('export function publishVisualViewport(scope: string')
+  && viewportRuntimeSrc.includes('export function subscribeVisualViewport(scope: string')
+  && viewportRuntimeSrc.includes('export function getVisualViewport(scope: string'),
+  '视觉视口通道必须按 scope（tabId）隔离并提供发布 / 订阅 / 快照')
+const visibilityWindowSrc = await readSrc('src/features/graph/GraphCanvas/model/useCanvasVisibilityWindow.ts')
+assert.ok(visibilityWindowSrc.includes('CANVAS_VISIBILITY_WINDOW_MARGIN_RATIO = 0.06')
+  && visibilityWindowSrc.includes('CANVAS_VISIBILITY_POOL_MARGIN_RATIO = 0.2')
+  && visibilityWindowSrc.includes('subscribeVisualViewport(scope,')
+  && visibilityWindowSrc.includes('poolRectRef.current'),
+  '可见性窗口必须分池窗口（React 挂载）/ 可见窗口（边挂载 + 节点 visibility）两层，按 scope 订阅视觉视口')
+assert.ok(visibilityWindowSrc.includes('CANVAS_VISIBILITY_POOL_MARGIN_RATIO > CANVAS_VISIBILITY_WINDOW_MARGIN_RATIO')
+  || visibilityWindowSrc.includes('if (!node.hidden && intersects(box, poolRect)) include.add(node.id)'),
+  '池窗口必须大于可见窗口：节点按池窗口挂载，可见性由 canvasNodePoolVisibility 按可见窗口直写')
+assert.equal(visibilityWindowSrc.includes('CANVAS_VISIBILITY_WINDOW_STEP_RATIO'), false,
+  '分片推进已回退（A/B 未证明收益且存在 transition 饿死风险）：不得再按帧推进窗口')
+assert.ok(visibilityWindowSrc.includes('const include = new Set<string>()')
+  && visibilityWindowSrc.includes('const union: NodeBox')
+  && visibilityWindowSrc.includes('startTransition(() => setPoolRect(nextPool))')
+  && visibilityWindowSrc.includes('setQueryRect(nextQuery)')
+  && visibilityWindowSrc.includes('queryRect,')
+  && visibilityWindowSrc.includes('poolRect,'),
+  '可见性窗口必须节点池（transition 换批）与边窗口（同步换批）解耦提交，并同时下发 poolRect / queryRect')
+assert.ok(visibilityWindowSrc.includes('left - padX < cachedPool.left')
+  && visibilityWindowSrc.includes('top - padY < cachedPool.top')
+  && visibilityWindowSrc.includes('intersects(union, poolRect)'),
+  '池窗口必须包住可见边窗外扩，跨池边端点按池窗口纳入，避免边窗口换批抖动节点挂载或漏边')
+assert.ok(visibilityWindowSrc.includes('function readInitialVisibilityRects(scope: string)')
+  && visibilityWindowSrc.includes('const [initialRects] = useState')
+  && visibilityWindowSrc.includes('if (!poolRect) return EMPTY_WINDOWED_NODES'),
+  '首帧必须从当前视觉视口同步推导池/可见窗口；视觉视口未发布时渲染空集合，绝不回退全量 nodes 首屏挂载')
+const nodePoolSrc = await readSrc('src/features/graph/GraphCanvas/model/canvasNodePoolVisibility.ts')
+assert.ok(nodePoolSrc.includes('getCanvasVisibleWorldRect')
+  && nodePoolSrc.includes("from './useCanvasVisibilityWindow'"),
+  '节点可见窗口必须复用窗口模块的可视世界矩形口径（与边窗口同源，避免节点与边可见性错配）')
+assert.ok(nodePoolSrc.includes("entry.element.style.visibility = visible ? '' : 'hidden'"),
+  '池内窗口外节点必须用 visibility:hidden（display:none 会让 offsetWidth 归零导致误判）')
+assert.ok(nodePoolSrc.includes('Number.isFinite(inlineWidth) ? inlineWidth : element.offsetWidth'),
+  '重建缓存必须优先读内联 style 尺寸（offsetWidth 会强制同步布局）')
+assert.ok(nodePoolSrc.includes('useLayoutEffect(() => {')
+  && nodePoolSrc.includes('refreshEntryGeometry(entry)')
+  && nodePoolSrc.includes('widthRaw === entry.widthRaw && heightRaw === entry.heightRaw')
+  && nodePoolSrc.includes("transformRaw !== entry.transformRaw"),
+  '节点池可见性必须在 layout effect 绘制前完成隐藏，并按内联 transform / 宽高字符串变化增量刷新缓存几何')
+assert.ok(graphCanvasSrc.includes('useCanvasNodePoolVisibility(tabId, containerRef, visibilityWindow.poolRect)'),
+  '画布必须挂上节点池可见性订阅')
+assert.ok(frameSrc.includes('applyVisualViewport(next)') && frameSrc.includes('flushVisualToStore()')
+  && frameSrc.includes("host.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true })")
+  && frameSrc.includes('scrollSettleTimerRef'),
+  '平移必须每帧直写视觉 transform，交互前 / 漂移超阈值 / 停止后低频同步 store')
+assert.ok(frameSrc.includes('registerVisualScrollApplier(tabId')
+  && frameSrc.includes('applyVisualScrollOffset') && frameSrc.includes('logicalScrollRef')
+  && frameSrc.includes('const shiftHorizontal = event.shiftKey && event.deltaX === 0'),
+  '拖拽 / 滚轮 / 滚动条必须走视觉滚动入口；普通滚轮在捕获阶段转成视觉滚动')
+assert.ok(panGestureSrc.includes('getVisualScrollApplier') && panGestureSrc.includes('applier.scrollTo(')
+  && panGestureSrc.includes('applier?.flush()') && panGestureSrc.includes('readScrollOffset()'),
+  '平移手势必须优先走视觉滚动 applier，手势结束 flush 一次回写 host scroll / store')
 const scrollbarSrc = await readSrc('src/features/graph/GraphCanvas/components/CanvasOverlayScrollbars.tsx')
+assert.ok(scrollbarSrc.includes('getVisualScrollApplier(tabId)')
+  && scrollbarSrc.includes('writeAxisScroll') && scrollbarSrc.includes('getVisualScrollApplier(tabId)?.flush()'),
+  '滚动条拖拽 / 轨道点击必须走视觉滚动 applier，不每帧写 host scroll')
 assert.ok(scrollbarSrc.includes('translate3d(')
   && !scrollbarSrc.includes('el.style.top = `${thumb.offset}px`'),
   '滑块位移必须走 transform（不每帧写 top/left 触发布局）')

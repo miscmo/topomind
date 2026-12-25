@@ -7,7 +7,7 @@
  * 影响 Excalidraw 的指针坐标。
  *
  * v1.5：节点边框可拖拽调整尺寸。刻意拆成两层壳——
- *   - 锚点壳 overflow-visible：NodeResizer 的 8 个手柄画在边框外侧，
+ *   - 锚点壳 overflow-visible：NodeResizer 的四角手柄画在边框外侧，
  *     若沿用单层 overflow-hidden，手柄会被直接裁掉（KnowledgeCard 同理用 overflow-visible）；
  *   - 视觉壳 overflow-hidden：只负责居中描边（中心线落在格线上、圆角恒 0）
  *     与 SVG 预览裁切。
@@ -15,7 +15,8 @@
  * → buildMetaFromNodesEdges → _graph.json，不新增任何持久化字段。
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
+import type { NodeProps } from '@xyflow/react'
+import { Handle, NodeResizer, Position } from '../../native/nativeFlow'
 import type { KnowledgeNode } from '../../../../../types'
 import { useStorage } from '../../../../../core/storage'
 import { tabStore } from '../../../../../stores/tabs/tabStore'
@@ -24,7 +25,7 @@ import { useGraphStore, useGraphStoreApi } from '../../../../../stores/graphStor
 import { useGraphUiStore } from '../../../../../stores/graphUiStore'
 import { useActiveRoomGrid } from '../../../../../hooks/useActiveRoomGrid'
 import { snapCanvasGridDimensions } from '../../../../../domain/graph/canvasGrid'
-import { buildCenteredNodeStroke, getKnowledgeCardStyles } from '../KnowledgeCard/utils/styles'
+import { buildCenteredNodeStroke, buildNodeBorderClipPath, getKnowledgeCardStyles } from '../KnowledgeCard/utils/styles'
 import { useKnowledgeCardModel } from '../KnowledgeCard/model/useKnowledgeCardModel'
 import { NODE_BODY_MIN_HEIGHT, NODE_TITLE_HEADER_HEIGHT } from '../KnowledgeCard/model/cardSizeLimits'
 import {
@@ -63,7 +64,9 @@ function ContainerMessage({ text }: { text: string }) {
   )
 }
 
-function ContainerCard({ id, data, selected, width, height }: NodeProps<KnowledgeNode>) {
+type ContainerCardProps = NodeProps<KnowledgeNode> & { hiddenBorderSides?: string }
+
+function ContainerCard({ id, data, selected, width, height, hiddenBorderSides }: ContainerCardProps) {
   const containerRef = data.container
   const containerDocumentId = containerRef?.documentId
   const renderer = containerRef ? getContainerRenderer(containerRef.type) : undefined
@@ -236,7 +239,7 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
   // 内容区归内容本身。容器与普通节点唯一的区别是 header 可以隐藏。
   const { state: cardState, actions: cardActions, refs: cardRefs } = useKnowledgeCardModel(id, data, selected, width, height)
   const { emojis, childCount, linkedDocumentCount, horizontalPadding } = cardState.decorations
-  const { nodeStyle, titleLayout, titleEditing, contentInteractionsEnabled, nodeHeight } = cardState
+  const { nodeStyle, titleLayout, titleEditing, contentInteractionsEnabled, nodeWidth, nodeHeight } = cardState
   const { startTitleEdit, confirmTitleEdit, cancelTitleEdit, handleDrillDown } = cardActions
   const { titleInputRef, titleDraftRef } = cardRefs
   const titleAlign = resolveNodeTitleAlign(nodeStyle.headerTextAlign, titleLayout)
@@ -365,11 +368,11 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
         : `${title} · 双击进入全屏编辑（节点仅显示预览）；拖外框可移动节点，拖四角可调整大小`}
       aria-label={title}
     >
-      <Handle type="target" position={Position.Left} className="w-0 h-0 border-none opacity-0" isConnectable={false} />
+      <Handle type="target" position={Position.Left} className="w-0 h-0 border-none invisible" isConnectable={false} />
       <Handle
         type="source"
         position={Position.Right}
-        className="w-0 h-0 border-none opacity-0"
+        className="w-0 h-0 border-none invisible"
         // 与 KnowledgeCard 同一套三开关：nodesConnectable 不会传导到自定义节点里
         // 显式渲染的 Handle，只关可见性会残留 connectionindicator 的十字命中区。
         isConnectable={handleConnectable}
@@ -389,9 +392,8 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
           keepAspectRatio={Boolean(preferred)}
           // 四角 = resize；命中恒开（见上方「为什么不能用 CSS group-hover」），
           // 可见性由宿主几何 hover / 选中态决定。四边交给外框控制层做「移动」，
-          // 因此这里把 NodeResizer 的边线命中区关掉，避免两套手势抢同一条边。
+          // NodeResizer 只渲染角手柄（有意收窄），不会与边线移动抢命中。
           handleClassName={`w-2 h-2 bg-[var(--color-surface)] border-[1.5px] border-[var(--color-accent)] rounded-sm shadow-sm z-30 transition-opacity ${controlVisible ? 'opacity-100' : 'opacity-0'}`}
-          lineClassName="pointer-events-none border-transparent z-20"
         />
       )}
 
@@ -482,6 +484,7 @@ function ContainerCard({ id, data, selected, width, height }: NodeProps<Knowledg
         style={{
           ...buildCenteredNodeStroke(1),
           borderRadius: 0,
+          clipPath: buildNodeBorderClipPath(nodeWidth, nodeHeight, 1, hiddenBorderSides),
           '--tm-card-border': selected ? 'var(--color-accent)' : 'var(--color-border)',
         } as CSSProperties}
       />

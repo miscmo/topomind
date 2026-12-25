@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../../GraphCanvas/native/nativeFlow'
 import { useNodeActions } from './useNodeActions'
 import { useNodeMoveToRoom } from './useNodeMoveToRoom'
 import { useCanvasDeleteShortcut } from './useCanvasDeleteShortcut'

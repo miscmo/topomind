@@ -11,7 +11,7 @@
  */
 import { useEffect } from 'react'
 import type { RefObject } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../native/nativeFlow'
 import { ZOOM_REFERENCE } from '../../../../domain/graph/zoomScale'
 import { fromDisplayPercentForMode, type ZoomMode } from '../../../../domain/graph/zoomModes'
 import {

@@ -67,6 +67,7 @@ export const TM_UI = {
   canvasRulerCorner: 'tm-canvas-ruler-corner',
   canvasRulerColumn: 'tm-canvas-ruler-column',
   canvasRulerRow: 'tm-canvas-ruler-row',
+  canvasRulerTrack: 'tm-canvas-ruler-track',
   canvasRulerBand: 'tm-canvas-ruler-band',
   canvasRulerCrumbSlot: 'tm-canvas-ruler-crumb-slot',
   canvasScrollbar: 'tm-canvas-scrollbar',

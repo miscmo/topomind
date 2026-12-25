@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../native/nativeFlow'
 import {
   resolveAnchorPoint,
   toEdgeAnchor,

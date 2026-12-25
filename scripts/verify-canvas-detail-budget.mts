@@ -198,6 +198,9 @@ assert.ok(cardSrc.includes('data-tm-glyph-layer="true"') && cardSrc.includes('da
 assert.ok(cardSrc.includes('<NodeResizer') && cardSrc.includes('!isLowDetail && !isMultiSelected && !canvasReadOnly'), 'NodeResizer 只在低细节档收起，L0 恒挂载')
 assert.ok(cardSrc.includes('showConnectHandle = handleConnectable && showSelectionControls'), '连线手柄显隐契约不变')
 assert.ok(cardSrc.includes('showConnectHandle ? "opacity-100 cursor-crosshair"'), '可见手柄的 class 契约不变')
+assert.ok(cardSrc.includes('showConnectHandle ? "opacity-100 cursor-crosshair" : "invisible pointer-events-none"')
+  && cardSrc.includes('w-0 h-0 border-none invisible'),
+  '隐藏手柄必须用 invisible（visibility:hidden）而不是 opacity:0，避免 opacity < 1 触发合成/绘制层推高 Layerize')
 assert.ok(cardSrc.includes('data-tm-node-stroke="true"'), '描边层恒保留')
 assert.ok(cardSrc.includes('buildCenteredNodeStroke(isConnectTarget ? 2 : (nodeStyle.borderWidth ?? 1))'), '描边居中 box-shadow 契约不变')
 assert.ok(cardSrc.includes('const glyphLayerStyle = useMemo<CSSProperties>(() => ({ borderRadius: 0 }), [])'), '视觉壳恒不做 transform')

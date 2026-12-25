@@ -14,7 +14,7 @@
  *  - 选中集合唯一真源仍是 graphStore.selectedNodeIds，这里只负责派生与写入。
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '../native/nativeFlow'
 import { subscribeInput, type InputContext } from '../../../../shared/input/inputBus.ts'
 import { suppressFollowUpClick } from '../../../../shared/input/suppressFollowUpClick.ts'
 import { useGraphStore } from '../../../../stores/graphStore'

@@ -29,7 +29,7 @@
  * 白名单 + 参数 schema + 频率上限 + 熔断降级。
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useReactFlow, useStore } from '@xyflow/react'
+import { useReactFlow, useStore } from '../../native/nativeFlow'
 import type { ContainerPreviewProps } from '../containerRenderers'
 import {
   htmlCardContentVersion,

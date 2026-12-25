@@ -287,10 +287,11 @@ assert.ok(!modelSrc.includes('panMode') && modelSrc.includes('applyCanvasRawZoom
 assert.ok(!frameSrc.includes('return <>{children}</>') && !frameSrc.includes('enabled'),
   '滚动外壳不再有自由画布的 Fragment 回落 / 模式开关')
 assert.ok(frameSrc.includes('store.subscribe(') && frameSrc.includes('syncFromTransform(')
-  && frameSrc.includes('onScroll={syncFromScroll}')
+  && frameSrc.includes("host.addEventListener('scroll', syncFromScroll, { passive: true })")
+  && !frameSrc.includes('onScroll={syncFromScroll}')
   && frameSrc.includes('viewportForScrollOffset(')
   && frameSrc.includes('clampFixedViewport('),
-  'scroll ↔ transform 必须双向同步，且 transform 侧必须经 clampFixedViewport 投影（不再直用有损的 scrollOffsetForViewport）')
+  'scroll ↔ transform 必须双向同步，且 transform 侧必须经 clampFixedViewport 投影（不再直用有损的 scrollOffsetForViewport）；scroll 监听必须走原生 passive，不走 React 合成事件')
 assert.ok(frameSrc.includes("host.addEventListener('wheel', onWheel, { capture: true, passive: false })"),
   'Ctrl/⌘+滚轮必须在非 passive 捕获阶段拦下，否则浏览器会缩放整页')
 assert.ok(frameSrc.includes('registerCanvasZoomApplier('), '左下角控件与 GUI 桥必须共用同一缩放入口')
@@ -368,13 +369,14 @@ const panGestureCode = panGestureSrc
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\/\/.*$/gm, '')
 const baseCssSrc = await readSrc('src/styles/base.css')
-assert.ok(frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef)'),
-  '滚动外壳必须挂上空白拖拽手势')
+assert.ok(frameSrc.includes('useFixedCanvasPanGesture(scrollHostRef, tabId)'),
+  '滚动外壳必须挂上空白拖拽手势（并把 tabId 交给视觉滚动 applier）')
 assert.ok(panGestureCode.includes("id: 'canvas-fixed-pan'") && panGestureCode.includes('priority: 50')
   && panGestureCode.includes('host.contains(event.target as Node)'),
   '起手必须订阅输入总线（gesture 档 priority 50：晚于组手势 100、早于格选区 40），并自己补回「只管滚动宿主内部」的边界')
-assert.ok(panGestureCode.includes('host.scrollLeft = next.left') && panGestureCode.includes('host.scrollTop = next.top'),
-  '拖拽只写 scrollLeft/scrollTop：镜头仍由滚动条真源驱动')
+assert.ok(panGestureCode.includes('applier.scrollTo(next.left, next.top)')
+  && panGestureCode.includes('host.scrollLeft = next.left') && panGestureCode.includes('host.scrollTop = next.top'),
+  '拖拽优先走视觉滚动 applier；外壳未挂载时回落写 scrollLeft/scrollTop')
 assert.ok(panGestureCode.includes('requestAnimationFrame(applyPendingScroll)')
   && panGestureCode.includes('scheduleScroll(session.startLeft - dx, session.startTop - dy)'),
   '拖拽位移必须按 rAF 合并后写 scrollLeft/Top，避免高回报率指针事件反复写滚动')

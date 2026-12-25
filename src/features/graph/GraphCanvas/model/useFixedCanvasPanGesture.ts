@@ -32,6 +32,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { subscribeInput } from '../../../../shared/input/inputBus.ts'
 import { suppressFollowUpClick } from '../../../../shared/input/suppressFollowUpClick.ts'
 import { isCanvasReadingModeActive } from './canvasReadingMode'
+import { getVisualScrollApplier } from './canvasPanRuntime'
 
 /** 空白命中：这些层都在 pane 内，且没有自己的指针语义。 */
 const PAN_BLANK_SELECTOR = [
@@ -93,7 +94,7 @@ function isChromeTarget(target: EventTarget | null): boolean {
 }
 
 /** 只在滚动外壳里挂载，外壳之外不注册任何监听。 */
-export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | null>): void {
+export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | null>, tabId?: string): void {
   /** 空白拖拽 / 中键拖拽会话。 */
   const sessionRef = useRef<PanSession | null>(null)
   /** 阅读模式左键拖拽会话：与上者互不干扰（一次指针只会有一个会话）。 */
@@ -122,6 +123,11 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
 
     // 拖拽位移按 rAF 合并：高回报率鼠标 / 触控板的多次 pointermove 只落一次
     // scrollLeft/Top 写入；浏览器随后派发一次 scroll 事件驱动 viewport 同步。
+    const readScrollOffset = () => {
+      const applier = tabId ? getVisualScrollApplier(tabId) : null
+      return applier ? applier.getOffset() : { left: host.scrollLeft, top: host.scrollTop }
+    }
+
     let pendingScroll: { left: number; top: number } | null = null
     let scrollRaf = 0
     const applyPendingScroll = () => {
@@ -129,6 +135,11 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       const next = pendingScroll
       pendingScroll = null
       if (!next) return
+      const applier = tabId ? getVisualScrollApplier(tabId) : null
+      if (applier) {
+        applier.scrollTo(next.left, next.top)
+        return
+      }
       if (Math.abs(host.scrollLeft - next.left) > 0.5) host.scrollLeft = next.left
       if (Math.abs(host.scrollTop - next.top) > 0.5) host.scrollTop = next.top
     }
@@ -138,6 +149,8 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
         scrollRaf = 0
       }
       applyPendingScroll()
+      const applier = tabId ? getVisualScrollApplier(tabId) : null
+      applier?.flush()
     }
     const scheduleScroll = (left: number, top: number) => {
       pendingScroll = { left, top }
@@ -189,12 +202,13 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
         ctx.consume('canvas-fixed-pan:middle')
         ctx.requestNativeStop()
         ctx.requestPreventDefault()
+        const start = readScrollOffset()
         sessionRef.current = {
           pointerId: event.pointerId,
           startX: event.clientX,
           startY: event.clientY,
-          startLeft: host.scrollLeft,
-          startTop: host.scrollTop,
+          startLeft: start.left,
+          startTop: start.top,
           dragging: false,
           inertClick: false,
         }
@@ -206,12 +220,13 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
       if (!isBlankPane(event.target)) return
       cancelActiveSessions()
+      const start = readScrollOffset()
       sessionRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        startLeft: host.scrollLeft,
-        startTop: host.scrollTop,
+        startLeft: start.left,
+        startTop: start.top,
         dragging: false,
         inertClick: false,
       }
@@ -267,12 +282,13 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       ctx.consume('canvas-reading-pan:pointerdown')
       ctx.requestNativeStop()
       ctx.requestPreventDefault()
+      const start = readScrollOffset()
       readingSessionRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        startLeft: host.scrollLeft,
-        startTop: host.scrollTop,
+        startLeft: start.left,
+        startTop: start.top,
         dragging: false,
         inertClick: true,
       }
@@ -347,5 +363,5 @@ export function useFixedCanvasPanGesture(hostRef: RefObject<HTMLDivElement | nul
       pendingScroll = null
       disableSelectGuard()
     }
-  }, [hostRef])
+  }, [hostRef, tabId])
 }

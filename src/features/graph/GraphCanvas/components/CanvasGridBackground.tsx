@@ -10,8 +10,9 @@
  * pattern 属性更新改为 store 订阅回调里直写 DOM；React 只在 gap/offset/颜色变化时
  * 提交一次。
  */
-import { memo, useEffect, useMemo, useRef, type CSSProperties } from 'react'
-import { useStoreApi } from '@xyflow/react'
+import { memo, useEffect, useId, useMemo, useRef, type CSSProperties } from 'react'
+import { useStoreApi } from '../native/nativeFlow'
+import { getVisualViewport, subscribeVisualViewport } from '../model/canvasViewportRuntime'
 
 interface CanvasGridBackgroundProps {
   id: string
@@ -69,10 +70,14 @@ export default memo(function CanvasGridBackground({
   const patternRef = useRef<SVGPatternElement | null>(null)
   const lineRef = useRef<SVGPathElement | null>(null)
   const lastRef = useRef<GridPatternGeometry | null>(null)
+  const reactId = useId()
   const patternId = useMemo(() => {
+    // tabId 可能来自知识库/房间名（可含空格、冒号等），直接拼进 SVG id 会让
+    // fill="url(#...)" 解析失败导致整张网格消失；只保留 CSS/SVG 安全字符。
     const rfId = store.getState().rfId ?? ''
-    return `pattern-${rfId}${id}`
-  }, [id, store])
+    const safe = `${rfId}${id}`.replace(/[^a-zA-Z0-9_-]/g, '_')
+    return `pattern-${safe}-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  }, [id, reactId, store])
   const geometry = computePatternGeometry(gap, offset, store.getState().transform)
 
   useEffect(() => {
@@ -93,11 +98,16 @@ export default memo(function CanvasGridBackground({
       if (!last || last.d !== next.d) line.setAttribute('d', next.d)
       lastRef.current = next
     }
-    apply(store.getState().transform)
-    return store.subscribe((state, previous) => {
-      if (state.transform !== previous.transform) apply(state.transform)
+    const initial = getVisualViewport(id)
+    const storeTransform = store.getState().transform
+    apply(initial.width > 0 && initial.height > 0
+      ? [initial.x, initial.y, initial.zoom]
+      : storeTransform)
+    return subscribeVisualViewport(id, () => {
+      const vp = getVisualViewport(id)
+      apply([vp.x, vp.y, vp.zoom])
     })
-  }, [gap, offset, store])
+  }, [gap, id, offset, store])
 
   return (
     <svg

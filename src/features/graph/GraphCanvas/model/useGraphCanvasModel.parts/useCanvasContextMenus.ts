@@ -6,7 +6,8 @@
  */
 import { useCallback } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import type { useReactFlow, Edge, Node } from '@xyflow/react'
+import type { Edge, Node } from '@xyflow/react'
+import type { useReactFlow } from '../../native/nativeFlow'
 import type { GraphContextValue } from '@/contexts/GraphContext'
 import type { KnowledgeNode } from '@/types'
 import type { GraphStoreApi } from '@/stores/graphStore'

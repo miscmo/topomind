@@ -20,10 +20,18 @@
 
 /** 每个 scope 同时保留完整 L2 骨架的卡片上限。 */
 export const FAR_VIEW_DETAIL_MAX_ACTIVE = 96
+/**
+ * 视口平移后的互换滞回：只有「被淘汰卡片」比「最远活跃卡片」近出视口对角线
+ * 的这个比例，才批量互换细节名额。没有滞回时，每帧平移都会在 96 名边界反复
+ * 换卡拉起几十次 DOM 结构变更，paint / Layerize 与 React 提交都随帧发生。
+ */
+export const FAR_VIEW_REBALANCE_HYSTERESIS_RATIO = 0.1
 
 export interface FarViewDetailLeaseOptions {
   /** 被淘汰后重新获得名额时的回调（宿主应恢复完整 L2 骨架渲染）。 */
   restore?: () => void
+  /** 新租约直接被接纳为活跃完整骨架时的回调（宿主可能默认按骨架渲染）。 */
+  onActive?: () => void
   width?: number
   height?: number
 }
@@ -43,6 +51,9 @@ interface ScopeState {
   demoted: Map<string, DetailLease>
   unsubscribe: (() => void) | null
   cancelScheduled: (() => void) | null
+  lastCenterX?: number
+  lastCenterY?: number
+  lastZoom?: number
 }
 
 const scopes = new Map<object, ScopeState>()
@@ -99,27 +110,6 @@ function releaseLease(scope: object, state: ScopeState, nodeId: string, lease: D
   state.unsubscribe?.()
   state.unsubscribe = null
   if (scopes.get(scope) === state) scopes.delete(scope)
-}
-
-function evictFarthest(state: ScopeState): boolean {
-  let victimId: string | null = null
-  let victimPriority = Number.NEGATIVE_INFINITY
-  for (const [id, lease] of state.leases) {
-    if (lease.priority > victimPriority) {
-      victimPriority = lease.priority
-      victimId = id
-    }
-  }
-  if (victimId === null) return false
-  const victim = state.leases.get(victimId)
-  if (!victim) return false
-  state.leases.delete(victimId)
-  state.demoted.set(victimId, victim)
-  evictedTotal += 1
-  // 先摘表再回调：demote() 会让宿主 setState → 触发它自己的 cleanup → 再次 release，
-  // 顺序反了就会把刚换上的新租约一起删掉。
-  victim.demote()
-  return true
 }
 
 function priorityOf(scope: object, nodeId: string, lease: DetailLease): number | null {
@@ -209,7 +199,53 @@ function ensureScope(scope: object): ScopeState {
   return state
 }
 
-function rebalanceScope(scope: object, state: ScopeState): void {
+interface ViewportGeometry {
+  centerX: number
+  centerY: number
+  zoom: number
+  diagonal: number
+}
+
+function readViewportGeometry(scope: object): ViewportGeometry | null {
+  const source = scope as { getState?: () => unknown }
+  if (typeof source.getState !== 'function') return null
+  try {
+    const state = (source.getState() ?? {}) as {
+      width?: number
+      height?: number
+      transform?: [number, number, number]
+    }
+    const zoom = state.transform?.[2] || 1
+    if (!Number.isFinite(zoom) || zoom <= 0) return null
+    const width = state.width ?? 0
+    const height = state.height ?? 0
+    const [tx, ty] = state.transform ?? [0, 0, 1]
+    return {
+      centerX: (width / 2 - tx) / zoom,
+      centerY: (height / 2 - ty) / zoom,
+      zoom,
+      diagonal: Math.hypot(width / zoom, height / zoom),
+    }
+  } catch {
+    return null
+  }
+}
+
+function rebalanceScope(scope: object, state: ScopeState, force = false): void {
+  const view = readViewportGeometry(scope)
+  if (!force && view
+    && state.lastZoom === view.zoom
+    && state.lastCenterX !== undefined
+    && state.lastCenterY !== undefined) {
+    const moved = Math.hypot(view.centerX - state.lastCenterX, view.centerY - state.lastCenterY)
+    const minMove = view.diagonal * FAR_VIEW_REBALANCE_HYSTERESIS_RATIO * 0.4
+    if (moved < minMove) return
+  }
+  if (view) {
+    state.lastCenterX = view.centerX
+    state.lastCenterY = view.centerY
+    state.lastZoom = view.zoom
+  }
   for (const [id, lease] of state.leases) {
     const next = priorityOf(scope, id, lease)
     if (next !== null) lease.priority = normalizePriority(next)
@@ -234,7 +270,9 @@ function rebalanceScope(scope: object, state: ScopeState): void {
     state.leases.set(bestId, lease)
     lease.restore?.()
   }
-  // 视口变化后，让被淘汰但更靠近中心的卡片与当前最远活跃卡片互换，避免永久骨架化。
+  // 视口变化后，让被淘汰但明显更靠近中心的卡片与当前最远活跃卡片互换，避免永久
+  // 骨架化；滞回阈值避免平移每帧在名额边界抖换卡片（DOM 结构 / paint 抖动）。
+  const hysteresis = (view?.diagonal ?? 0) * FAR_VIEW_REBALANCE_HYSTERESIS_RATIO
   let guard = 0
   while (state.leases.size > 0 && state.demoted.size > 0 && guard < FAR_VIEW_DETAIL_MAX_ACTIVE * 2) {
     guard += 1
@@ -254,7 +292,7 @@ function rebalanceScope(scope: object, state: ScopeState): void {
         nearId = id
       }
     }
-    if (farId === null || nearId === null || nearPriority >= farPriority) break
+    if (farId === null || nearId === null || farPriority - nearPriority <= hysteresis) break
     const farLease = state.leases.get(farId)
     const nearLease = state.demoted.get(nearId)
     if (!farLease || !nearLease) break
@@ -302,6 +340,41 @@ export function acquireFarViewDetailLease(
     state.leases.set(nodeId, renewed)
     return () => releaseLease(scope, state, nodeId, renewed)
   }
+  /**
+   * 尝试把租约接纳入活跃池；返回释放函数，未接纳时返回 null（调用方决定放等待表）。
+   * 名额已满时新进入视野的卡片通常离中心更远，不能无条件抢走活跃名额（否则每挂载
+   * 一个边缘节点就淘汰一张中心卡，骨架结构每帧来回切换）；只有明显更靠近中心时
+   * 才替换最远活跃卡。
+   */
+  const admitLease = (candidate: DetailLease, restored: boolean): (() => void) | null => {
+    if (state.leases.size < FAR_VIEW_DETAIL_MAX_ACTIVE) {
+      state.leases.set(nodeId, candidate)
+      if (restored) candidate.restore?.()
+      options.onActive?.()
+      return () => releaseLease(scope, state, nodeId, candidate)
+    }
+    let farId: string | null = null
+    let farPriority = Number.NEGATIVE_INFINITY
+    for (const [id, activeLease] of state.leases) {
+      if (activeLease.priority > farPriority) {
+        farPriority = activeLease.priority
+        farId = id
+      }
+    }
+    const hysteresis = (readViewportGeometry(scope)?.diagonal ?? 0) * FAR_VIEW_REBALANCE_HYSTERESIS_RATIO
+    if (farId === null || candidate.priority + hysteresis >= farPriority) return null
+    const victim = state.leases.get(farId)
+    if (victim) {
+      state.leases.delete(farId)
+      state.demoted.set(farId, victim)
+      evictedTotal += 1
+      victim.demote()
+    }
+    state.leases.set(nodeId, candidate)
+    if (restored) candidate.restore?.()
+    options.onActive?.()
+    return () => releaseLease(scope, state, nodeId, candidate)
+  }
   const demotedExisting = state.demoted.get(nodeId)
   if (demotedExisting) {
     state.demoted.delete(nodeId)
@@ -312,16 +385,18 @@ export function acquireFarViewDetailLease(
       width: width || demotedExisting.width,
       height: height || demotedExisting.height,
     }
-    state.leases.set(nodeId, renewed)
-    options.restore?.()
+    // 重新进入活跃池也必须遵守上限：名额已满时按同一滞回规则决定是否替换
+    // 最远活跃卡，否则直接放回等待表（不能把 leases 推到 96 以上）。
+    const release = admitLease(renewed, true)
+    if (release) return release
+    state.demoted.set(nodeId, renewed)
     return () => releaseLease(scope, state, nodeId, renewed)
   }
-  // 预留一个位置：先腾位置再入表，保证表大小任何时刻都不超过上限。
-  while (state.leases.size >= FAR_VIEW_DETAIL_MAX_ACTIVE && evictFarthest(state)) {
-    // evictFarthest 返回 false 表示表已空（理论上不会发生，防御性兜底）
-  }
   const lease: DetailLease = { priority: normalized, demote, restore: options.restore, width, height }
-  state.leases.set(nodeId, lease)
+  const release = admitLease(lease, false)
+  if (release) return release
+  state.demoted.set(nodeId, lease)
+  lease.demote()
   return () => releaseLease(scope, state, nodeId, lease)
 }
 
@@ -333,7 +408,7 @@ export function updateFarViewDetailPriority(scope: object, nodeId: string, prior
   const lease = state.leases.get(nodeId) ?? state.demoted.get(nodeId)
   if (!lease) return
   lease.priority = normalizePriority(priority)
-  if (state.demoted.size > 0) rebalanceScope(scope, state)
+  if (state.demoted.size > 0) rebalanceScope(scope, state, true)
 }
 
 /** 测试 / 门禁用：清空登记表与计数，避免跨用例串味。 */
