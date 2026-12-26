@@ -172,8 +172,8 @@ assert.ok(layerSrc.includes('tm-canvas-merged-edge') && layerSrc.includes('fill=
   '聚合 path 必须保留 .react-flow__edge-path 视觉契约、箭头 marker、选中 / 动画 / 自定义 class')
 assert.ok(baseCss.includes('.tm-canvas-merged-edge.selected')
   && baseCss.includes('.tm-canvas-merged-edge.animated')
-  && baseCss.includes('var(--xy-edge-stroke-selected'),
-  '聚合 path 必须有对应的选中描边色与虚线动画 CSS 规则')
+  && baseCss.includes('stroke: var(--color-accent)'),
+  '聚合 path 必须有对应的选中描边色（设计系统 --color-accent）与虚线动画 CSS 规则')
 assert.ok(layerSrc.includes('ctx.isPointInStroke(')
   && layerSrc.includes("domNode.addEventListener('click', onClick, true)")
   && layerSrc.includes('performance.now() < suppressClickUntilRef.current')

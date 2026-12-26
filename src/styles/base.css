@@ -110,7 +110,7 @@ body{display:flex;flex-direction:column}
 .tm-canvas-scroll-host[data-tm-canvas-pan-dragging='true'] .react-flow__edge{pointer-events:none}
 /* 远景聚合边没有 `.react-flow__edge` 祖先，选中 / 虚线动画沿用逐边 DOM 的视觉契约。 */
 .tm-canvas-merged-edge.selected {
-  stroke: var(--xy-edge-stroke-selected, var(--xy-edge-stroke-selected-default));
+  stroke: var(--color-accent);
 }
 .tm-canvas-merged-edge.animated {
   stroke-dasharray: 5;
